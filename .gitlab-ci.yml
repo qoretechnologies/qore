@@ -83,6 +83,20 @@ variables:
   QORE_TEST_BASE_ALPINE_AMD64_IMAGE: "invalid.invalid/unresolved/qore-test-base-alpine-amd64"
   QORE_TEST_BASE_ALPINE_ARM64_IMAGE: "invalid.invalid/unresolved/qore-test-base-alpine-arm64"
 
+# The nightly pipeline (design/ci-nightly-security.md, qore#8628): a schedule on develop with the variable
+# QORE_CI_NIGHTLY=security runs only resolve-qore-test-base-images, build-ubuntu-amd64, nightly-security and
+# nightly-security-alert, and pipeline-passed and github-status, which post no GitHub status in it
+# (ci-github-status.sh).  Every other job extends .not-nightly, or (a job of .qmod-cache, whose rules choose its
+# runner) begins its own rules with the same "never" rule; as for a job without rules, no merge request pipeline runs
+# them.  examples/test/runner/test_ci_nightly_security.py checks that every job is in one pipeline or in both.
+.not-nightly:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - when: on_success
+
 # The qore-test-base images of the pipeline: each tag is resolved to the digest that it names now, and the build and
 # test jobs run on the digests (image: $QORE_TEST_BASE_<flavor>_<arch>_IMAGE; design/ci-test-base-image-digests.md).
 # A build job compiles the AOT modules against the binary modules of its image, so a test job on another image tests
@@ -142,6 +156,7 @@ tree-already-tested:
       dotenv: tree-tested.env
 
 check-third-party-sources:
+  extends: .not-nightly
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -157,6 +172,7 @@ check-third-party-sources:
 # section, the language release notes follow the structure in design/release-notes.md, and module logos have the
 # standard sizes; the checkers' own tests run first
 check-module-release-notes:
+  extends: .not-nightly
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -172,6 +188,7 @@ check-module-release-notes:
 # The interpreter-free core of the HTTP server fast routes (lib/HttpFastRoutes.cpp), built with its standalone test under
 # AddressSanitizer + UndefinedBehaviorSanitizer and under ThreadSanitizer (it needs no Qore build)
 check-fast-routes-core-sanitizers:
+  extends: .not-nightly
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -193,6 +210,7 @@ check-fast-routes-core-sanitizers:
 # compiles and links.  Build only, without the AOT modules and without tests (test/docker_test/build-separate-units.sh);
 # it runs in the build stage, on one platform, and stops at the first error
 check-build-separate-units:
+  extends: .not-nightly
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -275,6 +293,7 @@ check-build-separate-units:
 # pipeline-passed also waits for).  The checker's tests: examples/test/runner/test_check_build_warnings.py and
 # examples/test/runner/test_ci_compile_memory.py
 check-build-warnings:
+  extends: .not-nightly
   stage: test
   needs:
     - job: resolve-qore-test-base-images
@@ -347,6 +366,11 @@ build-ubuntu-amd64:
 # check-build-separate-units.
 build-ubuntu-arm64:
   extends: .qmod-cache
+  # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
   tags:
@@ -372,6 +396,11 @@ build-ubuntu-arm64:
 
 build-alpine-amd64:
   extends: .qmod-cache
+  # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
@@ -389,6 +418,11 @@ build-alpine-amd64:
 
 build-alpine-arm64:
   extends: .qmod-cache
+  # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE
   tags:
@@ -413,6 +447,11 @@ build-alpine-arm64:
 
 build-perf:
   extends: .qmod-cache
+  # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -435,6 +474,7 @@ build-perf:
 # examples/test/docker_test/test-durations.tsv; after a change in the number of shards, the tests or their durations,
 # refresh it from a green pipeline with examples/test/docker_test/update-test-durations.py <pipeline ID>.
 test-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -454,6 +494,7 @@ test-ubuntu-amd64:
     expire_in: 7 days
 
 test-ubuntu-arm64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -477,6 +518,7 @@ test-ubuntu-arm64:
 # The longest test job: three shards (the explicit execution-mode jobs leave out the harness tests that the
 # default-mode jobs run, which gives the capacity for the third shard; test-ast-ubuntu-amd64 runs in one)
 test-alpine-amd64:
+  extends: .not-nightly
   stage: test
   parallel: 3
   timeout: 105 minutes
@@ -496,6 +538,7 @@ test-alpine-amd64:
     expire_in: 7 days
 
 test-alpine-arm64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -516,6 +559,7 @@ test-alpine-arm64:
 
 # One job: without the harness tests that the default-mode jobs run, its tests take about 830 s
 test-ast-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
@@ -563,6 +607,7 @@ test-ast-ubuntu-amd64:
     expire_in: 7 days
 
 test-ir-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -604,6 +649,7 @@ test-ir-ubuntu-amd64:
     expire_in: 7 days
 
 test-jit-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -645,6 +691,7 @@ test-jit-ubuntu-amd64:
     expire_in: 7 days
 
 test-tiered-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -691,6 +738,11 @@ test-tiered-ubuntu-amd64:
 # build cache, design/qmod-build-cache-runners.md).
 test-macos:
   extends: .qmod-cache
+  # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: test
   timeout: 150 minutes
   needs: [{job: tree-already-tested, optional: true}]
@@ -731,6 +783,7 @@ test-macos:
     expire_in: 7 days
 
 test-perf:
+  extends: .not-nightly
   stage: test
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
@@ -775,6 +828,7 @@ test-perf:
 # with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
 # (examples/test/runner)
 test-cmake-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
@@ -793,6 +847,7 @@ test-cmake-ubuntu-amd64:
     - test/docker_test/test-cmake.sh
 
 test-cmake-alpine-amd64:
+  extends: .not-nightly
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
@@ -817,6 +872,7 @@ test-cmake-alpine-amd64:
 # prints.  It builds on its own, so it needs no build job and starts with the pipeline; its log gives the times of the
 # build and of the tests.  Its tests need no database or other service.
 test-tsan-ubuntu-amd64:
+  extends: .not-nightly
   stage: test
   timeout: 60 minutes
   needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
@@ -840,6 +896,60 @@ test-tsan-ubuntu-amd64:
       - crash-dumps/
       - tsan-reports/
     expire_in: 7 days
+
+# The verbose run of the security tests (examples/test/qore/security) in the ast, ir, jit and tiered execution modes,
+# one job each, in the nightly pipeline only (see .not-nightly): run_tests.sh -v prints every test case of each test,
+# so a failure can be told from the log of the night it happened (ci-nightly-security.sh; QORE_CI_EXEC_MODE selects
+# the options of the mode, those of the test job of the mode).  It uses the build of build-ubuntu-amd64 and posts no
+# GitHub status.
+nightly-security:
+  stage: test
+  parallel:
+    matrix:
+      - QORE_CI_EXEC_MODE: [ast, ir, jit, tiered]
+  timeout: 90 minutes
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "security"
+  script:
+    - test/docker_test/ci-nightly-security.sh
+  artifacts:
+    when: on_failure
+    paths:
+      - crash-dumps/
+    expire_in: 7 days
+
+# A failure of the nightly pipeline (the build, the image resolution or a mode of nightly-security) files a GitHub
+# issue, or comments on the one that is still open (ci-nightly-alert.py; design/ci-nightly-security.md); the batch
+# coordinator is alerted by the failed pipeline itself.  It fails when it cannot post.
+nightly-security-alert:
+  stage: .post
+  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  needs:
+    - job: resolve-qore-test-base-images
+      artifacts: false
+    - job: build-ubuntu-amd64
+      artifacts: false
+    - job: nightly-security
+      artifacts: false
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: on_failure
+  script:
+    - python3 -I test/docker_test/ci-nightly-alert.py
 
 # The required GitHub status of the pipeline (the context "${REPO_NAME}"; qore#7203).  GitHub keeps the last state of
 # a context, so it is posted by these two jobs only, never by a job that tests: when each test job posted its own
@@ -873,12 +983,16 @@ pipeline-passed:
       optional: true
       artifacts: true
     - job: check-third-party-sources
+      optional: true
       artifacts: false
     - job: check-module-release-notes
+      optional: true
       artifacts: false
     - job: check-fast-routes-core-sanitizers
+      optional: true
       artifacts: false
     - job: check-build-separate-units
+      optional: true
       artifacts: false
     - job: build-ubuntu-amd64
       optional: true
@@ -896,31 +1010,43 @@ pipeline-passed:
       optional: true
       artifacts: false
     - job: test-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-ubuntu-arm64
+      optional: true
       artifacts: false
     - job: test-alpine-amd64
+      optional: true
       artifacts: false
     - job: test-alpine-arm64
+      optional: true
       artifacts: false
     - job: test-ast-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-ir-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-jit-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-tiered-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-macos
       optional: true
       artifacts: false
     - job: test-perf
+      optional: true
       artifacts: false
     - job: test-cmake-ubuntu-amd64
+      optional: true
       artifacts: false
     - job: test-cmake-alpine-amd64
+      optional: true
       artifacts: false
     - job: test-tsan-ubuntu-amd64
+      optional: true
       artifacts: false
   when: on_success
   script:
