@@ -25608,10 +25608,99 @@ private:
     ReferenceHolder<QoreSocketObject> server_socket;
 
 public:
+    QoreSocketObject* serverSocket() {
+        return *server_socket;
+    }
+
     // Destroy sessions before their socket storage, and the exception sink last.
     std::shared_ptr<Http2Session> client;
     std::shared_ptr<Http2Session> server;
 };
+
+// The records of the close frames of a socket's WebSocket streams are kept by the socket in the same step in which
+// its HTTP/2 session leaves it, so a stream context created while the socket is closed still gets its stream's
+// record: before qore#8476, the close took the session out of the socket and moved the records only afterwards, and
+// a lookup between the two steps found neither (closeIfMatchingSsl() never moved them at all)
+static void ut_http2_ws_close_records_outlive_session(UnitTestCounters& c) {
+    UtHttp2ResponsePair pair(c);
+    if (!pair.init()) {
+        return;
+    }
+    int32_t id = pair.startResponse(false, true);
+    int32_t id2 = pair.startResponse(false, true);
+    if (id < 0 || id2 < 0) {
+        return;
+    }
+    QoreSocketObject* sock = pair.serverSocket();
+    qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(*sock)->socket);
+    // the I/O controller creates the records when it registers the streams' frame states
+    WebSocketCloseRecordRef rec = qore_socket_object_get_h2_ws_close_record(sock, id, true);
+    WebSocketCloseRecordRef rec2 = qore_socket_object_get_h2_ws_close_record(sock, id2, true);
+    if (!pair.check(rec && rec2 && !rec->isCloseSent() && !rec2->isCloseSent(),
+            "the frame states' registrations create unset records")) {
+        return;
+    }
+    // the frame state's close frame (1002) on the first stream
+    static const unsigned char close_frame[] = {0x88, 0x02, 0x03, 0xea};
+    if (!pair.check(!pair.server->sendStreamCloseFrame(id, close_frame, sizeof close_frame, false, &pair.xsink),
+            "the close frame is buffered")) {
+        return;
+    }
+    pair.check(rec->isCloseSent() && !rec2->isCloseSent(), "the close frame sets the stream's record only");
+
+    // the first step of a close: the session leaves the socket and is still held by the closing thread
+    Http2SessionPtr closing = sp->h2_session.take();
+    pair.check(closing == pair.server, "the socket's session is taken");
+    WebSocketCloseRecordRef found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found while the session is leaving the socket");
+    pair.check(found && found->isCloseSent(), "the record found says that the close frame was sent");
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id, true),
+        "no record is created without a session");
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id + 1000, false),
+        "a stream without a record has none after the session left");
+
+    // a close frame that the session buffers after it left the socket is seen in the record that the socket kept
+    if (pair.check(!closing->sendStreamCloseFrame(id2, close_frame, sizeof close_frame, false, &pair.xsink),
+            "the session buffers a close frame after it left the socket")) {
+        WebSocketCloseRecordRef found2 = qore_socket_object_get_h2_ws_close_record(sock, id2, false);
+        pair.check(found2.get() == rec2.get() && found2->isCloseSent(),
+            "the record kept by the socket says that the later close frame was sent");
+    }
+
+    // the session ended
+    closing.reset();
+    found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found after the session ended");
+
+    // reset() keeps the records too
+    sp->h2_session = pair.server;
+    sp->h2_session.reset();
+    found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found after the session was reset");
+
+    // a new session answers for its own streams; when it leaves, its records replace the ones kept before
+    std::shared_ptr<Http2Session> next = Http2Session::createServer(sp, &pair.xsink, "http");
+    if (!pair.check(bool(next), "create the next session")) {
+        return;
+    }
+    sp->h2_session = next;
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id, false),
+        "the next session has no record of the first session's stream");
+    sp->h2_session = pair.server;
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "a session that replaces another answers for its own records");
+    sp->h2_session.reset();
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "the records of the last session that left the socket are kept");
+
+    // the socket's close (here of a socket without a descriptor) keeps the records of the session that it releases
+    sp->h2_session = next;
+    sp->h2_session = pair.server;
+    sp->close();
+    pair.check(!sp->h2_session, "the close releases the session");
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "the record is found after the socket's close");
+}
 
 static void ut_http2_pending_response_data(UnitTestCounters& c) {
     UtHttp2ResponsePair pair(c);
@@ -38181,6 +38270,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_close_all(c);
     ut_manager_proxy_url_parse(c);
     ut_http2_pending_response_data(c);
+    ut_http2_ws_close_records_outlive_session(c);
     ut_http2_connection_construct(c);
     ut_http2_connection_alpn_setup(c);
     ut_http1_adopt_socket_simple_request(c);
