@@ -1434,7 +1434,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned ThreadContainerShardBits = 6;
-    DLLLOCAL static ThreadContainerShard thread_container_shards[1u << ThreadContainerShardBits];
+    DLLLOCAL static ThreadContainerShard (&thread_container_shards)[1u << ThreadContainerShardBits];
 
     //! returns the stripe lock of the records of the object at the given address; see thread_container_shards
     DLLLOCAL static std::mutex& recordLock(const void* owner) {

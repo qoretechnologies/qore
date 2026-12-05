@@ -265,7 +265,7 @@ public:
     }
 
     // set of valid tags
-    static strset_t vset;
+    static strset_t& vset;
 
     // set of tag definitions
     strmap_t vmap;

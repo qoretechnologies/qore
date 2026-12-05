@@ -330,6 +330,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
+                                 "examples/test/module-cpp-api/teardown-class-statics/teardown-class-statics.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <qore/intern/qore_encoding_private.h>
 #include <qore/intern/qore_string_private.h>
@@ -94,13 +95,18 @@ static unsigned UTF32LE_getUnicode(const char* p);
 static unsigned UCS2BE_getUnicode(const char* p);
 static unsigned UCS2LE_getUnicode(const char* p);
 
-encoding_map_t QoreEncodingManager::emap;
-const_encoding_map_t QoreEncodingManager::amap;
-QoreThreadLock QoreEncodingManager::mutex;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<encoding_map_t> QoreEncodingManager_emap_storage;
+encoding_map_t& QoreEncodingManager::emap = QoreEncodingManager_emap_storage.value;
+static QoreNeverDestroyed<const_encoding_map_t> QoreEncodingManager_amap_storage;
+const_encoding_map_t& QoreEncodingManager::amap = QoreEncodingManager_amap_storage.value;
+static QoreNeverDestroyed<QoreThreadLock> QoreEncodingManager_mutex_storage;
+QoreThreadLock& QoreEncodingManager::mutex = QoreEncodingManager_mutex_storage.value;
 QoreEncodingManager QEM;
 
 // the encoding maps can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock qem_fork_handler(QoreEncodingManager::getLockForFork(), QFLR_LEAF, "encodings");
+static QoreNeverDestroyed<QoreForkThreadLock> qem_fork_handler(QoreEncodingManager::getLockForFork(), QFLR_LEAF,
+    "encodings");
 
 QoreEncoding::QoreEncoding(const char* code, const char* desc, unsigned char minwidth, unsigned char maxwidth,
         mbcs_length_t l, mbcs_end_t e, mbcs_pos_t p, mbcs_charlen_t c, mbcs_get_unicode_t gu, bool ascii_compat)
@@ -607,6 +613,8 @@ QoreEncodingManager::QoreEncodingManager() {
 };
 
 QoreEncodingManager::~QoreEncodingManager() {
+    AutoLocker al(mutex);
+    amap.clear();
     encoding_map_t::iterator i;
     while ((i = emap.begin()) != emap.end()) {
         class QoreEncoding* qe = i->second;

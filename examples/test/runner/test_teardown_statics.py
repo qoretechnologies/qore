@@ -92,7 +92,7 @@ TRIVIAL_TYPE = re.compile(
     r"|QoreNeverDestroyed<[^;=]*>)(?![\w:])")
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
-POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\(|\{|\[|$)"
+POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_][\w:]*\s*(?:=|\(|\{|\[|$)"
     # a pointer to a function, or a reference to an array
     r"|\(\s*[*&]\s*[A-Za-z_][\w:]*\s*\)")
 
@@ -256,9 +256,11 @@ def function_local_statics_in(text, s):
 NOT_AN_OBJECT = re.compile(r"^(?:typedef|using|template|class|struct|enum|union|friend|static_assert|namespace|extern"
     r"|asm)\b")
 
-#! the start of an object declaration: specifiers, a type, and the name of the first object
+#! the start of an object declaration: specifiers, a type, and the name of the first object (including Class::member
+#! out-of-line static data member definitions and array references; qore#8518)
 OBJECT_DECLARATION = re.compile(r"^(?:(?:static|const|constinit|inline|volatile|DLLLOCAL|DLLEXPORT)\s+)*[A-Za-z_][\w:]*"
-    r"(?:\s*<.*>)?(?:\s*(?:const\s*)?[*&])*\s*[A-Za-z_]\w*\s*(?:\[[^]]*\]\s*)*(?:=|\(|\{|,|$)", re.S)
+    r"(?:\s*<.*>)?(?:\s*(?:const\s*)?[*&])*\s*(?:[A-Za-z_][\w:]*|\(\s*[*&]\s*[A-Za-z_][\w:]*\s*\))"
+    r"\s*(?:\[[^]]*\]\s*)*(?:=|\(|\{|,|$)", re.S)
 
 #! a parameter of a function declaration: a type and a name
 PARAMETER = re.compile(r"(?:^|,)\s*(?:const\s+)?[A-Za-z_][\w:]*(?:<[^()]*>)?\s*[*&]*\s+[*&]*[A-Za-z_]\w*\s*(?:=[^,]*)?"
@@ -418,6 +420,28 @@ def scan_namespace_scope():
     return found
 
 
+def scan_class_statics():
+    """Returns (path, line, declaration) for each out-of-line class static data member defined in lib/*.cpp that may
+    have a destructor (qore#8518)"""
+    found = []
+    for path in sorted(ROOT.glob("lib/*.cpp")):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in NOT_LIBRARY:
+            continue
+        text = path.read_text(errors="replace")
+        trivial_types = trivially_destructible_types(text)
+        for line, decl in namespace_scope_objects(text):
+            head = re.split(r"\s*=|\(|\{", decl, maxsplit=1)[0]
+            while re.search(r"<[^<>]*>", head):
+                head = re.sub(r"<[^<>]*>", "", head)
+            tokens = re.findall(r"[A-Za-z_][\w:]*", head)
+            if not tokens or "::" not in tokens[-1]:
+                continue
+            if needs_review(decl, trivial_types):
+                found.append((rel, line, decl))
+    return found
+
+
 def load_allowlist():
     """Returns {(path, declaration prefix): reason}"""
     entries = {}
@@ -473,8 +497,16 @@ class TeardownStaticsTest(unittest.TestCase):
             "make them QoreNeverDestroyed<T> (and bind the name to the object with a reference) or constant data "
             "without a destructor (qore#8450)")
 
+    def test_no_destructible_class_static_in_library(self):
+        allowlist = load_allowlist()
+        bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan_class_statics()
+            if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
+        self.assertEqual([], bad, "class static data members of the library that code run at exit can use after their "
+            "destruction; make them references to QoreNeverDestroyed<T> objects or trivially destructible with a "
+            "static_assert (qore#8518)")
+
     def test_allowlist_entries_exist(self):
-        found = scan() + scan_local_files() + scan_namespace_scope()
+        found = scan() + scan_local_files() + scan_namespace_scope() + scan_class_statics()
         for (path, prefix), reason in load_allowlist().items():
             self.assertTrue(reason, (path, prefix))
             self.assertTrue(any(p == path and d.startswith(prefix) for p, _, d in found),
@@ -615,6 +647,24 @@ class ScannerTest(unittest.TestCase):
     def test_anonymous_struct_member_pointer(self):
         # the pointer is a member of the type, not the declared object
         self.assertTrue(needs_review("static const struct { const char* name; std::string v; } table[] = {}"))
+
+    def test_class_static_data_members(self):
+        # qore#8518: out-of-line class static data members (including array references)
+        code = ("opt_map_t ParseOptionMap::map;\n"
+            "opt_map_t& ParseOptionMap::ref_map = storage.value;\n"
+            "Shard (&Holder::shards)[16] = shards_storage.value;\n"
+            "std::string AbstractQoreZoneInfo::loc;\n")
+        objs = namespace_scope_objects(code)
+        self.assertEqual([
+            (1, "opt_map_t ParseOptionMap::map"),
+            (2, "opt_map_t& ParseOptionMap::ref_map = storage.value"),
+            (3, "Shard (&Holder::shards)[16] = shards_storage.value"),
+            (4, "std::string AbstractQoreZoneInfo::loc"),
+        ], objs)
+        self.assertTrue(needs_review("opt_map_t ParseOptionMap::map"))
+        self.assertFalse(needs_review("opt_map_t& ParseOptionMap::ref_map = storage.value"))
+        self.assertFalse(needs_review("Shard (&Holder::shards)[16] = shards_storage.value"))
+        self.assertTrue(needs_review("std::string AbstractQoreZoneInfo::loc"))
 
     def test_destructible(self):
         # destroyed before the static objects by the thread that calls exit()
