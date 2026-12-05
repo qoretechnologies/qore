@@ -40,6 +40,7 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         addTestCase("class static data members remain usable after libqore static destructors", \atexitTest());
         addTestCase("QORE_TEARDOWN_ONLY_SECTION accepts 1-4, rejects invalid values, and is cleared on normal run",
             \sectionEnvTest());
+        addTestCase("the checks at exit read no freed memory (valgrind)", \valgrindTest());
         set_return_value(main());
     }
 
@@ -52,6 +53,44 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         int rc = system(sprintf("%s '%s' '%s' >'%s' 2>&1", env, host_exe, probe_lib, out_file));
         string output = File::readTextFile(out_file);
         return <HostRunResult>{"rc": rc, "output": output};
+    }
+
+    #! runs the host under valgrind, which fails it for a read of freed memory, such as a type that the cleanup of the
+    #! library deleted and a cache still returned to the checks at exit
+    valgrindTest() {
+        if (PlatformOS == "Darwin") {
+            testSkip("valgrind is not used on macOS");
+        }
+        # valgrind cannot run under valgrind: a run under valgrind that traces its children checks the host itself
+        if (ENV.LD_PRELOAD =~ /vgpreload/) {
+            testSkip("the test runs under valgrind");
+        }
+        *string vg = get_valgrind();
+        if (!vg) {
+            testSkip("valgrind is not installed");
+        }
+        string out_file = tmp_dir.path + "/vg.log";
+        on_exit unlink(out_file);
+        string supp = get_script_dir() + "/../../valgrind.supp";
+        string env = sprintf("LD_LIBRARY_PATH='%s' QORE_TEARDOWN_ONLY_SECTION=''", libqore_dir);
+        int rc = system(sprintf("%s '%s' --error-exitcode=99 --leak-check=no --suppressions='%s' '%s' '%s' >'%s' 2>&1",
+            env, vg, supp, host_exe, probe_lib, out_file));
+        string output = File::readTextFile(out_file);
+        if (rc) {
+            printf("--- valgrind exited with rc=%d ---\n%s--- end ---\n", rc, output);
+        }
+        assertEq(0, rc, "the host runs without a valgrind error");
+        assertNRegex("Invalid (read|write)", output, "no read or write of freed memory at exit");
+        assertRegex("teardown-class-statics: all checks passed", output, "all class static checks passed at exit");
+    }
+
+    #! returns the path of valgrind, if it is installed
+    private static *string get_valgrind() {
+        foreach string dir in (ENV.PATH.split(":")) {
+            if (dir && is_executable(dir + "/valgrind")) {
+                return dir + "/valgrind";
+            }
+        }
     }
 
     atexitTest() {
