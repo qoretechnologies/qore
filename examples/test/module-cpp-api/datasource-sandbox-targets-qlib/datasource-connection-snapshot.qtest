@@ -42,6 +42,11 @@ class HostConnection inherits DbDataProvider::DatasourceConnection {
         return getCreatorSnapshot();
     }
 
+    #! returns the snapshot of another connection: a private method can be called on any object of the class
+    static *DatasourceCreatorSnapshot snapshotOf(DbDataProvider::DatasourceConnection conn) {
+        return conn.getCreatorSnapshot();
+    }
+
     #! creates a pool of the host's subclass for the connection; refused if the connection has no snapshot
     HostPool pool(int min, int max) {
         *DatasourceCreatorSnapshot s = getCreatorSnapshot();
@@ -98,6 +103,24 @@ public class DatasourceConnectionSnapshotTest inherits QUnit::Test {
 auto sub call(code c) {
     return c();
 }
+
+class SbConnection inherits DbDataProvider::DatasourceConnection {
+    constructor() : DatasourceConnection(\"sb\", \"sb\", \"db://dbitargetprobe:u/p@db%127.0.0.1\") {
+    }
+
+    static *DatasourceCreatorSnapshot snapshotOf(DbDataProvider::DatasourceConnection conn) {
+        return conn.getCreatorSnapshot();
+    }
+}
+
+string sub take_snapshot(DbDataProvider::DatasourceConnection conn) {
+    try {
+        *DatasourceCreatorSnapshot s = SbConnection::snapshotOf(conn);
+        return s ? \"snapshot\" : \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
     }
 
@@ -106,12 +129,14 @@ auto sub call(code c) {
         addTestCase("a connection created for sandboxed code", \testGovernedConnection());
         addTestCase("a changed target has no snapshot", \testChangedTarget());
         addTestCase("the sandbox governs the destinations", \testDestinations());
+        addTestCase("sandboxed code cannot take the snapshot of a host connection", \testSandboxedSubclass());
         set_return_value(main());
     }
 
     #! returns a Program governed by the sandbox
     static Program sandboxed(SandboxManager sm) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("DbDataProvider");
         p.parse("%modern\n" + Source, "datasource-connection-snapshot");
         p.setSandboxManager(sm);
         return p;
@@ -175,5 +200,25 @@ auto sub call(code c) {
         assertEq("NETWORK-ACCESS-DENIED", p.callFunction("call", auto sub () { return try_use(conn.datasource()); }),
             "a host datasource to a destination that the sandbox denies");
         assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+    }
+
+    #! the snapshot of a connection is private, not private:internal: the code of a subclass can take it from any
+    #! object of its class or of DatasourceConnection, but the sandbox refuses its code the access to an object that
+    #! it did not create (qore#8539)
+    testSandboxedSubclass() {
+        HostConnection conn("n", "d", Url);
+        # trusted code of a subclass takes the snapshot of a connection object other than self
+        DbDataProvider::DatasourceConnection other("n2", "d2", Url);
+        assertTrue(HostConnection::snapshotOf(other) instanceof DatasourceCreatorSnapshot,
+            "a trusted subclass takes the snapshot of another connection");
+        Program p = sandboxed(open());
+        # a connection of DatasourceConnection itself, which private access allows: the sandbox refuses it
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("take_snapshot", other),
+            "a sandboxed subclass cannot take the snapshot of a host connection");
+        # an object of another subclass is refused by the private access rules as well; which error wins depends on
+        # the execution mode (qore#8571)
+        string err = p.callFunction("take_snapshot", conn);
+        assertTrue(err == "METHOD-IS-PRIVATE" || err == "SANDBOX-OBJECT-ACCESS-ERROR",
+            "a sandboxed subclass cannot take the snapshot of a host subclass's connection: " + err);
     }
 }

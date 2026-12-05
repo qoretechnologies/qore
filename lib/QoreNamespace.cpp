@@ -265,6 +265,7 @@ DLLLOCAL void preinitInputStreamClass();
 DLLLOCAL void preinitOutputStreamClass();
 DLLLOCAL void preinitAbstractPollableIoObjectClass();
 DLLLOCAL void preinitSocketClass();
+DLLLOCAL void preinitDatasourceCreatorSnapshotClass();
 
 StaticSystemNamespace* staticSystemNamespace;
 
@@ -2216,7 +2217,6 @@ QoreNamespace* RootQoreNamespace::rootGetQoreNamespace() const {
 }
 
 extern void preinitBreakpointClass();
-DLLLOCAL void preinitDatasourceCreatorSnapshotClass();
 
 //! Marks the classes, hashdecls (with the concrete declarations that they have made) and enums of a namespace of
 //! the static system namespace and of its subnamespaces

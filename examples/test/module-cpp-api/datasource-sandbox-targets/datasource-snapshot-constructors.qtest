@@ -71,6 +71,16 @@ string sub run(code c) {
     }
 }
 
+#! returns the error and its description of the code, or "ok"
+string sub run_desc(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
 #! Tests the Datasource and DatasourcePool constructors that take a DatasourceCreatorSnapshot (qore#8539)
 /** A host that creates objects of its own subclass from a configuration that it chose while it serves sandboxed code
     passes a snapshot made with a creator proof that it keeps private to the base constructor: the host is the code
@@ -127,6 +137,22 @@ nothing sub set_host(Datasource ds, string host) {
     ds.setHostName(host);
 }
 
+string sub deserialize_use(binary data) {
+    try {
+        auto v = Serializable::deserialize(data);
+        if (v instanceof Datasource) {
+            v.select(\"checked\");
+            v.close();
+        } else {
+            on_exit delete v;
+            v.select(\"checked\");
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 bool sub has_define() {
 %ifdef HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS
     return True;
@@ -146,6 +172,8 @@ bool sub has_define() {
         addTestCase("a datasource string snapshot", \testStringSnapshot());
         addTestCase("events", \testEvents());
         addTestCase("pool limits given apart from the snapshot", \testLimits());
+        addTestCase("invalid pool limits and options", \testInvalidLimits());
+        addTestCase("objects from a host snapshot deserialized by sandboxed code", \testDeserialized());
         set_return_value(main());
     }
 
@@ -356,5 +384,58 @@ bool sub has_define() {
         DatasourceCreatorSnapshot own = p.callFunction("make_snapshot", DsConfig);
         refused("DATASOURCE-ACCESS-DENIED", auto sub () { return run(sub () { HostPool pool(own, 1, 1); }); },
             "a sandboxed snapshot with limits");
+    }
+
+    #! the limits given are checked as those of the positional constructor, and the options of the configuration as
+    #! without limits (qore#8539)
+    testInvalidLimits() {
+        DatasourceCreatorProof proof();
+        DatasourceCreatorSnapshot snapshot = proof.newSnapshot(PoolConfig);
+        # a minimum of 0 is an error, as with the positional constructor (in the "min" option, it means the default)
+        string min_zero = "DATASOURCEPOOL-CONSTRUCTOR-ERROR: minimum connections must be > 0 (value given: 0)";
+        assertEq(min_zero, run_desc(sub () { HostPool p(snapshot, 0, 4); }), "a minimum of 0");
+        assertEq(min_zero, run_desc(sub () {
+            DatasourcePool p("dbitargetprobe", "u", "p", "db", NOTHING, "127.0.0.1", 0, 4);
+        }), "a minimum of 0 in the positional constructor");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: minimum connections must be > 0 (value given: -1)",
+            run_desc(sub () { HostPool p(snapshot, -1); }), "a negative minimum");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: maximum connections must be > 0 (value given: -1)",
+            run_desc(sub () { HostPool p(proof.newSnapshot(DsConfig), NOTHING, -1); }), "a negative maximum");
+        assertEq("DATASOURCEPOOL-CONSTRUCTOR-ERROR: maximum connections must be > 0 (value given: 0)",
+            run_desc(sub () { HostPool p(proof.newSnapshot(DsConfig), NOTHING, 0); }), "a maximum of 0");
+        # NULL is not given, as NOTHING: the configuration's limits apply
+        HostPool p1(snapshot, NULL, NULL);
+        on_exit delete p1;
+        assertEq(1, p1.getMinimum(), "a NULL minimum");
+        assertEq(1, p1.getMaximum(), "a NULL maximum");
+
+        # options that are not a hash are an error with or without limits
+        DatasourceCreatorSnapshot junk = proof.newSnapshot(DsConfig + {"options": "junk"});
+        string junk_err = "DATASOURCEPOOL-CONSTRUCTOR-ERROR: 'options' key is not type 'hash', instead got type "
+            "'string'";
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk); }), "non-hash options without limits");
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk, 1, 1); }), "non-hash options with limits");
+        assertEq(junk_err, run_desc(sub () { HostPool p(junk, NOTHING, 1); }), "non-hash options with a maximum");
+    }
+
+    #! a pool or datasource that the host created from its snapshot, serialized and deserialized by sandboxed code, is
+    #! the deserializing code's choice: the snapshot is not serialized, and its target is refused to the sandbox
+    testDeserialized() {
+        DatasourceCreatorProof proof();
+        Program p = sandboxed(open());
+        DatasourcePool pool(proof.newSnapshot(PoolConfig));
+        on_exit delete pool;
+        binary pool_data = Serializable::serialize(pool);
+        Datasource ds(proof.newSnapshot(DsConfig));
+        binary ds_data = Serializable::serialize(ds);
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("deserialize_use", pool_data); },
+            "a pool deserialized by sandboxed code");
+        refused("DATASOURCE-ACCESS-DENIED", auto sub () { return p.callFunction("deserialize_use", ds_data); },
+            "a datasource deserialized by sandboxed code");
+        # trusted code chooses the target when it deserializes them
+        DatasourcePool pool2 = Serializable::deserialize(pool_data);
+        on_exit delete pool2;
+        assertEq("ok", try_use(pool2), "a pool deserialized by trusted code");
+        assertEq("ok", try_use(Serializable::deserialize(ds_data)), "a datasource deserialized by trusted code");
     }
 }

@@ -360,6 +360,16 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         @note the snapshot creates datasources only with the target of the connection; the pool limits (\c "min" and
         \c "max" options) are not part of it and are given to the pool constructor
 
+        @note the method is private, not private:internal: as any private member in %Qore, the code of a subclass can
+        call it on any object of that subclass or of this class, not only on \c self (on an object of another
+        subclass, the call raises \c METHOD-IS-PRIVATE); trusted code that holds a reference to a connection can
+        therefore take its snapshot through a subclass of its own and create datasources with the connection's
+        target (a snapshot is a capability for that one target), so trusted code lends a connection only to code
+        that may use its target.  Sandboxed code cannot: the sandbox refuses its code the access to an object that
+        it did not create (\c SANDBOX-OBJECT-ACCESS-ERROR), and the snapshot of a connection that the sandboxed code
+        created itself records its sandboxed creation, so the open of a datasource from it is refused
+        (\c DATASOURCE-ACCESS-DENIED)
+
         @since DbDataProvider 2.5
     */
     final private *DatasourceCreatorSnapshot getCreatorSnapshot() {
