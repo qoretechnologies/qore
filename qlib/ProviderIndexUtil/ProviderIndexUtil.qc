@@ -3940,10 +3940,10 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         the checksum (64 lower-case hexadecimal digits) in double quotes, and a line feed
     */
     static private:internal *hash<RoutingIndexParts> splitRoutingIndex(string text) {
-        if (text.size() < 2 || text.substr(-1) != "\n") {
+        if (text.length() < 2 || text.substr(-1) != "\n") {
             return;
         }
-        int pos = text.rfind("\n", text.size() - 2) + 1;
+        int pos = text.rfind("\n", text.length() - 2) + 1;
         *string sha256 = (text.substr(pos) =~ x/^routing_sha256: "([0-9a-f]{64})"\n$/)[0];
         if (!exists sha256) {
             return;
@@ -4008,7 +4008,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the text that the checksum covers, or @ref nothing if the file cannot be split into these blocks
     */
     static private:internal *string getLegacyRoutingIndexChecksumText(string text) {
-        if (text.find("\r") >= 0 || text.size() < 2 || text.substr(-1) != "\n") {
+        if (text.find("\r") >= 0 || text.length() < 2 || text.substr(-1) != "\n") {
             return;
         }
         hash<string, string> blocks();
