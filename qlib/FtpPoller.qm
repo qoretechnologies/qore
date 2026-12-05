@@ -840,7 +840,8 @@ public class FtpPoller {
         }
 
         # create FtpClient object
-        ftp = new FtpClient(sprintf("%s://%s:%d", protocol, host, port));
+        # an IPv6 address literal is given in brackets (qore#8645)
+        ftp = new FtpClient(sprintf("%s://%s:%d", protocol, format_url_host(host), port));
         if (user) {
             ftp.setUserName(user);
         }
@@ -942,7 +943,8 @@ public class FtpPoller {
         *string n_user = ftp.getUserName();
         *string n_pass = ftp.getPassword();
         int n_port = ftp.getPort();
-        string n_url = sprintf("%s://%s@%s:%d", protocol, n_user ?? "<none>", ftp.getHostName(), n_port);
+        string n_url = sprintf("%s://%s@%s:%d", protocol, n_user ?? "<none>", format_url_host(ftp.getHostName()),
+            n_port);
 
         if (!ftp.isConnected()) {
             logDetail("%s: logging in", n_url);

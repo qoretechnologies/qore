@@ -1721,8 +1721,7 @@ public string sub http_get_url_from_bind(softstring bind, *string host) {
         login = h.username + (exists h.password ? ":" + h.password : "") + "@";
     }
 
-    # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-    return sprintf("%s://%s%s%s", h.protocol ? h.protocol : "http", login, format_url_host(h.host),
+    return sprintf("%s://%s%s%s", h.protocol ? h.protocol : "http", login, h.host,
         h.port ? sprintf(":%d", h.port) : "");
 }
 

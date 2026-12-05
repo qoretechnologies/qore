@@ -18,6 +18,8 @@
 %requires RestClient
 %requires HttpClientIo
 %requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires AwsRestClient
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServer
@@ -144,6 +146,9 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         addTestCase("RestConnection ping and safe URL", \restConnectionTest());
         addTestCase("FtpClient URL", \ftpClientUrlTest());
         addTestCase("RedisClient safe URL", \redisSafeUrlTest());
+        addTestCase("AwsRestClientIo Host header", \awsHostTest());
+        addTestCase("RestClient URL in an error", \restClientErrorUrlTest());
+        addTestCase("MemcachedClient safe URL", \memcachedSafeUrlTest());
         set_return_value(main());
     }
 
@@ -424,6 +429,51 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         assertEq("redis://user@[2001:db8::1]:6390/2", c.getSafeURL());
         c = new RedisClient("redis://localhost:6390", False);
         assertEq("redis://localhost:6390", c.getSafeURL());
+    }
+
+    awsHostTest() {
+        RawHttpServer srv = getServer();
+        if (!srv) {
+            return;
+        }
+        on_exit srv.stop();
+        # the client sends (and signs) its own Host header
+        string authority = sprintf("[::1]:%d", srv.port);
+        AwsRestClientIo rc({"url": "http://" + authority, "aws_service": "s3", "aws_region": "us-east-1",
+            "aws_keyid": "keyid", "aws_secret": "secret", "data": "json", "timeout": Timeout,
+            "connect_timeout": Timeout});
+        rc.restDoRequest("GET", "/m", NOTHING);
+        hash<RawRequestInfo> req = srv.get();
+        assertEq("GET /m HTTP/1.1", req.line);
+        assertEq(authority, req.host);
+    }
+
+    restClientErrorUrlTest() {
+        # a port where nothing listens: a server that was stopped
+        int port;
+        {
+            RawHttpServer srv = getServer();
+            if (!srv) {
+                return;
+            }
+            port = srv.port;
+            srv.stop();
+        }
+        RestClient rc({"url": sprintf("http://[::1]:%d", port), "data": "json", "connect_timeout": Timeout},
+            True);
+        try {
+            rc.get("/n");
+            fail("nothing listens on the port");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(sprintf("REST URL \"http://\\[::1\\]:%d/n\"", port), ex.desc, ex.err);
+        }
+    }
+
+    memcachedSafeUrlTest() {
+        MemcachedClient c({"host": "::1", "port": 11212});
+        assertEq("memcached://[::1]:11212", c.getSafeURL());
+        c = new MemcachedClient({"host": "localhost", "port": 11212});
+        assertEq("memcached://localhost:11212", c.getSafeURL());
     }
 
     #! returns the Host header that an HTTPClient for the given URL sends

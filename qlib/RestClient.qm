@@ -3824,7 +3824,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 url += sprintf("%s@", url_info.username);
             }
             if (url_info.host.val()) {
-                url += url_info.host;
+                # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+                url += format_url_host(url_info.host);
             }
             if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
                 || url_info.protocol != "https")) {

@@ -52,6 +52,7 @@ public class MongoDbConnectionTimeoutsTest inherits QUnit::Test {
         addTestCase("ping uri overrides an unbounded url", \pingUriOverridesUnbounded());
         addTestCase("ping timeout default matches the platform", \pingTimeoutDefault());
         addTestCase("ping against a silent server is bounded", \silentServerPingBounded());
+        addTestCase("an IPv6 host keeps its brackets", \ipv6Host());
 %endif
         set_return_value(main());
     }
@@ -87,6 +88,15 @@ public class MongoDbConnectionTimeoutsTest inherits QUnit::Test {
 
         MongoDbDataProvider::MongoDbConnection d("m", "d", Url, {}, {"socket_timeout": 7s});
         assertEq("7000", query(d.getUri()).socketTimeoutMS, "a duration is converted to milliseconds");
+    }
+
+    #! parse_url() gives an IPv6 address literal without its brackets; the URI that the connection builds has them
+    #! (qore#8645)
+    ipv6Host() {
+        MongoDbDataProvider::MongoDbConnection c("m", "d", "mongodb://[::1]:27017/db", {}, {});
+        assertRegex("^mongodb://\\[::1\\]:27017/db\\?", c.getUri());
+        MongoDbDataProvider::MongoDbConnection d("m", "d", "mongodb://[2001:db8::1]/db", {}, {});
+        assertRegex("^mongodb://\\[2001:db8::1\\]/db\\?", d.getUri());
     }
 
     #! a URL written by hand is never overridden for data operations
