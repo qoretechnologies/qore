@@ -1283,6 +1283,15 @@ DLLLOCAL int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSin
 //! refused (qore#6536)
 DLLLOCAL bool qore_sandbox_isolation_active();
 
+//! Returns true if the thread may run a trusted build that has an isolation: qore_sandbox_isolation_active(), checked
+//! only while an isolation exists in the process (qore_sandbox_isolations), so that it costs one load otherwise
+/** A method call cache that skips the lookup of the method by name, which refuses the Program of the object's class
+    if the isolation refuses it (qore_class_private::getMethodForEval()), is not used then (qore#8466)
+*/
+DLLLOCAL inline bool qore_sandbox_isolation_maybe_active() {
+    return qore_sandbox_isolations.load(std::memory_order_relaxed) && qore_sandbox_isolation_active();
+}
+
 //! Takes the Program container \a pgm of a module from its object \a obj, which is deleted, after the isolation check
 /** @return the container, which the caller owns, or nullptr with an exception in \a xsink (the object is not deleted
     if the isolation refuses \a pgm; qore#6536)

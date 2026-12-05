@@ -406,8 +406,11 @@ bool QoreSandboxBudgetStack::hasBudgetFor(const QoreSandboxManager* sm) const {
 
 std::atomic<int> qore_sandbox_refused_threads{0};
 
+std::atomic<int> qore_sandbox_isolations{0};
+
 QoreSandboxIsolation::QoreSandboxIsolation(QoreSandboxManager* callers, QoreSandboxIsolation* outer)
         : callers(callers), outer(outer) {
+    qore_sandbox_isolations.fetch_add(1, std::memory_order_relaxed);
     if (callers) {
         callers->ref();
     }
@@ -425,6 +428,7 @@ QoreSandboxIsolation* QoreSandboxIsolation::join(QoreSandboxIsolation* captured,
 }
 
 QoreSandboxIsolation::~QoreSandboxIsolation() {
+    qore_sandbox_isolations.fetch_sub(1, std::memory_order_relaxed);
     if (joined) {
         joined->deref();
     }
