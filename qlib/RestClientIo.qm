@@ -5405,11 +5405,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return the token response hash (with @c token_type and @c access_token fields)
 
-            @throw REST-TOKEN-ERROR if the response body is missing or the wrong type
-        */
-        #! Acquires a token using a custom token endpoint (e.g. body-plain or body-direct)
-        /** @throw REST-TOKEN-ERROR if the custom token endpoint returns a non-2xx HTTP status or an invalid token
-            response.  On a non-2xx HTTP response, \c ex.arg is a hash with keys:
+            @throw REST-TOKEN-ERROR if the custom token endpoint returns a non-2xx HTTP status or if the response
+            body is missing or the wrong type. On a non-2xx HTTP response, \c ex.arg is a hash with keys:
             - \c status_code (int): the HTTP status code
             - \c headers (*hash<auto>): the response headers with sensitive headers redacted
             - \c content_type (*string): the response \c Content-Type header value, if present

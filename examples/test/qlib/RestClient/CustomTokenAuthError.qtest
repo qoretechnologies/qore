@@ -116,7 +116,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         addTestCase("sync and async 401 token errors redact Set-Cookie and X-Auth-Token everywhere", \headerRedactionTest());
         addTestCase("sync and async 403 preserve status code and JSON message", \status403Test());
         addTestCase("401 refresh and pre-expiry refresh paths do not recurse on token 401", \refreshPaths401Test());
-        addTestCase("shared-client concurrency, per-thread concurrency, and recovery after 401",
+        addTestCase("shared-client concurrency and recovery after 401",
             \recoveryAndConcurrencyTest());
         set_return_value(main());
     }
@@ -419,7 +419,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
 
     recoveryAndConcurrencyTest() {
         # 1. Shared single RestClient across 4 threads (catches a shared per-object guard flag)
-        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-client 401 message"}));
+        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-client 401 message"}), NOTHING, 4);
         RestClient shared_rc(makeOpts("body-direct"), True);
         Queue q_shared();
         list<int> shared_tids = ();
@@ -450,7 +450,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         assertEq(4, handler.getTokenHits(), "each shared-client thread hit token endpoint once");
 
         # 2. Shared single RestClientIo across 4 threads
-        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-async 401 message"}));
+        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-async 401 message"}), NOTHING, 4);
         RestClientIo shared_rcio(makeOpts("body-direct") + {"skip_login": True});
         Queue q_async();
         list<int> async_tids = ();
