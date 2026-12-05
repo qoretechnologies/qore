@@ -1809,13 +1809,21 @@ QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme
         return receiver.refSelf();
     }
     QoreObject* o = const_cast<QoreObject*>(receiver.get<const QoreObject>());
+    const qore_class_private* cls = qore_class_private::get(*o->getClass());
     // the class context of the call, as the call makes it (MethodCallNode::exec())
     const qore_class_private* class_ctx = runtime_get_class();
+    // the usual call, of a method, has no member of the name that the code that runs it could read: it is looked up
+    // in the member maps that the lookup below reads (the class's, and the context's for its internal members) before
+    // anything else is done, as no member is read from an object that has none (qore#8536)
+    const size_t len = strlen(nme);
+    if (!cls->members.find(nme, len) && !(class_ctx && class_ctx != cls && class_ctx->members.find(nme, len))) {
+        return receiver.refSelf();
+    }
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
         class_ctx = nullptr;
     }
-    const qore_class_private* cls = qore_class_private::get(*o->getClass());
-    // the member first: a call of a method, the usual one, has no member of the name to pin and looks nothing up here
+    // the name is a member of the class or of the class context: the code that it holds now is the one that the call
+    // runs, whatever the arguments do to the member (qore#8409, qore#8419)
     QoreValue mv = cls->getMemberCode(o, nme, class_ctx, xsink);
     if (*xsink) {
         return QoreValue();

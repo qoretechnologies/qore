@@ -5347,7 +5347,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_pin_member_call_target(uint64_t receiver, 
         ExceptionSink* xsink) try {
     // the same as qore_rt_binary_op() for PinMemberCallTarget, with the method name as a constant that the call site
     // holds, so that no string is made at each call (qore#8419)
-    QoreIROperandHolder rv(fromBits(receiver), xsink);
+    QoreValue recv = fromBits(receiver);
+    // an object is the receiver as it is; the holder is for the operands that need evaluating (qore#8536)
+    if (recv.getType() == NT_OBJECT) {
+        return toBits(qore_pin_member_call_target(recv, name, xsink));
+    }
+    QoreIROperandHolder rv(recv, xsink);
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
