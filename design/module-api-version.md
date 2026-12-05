@@ -74,6 +74,9 @@ the layout of both classes are unchanged.
 
 `qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.4 (#8073 review).
 
+`QoreExternalVariant::getDeprecationMessage()` adds a nonvirtual member function for reflection under API 2.4 (#96);
+the layout of the class is unchanged.
+
 `QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
 macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.4 (#8158).
 
@@ -105,6 +108,10 @@ parameter with a real reference on the fast entry of native code.  The native co
 linked statically with libqore), so that an image loaded eagerly (`LD_BIND_NOW`) by a runtime without it reaches the AOT
 runtime identity check; where the symbol is absent the code marks the object with `qore_rt_object_slot_replace()` as
 before.  The declaration is a runtime-identity source, so such images require the matching runtime identity.
+
+`QoreClassOwnerModuleHelper` (with the feature macro `_QORE_HAS_CLASS_OWNER_MODULE_HELPER`) adds an exported class under
+API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as
+their owner; its deleted `operator new` (it is stack-only) adds no symbol.
 
 ## Guard
 

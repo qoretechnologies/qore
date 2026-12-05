@@ -31,7 +31,7 @@ class AOTIROpcodeValidationTest inherits QUnit::Test {
         int rc;
         string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
         assertEq(0, rc, output);
-        assertEq("PASS: 14 AOT IR opcode validation checks\n", output);
+        assertEq("PASS: 17 AOT IR opcode validation checks\n", output);
     }
 
     private static string shellQuote(string value) {

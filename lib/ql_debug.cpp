@@ -1486,6 +1486,190 @@ static QoreValue f_dbg_type_wait_entered(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+#ifdef DEBUG
+//! Another wrapper of a class, sharing its private data, as the jni module makes for each Program (qore#7858)
+/** The copy takes a reference to the private data (QoreClass(const QoreClass&)); its destruction releases only that
+    reference, not the class's private data, which is the contract of the jni module's wrappers too
+*/
+class DbgClassWrapper : public QoreClass {
+public:
+    DbgClassWrapper(const QoreClass& old) : QoreClass(old) {
+    }
+};
+#endif
+
+//! Applies qore_aot_select_module_class() to the class of a module's Program and a class of the consumer (qore#7858)
+/** The consumer's class is a new wrapper of the module's class that shares its private data (as the jni module gives
+    each Program a wrapper of a class that it creates once), or, with \a other_path, another class of the module's
+    Program (other private data)
+
+    @return "module" if the module's class is selected, "none" if it is refused
+*/
+static QoreValue f_dbg_aot_select_module_class(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    HARD_QORE_VALUE_PARAM(module, const QoreStringNode, params, 0);
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, params, 1);
+    // the string value can be an inline short string (issue #7038)
+    QoreStringDataHelper other_path(get_param_value(params, 2));
+    QoreAbstractModule* m = QMM.findModule(module->c_str());
+    if (!m || !m->getModuleProgram()) {
+        xsink->raiseException("DEBUG-ERROR", "module '%s' is not loaded as a user module", module->c_str());
+        return QoreValue();
+    }
+    QoreProgram* mpgm = m->getModuleProgram();
+    const QoreClass* module_qc = mpgm->findClass(path->c_str(), xsink);
+    if (*xsink || !module_qc) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", path->c_str(),
+                module->c_str());
+        }
+        return QoreValue();
+    }
+    const char* result;
+    if (other_path) {
+        const QoreClass* other = mpgm->findClass(other_path.c_str(), xsink);
+        if (*xsink || !other) {
+            if (!*xsink) {
+                xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", other_path.c_str(),
+                    module->c_str());
+            }
+            return QoreValue();
+        }
+        result = qore_aot_select_module_class(other, module_qc, module->c_str()) ? "module" : "none";
+    } else {
+        // a wrapper of the same class, as the jni module's addClassToProgram() makes for a Program
+        std::unique_ptr<DbgClassWrapper> copy(new DbgClassWrapper(*module_qc));
+        result = qore_aot_select_module_class(copy.get(), module_qc, module->c_str()) ? "module" : "none";
+    }
+    return new QoreStringNode(result);
+#else
+    return QoreValue();
+#endif
+}
+
+#ifdef DEBUG
+//! the method of the classes of dbg_class_owner_module_test(), never called
+static QoreValue dbg_owner_probe_method(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    return QoreValue();
+}
+#endif
+
+//! Returns the owners recorded by classes created under QoreClassOwnerModuleHelper (qore#7858)
+/** Creates classes, not added to any namespace, before, in and after nested helpers, after an exception that unwinds
+    a helper, and a copy of a class made under another helper, and returns the module of each (the string "(none)" for
+    none)
+*/
+static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    auto owner = [](const QoreClass& qc) -> QoreStringNode* {
+        const char* m = qc.getModuleName();
+        return new QoreStringNode(m ? m : "(none)");
+    };
+    auto created = [&owner]() -> QoreStringNode* {
+        std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
+        return owner(*qc);
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(stringTypeInfo), xsink);
+    rv->setKeyValue("before", created(), xsink);
+    {
+        QoreClassOwnerModuleHelper outer("dbg-outer");
+        rv->setKeyValue("outer", created(), xsink);
+        {
+            QoreClassOwnerModuleHelper inner("dbg-inner");
+            rv->setKeyValue("inner", created(), xsink);
+        }
+        rv->setKeyValue("after_inner", created(), xsink);
+        {
+            // nullptr: the module in whose context the class is created
+            QoreClassOwnerModuleHelper none(nullptr);
+            rv->setKeyValue("default", created(), xsink);
+        }
+        try {
+            QoreClassOwnerModuleHelper thrown("dbg-thrown");
+            throw std::runtime_error("unwinds the helper");
+        } catch (std::runtime_error&) {
+        }
+        rv->setKeyValue("after_exception", created(), xsink);
+        // a method created with its class has the owner of the class
+        {
+            std::unique_ptr<QoreBuiltinClass> mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
+            // the name is not given as a literal: the class is never published, so the method is not a builtin that
+            // Qore code can call (qore/misc/debug-builtin-guards.qtest takes the methods added by name in this file
+            // for the debug builtins)
+            static const char* probe_name = "dbgOwnerProbe";
+            mc->addMethod(probe_name, dbg_owner_probe_method);
+            // the class is never initialized, so the method is found by iterating its methods (findMethod() finds
+            // only the methods of an initialized class)
+            const QoreMethod* m = nullptr;
+            QoreMethodIterator mi(*mc);
+            while (mi.next()) {
+                if (!strcmp(mi.getMethod()->getName(), probe_name)) {
+                    m = mi.getMethod();
+                    break;
+                }
+            }
+            const char* mm = m ? qore_method_private::get(*m)->getFunction()->getModuleName() : nullptr;
+            rv->setKeyValue("method", new QoreStringNode(m ? (mm ? mm : "(none)") : "(no method)"), xsink);
+        }
+        // a module loaded in the scope of the helper (another module context) creates its classes with its own name
+        {
+            const char* old_ctx = set_module_context_name("dbg-module");
+            rv->setKeyValue("module_load", created(), xsink);
+            set_module_context_name(old_ctx);
+        }
+        rv->setKeyValue("after_module_load", created(), xsink);
+        // code of another Program (ex: a Program that the module's code parses) creates its classes with the module of
+        // its own context (none here)
+        {
+            ReferenceHolder<QoreProgram> pgm(new QoreProgram(QoreParseOptions(PO_DEFAULT)), xsink);
+            {
+                QoreProgramContextHelper pch(*pgm);
+                rv->setKeyValue("other_program", created(), xsink);
+            }
+        }
+        rv->setKeyValue("after_other_program", created(), xsink);
+        // a name that is empty or that contains a newline (which separates the owner from the path of a class
+        // reference in a compiled module) is ignored: the owner of the context (dbg-outer here) applies
+        {
+            QoreClassOwnerModuleHelper bad("dbg\nbad");
+            rv->setKeyValue("invalid_newline", created(), xsink);
+        }
+        {
+            QoreClassOwnerModuleHelper empty("");
+            rv->setKeyValue("invalid_empty", created(), xsink);
+        }
+        // a name with a character that delimits the reference in the signature of a type (object<...>)
+        {
+            QoreClassOwnerModuleHelper bad("dbg>bad");
+            rv->setKeyValue("invalid_delimiter", created(), xsink);
+        }
+        // a helper made on a thread that Qore does not know (a thread of a library, without the data of a Qore
+        // thread) neither needs nor changes anything of Qore
+        {
+            bool done = false;
+            std::thread t([&done]() {
+                QoreClassOwnerModuleHelper unregistered("dbg-unregistered");
+                done = true;
+            });
+            t.join();
+            rv->setKeyValue("unregistered_thread", new QoreStringNode(done ? "ok" : "not run"), xsink);
+        }
+        // a copy of a class keeps the owner of the class that it copies
+        std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        {
+            QoreClassOwnerModuleHelper other("dbg-other");
+            DbgClassWrapper copy(*src);
+            rv->setKeyValue("copy", owner(copy), xsink);
+        }
+    }
+    rv->setKeyValue("after", created(), xsink);
+    return rv.release();
+#else
+    return QoreValue();
+#endif
+}
+
 //! Returns qore_trusted_build_hides_nothing() for the calling code (qore#7684)
 static QoreValue f_dbg_trusted_build_hides_nothing(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -18967,9 +19151,12 @@ public:
             ExceptionSink rq_xsink;
             CountingAction* action = new CountingAction(delivered, errors);
             bool need_cancel = false;
-            op->registerStream(r, action, need_cancel, &rq_xsink);
+            AbstractAsyncAction* dispatch_action = op->registerStream(r, action, need_cancel, &rq_xsink);
             if (need_cancel) {
                 action->deref(&rq_xsink);
+            }
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(r, dispatch_action, &rq_xsink);
             }
             rq_xsink.clear();
         };
@@ -19046,6 +19233,1238 @@ public:
         op->cleanup(&xsink);
         op->deref(&xsink);
         UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
+        xsink.clear();
+    }
+};
+
+//! The registration of a request's action after its connection died (qore#8180)
+/** A server can answer a request and close the connection before the requesting thread registers the request's
+    action (Http3ClientPollOperationBase::registerStreamWithPromise()), as an HTTP server whose async target was
+    deleted does: it refuses the request, stops accepting, and closes the session once the refusal was sent.  The
+    response, which arrived whole before the close, was discarded, and the request failed with "connection closed
+    during request submission".  Each case is one fixed interleaving: the response is routed (and buffered) and the
+    connection closed before the registration.
+*/
+class Http3ClientClosedRegistrationTest {
+public:
+    //! Registers stream \a r of \a op after the I/O thread's side buffered \a outputs for it and the connection
+    //! died; returns whether the registration needs a cancel, and counts the deliveries and errors
+    //! With \a read_close, the close is recorded as a read pass of the operation records it when it finds the
+    //! connection closed (handleReading(): setError(), then cleanupPendingState(); qore#8200); otherwise only the
+    //! state is changed
+    DLLLOCAL static bool registerAfterClose(Http3ClientPollOperationPriv* op, int r,
+            const std::vector<std::pair<bool, const char*>>& outputs, std::atomic<int>& delivered,
+            std::atomic<int>& errors, bool read_close = false) {
+        ExceptionSink xsink;
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        // the request has been sent: the stream awaits its registration
+        op->beginSubmit();
+        op->endSubmitOk(r);
+        std::string sid = std::to_string(r);
+        // the I/O thread's side: the outputs arrive before the registration, so they are buffered
+        for (const auto& out : outputs) {
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &xsink);
+            output->setKeyValue("stream_id", (int64)r, &xsink);
+            output->setKeyValue("end_stream", out.first, &xsink);
+            if (out.second) {
+                output->setKeyValue("err", new QoreStringNode(out.second), &xsink);
+            } else {
+                output->setKeyValue("status_code", 503, &xsink);
+            }
+            bool buffered = false;
+            AbstractAsyncAction* action = op->takeResponseAction(sid, *output, buffered, &xsink);
+            assert(!action);
+            assert(buffered);
+        }
+        // the server closed the connection
+        if (read_close) {
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+        } else {
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::CLOSED, std::memory_order_release);
+        }
+        // the requesting thread's side, as Http3ClientPollOperationBase::registerStreamWithPromise() does
+        Http3ClientResponseRegistrationTest::CountingAction* action
+            = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+        bool need_cancel = false;
+        AbstractAsyncAction* dispatch_action = op->registerStream(r, action, need_cancel, &xsink);
+        if (need_cancel) {
+            action->deref(&xsink);
+        }
+        if (dispatch_action) {
+            op->dispatchBufferedResponses(r, dispatch_action, &xsink);
+        }
+        xsink.clear();
+        return need_cancel;
+    }
+
+    //! Registers stream \a r of \a op, whose whole response (or an error that ended its stream, \a err) was buffered,
+    //! racing a close that a read pass records (setError(), which fails the registered requests, then
+    //! cleanupPendingState(); qore#8200)
+    /** @param order 0: the registration (with the connection open) takes the response, the close is recorded, and the
+        registering thread dispatches the response; 1: the close's error is recorded, the registration takes the
+        response, the close releases the state of the requests that are not registered, and the response is
+        dispatched
+        @param end the buffered output ends the stream; otherwise it is a part of the response, and only \a order 0
+        applies (a registration after the close's error was recorded cancels the request)
+        @param use_abort the connection is aborted locally (abort()) instead of closed by the peer
+    */
+    DLLLOCAL static void registerRacingClose(Http3ClientPollOperationPriv* op, int r, const char* err, int order,
+            std::atomic<int>& delivered, std::atomic<int>& errors, bool end = true, bool use_abort = false) {
+        ExceptionSink xsink;
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        op->beginSubmit();
+        op->endSubmitOk(r);
+        std::string sid = std::to_string(r);
+        {
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &xsink);
+            output->setKeyValue("stream_id", (int64)r, &xsink);
+            output->setKeyValue("end_stream", end, &xsink);
+            if (err) {
+                output->setKeyValue("err", new QoreStringNode(err), &xsink);
+            } else {
+                output->setKeyValue("status_code", 503, &xsink);
+            }
+            bool buffered = false;
+            AbstractAsyncAction* action = op->takeResponseAction(sid, *output, buffered, &xsink);
+            assert(!action);
+            assert(buffered);
+        }
+        Http3ClientResponseRegistrationTest::CountingAction* action
+            = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+        bool need_cancel = false;
+        AbstractAsyncAction* dispatch_action;
+        if (!order) {
+            dispatch_action = op->registerStream(r, action, need_cancel, &xsink);
+            if (use_abort) {
+                // fails the registered requests and releases the state of the others, as a read pass's close does
+                op->abort(&xsink);
+            } else {
+                op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+                op->cleanupPendingState();
+            }
+        } else {
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            dispatch_action = op->registerStream(r, action, need_cancel, &xsink);
+            op->cleanupPendingState();
+        }
+        assert(!need_cancel);
+        assert(dispatch_action);
+        op->dispatchBufferedResponses(r, dispatch_action, &xsink);
+        xsink.clear();
+    }
+
+    DLLLOCAL static void run(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // the whole response arrived before the close: it is delivered once, and the request does not fail
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 1, {{true, nullptr}}, delivered, errors);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose whole response arrived before the close needs no cancel");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the response that arrived before the close is delivered");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the request whose response arrived before the close does not fail");
+        }
+        // an error that ends the stream before the close is delivered as the request's error
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 2, {{true, "HTTP3-STREAM-ERROR"}}, delivered, errors);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose stream ended with an error before the close needs no "
+                "cancel");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: no response is delivered for a stream that ended with an error");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the error that ended the stream before the close is delivered");
+        }
+        // a part of a response (no end): the request is cancelled, as when nothing arrived
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 3, {{false, nullptr}}, delivered, errors);
+            UT_ASSERT(c, need_cancel, "H3: a request with a part of its response before the close is cancelled");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: a part of a response is not delivered after the close");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the cancelled request's action is not called");
+        }
+        // nothing arrived before the close: the request is cancelled
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 4, {}, delivered, errors);
+            UT_ASSERT(c, need_cancel, "H3: a request with no response before the close is cancelled");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: nothing is delivered for a request with no response");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the action of a request with no response is not called");
+        }
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after the close");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration");
+        }
+
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
+        xsink.clear();
+
+        runReadClose(c);
+        runCancelDispatch(c);
+        runConcurrentDeliveryAndExceptions(c);
+    }
+
+    //! The close found by a read pass after the pass that buffered the response (qore#8200)
+    /** The read pass that finds the connection closed records the error and releases the state of the requests that
+        are not registered (cleanupPendingState()), which discarded the whole response that an earlier pass had
+        buffered, so that the request failed with "connection closed during request submission"
+    */
+    DLLLOCAL static void runReadClose(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // the whole response arrived in a pass before the one that found the close: it is delivered
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 1, {{true, nullptr}}, delivered, errors, true);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose whole response arrived before a read pass found the close "
+                "needs no cancel");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the response that arrived before a read pass found the close is "
+                "delivered");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the request whose response arrived before a read pass found the "
+                "close does not fail");
+        }
+        // an error that ended the stream before the close is delivered
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 2, {{true, "HTTP3-STREAM-ERROR"}}, delivered, errors, true);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose stream ended with an error before a read pass found the "
+                "close needs no cancel");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: no response is delivered for a stream that ended with an error "
+                "before a read pass found the close");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the error that ended the stream before a read pass found the close "
+                "is delivered");
+        }
+        // a part of a response is released by the close, and the request is cancelled
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 3, {{false, nullptr}}, delivered, errors, true);
+            UT_ASSERT(c, need_cancel, "H3: a request with a part of its response before a read pass found the close "
+                "is cancelled");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: a part of a response is not delivered after a read pass found "
+                "the close");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the action of a request cancelled after a read pass found the "
+                "close is not called");
+        }
+        // a whole response kept by the close for a request that is cancelled instead of registered is released by
+        // the cancel
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(4);
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &rxsink);
+            output->setKeyValue("stream_id", (int64)4, &rxsink);
+            output->setKeyValue("end_stream", true, &rxsink);
+            output->setKeyValue("status_code", 503, &rxsink);
+            bool buffered = false;
+            AbstractAsyncAction* action = op->takeResponseAction("4", *output, buffered, &rxsink);
+            assert(!action);
+            UT_ASSERT(c, buffered, "H3: the response of a request that is not registered is buffered");
+            op->cleanupPendingState();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->pending_responses.count("4"), "H3: the close keeps a whole response for "
+                    "the registration");
+            }
+            UT_ASSERT(c, !op->cancelStream(4, &rxsink), "H3: the cancel of a stream with a kept response finds no "
+                "action");
+            UT_ASSERT(c, !rxsink, "H3: the kept response is released without an exception");
+            rxsink.clear();
+        }
+        // the registration races the close: each interleaving delivers the whole response, or the error that ended
+        // the stream, exactly once, and the close's error is not delivered as well
+        for (int order = 0; order < 2; ++order) {
+            for (int with_err = 0; with_err < 2; ++with_err) {
+                std::atomic<int> delivered{0};
+                std::atomic<int> errors{0};
+                registerRacingClose(op, 10 + order * 2 + with_err, with_err ? "HTTP3-STREAM-ERROR" : nullptr, order,
+                    delivered, errors);
+                std::string what = std::string("H3: registration ") + (order ? "between the error record and the "
+                    "release of the close" : "before the close, dispatch after it") + (with_err ? ", stream error" : "");
+                UT_ASSERT_EQ(c, with_err ? 0 : 1, delivered.load(), (what + ": responses delivered").c_str());
+                UT_ASSERT_EQ(c, with_err ? 1 : 0, errors.load(), (what + ": errors delivered").c_str());
+            }
+        }
+        // the registration takes a part of the response with the connection open, and the close is recorded before
+        // the dispatch: the part is delivered, then the close's error, once (the close does not release the action
+        // that the dispatch uses)
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 14, nullptr, 0, delivered, errors, false);
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of a response taken by a registration before the close "
+                "is delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of a response taken by a "
+                "registration before the close, once");
+        }
+        // a stream with a listener (WebSocket over HTTP/3: the answer of the CONNECT request does not end the stream)
+        // whose part of a response is dispatched across the close: the dispatch fails the request, and wakes the
+        // listener, as the close does for the requests that it fails (issue #6965)
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(17);
+            {
+                ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &rxsink);
+                output->setKeyValue("stream_id", (int64)17, &rxsink);
+                output->setKeyValue("end_stream", false, &rxsink);
+                output->setKeyValue("status_code", 200, &rxsink);
+                bool buffered = false;
+                AbstractAsyncAction* action = op->takeResponseAction("17", *output, buffered, &rxsink);
+                assert(!action);
+                assert(buffered);
+            }
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            Http3ClientResponseRegistrationTest::CountingAction* action
+                = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(17, action, need_cancel, &rxsink);
+            op->registerStreamNotify(17);
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &rxsink);
+            op->cleanupPendingState();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->notify_streams.count(17), "H3: the close leaves the listener of a stream "
+                    "whose dispatch is pending to the dispatch");
+            }
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(17, dispatch_action, &rxsink);
+            }
+            UT_ASSERT(c, !need_cancel, "H3: a stream with a listener and a part of its response is registered");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of the response of a stream with a listener is "
+                "delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of the response of a stream "
+                "with a listener, once");
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->notify_streams.count(17), "H3: the listener of a stream whose dispatch "
+                    "followed the close is no longer registered");
+                UT_ASSERT_EQ(c, 1, (int)std::count(op->data_ready_streams.begin(), op->data_ready_streams.end(),
+                    (int64_t)17), "H3: the listener of a stream whose dispatch followed the close is woken");
+                op->data_ready_streams.clear();
+            }
+            rxsink.clear();
+        }
+        // the same races with a local abort of the connection
+        for (int end = 0; end < 2; ++end) {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 15 + end, nullptr, 0, delivered, errors, end, true);
+            UT_ASSERT_EQ(c, 1, delivered.load(), end
+                ? "H3: the whole response taken by a registration before an abort is delivered once"
+                : "H3: the part of a response taken by a registration before an abort is delivered");
+            UT_ASSERT_EQ(c, end ? 0 : 1, errors.load(), end
+                ? "H3: the abort's error is not delivered to a request whose whole response was taken"
+                : "H3: the abort's error follows the part of a response taken by a registration before it, once");
+        }
+        // a registered request whose response did not arrive gets the close's error once
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(20);
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            Http3ClientResponseRegistrationTest::CountingAction* action
+                = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(20, action, need_cancel, &rxsink);
+            UT_ASSERT(c, !need_cancel && !dispatch_action, "H3: a request without a response is registered");
+            // the read pass that finds the close, as handleReading() records it (setError() fails the registered
+            // requests)
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &rxsink);
+            op->cleanupPendingState();
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: no response is delivered for a request without one");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error is delivered once to a request without a "
+                "response");
+            rxsink.clear();
+        }
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(), "H3: no stream awaits the dispatch of its "
+                "response after a read pass found the close");
+            UT_ASSERT_EQ(c, 0, op->active_stream_count, "H3: no stream is active after a read pass found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_header_events.size(), "H3: no header stays kept after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration after a "
+                "read pass found the close");
+        }
+
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
+        xsink.clear();
+    }
+
+    //! An action that records the results delivered to it in their order, and the deliveries that overlap
+    class SequenceAction : public AbstractAsyncAction {
+    public:
+        //! run once during the delivery of the next response, before it is recorded
+        std::function<void()> on_execute;
+
+        DLLLOCAL virtual void execute(QoreValue output, ExceptionSink* xsink) override {
+            enter();
+            std::function<void()> f = std::move(on_execute);
+            on_execute = nullptr;
+            if (f) {
+                f();
+            }
+            record("data");
+            leave();
+            output.discard(xsink);
+        }
+
+        DLLLOCAL virtual void executeError(const char* err, const char* desc, ExceptionSink* xsink) override {
+            enter();
+            record(std::string("error:") + err);
+            leave();
+        }
+
+        DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override {
+        }
+
+        //! returns the results delivered, in their order, separated by commas
+        DLLLOCAL std::string getEvents() {
+            std::lock_guard<std::mutex> l(m);
+            return events;
+        }
+
+        //! the deliveries that started while another one was in progress
+        std::atomic<int> overlaps{0};
+
+    private:
+        std::mutex m;
+        std::string events;
+        std::atomic<int> in_delivery{0};
+
+        DLLLOCAL void enter() {
+            if (in_delivery.fetch_add(1)) {
+                ++overlaps;
+            }
+        }
+
+        DLLLOCAL void leave() {
+            --in_delivery;
+        }
+
+        DLLLOCAL void record(const std::string& event) {
+            std::lock_guard<std::mutex> l(m);
+            if (!events.empty()) {
+                events += ",";
+            }
+            events += event;
+        }
+    };
+
+    //! Asserts that the results delivered to an action, \a actual, are \a expected
+    DLLLOCAL static void assertEvents(UnitTestCounters& c, const std::string& expected, const std::string& actual,
+            const std::string& msg) {
+        UT_ASSERT(c, expected == actual, msg.c_str());
+        if (expected != actual) {
+            printf("    expected \"%s\", got \"%s\"\n", expected.c_str(), actual.c_str());
+        }
+    }
+
+    //! Cancels stream \a r of \a op from another thread, as a requester whose request timed out does, and returns
+    //! the result of cancelStream()
+    DLLLOCAL static bool cancelFromThread(Http3ClientPollOperationPriv* op, int r) {
+        bool rv = false;
+        std::thread t([op, r, &rv] () {
+            ExceptionSink cxsink;
+            rv = op->cancelStream(r, &cxsink);
+            cxsink.clear();
+        });
+        t.join();
+        return rv;
+    }
+
+    //! Buffers \a outputs for stream \a r of \a op, as responses that arrived before the registration, and registers
+    //! \a action for the stream with the connection open; returns the strong dispatch_action reference for dispatch
+    DLLLOCAL static AbstractAsyncAction* registerWithBuffered(Http3ClientPollOperationPriv* op, int r,
+            const std::vector<std::pair<bool, const char*>>& outputs, AbstractAsyncAction* action,
+            ExceptionSink* xsink) {
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        op->beginSubmit();
+        op->endSubmitOk(r);
+        std::string sid = std::to_string(r);
+        for (const auto& out : outputs) {
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), xsink);
+            output->setKeyValue("stream_id", (int64)r, xsink);
+            output->setKeyValue("end_stream", out.first, xsink);
+            if (out.second) {
+                output->setKeyValue("err", new QoreStringNode(out.second), xsink);
+            } else {
+                output->setKeyValue("status_code", 200, xsink);
+            }
+            bool buffered = false;
+            AbstractAsyncAction* taken = op->takeResponseAction(sid, *output, buffered, xsink);
+            assert(!taken);
+            assert(buffered);
+        }
+        bool need_cancel = false;
+        AbstractAsyncAction* dispatch_action = op->registerStream(r, action, need_cancel, xsink);
+        assert(!need_cancel);
+        return dispatch_action;
+    }
+
+    //! A cancel from another thread between a request's registration, which took the responses that arrived before
+    //! it, and their dispatch by the registering thread (qore#8214)
+    /** The cancel delivered its error and released the action, and the dispatch then delivered the buffered response
+        as well (or a second error), to the released action: the request's result was delivered twice.  Each case is
+        one fixed interleaving; the test keeps a reference to each action of its own, so that the actions outlive a
+        release by the cancel, and checks that only that reference is left.
+    */
+    DLLLOCAL static void runCancelDispatch(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // the cancel between the registration and the dispatch: its error is the request's only result
+        struct CancelCase {
+            int r;
+            std::vector<std::pair<bool, const char*>> outputs;
+            const char* what;
+        };
+        const CancelCase cases[] = {
+            {30, {{true, nullptr}}, "whole response"},
+            {31, {{true, "HTTP3-STREAM-ERROR"}}, "error that ended the stream"},
+            {32, {{false, nullptr}}, "part of a response"},
+            {33, {{false, nullptr}, {true, nullptr}}, "part and end of a response"},
+        };
+        for (const CancelCase& cc : cases) {
+            std::string what = std::string("H3: cancel between the registration and the dispatch, ") + cc.what;
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, cc.r, cc.outputs, action, &xsink);
+            UT_ASSERT(c, dispatch_action, (what + ": the registration takes the buffered responses").c_str());
+            UT_ASSERT(c, cancelFromThread(op, cc.r), (what + ": the cancel finds the request").c_str());
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(cc.r, dispatch_action, &xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (what + ": the cancel's error is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (what + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the cancel from another thread while the action handles a part of the response: no further part is
+        // delivered, and the cancel's error follows the part, not during its delivery
+        {
+            const char* what = "H3: cancel during the delivery of a part of a response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 34, {{false, nullptr}, {false, nullptr}},
+                action, &xsink);
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled] () {
+                cancelled = cancelFromThread(op, 34);
+            };
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(34, dispatch_action, &xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string("data,error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the part, then the cancel's error, once").c_str());
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": the cancel's error is not delivered "
+                "during the delivery of the part").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the action itself cancels the request while it handles a part of the response, on the dispatching thread:
+        // the same result as a cancel from another thread
+        {
+            const char* what = "H3: cancel by the action during the delivery of a part of a response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 40, {{false, nullptr}, {true, nullptr}},
+                action, &xsink);
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled] () {
+                ExceptionSink cxsink;
+                cancelled = op->cancelStream(40, &cxsink);
+                cxsink.clear();
+            };
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(40, dispatch_action, &xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string("data,error:HTTP3-CANCELLED"), action->getEvents(),
+                std::string(what) + ": the part, then the cancel's error, once; the end is not delivered");
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": the cancel's error is not delivered "
+                "during the delivery of the part").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the cancel from another thread while the action handles the whole response, which the dispatch claimed:
+        // the response is the only result, and the cancel finds no request
+        {
+            const char* what = "H3: cancel during the delivery of a whole response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 35, {{true, nullptr}}, action, &xsink);
+            bool cancelled = true;
+            action->on_execute = [op, &cancelled] () {
+                cancelled = cancelFromThread(op, 35);
+            };
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(35, dispatch_action, &xsink);
+            }
+            UT_ASSERT(c, !cancelled, (std::string(what) + ": the cancel finds no request").c_str());
+            assertEvents(c, std::string("data"), action->getEvents(),
+                (std::string(what) + ": the response is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the close is recorded after the registration took a part of the response, then the request is cancelled
+        // before the dispatch: the close leaves the action to the dispatch, and the cancel's error is the only result
+        {
+            const char* what = "H3: cancel after a close, between the registration and the dispatch";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 36, {{false, nullptr}}, action, &xsink);
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+            UT_ASSERT(c, cancelFromThread(op, 36), (std::string(what) + ": the cancel finds the request").c_str());
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(36, dispatch_action, &xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the cancel's error is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the request is cancelled between the registration and the dispatch, then the close is recorded: the close
+        // does not fail the request that the cancel left to the dispatch, and the cancel's error is the only result
+        for (int end = 0; end < 2; ++end) {
+            std::string what = std::string("H3: close after a cancel, between the registration and the dispatch, ")
+                + (end ? "whole response" : "part of a response");
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 38 + end, {{(bool)end, nullptr}},
+                action, &xsink);
+            UT_ASSERT(c, cancelFromThread(op, 38 + end), (what + ": the cancel finds the request").c_str());
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+            assertEvents(c, std::string(), action->getEvents(), what + ": nothing is delivered before the dispatch");
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(38 + end, dispatch_action, &xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                what + ": the cancel's error is the only result");
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (what + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(), "H3: no stream awaits the dispatch of its response "
+                "after the cancels");
+            UT_ASSERT_EQ(c, 0, op->active_stream_count, "H3: no stream is active after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration after the "
+                "cancels");
+        }
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception after the cancels");
+        xsink.clear();
+
+        // the operation is cleaned up after a cancel between the registration and the dispatch, with no dispatch:
+        // the action kept for the dispatch gets the cancel's error once, and is released
+        {
+            const char* what = "H3: cleanup after a cancel kept for the dispatch";
+            op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 37, {{true, nullptr}}, action, &xsink);
+            UT_ASSERT(c, cancelFromThread(op, 37), (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string(), action->getEvents(),
+                (std::string(what) + ": the cancel leaves its error to the dispatch").c_str());
+            op->cleanup(&xsink);
+            if (dispatch_action) {
+                dispatch_action->deref(&xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the cleanup delivers the cancel's error once").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+            op->deref(&xsink);
+            UT_ASSERT(c, !xsink, (std::string(what) + ": no exception").c_str());
+            xsink.clear();
+        }
+    }
+
+    //! Action that records chunk tags in order and can optionally raise in execute() or complete()
+    class TaggedSequenceAction : public AbstractAsyncAction {
+    public:
+        std::function<void(const std::string&, ExceptionSink*)> on_execute;
+        std::function<void(ExceptionSink*)> on_complete;
+        bool streaming = false;
+        std::atomic<int> overlaps{0};
+
+        DLLLOCAL virtual bool isStreaming() const override {
+            return streaming;
+        }
+
+        DLLLOCAL virtual void execute(QoreValue output, ExceptionSink* xsink) override {
+            enter();
+            std::string tag = "data";
+            if (output.getType() == NT_HASH) {
+                QoreValue tv = output.get<const QoreHashNode>()->getKeyValue("tag");
+                if (tv.getType() == NT_STRING) {
+                    QoreStringDataHelper s(tv);
+                    tag.assign(s.c_str(), s.size());
+                }
+            }
+            record(tag);
+            if (on_execute) {
+                auto f = on_execute;
+                f(tag, xsink);
+            }
+            leave();
+            output.discard(xsink);
+        }
+
+        DLLLOCAL virtual void executeError(const char* err, const char* desc, ExceptionSink* xsink) override {
+            enter();
+            record(std::string("error:") + err);
+            leave();
+        }
+
+        DLLLOCAL virtual void complete(ExceptionSink* xsink) override {
+            enter();
+            record("complete");
+            if (on_complete) {
+                on_complete(xsink);
+            }
+            leave();
+        }
+
+        DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override {
+        }
+
+        DLLLOCAL std::string getEvents() {
+            std::lock_guard<std::mutex> l(m);
+            return events;
+        }
+
+    private:
+        std::mutex m;
+        std::string events;
+        std::atomic<int> in_delivery{0};
+
+        DLLLOCAL void enter() {
+            if (in_delivery.fetch_add(1)) {
+                ++overlaps;
+            }
+        }
+        DLLLOCAL void leave() {
+            --in_delivery;
+        }
+        DLLLOCAL void record(const std::string& event) {
+            std::lock_guard<std::mutex> l(m);
+            if (!events.empty()) {
+                events += ",";
+            }
+            events += event;
+        }
+    };
+
+    DLLLOCAL static QoreHashNode* makeTaggedOutput(int r, bool end_stream, const char* tag, ExceptionSink* xsink) {
+        ReferenceHolder<QoreHashNode> out(new QoreHashNode(autoTypeInfo), xsink);
+        out->setKeyValue("stream_id", (int64)r, xsink);
+        out->setKeyValue("end_stream", end_stream, xsink);
+        out->setKeyValue("tag", new QoreStringNode(tag), xsink);
+        return out.release();
+    }
+
+    //! Deterministic tests for qore#8220 (concurrent I/O responses during buffered partial dispatch + callback
+    //! exceptions) and qore#8221 (cancelStream racing I/O thread delivery)
+    DLLLOCAL static void runConcurrentDeliveryAndExceptions(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+
+        // #8220 Case 1: UAF + ordering when I/O thread reads end_stream between registerStream() and
+        // dispatchBufferedResponses()
+        {
+            const char* what = "H3 #8220: I/O end_stream between registerStream() and dispatchBufferedResponses()";
+            op->beginSubmit();
+            op->endSubmitOk(50);
+            {
+                ReferenceHolder<QoreHashNode> c1(makeTaggedOutput(50, false, "chunk1", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("50", *c1, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": chunk1 buffered").c_str());
+            }
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->streaming = true;
+            action->ref();  // test's observation ref (will verify refcount returns to 1)
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(50, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && dispatch_action == action,
+                (std::string(what) + ": registerStream returns strong dispatch ref").c_str());
+            UT_ASSERT_EQ(c, 3, action->reference_count(),
+                (std::string(what) + ": test ref + stream_actions ref + dispatch ref").c_str());
+
+            // Simulate I/O thread reading chunk2 (end_stream=true) before dispatchBufferedResponses() starts:
+            // must be queued behind chunk1, NOT delivered directly and NOT freeing action!
+            {
+                ReferenceHolder<QoreHashNode> c2(makeTaggedOutput(50, true, "chunk2", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("50", *c2, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered,
+                    (std::string(what) + ": I/O end_stream queued behind buffered chunk1").c_str());
+            }
+            assertEvents(c, "", action->getEvents(),
+                (std::string(what) + ": nothing delivered before drain owner runs").c_str());
+
+            op->dispatchBufferedResponses(50, dispatch_action, &xsink);
+            assertEvents(c, "chunk1,chunk2,complete", action->getEvents(),
+                (std::string(what) + ": strict FIFO order chunk1, chunk2, complete").c_str());
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": action released cleanly").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8220 Case 2: I/O thread reads chunk2 DURING execute(chunk1), then chunk3 AFTER hand-back to I/O thread
+        {
+            const char* what = "H3 #8220: I/O chunk2 during execute(chunk1), then chunk3 after hand-back";
+            op->beginSubmit();
+            op->endSubmitOk(51);
+            {
+                ReferenceHolder<QoreHashNode> c1(makeTaggedOutput(51, false, "chunk1", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("51", *c1, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": chunk1 buffered").c_str());
+            }
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->streaming = true;
+            action->ref();
+            action->on_execute = [op, &c, what](const std::string& tag, ExceptionSink* exs) {
+                if (tag == "chunk1") {
+                    ReferenceHolder<QoreHashNode> c2(makeTaggedOutput(51, false, "chunk2", exs), exs);
+                    bool buffered = false;
+                    AbstractAsyncAction* taken = op->takeResponseAction("51", *c2, buffered, exs);
+                    UT_ASSERT(c, !taken && buffered,
+                        (std::string(what) + ": chunk2 queued during execute(chunk1)").c_str());
+                }
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(51, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && dispatch_action == action,
+                (std::string(what) + ": registerStream returns strong dispatch ref").c_str());
+
+            op->dispatchBufferedResponses(51, dispatch_action, &xsink);
+            assertEvents(c, "chunk1,chunk2", action->getEvents(),
+                (std::string(what) + ": drain owner delivered chunk1 then chunk2").c_str());
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+
+            // Ownership is now back with the I/O thread: chunk3 (end_stream=true) must be dispatched by I/O thread
+            {
+                ReferenceHolder<QoreHashNode> c3(makeTaggedOutput(51, true, "chunk3", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("51", *c3, buffered, &xsink);
+                UT_ASSERT(c, taken == action && !buffered,
+                    (std::string(what) + ": I/O thread claims chunk3 after hand-back").c_str());
+                if (taken) {
+                    taken->execute(c3.release(), &xsink);
+                    taken->complete(&xsink);
+                    taken->deref(&xsink);
+                }
+            }
+            assertEvents(c, "chunk1,chunk2,chunk3,complete", action->getEvents(),
+                (std::string(what) + ": full FIFO order across hand-back").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": action released cleanly").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8220 Gap 1a: callback exception in execute() on non-final chunk stops further delivery and cleans up
+        {
+            const char* what = "H3 #8220: callback exception in execute() cleans up once";
+            op->beginSubmit();
+            op->endSubmitOk(52);
+            for (const auto& [end, tag] : std::vector<std::pair<bool, const char*>>{
+                    {false, "chunk1"}, {false, "chunk2"}, {true, "chunk3"}}) {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(52, end, tag, &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("52", *out, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": buffered " + tag).c_str());
+            }
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->ref();
+            action->on_execute = [](const std::string& tag, ExceptionSink* exs) {
+                if (tag == "chunk1") {
+                    exs->raiseException("TEST-CALLBACK-ERR", "simulated callback failure");
+                }
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(52, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && dispatch_action == action,
+                (std::string(what) + ": registerStream succeeded").c_str());
+
+            op->dispatchBufferedResponses(52, dispatch_action, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": exception preserved in xsink").c_str());
+            if (xsink) {
+                QoreStringDataHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, err == "TEST-CALLBACK-ERR", (std::string(what) + ": exact error code preserved").c_str());
+                xsink.clear();
+            }
+            assertEvents(c, "chunk1", action->getEvents(),
+                (std::string(what) + ": stopped after chunk1; chunk2/chunk3 not delivered").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(),
+                (std::string(what) + ": action released cleanly after exception").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8220 Gap 1b: callback exception in complete() on streaming end_stream cleans up and preserves exception
+        {
+            const char* what = "H3 #8220: callback exception in complete() cleans up once";
+            op->beginSubmit();
+            op->endSubmitOk(53);
+            {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(53, true, "final", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("53", *out, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": buffered final").c_str());
+            }
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->streaming = true;
+            action->ref();
+            action->on_complete = [](ExceptionSink* exs) {
+                exs->raiseException("TEST-COMPLETE-ERR", "simulated complete failure");
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(53, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && dispatch_action == action,
+                (std::string(what) + ": registerStream succeeded").c_str());
+
+            op->dispatchBufferedResponses(53, dispatch_action, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": complete exception preserved").c_str());
+            if (xsink) {
+                QoreStringDataHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, err == "TEST-COMPLETE-ERR", (std::string(what) + ": exact complete error code").c_str());
+                xsink.clear();
+            }
+            assertEvents(c, "final,complete", action->getEvents(),
+                (std::string(what) + ": final and complete invoked once").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(),
+                (std::string(what) + ": action released cleanly after complete exception").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8221 Case 1: cancelStream() racing I/O thread's final (end_stream=true) response delivery
+        {
+            const char* what = "H3 #8221: cancelStream() racing I/O final response delivery";
+            op->beginSubmit();
+            op->endSubmitOk(54);
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->ref();
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(54, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && !dispatch_action, (std::string(what) + ": registered with no buffered").c_str());
+
+            ReferenceHolder<QoreHashNode> out(makeTaggedOutput(54, true, "final", &xsink), &xsink);
+            bool buffered = false;
+            AbstractAsyncAction* taken = op->takeResponseAction("54", *out, buffered, &xsink);
+            UT_ASSERT(c, taken == action && !buffered, (std::string(what) + ": I/O thread claimed final response").c_str());
+
+            // Concurrent cancel from another thread after takeResponseAction() but before execute()
+            UT_ASSERT(c, !cancelFromThread(op, 54),
+                (std::string(what) + ": cancel finds stream already claimed by I/O thread").c_str());
+            assertEvents(c, "", action->getEvents(),
+                (std::string(what) + ": cancel did not deliver a duplicate error").c_str());
+
+            if (taken) {
+                taken->execute(out.release(), &xsink);
+                taken->deref(&xsink);
+            }
+            assertEvents(c, "final", action->getEvents(),
+                (std::string(what) + ": response is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": action released cleanly").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8221 Case 2: cancelStream() racing I/O thread's partial (end_stream=false) response delivery
+        {
+            const char* what = "H3 #8221: cancelStream() racing I/O partial response delivery";
+            op->beginSubmit();
+            op->endSubmitOk(55);
+            TaggedSequenceAction* action = new TaggedSequenceAction;
+            action->streaming = true;
+            action->ref();
+            bool need_cancel = false;
+            AbstractAsyncAction* dispatch_action = op->registerStream(55, action, need_cancel, &xsink);
+            UT_ASSERT(c, !need_cancel && !dispatch_action, (std::string(what) + ": registered with no buffered").c_str());
+
+            ReferenceHolder<QoreHashNode> out(makeTaggedOutput(55, false, "part1", &xsink), &xsink);
+            bool buffered = false;
+            AbstractAsyncAction* taken = op->takeResponseAction("55", *out, buffered, &xsink);
+            UT_ASSERT(c, taken == action && !buffered, (std::string(what) + ": I/O thread claimed partial response").c_str());
+
+            // Cancel from another thread while I/O thread holds partial dispatch ownership (before/during execute)
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled](const std::string&, ExceptionSink*) {
+                cancelled = cancelFromThread(op, 55);
+            };
+            if (taken) {
+                taken->execute(out.release(), &xsink);
+                op->endIoPartialDispatch(55, taken, &xsink);
+                taken->deref(&xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": cancel found the stream").c_str());
+            assertEvents(c, "part1,error:HTTP3-CANCELLED", action->getEvents(),
+                (std::string(what) + ": part1 then HTTP3-CANCELLED once, never overlapping").c_str());
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": action released cleanly").c_str());
+            action->deref(&xsink);
+        }
+
+        // #8220 fix-up Case A: stream A's execute() raises while stream B receives a non-final part in the
+        // same handleReading() drain pass (shared xsink): neither stream is silently dropped from stream_actions
+        {
+            const char* what = "H3 #8220 fix-up: stream A callback exception does not drop stream B";
+            op->beginSubmit();
+            op->endSubmitOk(60);
+            TaggedSequenceAction* actA = new TaggedSequenceAction;
+            actA->streaming = true;
+            actA->ref();
+            actA->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("STREAM-A-ERR", "stream A callback failed");
+            };
+            bool need_cancel = false;
+            UT_ASSERT(c, !op->registerStream(60, actA, need_cancel, &xsink) && !need_cancel,
+                (std::string(what) + ": stream A registered").c_str());
+
+            op->beginSubmit();
+            op->endSubmitOk(61);
+            TaggedSequenceAction* actB = new TaggedSequenceAction;
+            actB->streaming = true;
+            actB->ref();
+            UT_ASSERT(c, !op->registerStream(61, actB, need_cancel, &xsink) && !need_cancel,
+                (std::string(what) + ": stream B registered").c_str());
+
+            // Simulate handleReading() drain pass: stream A raises on partial chunk, then stream B gets a partial chunk
+            ExceptionSink shared_xsink;
+            {
+                ReferenceHolder<QoreHashNode> outA(makeTaggedOutput(60, false, "a1", &shared_xsink), &shared_xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenA = op->takeResponseAction("60", *outA, buffered, &shared_xsink);
+                UT_ASSERT(c, takenA == actA && !buffered, (std::string(what) + ": A claimed part").c_str());
+                if (takenA) {
+                    ExceptionSink dxs;
+                    takenA->execute(outA.release(), &dxs);
+                    op->endIoPartialDispatch(60, takenA, &dxs);
+                    ExceptionSink cxs;
+                    takenA->deref(&cxs);
+                    cxs.clear();
+                    shared_xsink.assimilate(dxs);
+                }
+            }
+            UT_ASSERT(c, (bool)shared_xsink, (std::string(what) + ": shared_xsink carries A's exception").c_str());
+            {
+                ReferenceHolder<QoreHashNode> outB(makeTaggedOutput(61, false, "b1", &shared_xsink), &shared_xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenB = op->takeResponseAction("61", *outB, buffered, &shared_xsink);
+                UT_ASSERT(c, takenB == actB && !buffered, (std::string(what) + ": B claimed part").c_str());
+                if (takenB) {
+                    // Even if caller passed dirty shared_xsink directly, endIoPartialDispatch must NOT drop B
+                    takenB->execute(outB.release(), &shared_xsink);
+                    op->endIoPartialDispatch(61, takenB, &shared_xsink);
+                    ExceptionSink cxs;
+                    takenB->deref(&cxs);
+                    cxs.clear();
+                }
+            }
+            shared_xsink.clear();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("60"),
+                    (std::string(what) + ": stream A stays registered after partial execute exception").c_str());
+                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("61"),
+                    (std::string(what) + ": stream B stays registered after A's exception").c_str());
+            }
+            // Deliver stream B's final chunk and clean up stream A via cancel
+            {
+                ReferenceHolder<QoreHashNode> outB2(makeTaggedOutput(61, true, "b2", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenB2 = op->takeResponseAction("61", *outB2, buffered, &xsink);
+                UT_ASSERT(c, takenB2 == actB && !buffered, (std::string(what) + ": B receives final chunk").c_str());
+                if (takenB2) {
+                    takenB2->execute(outB2.release(), &xsink);
+                    takenB2->complete(&xsink);
+                    takenB2->deref(&xsink);
+                }
+            }
+            assertEvents(c, "b1,b2,complete", actB->getEvents(),
+                (std::string(what) + ": stream B completed normally").c_str());
+            UT_ASSERT(c, op->cancelStream(60, &xsink), (std::string(what) + ": stream A cancelled cleanly").c_str());
+            UT_ASSERT_EQ(c, 1, actA->reference_count(), (std::string(what) + ": actA released").c_str());
+            UT_ASSERT_EQ(c, 1, actB->reference_count(), (std::string(what) + ": actB released").c_str());
+            actA->deref(&xsink);
+            actB->deref(&xsink);
+        }
+
+        // #8220 fix-up Case B: streaming execute() raises on buffered end_stream -> complete() still runs,
+        // and cleanupDispatchOnException() wakes registered notify_streams listeners
+        {
+            const char* what = "H3 #8220 fix-up: complete() runs on end_stream exception and notify listener wakes";
+            op->beginSubmit();
+            op->endSubmitOk(62);
+            {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(62, true, "end_err", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("62", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            act->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("END-EXEC-ERR", "execute raised on end_stream");
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(62, act, need_cancel, &xsink);
+            op->dispatchBufferedResponses(62, disp, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": exception preserved").c_str());
+            xsink.clear();
+            assertEvents(c, "end_err,complete", act->getEvents(),
+                (std::string(what) + ": complete() ran unconditionally despite execute() raising").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+
+            // Listener wake on non-final execute() exception in buffered dispatch
+            op->beginSubmit();
+            op->endSubmitOk(65);
+            {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(65, false, "p1", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("65", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* actW = new TaggedSequenceAction;
+            actW->streaming = true;
+            actW->ref();
+            actW->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("PART-EXEC-ERR", "execute raised on part");
+            };
+            AbstractAsyncAction* dispW = op->registerStream(65, actW, need_cancel, &xsink);
+            op->registerStreamNotify(65);
+            op->dispatchBufferedResponses(65, dispW, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": part exception preserved").c_str());
+            xsink.clear();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->notify_streams.count(65),
+                    (std::string(what) + ": removed from notify_streams").c_str());
+                UT_ASSERT_EQ(c, 1, (int)std::count(op->data_ready_streams.begin(), op->data_ready_streams.end(),
+                    (int64_t)65), (std::string(what) + ": queued in data_ready_streams to wake listener").c_str());
+                op->data_ready_streams.clear();
+            }
+            UT_ASSERT_EQ(c, 1, actW->reference_count(), (std::string(what) + ": actW released").c_str());
+            actW->deref(&xsink);
+        }
+
+        // #8220 fix-up Case C: connection close during buffered dispatch that also has I/O-queued responses
+        {
+            const char* what = "H3 #8220 fix-up: connection close during dispatch with I/O-queued responses";
+            op->beginSubmit();
+            op->endSubmitOk(63);
+            {
+                ReferenceHolder<QoreHashNode> c1(makeTaggedOutput(63, false, "c1", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("63", *c1, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(63, act, need_cancel, &xsink);
+            // I/O thread queues c2 behind c1 while dispatch is pending, then connection closes
+            {
+                ReferenceHolder<QoreHashNode> c2(makeTaggedOutput(63, false, "c2", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("63", *c2, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": c2 queued behind c1").c_str());
+            }
+            op->setError("HTTP3-PEER-CLOSE", "closed during buffered dispatch", &xsink);
+            op->cleanupPendingState();
+            op->dispatchBufferedResponses(63, disp, &xsink);
+            assertEvents(c, "c1,c2,error:HTTP3-PEER-CLOSE", act->getEvents(),
+                (std::string(what) + ": c1, c2, then close error once").c_str());
+            UT_ASSERT_EQ(c, 0, act->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        }
+
+        // #8220 fix-up Case D: abort() re-entered from inside execute() during buffered dispatch
+        {
+            const char* what = "H3 #8220 fix-up: re-entrant abort() from inside execute()";
+            op->beginSubmit();
+            op->endSubmitOk(64);
+            for (const char* tag : {"r1", "r2"}) {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(64, false, tag, &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("64", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            act->on_execute = [op](const std::string& tag, ExceptionSink*) {
+                if (tag == "r1") {
+                    ExceptionSink axs;
+                    op->abort(&axs);
+                    axs.clear();
+                }
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(64, act, need_cancel, &xsink);
+            op->dispatchBufferedResponses(64, disp, &xsink);
+            assertEvents(c, "r1,r2,error:HTTP3-PEER-CLOSE", act->getEvents(),
+                (std::string(what) + ": r1, r2, then stored close error once without deadlock").c_str());
+            UT_ASSERT_EQ(c, 0, act->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+        }
+
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(),
+                "H3 #8220/#8221: no buffered_dispatch entries left");
+            UT_ASSERT_EQ(c, 0, op->active_stream_count,
+                "H3 #8220/#8221: active_stream_count is 0 (never double-decremented)");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(),
+                "H3 #8220/#8221: no pending_responses left");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(),
+                "H3 #8220/#8221: no stream_actions left");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(),
+                "H3 #8220/#8221: no pending_stream_ids left");
+        }
+
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3 #8220/#8221: poll operation released without exception");
         xsink.clear();
     }
 };
@@ -35533,6 +36952,200 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             "AOT value reader: the expression after a closure record that failed is read");
         v2.discard(nullptr);
     }
+    // v57 CLOSURE_CREATE flags round-trip (synchronized, deprecated, deprecation message), negative case,
+    // truncation, and malformed-record rejection (qore#8236)
+    {
+        AotCraft a_cf;
+        a_cf.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
+        uint32_t empty_ref = a_cf.ref("");
+        uint32_t flags_ref = a_cf.ref("0,0,0");
+        uint32_t dep_msg_ref = a_cf.ref("use replacement");
+        UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
+
+        // Verify v56 header is refused by the v57 format floor
+        {
+            QoreAOTBinaryWriter w56;
+            uint32_t sec56 = w56.beginSection(QoreAOTSectionType::TYPEDEFS);
+            w56.endSection(sec56);
+            QoreAOTBinaryHeader hdr56{};
+            hdr56.magic = QORE_AOT_BINARY_MAGIC;
+            hdr56.version = QORE_AOT_BATCH_AOT5_VERSION;
+            hdr56.max_opcode_id = QORE_IR_MAX_OPCODE;
+            hdr56.qore_version_major = QORE_VERSION_MAJOR;
+            hdr56.qore_version_minor = QORE_VERSION_MINOR;
+            hdr56.qore_version_patch = QORE_VERSION_PATCH;
+            hdr56.feature_flags = a_cf.w.feature_flags;
+            std::vector<uint8_t> img56;
+            QoreAOTBinaryReader r56;
+            std::string err56;
+            UT_ASSERT(c, w56.finalize(hdr56, img56)
+                && !r56.open(img56.data(), static_cast<uint32_t>(img56.size()), err56)
+                && err56.find("unsupported binary format version 56") != std::string::npos,
+                "AOT closure flags: v56 image is refused by v57 floor");
+        }
+
+        // Minimal valid closure IR payload
+        QoreIRFunction ir("<anonymous closure>", "cl_flags_ut");
+        auto blk = std::make_unique<QoreIRBasicBlock>("entry");
+        blk->instructions.push_back(std::make_unique<QoreIRReturnInstruction>());
+        ir.blocks.push_back(std::move(blk));
+        QoreAOTBinaryWriter ir_w;
+        ir_w.feature_flags = a_cf.w.feature_flags;
+        bool ir_ok = serializeIRFunction(ir_w, ir, [](QoreAOTBinaryWriter& w, const QoreValue&) {
+            w.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NOTHING));
+            return true;
+        });
+        UT_ASSERT(c, ir_ok, "AOT closure flags: minimal closure IR serializes");
+        const std::vector<uint8_t>& ir_bytes = ir_w.getBuffer();
+
+        auto make_v57_closure = [&](uint16_t cflags, uint32_t msg_ref) {
+            Bytes e;
+            e.u8(static_cast<uint8_t>(AOTExprKind::CLOSURE_CREATE)).u32(flags_ref).u32(empty_ref);
+            // block location + signature location (lines 0)
+            e.u32(0).u32(0).i64(0).u32(empty_ref).u32(empty_ref);
+            e.u32(0).u32(0).i64(0).u32(empty_ref).u32(empty_ref);
+            // return type (empty) + 0 params
+            e.u32(empty_ref).u16(0);
+            // v57 closure flags + optional u32 deprecation message
+            e.u16(cflags);
+            if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                e.u32(msg_ref);
+            }
+            // 0 captures, has_ir=1, ir_size, ir_bytes
+            e.u16(0).u8(1).u32(static_cast<uint32_t>(ir_bytes.size()));
+            e.b.insert(e.b.end(), ir_bytes.begin(), ir_bytes.end());
+            return e;
+        };
+
+        // Positive case: synced + uses_extra_args + deprecated + deprecation message
+        {
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+                | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+                | QORE_AOT_CLOSURE_FLAG_DEPRECATED
+                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED;
+            Bytes pos = make_v57_closure(cflags, dep_msg_ref);
+
+            // Truncation at every byte prefix fails cleanly within bounds
+            bool trunc_ok = true;
+            for (size_t n = 1; n < pos.b.size(); ++n) {
+                std::unique_ptr<uint8_t[]> buf(new uint8_t[n]);
+                memcpy(buf.get(), pos.b.data(), n);
+                const uint8_t* p = buf.get();
+                std::string perr;
+                QoreValue pv = readOneExpr(a_cf.r, p, buf.get() + n, perr, getProgram(), nullptr, 0, nullptr, 0);
+                pv.discard(nullptr);
+                if (perr.empty() || p > buf.get() + n) {
+                    trunc_ok = false;
+                }
+            }
+            UT_ASSERT(c, trunc_ok, "AOT closure flags: every truncation of v57 closure record fails within bounds");
+
+            const uint8_t* p = pos.b.data();
+            const uint8_t* end = p + pos.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: v57 positive closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, cv->isSynchronized(), "AOT closure flags: synchronized flag preserved");
+                UT_ASSERT_EQ(c, expected_qcf, cv->getFlags(), "AOT closure flags: QCF_* code flags preserved");
+                const QoreStringNode* msg = cv->getDeprecationMessage();
+                UT_ASSERT(c, msg && !strcmp(msg->c_str(), "use replacement"),
+                    "AOT closure flags: deprecation message preserved");
+            }
+            v.discard(nullptr);
+        }
+
+        // Negative case: plain closure (closure_flags == 0) stays unsynchronized and non-deprecated
+        {
+            Bytes neg = make_v57_closure(0, 0);
+            const uint8_t* p = neg.b.data();
+            const uint8_t* end = p + neg.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: v57 negative closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, !cv->isSynchronized(), "AOT closure flags: plain closure stays non-synchronized");
+                UT_ASSERT_EQ(c, static_cast<int64>(QCF_NO_FLAGS), cv->getFlags(),
+                    "AOT closure flags: plain closure has QCF_NO_FLAGS");
+                UT_ASSERT(c, !cv->getDeprecationMessage(),
+                    "AOT closure flags: plain closure has no deprecation message");
+            }
+            v.discard(nullptr);
+        }
+
+        // Malformed case 1: unknown closure_flags bits (0x0020 and 0x8000) must fail
+        for (uint16_t bad_bit : {static_cast<uint16_t>(0x0020), static_cast<uint16_t>(0x8000)}) {
+            Bytes bad = make_v57_closure(bad_bit, 0);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: unknown closure_flags bit rejected");
+        }
+
+        // Malformed case 2: HAS_DEPRECATION_MSG without DEPRECATED must fail
+        {
+            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG, dep_msg_ref);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: deprecation message on non-deprecated closure rejected");
+        }
+
+        // Malformed case 3: out-of-range deprecation message string-table reference must fail
+        {
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            Bytes bad = make_v57_closure(cflags, 0xFFFFFFFFu);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: out-of-range deprecation message string ref rejected");
+        }
+    }
+}
+
+//! Debug-only: returns a runtime closure's synchronized flag, QCF_* code flags, and deprecation message (qore#8236)
+static QoreValue f_dbg_get_closure_flags(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    if (!v.hasNode() || v.getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DEBUG-ERROR", "dbg_get_closure_flags() requires a runtime closure (got %s)",
+            v.getFullTypeName());
+        return QoreValue();
+    }
+    const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(v.getInternalNode());
+    const UserClosureFunction* ucf = static_cast<const UserClosureFunction*>(cb->getFunction());
+    const UserClosureVariant* cv = (ucf && ucf->first())
+        ? static_cast<const UserClosureVariant*>(ucf->first()) : nullptr;
+    if (!cv) {
+        xsink->raiseException("DEBUG-ERROR", "dbg_get_closure_flags(): closure has no variant");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("synced", cv->isSynchronized(), xsink);
+    h->setKeyValue("flags", cv->getFlags(), xsink);
+    h->setKeyValue("deprecated", static_cast<bool>(cv->getFlags() & QCF_DEPRECATED), xsink);
+    const QoreStringNode* msg = cv->getDeprecationMessage();
+    h->setKeyValue("deprecation_message", msg ? msg->stringRefSelf() : QoreValue(), xsink);
+    return h.release();
 }
 
 //! Debug-only: runs the unit tests of the AOT value reader with crafted payloads (qore#5848)
@@ -36176,6 +37789,73 @@ static void ut_jit_debug_flow_block_fail_closed(UnitTestCounters& c) {
     }
 }
 
+//! the elimination of a redundant Phi drops the releases of the Phi instead of rewriting them into releases of the
+//! value that replaces it (qore#8075)
+/** A fold releases the Phis of its expression that give its accumulator or its element in the loop's header, before the
+    next element, after the accumulator's Phi has taken the next accumulator.  A Phi that gives one value
+    (<tt>($1 ?? $1)</tt>, or one left with a single incoming value) is replaced with that value by
+    qore_ir_eliminate_redundant_phis() (qore_ir_optimize()); had its release been rewritten, the header would release
+    the live accumulator.  The lowering leaves out the release of a Phi that it can see gives one value, but a pass
+    order that reached a Phi only made redundant by another pass would not: the elimination itself drops it.  The IR
+    here is a Phi of one value used by a return and released after it; the return must name the value, and no release
+    of the value may be left
+*/
+static void ut_ir_redundant_phi_release_dropped(UnitTestCounters& c) {
+    QoreIRFunction func("redundant_phi_release_dropped");
+    QoreIRBuilder builder(&func);
+    QoreIRBasicBlock* entry = func.createBlock("entry");
+    QoreIRBasicBlock* left = func.createBlock("left");
+    QoreIRBasicBlock* right = func.createBlock("right");
+    QoreIRBasicBlock* merge = func.createBlock("merge");
+    builder.setBlock(entry);
+    // a value that holds a reference, defined in the block that dominates the Phi
+    QoreIRValue value = builder.createConstString("redundant phi release", nullptr)->result;
+    QoreIRValue cond = builder.createConstBool(true, nullptr)->result;
+    builder.createBranchIf(cond, left, right);
+    builder.setBlock(left);
+    builder.createBranch(merge);
+    builder.setBlock(right);
+    builder.createBranch(merge);
+    builder.setBlock(merge);
+    QoreIRValue phi = builder.createPhi({{value, left}, {value, right}})->result;
+    builder.createReleaseOwnedTemp(phi);
+    builder.createReturn(phi);
+
+    qore_ir_optimize(func);
+
+    size_t phis = 0;
+    size_t value_releases = 0;
+    size_t phi_uses = 0;
+    bool returns_value = false;
+    for (const auto& b : func.blocks) {
+        for (const auto& i : b->instructions) {
+            if (i->opcode == QoreIROpcode::Phi && i->result.id == phi.id) {
+                ++phis;
+            }
+            for (const QoreIRValue& op : i->operands) {
+                if (op.id == phi.id) {
+                    ++phi_uses;
+                }
+            }
+            if (i->opcode == QoreIROpcode::ReleaseOwnedTemp && i->operands.size() == 1
+                    && i->operands.front().id == value.id) {
+                ++value_releases;
+            }
+            if (const QoreIRReturnInstruction* ret = qore_ir_inst_cast<const QoreIRReturnInstruction*>(i.get())) {
+                if (ret->has_value && ret->value.id == phi.id) {
+                    ++phi_uses;
+                } else if (ret->has_value && ret->value.id == value.id) {
+                    returns_value = true;
+                }
+            }
+        }
+    }
+    UT_ASSERT_EQ(c, (size_t)0, phis, "the redundant Phi is removed");
+    UT_ASSERT_EQ(c, (size_t)0, phi_uses, "no instruction names the removed Phi");
+    UT_ASSERT(c, returns_value, "the return names the value that replaces the Phi");
+    UT_ASSERT_EQ(c, (size_t)0, value_releases, "the Phi's release is dropped, not made a release of the value");
+}
+
 static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_local_discard(c);
@@ -36204,6 +37884,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_debug_step_folded_statements(c, rc.getProgram());
     ut_ir_fold_debug_statements_exception_target(c);
     ut_jit_debug_flow_block_fail_closed(c);
+    ut_ir_redundant_phi_release_dropped(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());
@@ -38114,6 +39795,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);
     Http3ClientResponseRegistrationTest::run(c);
+    Http3ClientClosedRegistrationTest::run(c);
     Http3ServerPollStateTest::run(c);
     ut_fast_real_deref_releases_last(c);
     ut_superseded_snapshot_lock_free_release(c);
@@ -45692,15 +47374,19 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
-    operation is entering registerStream() (fires for every registerStream() caller: submitRequest() and the
-    registerStreamWith*() methods), after waking its I/O thread, so that the request is sent and its response can
-    arrive before registration completes; \c "h3-response-buffered": an HTTP/3 client poll operation received the
-    response of a request that is not registered yet and kept it for the registration (with a release Counter of 0, it
-    only reports it); \c "h3-buffered-dispatch": an HTTP/3 client poll operation's registerStream() took the first
-    buffered response batch and released stream_lock, right before dispatching it to the action, so a concurrent I/O
-    thread output or stream reset can arrive during registration (qore#8513); \c "h3-race-winner": the address family
-    race of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it
-    over (the I/O thread);
+    operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
+    after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
+    \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
+    registered yet and kept it for the registration (with a release Counter of 0, it only reports it);
+    \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
+    error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
+    it; qore#8200); \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took
+    buffered responses and released stream_lock, right before dispatching them on the registering thread, so that a
+    later response or a reset of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
+    \c "h3-io-dispatch": an HTTP/3 client poll operation's I/O thread took a stream's action in handleReading() and
+    is about to dispatch the response outside stream_lock (qore#8221); \c "h3-race-winner": the address family race
+    of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it over
+    (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "send-drain-after-timeout": an HTTP/2 or HTTP/3 client
     connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
@@ -45782,8 +47468,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h3-read-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ReadClosed);
     } else if (!strcmp(name->c_str(), "h3-buffered-dispatch")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BufferedDispatch);
+    } else if (!strcmp(name->c_str(), "h3-io-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3IoDispatch);
     } else if (!strcmp(name->c_str(), "h3-race-winner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3RaceWinner);
     } else if (!strcmp(name->c_str(), "send-drain-wait")) {
@@ -48620,6 +50310,11 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");
     qns.addBuiltinVariant("dbg_lazy_shared_wait_waiting", f_dbg_lazy_shared_wait_waiting, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "timeout_ms");
@@ -49788,6 +51483,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
     qns.addBuiltinVariant("dbg_get_closure_var_collections", f_dbg_get_closure_var_collections,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_get_closure_flags", f_dbg_get_closure_flags,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
     qns.addBuiltinVariant("dbg_defer_http1_connection_close", f_dbg_defer_http1_connection_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "deferred",
         softBoolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "clean");

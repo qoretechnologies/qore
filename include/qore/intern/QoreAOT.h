@@ -1500,6 +1500,17 @@ DLLLOCAL const char* qore_aot_find_class_ref_end(const char* ref);
 */
 DLLLOCAL const QoreMethod* qore_aot_find_named_method(const QoreClass* qc, const char* method_name);
 
+//! Returns the class of a module's Program that a module-qualified class reference names, or nullptr (qore#7858)
+/** @param qc the class that the consumer's Program has at the reference's path, if any
+    @param module_qc the class that the module's Program has at the path, if any
+    @param module the name of the module that the reference names
+
+    @return \a module_qc if it is the consumer's class (the same private data, also with another wrapper) or has the
+    module's tag; nullptr if it is another class
+*/
+DLLLOCAL const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreClass* module_qc,
+        const char* module);
+
 //! Resolves a class reference emitted by qore_aot_encode_class_ref().
 DLLLOCAL const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         const char* class_ref, bool pseudo = false);

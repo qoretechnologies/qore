@@ -149,6 +149,38 @@
     without a value, and a break or continue request is ignored.  The next call of the function runs on the AST
     interpreter and takes every request.
 
+    @subsection debugging_jump Jump to a Statement (Set Next Statement)
+
+    @anchor debugger_jump
+    At a step event, a debugger can move the thread to another statement of its current function with
+    @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" (\c thread/jump of
+    @ref Qore::DebugProgramControl "DebugProgramControl", \c jump in @ref debugging_qdbg "qdbg"): when the event
+    returns, the statement that the thread stopped before does not run, and the thread continues at the given statement.
+    @ref Qore::DebugProgram::getJumpTargets() "DebugProgram::getJumpTargets()" (\c thread/jump/targets,
+    <tt>jump targets</tt>) lists the statements of a line with the reason that a jump to them is refused.
+
+    The target is a statement of a block that the thread runs in its current function: the block of the stop or a
+    block that encloses it.  A block between the stop and the target is left as by @ref break "break": its
+    @ref on_exit "on_exit" and @ref on_success "on_success" handlers run, its local variables are released and a loop
+    whose body it is ends.  A jump back runs the statements again from the target, also the declarations of variables.
+    The jump is refused, with the reason, for:
+    - a statement of another function, or of a block that the thread has not entered (the body of a loop, of an
+      @ref if "if", @ref try "try" or @ref switch "switch" statement, or a nested block, from outside it)
+    - a forward jump over the declaration of a local variable of the target's block, whose variable would be read
+      unassigned
+    - a jump out of an @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" handler, and a
+      new jump while the thread runs the handlers of the blocks that a jump leaves
+    - a frame that runs compiled code: code that was running on the IR interpreter or as native code when the debugger
+      attached (see @ref debugger_running_code) and AOT-compiled code (its debug IR); code that starts while a debugger
+      is attached runs on the AST interpreter and can be moved in every execution mode
+    - a stop that is not a step event (an exception, the entry or the exit of a function)
+
+    A jump does not undo anything: the values of variables, objects and globals, I/O, and the locks that the code took
+    stay as they are, and the values of temporary expressions of the statement that the thread stopped before are not
+    computed.
+
+    @since %Qore 3.0
+
     @subsection debugging_variables Variables and Expressions
 
     The local variables of each frame of the call stack of a stopped thread and the global variables of its program
@@ -410,6 +442,7 @@ exception filter uncaught
     |<tt>stmt line [file] line</tt>|lists the statements of a line with their columns
     |<tt>go [run\|step\|stepover\|untilreturn] [statement]</tt>|resumes the current thread, optionally until a statement; \c go alone runs it until its next breakpoint or exception
     |<tt>thread targets</tt>, <tt>go stepinto [n]</tt>|lists the calls of the current statement, and steps into one of them; without \c n, it steps into the only call of the statement
+    |<tt>jump [file] line[:column]</tt>, <tt>jump targets [file] line</tt>|moves the current thread to another statement of its current function, which it continues at when it resumes (see @ref debugger_jump), and lists the statements of a line with the reason that a jump to them is refused
     |<tt>bt</tt>, <tt>frame n</tt>|shows the call stack of the current thread with the lines and columns of its statements, and selects a frame
     |<tt>thread local [name [value]]</tt>|lists the local variables of the current frame, or shows or sets one
     |<tt>thread var path [from index \| = expression]</tt>|shows a variable or an element, key or member of it, as in <tt>h.lines[1]</tt> or <tt>h{key}</tt>, with its elements, keys and members, also from an index, or sets it to the value of an expression

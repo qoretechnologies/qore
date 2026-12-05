@@ -1610,7 +1610,9 @@ void HttpClientConnectionManagerBase::abandonRequest(HttpClientConnectionBase* c
     ExceptionSink cleanup_xsink;
     if (conn->cancelRequest(stream_id, &cleanup_xsink)) {
         // The request was still in flight.  cancelRequest() has settled its
-        // completion action and stopped the exchange on the wire; for H1 an
+        // completion action (for H3, the thread that dispatches the responses
+        // that arrived before the request was registered settles it, if it
+        // is doing so; qore#8214) and stopped the exchange on the wire; for H1 an
         // exchange that already started also closed the connection, since
         // HTTP/1.1 cannot resynchronize mid-response.  Evict such a
         // connection now instead of leaving it for the next checkout to

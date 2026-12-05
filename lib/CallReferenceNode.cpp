@@ -1763,6 +1763,232 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListN
     });
 }
 
+template <typename F>
+QoreValue RunTimeObjectMethodReferenceNode::callAsPinned(const QoreListNode* args, ExceptionSink* xsink, F f) const {
+    if (check_background_creator(this, xsink)) {
+        return QoreValue();
+    }
+    QoreSandboxProvenanceHelper provenance(this);
+    RuntimeConfig& rc = rc_get_current_ref();
+    // the call runs with the permissions of the context that created the reference
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    // the object is checked again after the arguments, which can delete it
+    if (checkObject(xsink)) {
+        return QoreValue();
+    }
+    return evalInContext(f);
+}
+
+QoreValue qore_pin_call_target(const QoreValue& callee, ExceptionSink* xsink) {
+    if (callee.hasNode()) {
+        if (const RunTimeObjectMethodReferenceNode* ref
+                = dynamic_cast<const RunTimeObjectMethodReferenceNode*>(callee.getInternalNode())) {
+            QoreValue pinned = ref->pinMember(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (!pinned.isNothing()) {
+                return pinned;
+            }
+        }
+    }
+    return callee.refSelf();
+}
+
+QoreValue qore_pin_member_call_target(const QoreValue& receiver, const QoreValue& name, ExceptionSink* xsink) {
+    // the name can be an inline short string, which has no QoreStringNode (qore#7038)
+    QoreStringDataHelper str(name);
+    if (!str) {
+        return receiver.refSelf();
+    }
+    return qore_pin_member_call_target(receiver, str.c_str(), xsink);
+}
+
+QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme, ExceptionSink* xsink) {
+    if (receiver.getType() != NT_OBJECT) {
+        return receiver.refSelf();
+    }
+    QoreObject* o = const_cast<QoreObject*>(receiver.get<const QoreObject>());
+    const qore_class_private* cls = qore_class_private::get(*o->getClass());
+    // the class context of the call, as the call makes it (MethodCallNode::exec())
+    const qore_class_private* class_ctx = runtime_get_class();
+    // the usual call, of a method, has no member of the name that the code that runs it could read: it is looked up
+    // in the member maps that the lookup below reads (the class's, and the context's for its internal members) before
+    // anything else is done, as no member is read from an object that has none (qore#8536)
+    const size_t len = strlen(nme);
+    if (!cls->members.find(nme, len) && !(class_ctx && class_ctx != cls && class_ctx->members.find(nme, len))) {
+        return receiver.refSelf();
+    }
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
+        class_ctx = nullptr;
+    }
+    // the name is a member of the class or of the class context: the code that it holds now is the one that the call
+    // runs, whatever the arguments do to the member (qore#8409, qore#8419)
+    QoreValue mv = cls->getMemberCode(o, nme, class_ctx, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (mv.isNothing()) {
+        return receiver.refSelf();
+    }
+    {
+        // a method of the name is called, not a member; an error of the lookup is the call's own
+        ExceptionSink lookup_xsink;
+        const QoreMethod* m = cls->getMethodForEval(nme, o->getProgram(), class_ctx, &lookup_xsink);
+        if (m || lookup_xsink) {
+            lookup_xsink.clear();
+            mv.discard(xsink);
+            return receiver.refSelf();
+        }
+    }
+    // getMemberCode() gives only a value that is a call reference
+    ResolvedCallReferenceNode* target = static_cast<ResolvedCallReferenceNode*>(mv.getInternalNode());
+    return new QorePinnedDirectMemberNode(get_runtime_location(), o, nme, target);
+}
+
+QorePinnedDirectMemberNode::QorePinnedDirectMemberNode(const QoreProgramLocation* loc, QoreObject* n_obj,
+        const char* n_name, ResolvedCallReferenceNode* n_target)
+        : ResolvedCallReferenceNodeIntern(loc), obj(n_obj), name(n_name), target(n_target) {
+    obj->ref();
+}
+
+bool QorePinnedDirectMemberNode::derefImpl(ExceptionSink* xsink) {
+    if (target) {
+        target->deref(xsink);
+        target = nullptr;
+    }
+    if (obj) {
+        obj->deref(xsink);
+        obj = nullptr;
+    }
+    return ResolvedCallReferenceNodeIntern::derefImpl(xsink);
+}
+
+template <typename F>
+QoreValue QorePinnedDirectMemberNode::callPinned(const QoreListNode* args, ExceptionSink* xsink, F f) const {
+    // the receiver is checked again after the arguments, which can delete it: the call by name raises the error
+    if (qore_object_private::get(*obj)->status == OS_DELETED) {
+        return qore_class_private::get(*obj->getClass())->evalMethod(obj, name.c_str(), args, nullptr,
+            rc_get_current_ref(), xsink, nullptr);
+    }
+    return f();
+}
+
+QoreValue QorePinnedDirectMemberNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
+    return callPinned(args, xsink, [&] () {
+        return target->invoke(args, xsink);
+    });
+}
+
+QoreValue QorePinnedDirectMemberNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
+        const LexicalSemanticPolicy& policy) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
+    return callPinned(args, xsink, [&] () {
+        return qore_resolved_call_reference_node_ops(target).invokeLexical(args, xsink, policy);
+    });
+}
+
+QoreValue QorePinnedDirectMemberNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
+    return callPinned(args, xsink, [&] () {
+        return qore_invoke_call_ref_given_args(target, args, xsink);
+    });
+}
+
+QoreValue QorePinnedDirectMemberNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
+    return static_cast<ResolvedCallReferenceNodeIntern*>(target)->dispatchNamed(args, arg_names, policy, xsink);
+}
+
+const QorePinnedDirectMemberNode* qore_get_pinned_direct_member(const QoreValue& value) {
+    return value.hasNode() ? dynamic_cast<const QorePinnedDirectMemberNode*>(value.getInternalNode()) : nullptr;
+}
+
+QoreValue RunTimeObjectMethodReferenceNode::pinMember(ExceptionSink* xsink) const {
+    // only a call of a member holding code is pinned: the class has no method of the name (issue #995)
+    if (!missing) {
+        return QoreValue();
+    }
+    // a call in another Program than the reference's calls the member as evalMethodGivenArgs() does not: it is not
+    // pinned
+    RuntimeConfig& rc = rc_get_current_ref();
+    QoreProgram* pgm = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_WEAK_REF);
+    if (pgm != rc_get_current_program(rc)) {
+        return QoreValue();
+    }
+    // a deleted object raises its error when the call is made
+    if (qore_object_private::get(*obj)->status == OS_DELETED) {
+        return QoreValue();
+    }
+    QoreValue mv = evalInContext([&] () {
+        return qore_class_private::get(*qore_object_private::get(*obj)->theclass)->getMemberCode(obj,
+            method.c_str(), getLookupContext(), xsink);
+    });
+    if (*xsink || mv.isNothing()) {
+        return QoreValue();
+    }
+    // getMemberCode() gives only a value that is a call reference
+    ResolvedCallReferenceNode* target = static_cast<ResolvedCallReferenceNode*>(mv.getInternalNode());
+    return new RunTimePinnedMemberReferenceNode(loc, this, target);
+}
+
+RunTimePinnedMemberReferenceNode::RunTimePinnedMemberReferenceNode(const QoreProgramLocation* loc,
+        const RunTimeObjectMethodReferenceNode* n_orig, ResolvedCallReferenceNode* n_target)
+        : ResolvedCallReferenceNodeIntern(loc), orig(n_orig), target(n_target) {
+    const_cast<RunTimeObjectMethodReferenceNode*>(orig)->ref();
+}
+
+bool RunTimePinnedMemberReferenceNode::derefImpl(ExceptionSink* xsink) {
+    if (target) {
+        target->deref(xsink);
+        target = nullptr;
+    }
+    if (orig) {
+        const_cast<RunTimeObjectMethodReferenceNode*>(orig)->deref(xsink);
+        orig = nullptr;
+    }
+    return ResolvedCallReferenceNodeIntern::derefImpl(xsink);
+}
+
+QoreValue RunTimePinnedMemberReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
+    return orig->callAsPinned(args, xsink, [&] () {
+        return target->invoke(args, xsink);
+    });
+}
+
+QoreValue RunTimePinnedMemberReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
+        const LexicalSemanticPolicy& policy) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
+    return orig->callAsPinned(args, xsink, [&] () {
+        return qore_resolved_call_reference_node_ops(target).invokeLexical(args, xsink, policy);
+    });
+}
+
+QoreValue RunTimePinnedMemberReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
+    return orig->callAsPinned(args, xsink, [&] () {
+        return qore_invoke_call_ref_given_args(target, args, xsink);
+    });
+}
+
+QoreValue RunTimePinnedMemberReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
+    // the reference binds the names, or refuses them for a member holding code, when it is called
+    return orig->dispatchNamed(args, arg_names, policy, xsink);
+}
+
 QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
     return obj->getProgram();
 }

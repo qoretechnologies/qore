@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - JIT code generation and AOT compilation and linking of the release order of loop values
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapSelectPredicateLocalBorrowTest
+
+#! issue #8125: a map-select's predicate that is a cast or a Phi of a local borrows the value of the local
+/** The AST interpreter's map-select and hash map-select borrow the value of their predicate from the variable when the
+    predicate is an object cast of a local (<tt>cast<*Obj>(o)</tt>) or a Phi of such values (<tt>o ?? o</tt>,
+    <tt>f ? o : cast<*Obj>(o)</tt>, <tt>o ?* cast<*Obj>(o)</tt>, <tt>cast<*Obj>(o ?? o)</tt>), as for a plain read of the
+    local (qore#8093): when the operator's map, key or value expression or the rest of the statement writes the local,
+    the write releases its value.  The compiled modes held the value past the write: the IR interpreter and the JIT
+    until the element had been released or the statement ended, AOT code until the element had been decided on.  The
+    cases cover the operators over iterators and typed lists, a cast in a try block (which can raise), a map-select
+    stage of a fused pipeline, of a fold and of a foreach statement (also with a plain read of the local, as in
+    qore#8093), Phis of the local and a constant (<tt>o ?? NOTHING</tt>), functions that create a reference, a write
+    through a reference, and exceptions with and without a handler.  A predicate that assigns the local
+    (<tt>o = new Obj()</tt>, also cast or in a Phi), whose code reads the local after the write, gives the assignment's
+    own reference, which the AST interpreter holds until the element has been decided on: those cases check that it is
+    not taken for a borrowed read.
+
+    mapselect-predicate-local-borrow.q runs each case three times (the JIT then runs the functions compiled after their
+    first call, and tiered execution compiles them) and logs the releases of its objects.  Its output with the AST
+    interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
+    executables compiled with -O0 and -O3.
+*/
+class MapSelectPredicateLocalBorrowTest inherits QUnit::Test {
+    public {
+        #! the lines of the output of the AST interpreter
+        const AstLines = (
+            "cast_written: rel obj local-ca; mark w-ca1; rel obj ca1; rel obj ca2; rel it ca; size 1",
+            "phi_written: rel obj local-cb; mark w-cb1; rel obj cb1; rel obj cb2; rel it cb; size 1",
+            "ternary_written: rel obj local-cc; mark w-cc1; rel obj cc1; rel obj cc2; rel it cc; size 1",
+            "value_coalescing_written: rel obj local-cd; mark w-cd1; rel obj cd1; rel obj cd2; rel it cd; size 1",
+            "cast_phi_written: rel obj local-ce; mark w-ce1; rel obj ce1; rel obj ce2; rel it ce; size 1",
+            "typed_list_cast_written: rel obj local-cf; mark w-cf1; size 1; rel obj cf1; rel obj cf2",
+            "typed_list_phi_written: rel obj local-cg; mark w-cg1; size 1; rel obj cg1; rel obj cg2",
+            "cast_written_after: rel obj ch1; rel obj ch2; rel it ch; rel obj local-ch; mark after-write; n 4",
+            "phi_written_after: rel obj ci1; rel obj ci2; rel it ci; rel obj local-ci; mark after-write; n 4",
+            "cast_not_written: rel obj cj1; rel obj cj2; rel it cj; size 2; after; rel obj local-cj",
+            "phi_not_written: rel obj ck1; rel obj ck2; rel it ck; size 2; after; rel obj local-ck",
+            "cast_written_ref_func: rel obj local-cl; mark w-cl1; rel obj cl1; rel obj cl2; rel it cl; size 1",
+            "phi_written_ref_func: rel obj local-cm; mark w-cm1; rel obj cm1; rel obj cm2; rel it cm; size 1",
+            "cast_ref_written: cleared; rel obj local-cn; rel obj cn1; rel obj cn2; rel it cn; end",
+            "cast_written_raises: rel obj local-co; mark w-co1; rel obj co1; rel it co; catch MAP-ERROR \"w-co1\";"
+                " after",
+            "phi_written_raises_nh: rel obj local-cp; mark w-cp1; rel obj cp1; rel it cp; catch MAP-ERROR \"w-cp1\"",
+            "cast_try_written: rel obj local-cq; mark w-cq1; rel obj cq1; rel obj cq2; rel it cq; size 1",
+            "cast_try_raises: rel obj local-cr; mark w-cr1; rel obj cr1; rel obj cr2; rel it cr;"
+                " catch RUNTIME-CAST-ERROR",
+            "fused_cast_written: rel obj local-fa; mark w-fa1; rel obj fa1; rel obj fa2; rel it fa; size 1",
+            "fused_phi_written: rel obj local-fb; mark w-fb1; rel obj fb1; rel obj fb2; rel it fb; size 1",
+            "fused_plain_written: rel obj local-fc; mark w-fc1; rel obj fc1; rel obj fc2; rel it fc; size 1",
+            "fused_cast_not_written: rel obj fd1; rel obj fd2; rel it fd; size 2; after; rel obj local-fd",
+            "fold_cast_written: rel obj local-fe; mark w-fe1; rel obj fe1; rel obj fe2; rel it fe; value \"w-fe1\"",
+            "foreach_phi_written: rel obj local-ff; mark w-ff1; rel obj ff1; body w-ff1; rel obj ff2; rel it ff; after",
+            "phi_const_written: rel obj local-ga; mark w-ga1; rel obj ga1; rel obj ga2; rel it ga; size 1",
+            "coalesce_const_written: rel obj local-gb; mark w-gb1; rel obj gb1; rel obj gb2; rel it gb; size 1",
+            "assign_written: mark w-gc1; rel obj a-gc1; rel obj gc1; mark w-gc2; rel obj a-gc2; rel obj gc2;"
+                " rel it gc; size 2",
+            "cast_assign_written: mark w-gd1; rel obj a-gd1; rel obj gd1; mark w-gd2; rel obj a-gd2; rel obj gd2;"
+                " rel it gd; size 2",
+            "phi_assign_written: mark w-ge1; rel obj a-ge1; rel obj ge1; mark w-ge2; rel obj a-ge2; rel obj ge2;"
+                " rel it ge; size 2",
+            "assign_local_written: mark w-gf1; rel obj p-gf; rel obj gf1; rel obj gf2; rel it gf; size 1",
+            "fused_cast_assign_written: mark w-gg1; rel obj a-gg1; rel obj gg1; mark w-gg2; rel obj a-gg2;"
+                " rel obj gg2; rel it gg; size 2",
+            "hash_assign_written: mark w-gh1; rel obj a-gh1; rel obj gh1; mark w-gh2; rel obj a-gh2; rel obj gh2;"
+                " rel it gh; size 2",
+            "hash_phi_const_written: rel obj local-gi; mark w-gi1; rel obj gi1; rel obj gi2; rel it gi; size 1",
+            "hash_cast_written_value: rel obj local-ha; mark w-ha1; rel obj ha1; rel obj ha2; rel it ha; size 1",
+            "hash_cast_written_key: rel obj local-hb; mark w-hb1; rel obj hb1; rel obj hb2; rel it hb; size 1",
+            "hash_phi_written_value: rel obj local-hc; mark w-hc1; rel obj hc1; rel obj hc2; rel it hc; size 1",
+            "hash_phi_written_key: rel obj local-hd; mark w-hd1; rel obj hd1; rel obj hd2; rel it hd; size 1",
+            "hash_ternary_written_value: rel obj local-he; mark w-he1; rel obj he1; rel obj he2; rel it he; size 1",
+            "hash_typed_list_cast_written: rel obj local-hf; mark w-hf1; size 1; rel obj hf1; rel obj hf2",
+            "hash_typed_list_phi_written: rel obj local-hg; mark w-hg1; size 1; rel obj hg1; rel obj hg2",
+            "hash_cast_written_after: rel obj hh1; rel obj hh2; rel it hh; rel obj local-hh; mark after-write; n 4",
+            "hash_phi_not_written: rel obj hi1; rel obj hi2; rel it hi; size 2; after; rel obj local-hi",
+            "hash_phi_written_ref_func: rel obj local-hj; mark w-hj1; rel obj hj1; rel obj hj2; rel it hj; size 1",
+            "hash_cast_written_raises: rel obj local-hk; mark w-hk1; rel obj hk1; rel it hk;"
+                " catch MAP-ERROR \"w-hk1\"; after",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("map-select predicate local borrow", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? "";
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/mapselect-predicate-local-borrow.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        list<string> lines = select ast().split("\n"), $1;
+        # every case runs three times
+        assertEq(3 * AstLines.size(), lines.size());
+        foreach string line in (lines) {
+            assertEq(AstLines[$# % AstLines.size()], line);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    private aotTest(string opt) {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("mapselect-predicate-local-borrow-aot-");
+        string exe = dir.path + "/mapselect-predicate-local-borrow";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+}

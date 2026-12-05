@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class HashKeyIntLargeValueTest
+
+#! a large int read from a key of a typed hash (qore#8036)
+/** The int that a key of a hash<string, int> gives (HashKeyAccessInt) was not released by the IR interpreter and by
+    native code when it is one that a QoreValue holds in a node (above 48 bits): the IR interpreter stored it with
+    setValueSlot(), which does not register a node for cleanup, and native code neither tracked the result for
+    cleanup nor released the boxed value of a batched int expression.  The leak is not visible to a script; this test
+    makes the reads in the execution mode of its process, and the leak is checked with
+    \c "QORE_PCRE2_NO_JIT=1 valgrind --leak-check=full qore -b --exec-mode=<mode> hash-key-int-large-value.qtest",
+    which reported "definitely lost" blocks from QoreValue::setLargeInt() before the fix (ir, jit, tiered, qcc).
+*/
+class HashKeyIntLargeValueTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HashKeyIntLargeValue", "1.0", \ARGV) {
+        addTestCase("large ints read from a key of a typed hash", \testReads());
+        set_return_value(main());
+    }
+
+    testReads() {
+        hash<string, int> h = {"a": 0x7fffffffffffffff, "b": -0x7fffffffffffffff, "c": 281474976710656, "d": 1};
+        for (int i = 0; i < 5; ++i) {
+            assertEq(0x7fffffffffffffff, HashKeyIntLargeValueTest::last(h));
+            assertEq(-0x7fffffffffffffff + 281474976710656 + 1, HashKeyIntLargeValueTest::sum(h));
+        }
+    }
+
+    #! reads the key in a loop, so that each value read replaces the previous one
+    static int last(hash<string, int> h) {
+        int s = 0;
+        for (int i = 0; i < 10; ++i) {
+            s = h.a;
+        }
+        return s;
+    }
+
+    #! an int expression of keys
+    static int sum(hash<string, int> h) {
+        return h.b + h.c + h.d;
+    }
+}
