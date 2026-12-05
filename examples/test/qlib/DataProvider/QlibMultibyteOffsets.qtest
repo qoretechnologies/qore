@@ -25,6 +25,8 @@
 %requires ConfluenceRestClient
 %requires GitLabRestClient
 %requires RestClientIo
+%requires HttpClientIo
+%requires HttpClientStreamingIo
 %requires QoreTokenizerUtils
 
 %try-module sqlite3
@@ -76,6 +78,19 @@ class TestRestClientIo inherits RestClientIo::RestClientIo {
 
     string testAppendSseErrorBody(string buf, auto chunk) {
         return appendSseErrorBodyChunk(buf, chunk);
+    }
+}
+
+class TestSseStartOp inherits RestClientIo::RestClientIoSseObservableStartOperation {
+    constructor(RestClientIo::RestClientIo rcio, HttpClientStreamingIo::SseObservable obs)
+            : RestClientIo::RestClientIoSseObservableStartOperation(rcio, obs, "GET", "/events", NOTHING, NOTHING,
+                NOTHING) {
+    }
+
+    string testAppendErrorBody(auto chunk) {
+        error_body = "";
+        appendErrorBody(chunk);
+        return error_body;
     }
 }
 
@@ -157,6 +172,19 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertTrue(labels{"{"} ?? False, "accessor completion after @é[0] offers '{'");
         assertTrue(labels{"."} ?? False, "accessor completion after @é[0] offers '.'");
         assertFalse(labels{"$static:"} ?? False, "accessor completion after @é[0] does not fall back to generic start");
+
+        # DpqlCompletionProvider.qc:820: findEnclosingFunctionContext() must slice UTF-8 bytes after non-ASCII text
+        DataProvider::DpqlCompletionProvider fn_prov(DataProvider::AbstractDataProvider::GenericExpressions);
+        hash<string, DataProvider::AbstractDataField> fields = {
+            "items": new DataProvider::QoreDataField("items", "list field", DataProvider::AbstractDataProviderTypeMap."list"),
+        };
+        list<hash<DataProvider::DpqlCompletionItem>> ascii_fn_items = fn_prov.getCompletions("@a == sum(", 10, fields);
+        list<hash<DataProvider::DpqlCompletionItem>> utf8_fn_items = fn_prov.getCompletions("@é == sum(", 10, fields);
+        *list<string> ascii_details = (map $1.detail, ascii_fn_items, $1.detail.val());
+        *list<string> utf8_details = (map $1.detail, utf8_fn_items, $1.detail.val());
+        assertTrue(ascii_details.size() > 0, "premise: ASCII '@a == sum(' yields argument-type detail hints");
+        assertEq(ascii_details, utf8_details,
+            "non-ASCII '@é == sum(' preserves argument-type detail hints from findEnclosingFunctionContext()");
     }
 
     debugProgramControlDefineTest() {
@@ -224,12 +252,17 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         string patched = Diff::patch_apply(old_s, udiff);
         assertEq(new_s, patched, "patch_apply() preserves trailing newline on UTF-8 strings");
 
-        # Diff.qm:1082: patch_apply on UTF-8 content where result ends with trailing newline
-        string old_multi = "line1\ncafé\n";
-        string new_multi = "line1\ncafé!\n";
-        string udiff_multi = Diff::diff_unified(old_multi, new_multi, "a", "b");
-        assertEq(new_multi, Diff::patch_apply(old_multi, udiff_multi),
-            "patch_apply() produces exact UTF-8 trailing newline");
+        # Diff.qm:1082: patch_apply on UTF-8 content where joined output itself ends with "\n"
+        # (reverted output[output.size()-1] indexes past length() and appends a spurious extra newline)
+        string old_blank = "café\n\n";
+        string new_blank = "thé\n\n";
+        string udiff_blank = Diff::diff_unified(old_blank, new_blank, "a", "b");
+        string ascii_blank = Diff::patch_apply("a\n\n", Diff::diff_unified("a\n\n", "b\n\n", "a", "b"));
+        string utf8_blank = Diff::patch_apply(old_blank, udiff_blank);
+        assertEq(ascii_blank.size() - 1, utf8_blank.size() - "thé".size(),
+            "patch_apply() trailing-newline check matches ASCII behavior on multi-byte UTF-8 ending in blank line");
+        assertEq("thé\n", utf8_blank,
+            "patch_apply() does not append a spurious extra newline on multi-byte UTF-8 ending in '\\n'");
     }
 
     sseEventFormatUtf8Test() {
@@ -340,14 +373,32 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
 
     restClientIoSseByteBudgetTest() {
         TestRestClientIo client();
-        # 4-byte UTF-8 character repeated 10,000 times = 40,000 bytes (> MaxSseErrorBodyBytes = 16,384)
-        string chunk = strmul("😀", 10000);
-        string truncated = client.testAppendSseErrorBody("", chunk);
-        assertTrue(truncated.size() <= RestClientIo::RestClientIo::MaxSseErrorBodyBytes,
-            sprintf("SSE error body byte size %d must not exceed MaxSseErrorBodyBytes (%d)",
-                truncated.size(), RestClientIo::RestClientIo::MaxSseErrorBodyBytes));
-        assertTrue(truncated.length() > 0, "truncated SSE error body is non-empty");
-        assertEq("😀", truncated.substr(0, 1), "truncated SSE error body preserves valid UTF-8 characters");
+        # 1 byte ('a') + 300,000 x 4-byte UTF-8 emoji = 1,200,001 bytes (> MaxSseErrorBodyBytes = 1,048,576 = 1 MiB)
+        # 1,048,576 - 1 = 1,048,575; 1,048,575 % 4 = 3, so a 4-byte emoji straddles the 1 MiB boundary and the
+        # exact longest valid UTF-8 prefix is 1 + 1,048,572 = 1,048,573 bytes.
+        int cap = RestClientIo::RestClientIo::MaxSseErrorBodyBytes;
+        int expected_bytes = 1 + ((cap - 1) / 4) * 4;
+        string chunk = "a" + strmul("😀", 300000);
+        assertGt(cap, chunk.size(), "premise: input exceeds MaxSseErrorBodyBytes (1 MiB)");
+
+        # Site 1: RestClientIo::appendSseErrorBodyChunk()
+        string truncated1 = client.testAppendSseErrorBody("", chunk);
+        assertEq(expected_bytes, truncated1.size(),
+            sprintf("appendSseErrorBodyChunk() returns exact longest valid UTF-8 prefix (%d <= %d bytes)",
+                expected_bytes, cap));
+        assertEq("a😀", truncated1.substr(0, 2), "appendSseErrorBodyChunk() preserves leading UTF-8 characters");
+        assertEq("😀", truncated1.substr(-1), "appendSseErrorBodyChunk() ends on a complete 4-byte UTF-8 character");
+
+        # Site 2: RestClientIoSseObservableStartOperation::appendErrorBody()
+        HttpClientIo::HttpClientConnectionManager mgr();
+        HttpClientStreamingIo::SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/events");
+        TestSseStartOp op(client, obs);
+        string truncated2 = op.testAppendErrorBody(chunk);
+        assertEq(expected_bytes, truncated2.size(),
+            sprintf("SseObservableStartOperation::appendErrorBody() returns exact longest valid UTF-8 prefix (%d <= %d bytes)",
+                expected_bytes, cap));
+        assertEq("a😀", truncated2.substr(0, 2), "appendErrorBody() preserves leading UTF-8 characters");
+        assertEq("😀", truncated2.substr(-1), "appendErrorBody() ends on a complete 4-byte UTF-8 character");
     }
 
     documentChunkerUtf8Test() {
@@ -364,6 +415,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                     "résumé": 2,
                     "naïve": 3,
                     "world": 4,
+                    "word": 5,
                 },
                 "unk_token": "[UNK]",
             },
@@ -379,6 +431,26 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertTrue(chunks.size() >= 2, "DocumentChunker produces multiple chunks");
         assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
         assertEq("résumé naïve", chunks[1].text, "second chunk slices UTF-8 bytes accurately without right-shift");
+
+        # Scaling check: UTF-8 byte conversion is hoisted once in chunkText() (not per chunk in buildChunk()),
+        # so doubling a multi-hundred-chunk ASCII document scales linearly rather than quadratically
+        QoreTokenizerUtils::DocumentChunker scale_chunker(tok_cfg, {
+            "chunk_size": 64,
+            "chunk_overlap": 8,
+        });
+        string doc1 = strmul("word ", 6000);
+        string doc2 = strmul("word ", 12000);
+        int t0 = clock_get_monotonic_us();
+        list<hash<auto>> c1 = scale_chunker.chunkText(doc1);
+        int d1 = clock_get_monotonic_us() - t0;
+        int t1 = clock_get_monotonic_us();
+        list<hash<auto>> c2 = scale_chunker.chunkText(doc2);
+        int d2 = clock_get_monotonic_us() - t1;
+        assertGt(c1.size(), c2.size(), "doubled document produces more chunks");
+        # Linear scaling gives ratio ~2.0; quadratic per-chunk conversion gives ~4.0; bound loosely at 3.3
+        float ratio = d1 > 0 ? float(d2) / float(d1) : 1.0;
+        assertLt(3.3, ratio, sprintf("DocumentChunker doubling ratio %.2f (d1=%dus, d2=%dus) must stay sub-quadratic",
+            ratio, d1, d2));
 %endif
     }
 }

@@ -3535,10 +3535,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - fixed multi-byte UTF-8 string offset bugs where byte counts (\c size(), \c bindex()) were passed to
-      character-based operations across standard modules, including \c FileLocationHandler, \c HttpServerUtil,
-      \c SqlUtil drivers (Oracle/PostgreSQL/MySQL/SQLite3/Firebird), \c DataProvider, \c RestClientIo, and
-      \c QoreTokenizerUtils (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
+    - fixed multi-byte UTF-8 string offset bugs in \c FileLocationHandler (option stripping), \c HttpServerUtil
+      (relative paths), \c OracleSqlUtilBase (database links), \c PgsqlSqlUtilBase (trigger sources), and
+      \c MysqlSqlUtil / \c Sqlite3SqlUtil / \c XdbcFirebirdSqlUtilBase (non-ASCII string defaults and MySQL column
+      comments kept their closing quote) (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now

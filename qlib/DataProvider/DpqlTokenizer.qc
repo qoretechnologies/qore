@@ -938,7 +938,7 @@ public class DpqlTokenizer {
                     break;
                 }
                 # Don't allow consecutive dots (e.g., @user..name)
-                if (ch == "." && value.length() > 0 && value[-1] == ".") {
+                if (ch == "." && value.val() && value[-1] == ".") {
                     break;
                 }
                 value += ch;

@@ -150,15 +150,17 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
         });
 
         list<hash<auto>> chunks();
+        # Convert the document to UTF-8 bytes once for all chunks (HFTokenizer offset_mapping uses UTF-8 byte offsets)
+        binary utf8_bytes = convert_encoding(text, "UTF-8").toBinary();
 
         # First chunk
-        push chunks, buildChunk(enc, text, 0);
+        push chunks, buildChunk(enc, text, utf8_bytes, 0);
 
         # Overflow chunks (from sliding window)
         if (exists enc.overflowing) {
             int idx = 1;
             foreach hash<auto> overflow in (enc.overflowing) {
-                push chunks, buildChunk(overflow, text, idx);
+                push chunks, buildChunk(overflow, text, utf8_bytes, idx);
                 ++idx;
             }
         }
@@ -181,12 +183,11 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
     }
 
     #! Builds a chunk hash from an encoding result
-    private hash<auto> buildChunk(hash<auto> encoding, string original_text, int idx) {
+    private hash<auto> buildChunk(hash<auto> encoding, string original_text, binary utf8_bytes, int idx) {
         list<int> input_ids = encoding.input_ids;
         int token_count = input_ids.size();
 
         # Determine UTF-8 byte offsets from offset_mapping (HFTokenizer returns UTF-8 byte offsets)
-        binary utf8_bytes = convert_encoding(original_text, "UTF-8").toBinary();
         int start_offset = 0;
         int end_offset = utf8_bytes.size();
         if (exists encoding.offset_mapping && encoding.offset_mapping.size() > 0) {

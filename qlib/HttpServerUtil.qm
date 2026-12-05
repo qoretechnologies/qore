@@ -289,6 +289,8 @@ module HttpServerUtil {
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - fixed @ref HttpServer::AbstractHttpRequestHandler::getRelativePath() "getRelativePath()" for multi-byte UTF-8
+      base paths (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" encloses a host in brackets only if it is an
       IPv6 address, also one with an IPv4 part or a zone ID, and not a hostname of hex digits only, and encodes every
       reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)

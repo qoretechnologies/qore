@@ -241,6 +241,8 @@ hash<auto> desc = {
 
 
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
+    - fixed unquoting non-ASCII string column defaults so the closing quote is not retained
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a date given in SQL (a default value, or the value of a column or update operator) is the ISO-8601 string that
       the driver binds for a date; it was given as a timestamp literal, which SQLite does not have
       (<a href="https://github.com/qoretechnologies/qore/issues/6586">issue 6586</a>)

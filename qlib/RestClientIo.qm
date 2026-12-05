@@ -4611,25 +4611,6 @@ rest.addSensitiveHeaders("Qorus-Token");
             return (remaining_us + 999) / 1000;
         }
 
-        #! Truncates a string at a character boundary so its byte length does not exceed \a max_bytes
-        static string truncateToByteLimit(string str, int max_bytes) {
-            if (max_bytes <= 0) {
-                return "";
-            }
-            if (str.size() <= max_bytes) {
-                return str;
-            }
-            string head = str.substr(0, max_bytes);
-            while (head.size() > max_bytes && head.length() > 0) {
-                int target = (head.length() * max_bytes) / head.size();
-                if (target >= head.length()) {
-                    target = head.length() - 1;
-                }
-                head = head.substr(0, target);
-            }
-            return head;
-        }
-
         #! Appends one stream chunk to a bounded text error body buffer.
         private string appendSseErrorBodyChunk(string error_body, auto chunk) {
             string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
@@ -4637,7 +4618,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (remaining <= 0) {
                 return error_body;
             }
-            return error_body + RestClientIo::truncateToByteLimit(chunk_str, remaining);
+            return error_body + truncate_to_byte_limit(chunk_str, remaining);
         }
 
         #! Sets the data serialization format
@@ -7424,7 +7405,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             return;
         }
         got_error_body = True;
-        error_body += RestClientIo::truncateToByteLimit(chunk_str, remaining);
+        error_body += truncate_to_byte_limit(chunk_str, remaining);
     }
 
     private raiseResponseError() {
@@ -8571,5 +8552,28 @@ public class RestClientSyncSseStream {
             rest.close();
         }
     }
+}
+
+#! Module-private helper: truncates a string at a UTF-8 character boundary so its byte length is at most \a max_bytes
+/** Always returns the longest valid UTF-8 prefix whose byte size is \<= \a max_bytes, in O(max_bytes) time.
+*/
+string sub truncate_to_byte_limit(string str, int max_bytes) {
+    if (max_bytes <= 0) {
+        return "";
+    }
+    if (str.size() <= max_bytes) {
+        return str;
+    }
+    string utf8 = convert_encoding(str, "UTF-8");
+    if (utf8.size() <= max_bytes) {
+        return utf8;
+    }
+    binary b = utf8.toBinary();
+    int cut = max_bytes;
+    # back up over any UTF-8 continuation bytes (10xxxxxx) at the cut boundary
+    while (cut > 0 && (b[cut] & 0xC0) == 0x80) {
+        --cut;
+    }
+    return cut > 0 ? b.substr(0, cut).toString("UTF-8") : "";
 }
 } # namespace RestClientIo

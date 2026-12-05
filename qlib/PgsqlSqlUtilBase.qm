@@ -242,6 +242,8 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - fixed multi-byte UTF-8 character offset handling when parsing PostgreSQL trigger sources
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - implemented the \c "nowait" and \c "skip_locked" modes of the SqlUtil
       @ref select_option_lock_wait "lock_wait" select option (PostgreSQL 9.5 and later), and the
       classification of the lock-not-available error (SQLSTATE \c 55P03), also with the \c jdbc driver

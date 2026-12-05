@@ -817,7 +817,8 @@ public class DpqlCompletionProvider {
             return NOTHING;
         }
 
-        string func_name = text.substr(name_start, id_end - name_start);
+        # name_start and id_end are UTF-8 byte offsets from getByte()
+        string func_name = text.toBinary().substr(name_start, id_end - name_start).toString("UTF-8");
 
         # Resolve to internal expression name
         *string resolved_name;

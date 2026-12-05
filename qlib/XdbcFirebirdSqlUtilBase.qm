@@ -237,6 +237,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
 
     @section xdbcfirebirdsqlutilbasev_0_2 XdbcFirebirdSqlUtilBase Module v0.2
+    - fixed unquoting non-ASCII string column defaults so the closing quote is not retained
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a string given in an SQL string literal (a default value, a comment, a value of the \c "in" operator, of a
       column operator or of an update operator) whose encoding is invalid or that has a NUL character is refused
       with \c VALUE-ERROR, and its quotes are doubled without a regular expression

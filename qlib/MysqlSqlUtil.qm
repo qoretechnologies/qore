@@ -205,6 +205,8 @@ hash<auto> desc = {
 
 
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
+    - fixed unquoting non-ASCII string column defaults and column comments so the closing quote is not retained
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a table of the connection's database is named in messages without the database, whose name messages do not
       show (@ref MysqlSqlUtil::MysqlTable::getMessageName() "MysqlTable::getMessageName()")
       (<a href="https://github.com/qoretechnologies/qore/issues/7018">issue 7018</a>)
