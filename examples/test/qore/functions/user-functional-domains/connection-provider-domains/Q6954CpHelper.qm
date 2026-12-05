@@ -45,4 +45,38 @@ public namespace Q6954CpHelper {
     public object sub getFor(string which) {
         return Conns::c{which}.get(False);
     }
+
+    #! holds a connection that the host gives the module, which the module uses for its callers
+    class Held {
+        public {
+            #! the connection that the host gave the module
+            static *ConnectionProvider::AbstractConnection c;
+        }
+    }
+
+    #! keeps a connection that the host creates: library code that holds a connection of the host privately and uses it
+    #! for whoever calls it (qore#6954)
+    public sub hold(ConnectionProvider::AbstractConnection c) {
+        Held::c = c;
+    }
+
+    #! uses the connection that the host gave the module for its caller
+    public auto sub held(string op) {
+        auto c = Held::c;
+        switch (op) {
+            case "get": return c.get(False);
+            case "async": return c.getAsync(False);
+            case "dp": return c.getDataProvider();
+            case "ping": return c.ping(PF_THROW_EXCEPTION);
+            case "poll": return c.getPollImpl();
+            case "pollreq": return c.startPollRequest("GET", "/", NOTHING, NOTHING, NOTHING);
+        }
+        throw "Q6954-ERROR", op;
+    }
+
+    #! returns an unconnected client of a connection that its caller gives it: library code that a restricted caller
+    #! gives a connection, such as one that the host lent it (qore#6954)
+    public object sub use(ConnectionProvider::AbstractConnection c) {
+        return c.get(False);
+    }
 }

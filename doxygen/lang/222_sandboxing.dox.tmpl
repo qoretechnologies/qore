@@ -1902,10 +1902,12 @@ authenticate();
     \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and
     \c THREAD_CLASS), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
     \c REFLECTION; see @ref util_3_0), and checks the caller where its code would use one of them for it: the
-    clients, pings and poll operations of its FTP, HTTP and file system connections are given only to code that may
-    use their domain itself, or that the host lent the connection, in whose methods the domain is lent; any other
-    connection that such code reaches, such as one that module code created in its initialization, or one that
-    library code uses for it, gives it none (\c PERMISSION-DENIED, see
+    clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
+    are given only to code that may use their domain itself, or that the host lent the connection, in whose methods
+    the domain is lent (a connection of a connection provider module that resolves names for the calling code is
+    lent too).  Any other connection that such code reaches, such as one that module code created in its
+    initialization, a copy that it made of a lent connection, or one that library code holds, gives it none; library
+    code acting for such code lends nothing, even with a connection that the host lent it (\c PERMISSION-DENIED, see
     @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains()
     "AbstractConnection::checkCallerClientDomains()").
 

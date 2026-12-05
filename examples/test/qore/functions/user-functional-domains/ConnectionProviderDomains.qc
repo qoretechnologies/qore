@@ -10,12 +10,16 @@
     \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and \c THREAD_CLASS in its module header, so a Program
     restricted from them (alone, together, with \c PO_LOCKDOWN without \c PO_NO_MODULES or with the options of a
     sandboxed Qorus interface), with or without a SandboxManager, loads it first or reuses it.  The members whose
-    module code creates the clients of its FTP, HTTP and file system connections (\c get(), \c getPollImpl(),
-    \c ping(), \c startPollConnect()) refuse code restricted from their domain with \c PERMISSION-DENIED, also through
-    other library code and through a call resolved at run time, unless the host lent it the connection; a refused
-    ping does not change the state of the connection; the Class object of a connection scheme is of no use to code
-    restricted from reflection; a connection of a provider module is lent; an unrestricted Program after a restricted
-    first load gets the clients (qore#6954).
+    module code creates the clients of its FTP, HTTP and file system connections (\c get(), \c getAsync(),
+    \c getPollImpl(), \c getDataProvider(), also of the \c filepoller and \c ftppoller subtypes, \c ping(),
+    \c startPollConnect(), \c startPollRequest()) refuse code restricted from their domain with \c PERMISSION-DENIED,
+    also through other library code and through a call resolved at run time, unless the host lent it the connection
+    and the borrower calls it itself: library code acting for the borrower gets nothing for it, with a lent
+    connection, a copy that the borrower makes, a connection that module code created in its initialization or a
+    connection that the host created and library code holds; the refusal says that the connection was not lent to the
+    caller; a refused ping does not change the state of the connection; the Class object of a connection scheme is of
+    no use to code restricted from reflection; a connection of a provider module is lent; an unrestricted Program
+    after a restricted first load gets the clients (qore#6954).
 
     A module that a Program has loaded is not checked again when another Program loads it, so each case runs in a
     child process of its own (\c connection-provider-domains/cp-domains-child.q); part 1 loads ConnectionProvider from
@@ -37,7 +41,7 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
 
         TmpDir tmp("qore-cp-domains-");
 
-        const Modes = ("ast", "ir", "jit");
+        const Modes = ("ast", "ir", "jit", "tiered");
         const Orders = ("restricted-first", "sandboxed-first", "unrestricted-first");
 
         #! the restrictions of the cases, with the domains of the checks that they restrict
@@ -61,10 +65,14 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
         #! the checks of each domain, in the order of the child (cp-domains-child.q)
         const DomainChecks = {
             "NETWORK": ("n.http.get", "n.ftp.get", "n.http.poll", "n.http.startpoll", "n.http.ping",
-                "n.http.ping.status", "n.helper.get", "n.call_method", "n.lent.http.get", "n.lent.ftp.get",
-                "n.lent.http.startpoll", "n.new.http"),
+                "n.http.ping.status", "n.helper.get", "n.call_method", "n.http.async", "n.ftp.async", "n.http.dp",
+                "n.http.dp.subtype", "n.http.pollreq", "n.init.lib.get", "n.lent.http.get", "n.lent.ftp.get",
+                "n.lent.http.startpoll", "n.lent.http.async", "n.lent.http.dp", "n.lent.lib.get", "n.copy.lib.get",
+                "n.new.http", "n.held.get", "n.held.async", "n.held.dp", "n.held.ping", "n.held.poll",
+                "n.held.pollreq", "n.ftp.dp.ftppoller", "n.lent.ftp.dp.ftppoller"),
             "FILESYSTEM": ("f.fs.get", "f.fs.poll", "f.fs.ping", "f.fs.ping.status", "f.helper.get",
-                "f.lent.fs.get", "f.new.fs"),
+                "f.lent.fs.get", "f.lent.lib.get", "f.new.fs", "f.fs.dp", "f.fs.dp.filepoller",
+                "f.lent.fs.dp", "f.lent.fs.dp.filepoller"),
             "REFLECTION": ("r.scheme", "r.cls", "r.subtypes"),
             "THREAD_CLASS": ("c.new.fs", "c.monitor"),
             "EXTERNAL_INFO": ("x.provider.url", "x.provider.get"),
@@ -153,28 +161,53 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
             # the module's code creates no client, ping or poll operation for code restricted from its domain with
             # a connection that it was not lent, also through other library code and a call resolved at run time,
             # and a refused ping does not change the state of the connection; a lent connection gives its clients
+            # to the borrower that calls it
             case "n.http.ping.status":
             case "f.fs.ping.status":
                 return "unchanged";
             case "n.lent.http.get": return "HTTPClient";
             case "n.lent.ftp.get": return "FtpClient";
             case "n.lent.http.startpoll": return "SocketPollOperation";
+            case "n.lent.http.async": return "HttpClientConnectionManager";
+            case "n.lent.http.dp": return "HttpClientDataProvider";
             # the sandbox's file system policy, which does not allow the directory, applies to a lent connection
-            case "f.lent.fs.get": return prog == "s" ? "FILESYSTEM-ACCESS-DENIED" : "Dir";
+            case "f.lent.fs.get":
+                return prog == "s" ? "FILESYSTEM-ACCESS-DENIED" : "Dir";
+            # under a sandbox, which governs the DataProvider module code that checks the provider's options, a
+            # restriction of REFLECTION refuses the check of its boolean "lock" option first (Reflection::Type), as
+            # DataProvider does not declare the domain yet (qore#6954, the DataProvider part of step 2)
+            case "f.lent.fs.dp":
+                if (prog == "s") {
+                    return dom.REFLECTION ? "INVALID-FUNCTION-ACCESS" : "FILESYSTEM-ACCESS-DENIED";
+                }
+                return "FileDataProvider";
+            # the poller's data provider is created for the borrower without file system access (its poller is not
+            # started here)
+            case "f.lent.fs.dp.filepoller": return "FileDelayedPollerDataProvider";
+            # the FTP poller's data provider of a lent connection connects to its (closed) port; the sandbox's network
+            # policy refuses the connection
+            case "n.lent.ftp.dp.ftppoller":
+                return prog == "s" ? "NETWORK-ACCESS-DENIED" : "SOCKET-CONNECT-ERROR";
             # the Class object of a scheme is of no use to code restricted from reflection
             case "r.scheme": return "HTTP connection";
             case "r.cls": return "INVALID-FUNCTION-ACCESS";
             case "r.subtypes": return "filepoller";
-            # code restricted from the file system cannot create a file system connection
+            # code restricted from a domain cannot create a connection of the domain
+            case "n.new.http":
+            case "f.new.fs":
+                return "PERMISSION-DENIED";
             case "c.new.fs": return dom.FILESYSTEM ? "PERMISSION-DENIED" : "FilesystemConnection";
             case "c.monitor": return "1";
             # a connection of a provider module that resolves names for the calling code is lent to a restricted
             # Program, as library code creates it; under a sandbox, which governs the module's code that it calls, the
             # connection is the sandboxed code's own, and gives no client of a domain that the sandbox restricts
             case "x.provider.url": return "http://127.0.0.1:1";
-            case "x.provider.get": return prog == "s" && dom.NETWORK ? "PERMISSION-DENIED" : "HTTPClient";
+            case "x.provider.get": return prog == "s" && dom.NETWORK ? "PERMISSION-DENIED (not lent)" : "HTTPClient";
         }
-        return "PERMISSION-DENIED";
+        # library code acting for the borrower gets nothing for it: with a lent connection, a copy that the borrower
+        # makes, a connection that module code created in its initialization, or a connection that the host created
+        # and library code holds
+        return "PERMISSION-DENIED (not lent)";
     }
 
     #! returns the output that the child gives for a restriction
@@ -208,7 +241,17 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
             "u.n.http.get=HTTPClient",
             "u.n.helper.get=HTTPClient",
             "u.n.http.startpoll=SocketPollOperation",
+            "u.n.http.async=HttpClientConnectionManager",
+            "u.n.http.dp=HttpClientDataProvider",
+            "u.n.http.pollreq=HttpRequestPollOperation",
+            "u.n.lent.lib.get=HTTPClient",
+            "u.n.held.get=HTTPClient",
+            "u.n.held.async=HttpClientConnectionManager",
             "u.f.fs.get=Dir",
+            "u.f.fs.dp=FileDataProvider",
+            "u.f.fs.dp.filepoller=FileDelayedPollerDataProvider",
+            # the FTP poller's data provider is created, and connects to the connection's (closed) port
+            "u.n.ftp.dp.ftppoller=SOCKET-CONNECT-ERROR",
             "u.r.subtypes=filepoller",
             "u.x.provider.get=HTTPClient",
             "cp=" + src,

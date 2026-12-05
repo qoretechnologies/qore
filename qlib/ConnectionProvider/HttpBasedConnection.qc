@@ -706,10 +706,15 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @return a poll operation for the async request
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+
         @since ConnectionProvider 3.0
     */
     Qore::AbstractPollOperation startPollRequest(string method, string path, auto body,
             *hash<auto> headers, *Logger::LoggerInterface logger) {
+        # the module's code starts the request only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
             getPingHeaders() + headers, logger);
     }

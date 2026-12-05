@@ -1195,6 +1195,10 @@ class MyDataProvider inherits AbstractDataProvider {
         creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
         (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
         be the creator's (qore#7262, qore#7862)
+        @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
+        @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
+        the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
+        checkCallerClientDomains(); qore#6954)
 
         @since ConnectionProvider 2.2
 
@@ -1205,6 +1209,9 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # the module's code creates the async clients of its own connection classes only for code that may use their
+        # domains itself, or that the connection was lent to, as get() (qore#6954)
+        checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
@@ -2491,8 +2498,11 @@ scheme://user:pass@hostname:port/path
         - in a method of a connection that unrestricted code created and lent to it, the domain is lent (see
           @ref sandbox_lent_objects), so it gets the connection's clients with the target that the connection's
           creator gave it
-        - any other connection that it reaches (one that module code created in its initialization, for example, or
-          one that library code uses for it) gives it no client, ping or poll operation: \c PERMISSION-DENIED
+        - any other connection that it reaches (one that module code created in its initialization, for example, one
+          that restricted code created, also a copy of a lent connection, or one that library code holds or uses for
+          it) gives it no client, async client, data provider, ping or poll operation, also through library code:
+          \c PERMISSION-DENIED; library code that acts for it lends nothing, also with a connection that the host lent
+          it and that it gives the library code (it calls the connection's methods itself and gives what they return)
 
         The calling code is decided by @ref Qore::SandboxManager::isCallerRestricted()
         "SandboxManager::isCallerRestricted()", so its parse options and the restrictions of a sandbox that governs it

@@ -193,6 +193,18 @@ class CallbackRestConnection inherits RestConnection {
     }
 }
 
+#! a REST connection whose synchronous client counts as bound to its creator's target: ConnectionProvider's code does
+#! not create the client of a connection of another module's class (qore#6954), so a copy that restricted code makes
+#! of it reaches the check of its creator proof, which the copy does not have (qore#7302)
+class BoundRestConnection inherits RestConnection {
+    constructor(string url) : RestConnection("bound", "bound", url, {"monitor": False}, {"data": "json"}) {
+    }
+
+    private bool hasBoundClient() {
+        return True;
+    }
+}
+
 class LentClientCreatorProofTest inherits QUnit::Test {
     public {
         #! the refusals of the binding of a manager to its client's target, proxy and CA locations
@@ -1091,10 +1103,9 @@ string sub host_retargeted_ws(object wsc, string url) {
         string url = sprintf("http://127.0.0.1:%d", plain_port);
         HttpConnection http("h", "h", url);
         assertEq("DONE", p.callFunction("mgr_request", http, url), "the lent connection, " + mode);
-        # refused by the copy itself, which checks its target against its creator's before it creates the manager
-        # (qore#7862): the copy's creator is the restricted code, so it may connect to no target; the manager's own
-        # refusal to be created for restricted code is the second defence (connection-creator-domains.qtest)
-        assertRegex(LentTargetDenied, p.callFunction("copy_request", http, url),
+        # refused: ConnectionProvider's code creates no async manager of a domain that the calling code is restricted
+        # from with a connection that was not lent to it (qore#6954), and the copy is the restricted code's own
+        assertRegex(ClientDomainDenied, p.callFunction("copy_request", http, url),
             "a copy that the restricted code made, " + mode);
         # its synchronous client is refused: ConnectionProvider's code creates no client of a domain that the calling
         # code is restricted from with a connection that was not lent to it (qore#6954), and the copy is the
@@ -1102,6 +1113,19 @@ string sub host_retargeted_ws(object wsc, string url) {
         assertEq("OK", p.callFunction("use_http_conn_sync", http), "the lent connection's synchronous client, " + mode);
         assertRegex(ClientDomainDenied, p.callFunction("copy_sync", http),
             "the synchronous client of a copy that the restricted code made, " + mode);
+        # the check of the creator proof of a copy's synchronous client (qore#7302), with a connection whose client
+        # ConnectionProvider's code does not create: the copy has no proof, so it may connect to no target
+        BoundRestConnection bound(url);
+        assertEq("OK", p.callFunction("use_http_conn_sync", bound), "the lent bound connection's synchronous client, "
+            + mode);
+        assertRegex(LentTargetDenied, p.callFunction("copy_sync", bound),
+            "the synchronous client of a copy of a bound connection that the restricted code made, " + mode);
+        # the copy checks its target against its creator's before it creates the manager (qore#7862), with a connection
+        # whose manager ConnectionProvider's code does not create: the copy's creator is the restricted code, so it may
+        # connect to no target; the manager's own refusal to be created for restricted code is the second defence
+        # (connection-creator-domains.qtest)
+        assertRegex(LentTargetDenied, p.callFunction("copy_request", bound, url),
+            "a copy of a bound connection that the restricted code made, " + mode);
         assertEq("DONE", p.callFunction("mgr_request", http, url), "the lent connection afterwards, " + mode);
         HttpConnection host_copy = http.copy();
         assertEq("DONE", p.callFunction("mgr_request", host_copy, url), "a copy that the host made and lent, " + mode);

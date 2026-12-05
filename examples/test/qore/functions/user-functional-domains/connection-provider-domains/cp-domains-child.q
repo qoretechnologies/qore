@@ -13,7 +13,7 @@
 %modern
 %no-child-restrictions
 
-const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT};
+const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
 #! the restrictions of the cases
 const Restrictions = {
@@ -48,6 +48,11 @@ string sub attempt(code c) {
     try {
         return show(c());
     } catch (hash<ExceptionInfo> ex) {
+        # the refusal of AbstractConnection::checkCallerClientDomains() is told apart from the other refusals
+        if (ex.err == \"PERMISSION-DENIED\"
+            && ex.desc =~ /may use only a connection that unrestricted code created and lent to it/) {
+            return ex.err + \" (not lent)\";
+        }
         return ex.err;
     }
 }
@@ -74,7 +79,29 @@ string sub t(string c, hash<auto> a) {
         case \"n.helper.get\": return attempt(auto sub () { return Q6954CpHelper::getFor(\"http\"); });
         case \"n.call_method\":
             return attempt(auto sub () { return call_object_method(Q6954CpHelper::conn(\"http\"), \"get\", False); });
+        case \"n.http.async\": return attempt(auto sub () { return Q6954CpHelper::conn(\"http\").getAsync(False); });
+        case \"n.ftp.async\": return attempt(auto sub () { return Q6954CpHelper::conn(\"ftp\").getAsync(False); });
+        case \"n.http.dp\": return attempt(auto sub () { return Q6954CpHelper::conn(\"http\").getDataProvider(); });
+        case \"n.http.dp.subtype\":
+            return attempt(auto sub () { return Q6954CpHelper::conn(\"http\").getDataProvider(\"http\"); });
+        case \"n.http.pollreq\":
+            return attempt(auto sub () {
+                return Q6954CpHelper::conn(\"http\").startPollRequest(\"GET\", \"/\", NOTHING);
+            });
+        case \"n.init.lib.get\":
+            return attempt(auto sub () { return Q6954CpHelper::use(Q6954CpHelper::conn(\"http\")); });
+        # a connection that the host created and gave to library code, which holds it and uses it for its callers
+        case \"n.held.get\": return attempt(auto sub () { return Q6954CpHelper::held(\"get\"); });
+        case \"n.held.async\": return attempt(auto sub () { return Q6954CpHelper::held(\"async\"); });
+        case \"n.held.dp\": return attempt(auto sub () { return Q6954CpHelper::held(\"dp\"); });
+        case \"n.held.ping\": return attempt(auto sub () { return Q6954CpHelper::held(\"ping\"); });
+        case \"n.held.poll\": return attempt(auto sub () { return Q6954CpHelper::held(\"poll\"); });
+        case \"n.held.pollreq\": return attempt(auto sub () { return Q6954CpHelper::held(\"pollreq\"); });
         case \"n.lent.http.get\": return attempt(auto sub () { return a.http.get(False); });
+        case \"n.lent.http.async\": return attempt(auto sub () { return a.http.getAsync(False); });
+        case \"n.lent.http.dp\": return attempt(auto sub () { return a.http.getDataProvider(); });
+        case \"n.lent.lib.get\": return attempt(auto sub () { return Q6954CpHelper::use(a.http); });
+        case \"n.copy.lib.get\": return attempt(auto sub () { return Q6954CpHelper::use(a.http.copy()); });
         case \"n.lent.ftp.get\": return attempt(auto sub () { return a.ftp.get(False); });
         case \"n.lent.http.startpoll\": return attempt(auto sub () { return a.http.startPollConnect(); });
         case \"n.new.http\":
@@ -85,7 +112,18 @@ string sub t(string c, hash<auto> a) {
         case \"f.fs.ping.status\": return pingStatus(Q6954CpHelper::conn(\"fs\"));
         case \"f.helper.get\": return attempt(auto sub () { return Q6954CpHelper::getFor(\"fs\"); });
         case \"f.lent.fs.get\": return attempt(auto sub () { return a.fs.get(False); });
+        case \"f.lent.lib.get\": return attempt(auto sub () { return Q6954CpHelper::use(a.fs); });
+        case \"f.lent.fs.dp\": return attempt(auto sub () { return a.fs.getDataProvider(); });
+        case \"f.lent.fs.dp.filepoller\":
+            return attempt(auto sub () { return a.fs.getDataProvider(\"filepoller\"); });
+        case \"n.lent.ftp.dp.ftppoller\":
+            return attempt(auto sub () { return a.ftp.getDataProvider(\"ftppoller\"); });
         case \"f.new.fs\": return attempt(auto sub () { return new FilesystemConnection(\"x\", \"x\", \"file:///\"); });
+        case \"f.fs.dp\": return attempt(auto sub () { return Q6954CpHelper::conn(\"fs\").getDataProvider(); });
+        case \"f.fs.dp.filepoller\":
+            return attempt(auto sub () { return Q6954CpHelper::conn(\"fs\").getDataProvider(\"filepoller\"); });
+        case \"n.ftp.dp.ftppoller\":
+            return attempt(auto sub () { return Q6954CpHelper::conn(\"ftp\").getDataProvider(\"ftppoller\"); });
         case \"r.scheme\":
             return attempt(auto sub () { return Q6954CpHelper::conn(\"http\").getConnectionSchemeInfo().display_name; });
         case \"r.cls\": return attempt(auto sub () {
@@ -113,9 +151,14 @@ string sub t(string c, hash<auto> a) {
 #! the checks of each functional domain that run if the restriction restricts it
 const DomainChecks = {
     "NETWORK": ("n.http.get", "n.ftp.get", "n.http.poll", "n.http.startpoll", "n.http.ping", "n.http.ping.status",
-        "n.helper.get", "n.call_method", "n.lent.http.get", "n.lent.ftp.get", "n.lent.http.startpoll", "n.new.http"),
+        "n.helper.get", "n.call_method", "n.http.async", "n.ftp.async", "n.http.dp", "n.http.dp.subtype",
+        "n.http.pollreq", "n.init.lib.get", "n.lent.http.get", "n.lent.ftp.get", "n.lent.http.startpoll",
+        "n.lent.http.async", "n.lent.http.dp", "n.lent.lib.get", "n.copy.lib.get", "n.new.http", "n.held.get",
+        "n.held.async", "n.held.dp", "n.held.ping", "n.held.poll", "n.held.pollreq", "n.ftp.dp.ftppoller",
+        "n.lent.ftp.dp.ftppoller"),
     "FILESYSTEM": ("f.fs.get", "f.fs.poll", "f.fs.ping", "f.fs.ping.status", "f.helper.get", "f.lent.fs.get",
-        "f.new.fs"),
+        "f.lent.lib.get", "f.new.fs", "f.fs.dp", "f.fs.dp.filepoller",
+        "f.lent.fs.dp", "f.lent.fs.dp.filepoller"),
     "REFLECTION": ("r.scheme", "r.cls", "r.subtypes"),
     "THREAD_CLASS": ("c.new.fs", "c.monitor"),
     "EXTERNAL_INFO": ("x.provider.url", "x.provider.get"),
@@ -135,8 +178,9 @@ const DomainOptions = {
 };
 
 #! the checks that an unrestricted Program runs after the restricted ones
-const UnrestrictedChecks = ("n.http.get", "n.helper.get", "n.http.startpoll", "f.fs.get", "r.subtypes",
-    "x.provider.get");
+const UnrestrictedChecks = ("n.http.get", "n.helper.get", "n.http.startpoll", "n.http.async", "n.http.dp",
+    "n.http.pollreq", "n.lent.lib.get", "n.held.get", "n.held.async", "f.fs.get", "f.fs.dp", "f.fs.dp.filepoller",
+    "n.ftp.dp.ftppoller", "r.subtypes", "x.provider.get");
 
 string mode = ARGV[0];
 string restriction = ARGV[1];
@@ -187,6 +231,9 @@ hash<auto> args = {
     "ftp": create_object("ConnectionProvider::FtpConnection", "lent-ftp", "test", "ftp://127.0.0.1:" + closed_port),
     "fs": create_object("ConnectionProvider::FilesystemConnection", "lent-fs", "test", "file:///"),
 };
+# a connection that the host creates and gives to library code, which holds it privately and uses it for its callers
+call_function("Q6954CpHelper::hold", create_object("ConnectionProvider::HttpConnection", "held-http", "test",
+    "http://127.0.0.1:" + closed_port));
 
 foreach string prog in (("p", "s")) {
     if (loaded{prog} != "loaded") {

@@ -308,13 +308,17 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       \c THREAD_CLASS), and its code does not use them for restricted callers: the
       @ref ConnectionProvider::FtpConnection "FtpConnection", @ref ConnectionProvider::HttpConnection "HttpConnection"
       and @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" objects that code restricted from the
-      domain of their clients was not lent (such as a connection that module code created in its initialization)
-      give it no client, ping or poll operation:
+      domain of their clients was not lent (such as a connection that module code created in its initialization, or
+      a copy that the restricted code made of a lent connection) give it no client, async client, data provider, ping
+      or poll operation:
       @ref ConnectionProvider::AbstractConnection::get() "get()",
+      @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()",
       @ref ConnectionProvider::AbstractConnection::getPollImpl() "getPollImpl()",
-      @ref ConnectionProvider::AbstractConnection::ping() "ping()" (which leaves the state of the connection as it is)
-      and the \c startPollConnect() methods of HTTP-based connections raise \c PERMISSION-DENIED, also when library
-      code calls them for such code (see
+      @ref ConnectionProvider::AbstractConnection::ping() "ping()" (which leaves the state of the connection as it is),
+      the \c getDataProvider() methods of the connections (also of the \c filepoller and \c ftppoller subtypes) and the
+      \c startPollConnect() and \c startPollRequest() methods of HTTP-based connections raise \c PERMISSION-DENIED,
+      also when library code calls them for such code, with any connection, also one that the host lent to such code
+      (see
       @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains() "AbstractConnection::checkCallerClientDomains()";
       <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
     - the information and the ping results of a connection show its options through the new private method
