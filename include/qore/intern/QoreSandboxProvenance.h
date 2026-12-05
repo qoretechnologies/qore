@@ -201,6 +201,18 @@ DLLLOCAL bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm);
 /** The caller is sandboxed as decided by qore_caller_is_sandboxed(); see qore_sandbox_current_code_created()
 */
 DLLLOCAL bool qore_caller_created_object(const QoreObject& obj);
+//! Returns true if the calling code may change an object as its owner, as qore_caller_created_object() decides, for the
+//! owner checks (SandboxManager::checkObjectOwnedByCaller(), SandboxManager::isObjectOwnedByCaller(),
+//! qore_caller_owns_object(), qore_check_caller_owns_object(); qore#8570)
+/** The provenance frame that the call of a method of \a obj applied for it as its receiver does not count when it is
+    the innermost frame: the object's provenance governs what the object's code does, not whether the code that called
+    the method may change the object, so trusted code may change an object that trusted code created while it served
+    sandboxed code (one that is governed by a sandbox but owned by none), as it may change any object.  Every other
+    frame counts, as do the Programs of the stack and the sandboxes of the thread: sandboxed code that called the
+    method, code that it gave other code (a closure) and code that acts for it (a method of another object of its
+    provenance) are decided as before.  Fails closed as qore_caller_created_object()
+*/
+DLLLOCAL bool qore_owner_check_caller_created_object(const QoreObject& obj);
 //! Returns the context of the current code that an object whose provenance is \a creation is transferred to, or
 //! nullptr (qore#6842)
 /** Only for code that a sandbox at the enforcement level of tenant isolation governs, every such sandbox of which

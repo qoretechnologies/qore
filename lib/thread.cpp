@@ -15309,6 +15309,23 @@ bool qore_caller_created_object(const QoreObject& obj) {
     return qore_sandbox_current_code_created(owner, owner);
 }
 
+bool qore_owner_check_caller_created_object(const QoreObject& obj) {
+    ThreadData* td = thread_data.get();
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
+        const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
+        // the innermost frame is the one that the call of a method of the object applied for it: the code that called
+        // the method decides (qore#8570); unknown (-1) counts as sandboxed (fails closed)
+        if (rp.receiver == &obj && rp.frame == td->sandbox_provenance) {
+            if (!qore_caller_sandbox_state_intern(nullptr, false, rp.frame)) {
+                return true;
+            }
+            const QoreSandboxContext* owner = qore_object_private::get(obj)->getSandboxOwner();
+            return qore_sandbox_current_code_created(owner, owner);
+        }
+    }
+    return qore_caller_created_object(obj);
+}
+
 QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext* creation) {
     if (!creation) {
         return nullptr;

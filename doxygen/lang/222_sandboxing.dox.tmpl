@@ -1275,7 +1275,13 @@ authenticate();
     @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" call made by code that
     no sandbox governs, but not one that host code makes while it serves sandboxed code.  An object that trusted code
     creates while it serves sandboxed code, such as a shared object that it creates lazily for its first caller, is governed
-    by that code's sandbox but owned by no sandbox.  Trusted code that creates an object for the sandboxed code that
+    by that code's sandbox but owned by no sandbox.  Trusted code may change such an object, as it may change any
+    object: the owner check of a method of the object
+    (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()",
+    @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()") decides for the code
+    that called the method, as the object's provenance governs only what the object's code does; sandboxed code that
+    called it, a closure that sandboxed code gave other code and the method of another object of its provenance are
+    code that acts for sandboxed code, and are refused as before.  Trusted code that creates an object for the sandboxed code that
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level

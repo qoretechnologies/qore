@@ -3725,13 +3725,13 @@ bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpo
 }
 
 bool qore_caller_owns_object(const QoreObject& obj) {
-    return qore_caller_created_object(obj);
+    return qore_owner_check_caller_created_object(obj);
 }
 
 int qore_check_caller_owns_object(const QoreObject& obj, const char* what, ExceptionSink* xsink) {
     assert(what);
     assert(xsink);
-    if (qore_caller_created_object(obj)) {
+    if (qore_owner_check_caller_created_object(obj)) {
         return 0;
     }
     xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "

@@ -3123,7 +3123,9 @@ static auto SandboxManager::callDetached(code call, *softlist<auto> call_args) {
     @ref sandbox_process_wide_registries "process-wide registrations") may change an object only if its sandbox created
     it: if every sandbox manager that governs the code also governed the creation of the object (see
     @ref sandbox_object_ownership).  The check fails closed: sandboxed code that no sandbox manager governs, and code
-    whose sandbox cannot be resolved, owns no object.
+    whose sandbox cannot be resolved, owns no object.  In a method of \a obj, the code that called the method decides:
+    the object's own provenance, which governs what the object's code does, does not make trusted code that calls the
+    method act for sandboxed code (see @ref sandbox_object_ownership).
 
     A setter that replaces state that other code relies on, such as the logger of an object that is shared with other
     code, uses checkObjectOwnedByCaller() to refuse a caller that does not own the object; trusted infrastructure that
@@ -3148,7 +3150,7 @@ if (logger && SandboxManager::isObjectOwnedByCaller(child)) {
     @since %Qore 3.0
 */
 static bool SandboxManager::isObjectOwnedByCaller(object obj) [flags=RET_VALUE_ONLY] {
-    return qore_caller_created_object(*obj);
+    return qore_caller_owns_object(*obj);
 }
 
 //! Refuses a change to the given object by sandboxed code whose sandbox did not create it
