@@ -1818,7 +1818,8 @@ QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
         class_ctx = nullptr;
     }
-    // the member first: a call of a method, the usual one, has no member of the name to pin and looks nothing up here
+    // the name is a member of the class or of the class context: the code that it holds now is the one that the call
+    // runs, whatever the arguments do to the member (qore#8409, qore#8419)
     QoreValue mv = cls->getMemberCode(o, nme, class_ctx, xsink);
     if (*xsink) {
         return QoreValue();
