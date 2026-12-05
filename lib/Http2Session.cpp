@@ -4877,6 +4877,7 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
             if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
                 it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                tmp.clear();
                 it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
