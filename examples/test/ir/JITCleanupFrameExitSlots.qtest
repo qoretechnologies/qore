@@ -70,6 +70,8 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         addTestCase("a function under the threshold is unchanged", \testUnder());
         addTestCase("a function without a frame gets one for the slots of its merged exit", \testNewFrame());
         addTestCase("AOT: qcc moves the exit slots of a function above the threshold", \testAot());
+        addTestCase("the comparison of the code does not depend on the number of digits of the addresses",
+            \testNormalizeAddresses());
         set_return_value(main());
     }
 
@@ -393,19 +395,21 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     #! returns \a code in a form that does not depend on the run: the addresses of the runtime's objects, which the
     #! code has as constants, and the numbers in the names of the functions vary between runs (as in
     #! JITCleanupFrameIntrinsic.qtest)
+    /** \a code is the define of one function (getBigDefine()), which has the addresses of the runtime's objects as
+        the operands of \c inttoptr constant expressions, whatever their number of digits (a debug build's heap can be
+        below 100,000,000; qore#8676): each distinct one is replaced with \c ADDR<n> in the order of its first
+        appearance.  No other constant is an address (the masks of the boxed values are the same in every run), so
+        none other is replaced.
+    */
     private static string normalize(string code) {
         hash<string, string> addrs;
-        foreach *string addr in (regex_extract(code, "\\b([0-9]{9,})\\b", RE_Global)) {
-            if (addr && !addrs{addr}) {
-                addrs{addr} = sprintf("ADDR%d", addrs.size());
-            }
-        }
         list<string> rv = ();
         foreach string line in (code.split("\n")) {
             line = regex_subst(line, "@\"?([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+\"?", "@$1", RE_Global);
-            foreach *string addr in (regex_extract(line, "\\b([0-9]{9,})\\b", RE_Global)) {
+            foreach *string addr in (regex_extract(line, "inttoptr \\(i64 ([0-9]+) to ", RE_Global)) {
                 if (addr) {
-                    line = regex_subst(line, "\\b" + addr + "\\b", addrs{addr}, RE_Global);
+                    line = replace(line, "inttoptr (i64 " + addr + " to ", "inttoptr (i64 " + addressName(\addrs, addr)
+                        + " to ");
                 }
             }
             # the alignment of an access at a constant address is that of the address
@@ -415,6 +419,38 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
             rv += line;
         }
         return rv.join("\n");
+    }
+
+    #! returns the name of \a addr in \a addrs, which gets the next name if it has none
+    private static string addressName(reference<hash<string, string>> addrs, string addr) {
+        return addrs{addr} ?? (addrs{addr} = sprintf("ADDR%d", addrs.size()));
+    }
+
+    #! returns the define of a function of the form that the JIT dumps, with the objects at \a base and above it
+    private static string addressDefine(int base) {
+        return sprintf("define void @\"big@12_3\"(ptr %%0) #4 {\n"
+            "  %%2 = load i64, ptr inttoptr (i64 %d to ptr), align 16\n"
+            "  call void @qore_rt_x(ptr nonnull inttoptr (i64 %d to ptr), i64 -281474976710656, ptr %%2)\n"
+            "  %%3 = and i64 %%2, -281474976710656\n"
+            "  %%4 = getelementptr inbounds i8, ptr inttoptr (i64 %d to ptr), i64 8\n"
+            "  %%5 = add i64 %%3, 1048576\n"
+            "}",
+            base, base + 0x2000, base);
+    }
+
+    #! normalize() replaces the addresses of a function whatever their number of digits (qore#8676)
+    testNormalizeAddresses() {
+        string expected = "define void @big(ptr %0) #4 {\n"
+            "  %2 = load i64, ptr inttoptr (i64 ADDR0 to ptr), align A\n"
+            "  call void @qore_rt_x(ptr nonnull inttoptr (i64 ADDR1 to ptr), i64 -281474976710656, ptr %2)\n"
+            "  %3 = and i64 %2, -281474976710656\n"
+            "  %4 = getelementptr inbounds i8, ptr inttoptr (i64 ADDR0 to ptr), i64 8\n"
+            "  %5 = add i64 %3, 1048576\n"
+            "}";
+        # a heap with addresses of 15, 9, 8 and 5 digits
+        foreach int base in ((0x5a0c3e120000, 0x10000000, 0x2000000, 0x10000)) {
+            assertEq(expected, normalize(addressDefine(base)), sprintf("base %d", base));
+        }
     }
 
     private static string quote(string value) {

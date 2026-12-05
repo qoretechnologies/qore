@@ -1735,7 +1735,10 @@ no PHI with an incoming value per edge forms, and the loads, stores and inline
 releases stay as they are, through constant GEPs of the frame. It runs after the
 slot simplification (`simplifyLocalSlots()`), whose work on these allocas it
 keeps, from the one site of every mode (JIT, the size reference mode and qcc), so
-the code is the same in all of them; it removes the lifetime markers of the
+the rule and the threshold are the same in all of them (the JIT and qcc lower the
+same function differently, so they count different edges, ex: 365 in the JIT and
+243 in qcc for the calls function of 60 statements, and the move can happen in one
+and not the other); it removes the lifetime markers of the
 allocas that it moves, adds their slots after the others (the frame is resized,
 or made for them if the function had none) and drops their stores of zero before
 anything else uses them, as `finalizeCleanupFrame()` does. A function under the

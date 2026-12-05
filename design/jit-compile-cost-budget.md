@@ -288,11 +288,15 @@ most of the speed but grew `.text` by up to 23%, as it stores the incoming value
 keep only the stores that the code already has. The functions of the perf rows have merged exits under the threshold,
 so their code is unchanged.
 
-The edge count (`QoreIRToLLVM::exitEdges()`) is a lower bound of the exit that the optimizer makes: it counts the
-direct predecessors of the four heads of the exit before the optimizer merges blocks, so the exception edges that reach
-`error_return` through release chains, the `exception_receivers` switch or the edges that restore the implicit context
-are not counted. A function can be under the threshold by the count and still have a larger exit after merging; that
-costs compile time only, never correctness, as the code does the same either way.
+The edge count (`QoreIRToLLVM::exitEdges()`) is an estimate of the exit that the optimizer makes, not a bound in either
+direction: it counts the direct predecessors of the four heads of the exit before the optimizer merges blocks, so the
+exception edges that reach `error_return` through release chains, the `exception_receivers` switch or the edges that
+restore the implicit context are not counted, while some counted edges are merged away (calls-400 counts 2405 edges
+and has about 1999 PHI incoming values after optimization; rtstack-400 4075 and about 4063). A function can be under
+the threshold by the count and still have a larger exit after merging, or the reverse; that costs compile time only,
+never correctness, as the code does the same either way. The JIT and qcc lower the same function differently, so their
+counts differ (calls-60: 365 in the JIT, 243 in qcc): the rule and the threshold are the same in every mode, the code
+is not.
 
 The moved slots are permanent 8-byte slots of the frame, without the lifetime markers that the allocas had, so they
 take stack for the whole call: `exit-edges=315 exit-slots=217` is about 1.7 KB of frame, and deep recursion through

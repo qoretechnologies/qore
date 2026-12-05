@@ -1131,15 +1131,16 @@ private:
     //! The default of getExitFrameSlotEdges()
     /** In the rtstack and calls functions of 200 to 800 statements of qore#8317, the optimized merged exit has PHIs
         of 2063 to 8063 incoming values (rtstack) and 999 to 3999 (calls), one per predecessor of the exit after the
-        optimizer merges its blocks; the threshold counts the edges into the exit's heads before optimization
-        (exitEdges(), fewer than that), and is low enough that a function has no PHI of more incoming values than it
-        from that exit; the functions of the perf rows have fewer edges (their code is not changed)
+        optimizer merges its blocks; the threshold is compared with the edges into the exit's heads before
+        optimization (exitEdges()), which is an estimate of that number, not a bound in either direction; the
+        functions of the perf rows have fewer edges (their code is not changed)
     */
     static constexpr size_t DefaultExitFrameSlotEdges = 256;
     //! Returns the most edges into the merged exit of a function (exitEdges()) whose allocas that the exit reads are
     //! not made slots of the cleanup frame (finalizeExitFrameSlots()): QORE_JIT_EXIT_FRAME_SLOT_EDGES, or
     //! DefaultExitFrameSlotEdges by default; 0 turns the move off (qore#8382)
-    /** The same in every mode (JIT, the size reference mode and AOT), so that the code does not depend on the mode
+    /** The same rule and threshold in every mode (JIT, the size reference mode and AOT); the JIT and qcc lower the
+        same function differently, so their edge counts differ and the move can happen in one and not the other
     */
     static size_t getExitFrameSlotEdges();
     //! Returns the predecessor edges of the heads of the merged exit of the function being lowered: the error return

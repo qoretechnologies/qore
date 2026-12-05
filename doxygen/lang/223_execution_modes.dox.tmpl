@@ -280,8 +280,11 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     When that exit has more than 256 incoming edges (\c QORE_JIT_EXIT_FRAME_SLOT_EDGES sets the number; \c 0 turns
     this off), the values that it reads are kept in the function's stack frame instead of in registers, so that the
     code generation of a large function does not merge one value for each of thousands of edges, which made it grow
-    with the square of the function's size on x86-64.  It changes only the form of the code, not what it does, and
-    it is the same in every execution mode, \c qcc included (since %Qore 3.0;
+    with the square of the function's size on x86-64.  It changes only the form of the code, not what it does.  The
+    same rule and number apply in every execution mode, \c qcc included, and the variable is read by \c qcc, so it
+    changes the code that \c qcc compiles too; as the JIT and \c qcc generate different code for the same function,
+    their exits can have different numbers of edges, so the change can apply in one and not in the other (since
+    %Qore 3.0;
     <a href="https://github.com/qoretechnologies/qore/issues/8382">issue 8382</a>).
 
     @subsubsection jit_function_split Splitting Large Functions
