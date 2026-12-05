@@ -1729,6 +1729,30 @@ DLLLOCAL int statvfs(const char* path, struct statvfs* buf);
 DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 #endif
 
+#ifndef _Q_WINDOWS
+//! creates a pipe whose two ends are close-on-exec, so that no program that the process starts inherits them (qore#8641)
+/** A pipe end that a program started by another thread inherits stays open while that program runs: the reader of
+    the pipe then sees no end of the input until that unrelated program ends.  Where the system has pipe2() the flag is
+    set atomically; elsewhere (macOS) it is set with fcntl() right after pipe(), and a program that another thread
+    starts between the two calls still inherits the ends: such a system has no call that closes the window.  A child
+    that must get an end as a standard descriptor gets it with dup2(), which clears the flag on the copy.
+
+    @param fds the descriptors of the pipe: [0] the end for reading, [1] the end for writing
+
+    @return 0 for OK, -1 for an error (errno is set, and no descriptor is left open)
+*/
+DLLLOCAL int q_pipe_cloexec(int fds[2]);
+#endif
+
+//! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
+//! (glibc, musl, FreeBSD: \c "e"), or an empty string; append it to the mode: <tt>fopen(path, "r" QORE_FOPEN_CLOEXEC)</tt>
+//! (qore#8641)
+#if defined(__linux__) || defined(__FreeBSD__)
+#define QORE_FOPEN_CLOEXEC "e"
+#else
+#define QORE_FOPEN_CLOEXEC ""
+#endif
+
 //! Helps dereference values outside of locks
 class SafeDerefHelper {
 public:

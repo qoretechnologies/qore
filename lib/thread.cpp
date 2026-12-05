@@ -3589,7 +3589,8 @@ static int qore_cancel_wakeup_create() {
     return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 #else
     int fds[2];
-    if (pipe(fds)) {
+    // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
+    if (q_pipe_cloexec(fds)) {
         return -1;
     }
     if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {

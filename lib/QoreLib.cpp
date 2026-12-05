@@ -34,6 +34,9 @@
 
 #include <exception>
 #include <unistd.h>
+#ifndef _Q_WINDOWS
+#include <fcntl.h>
+#endif
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -3629,7 +3632,8 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+    rc = open(path, O_RDONLY | O_CLOEXEC);
     if (rc != -1) {
         close(rc);
         return true;
@@ -3651,7 +3655,8 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
+    rc = open(path, O_RDONLY | O_CLOEXEC);
     if (rc != -1) {
         close(rc);
         return true;
@@ -4361,6 +4366,30 @@ int q_fstatvfs(const char* filepath, struct statvfs* buf) {
     ON_BLOCK_EXIT(free, dir);
 
     return statvfs(dir, buf);
+}
+#endif
+
+#ifndef _Q_WINDOWS
+int q_pipe_cloexec(int fds[2]) {
+#ifdef HAVE_PIPE2
+    return pipe2(fds, O_CLOEXEC) ? -1 : 0;
+#else
+    // not atomic: a program that another thread starts before the flag is set inherits the ends (see the declaration)
+    if (pipe(fds)) {
+        return -1;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int flags = fcntl(fds[i], F_GETFD);
+        if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
+            int err = errno;
+            close(fds[0]);
+            close(fds[1]);
+            errno = err;
+            return -1;
+        }
+    }
+    return 0;
+#endif
 }
 #endif
 

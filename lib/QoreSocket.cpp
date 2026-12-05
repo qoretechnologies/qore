@@ -7648,7 +7648,9 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        fd = ::socket(domain, type, protocol);
+        // close-on-exec atomically where the platform supports it, so that a program that another thread starts
+        // meanwhile does not inherit the socket (qore#8641); the flag is set again below for the test transport
+        fd = qore_socket_cloexec(domain, type, protocol);
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
