@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires ../../../../TestInterpreter.qm
 %requires ../../../../ExecModeHarness.qm
 
@@ -16,8 +17,8 @@
 #! Tests the value that Program::getExecMode() returns (qore#8529)
 /** It is a member of the ExecMode enum that the method declares, not the member's integer value, which an
     \c ExecMode or \c enum<ExecMode> variable did not accept.  The checks are in get-exec-mode-enum-worker.qr, which
-    is run in each execution mode and on the IR tier; every run must give the results below, but for the mode of its
-    own process.
+    is run in each execution mode, on the IR tier and compiled with qcc; every run must give the results below, but
+    for the mode of its own process.
 */
 class GetExecModeEnumTest inherits QUnit::Test {
     private {
@@ -31,6 +32,7 @@ class GetExecModeEnumTest inherits QUnit::Test {
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
+        addTestCase("compiled program", \testCompiledProgram());
 
         set_return_value(main());
     }
@@ -47,6 +49,22 @@ class GetExecModeEnumTest inherits QUnit::Test {
     testIrTier() {
         checkWorkerOutput("ir-tier", "tiered", ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b "
             "--enable-debug --exec-mode=tiered %s", libqore_dir, qore_bin, getWorker())));
+    }
+
+    #! the worker compiled with qcc: its calls are native code
+    testCompiledProgram() {
+        TmpDir tmp("qore-get-exec-mode-enum-");
+        string exe = tmp.path + DirSep + "get-exec-mode-enum";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s --strip-source -o %s %s 2>&1", libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, getWorker()));
+        assertTrue(is_file(exe), "compiled program: " + compile_out);
+        # the output on stdout followed by the output on stderr, apart from the module loader's warnings and the
+        # native compilation trace, which are not output of the program
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+        assertEq(0, res.rc, sprintf("aot: exit status (output: %y)", res.out));
+        # a compiled %modern program runs in the default mode of %modern code
+        checkWorkerOutput("aot", "tiered", res.out);
     }
 
     private string getWorker() {
