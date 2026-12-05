@@ -27366,6 +27366,14 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     if (!variant) {
         return false;
     }
+    // a call of a method of an object of another class than the one resolved is made by the slow path, as the AST
+    // interpreter makes it (by name for a class other than a Program copy of the resolved one): the access of the
+    // method found for the object's class is decided first, before the sandboxed rule below, so that the error of a
+    // call that both refuse does not depend on the calls that the site made before (qore#8571); a static method
+    // called through an object is bound to the receiver's declared class (qore#5990)
+    if (o->getClass() != qc && o->getClass() != method->getClass() && !method->isStatic()) {
+        return false;
+    }
     // the sandboxed rule of non-public method calls (qore#7102), in the class context of the caller
     if (qore_sandboxed_code_active()
             && qore_rt_fast_method_call_denied(o, method, variant, xsink)) {
@@ -27392,10 +27400,6 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         return false;
     }
     if (!uvb->hasCachedFunction() && !uvb->getCachedIR()) {
-        return false;
-    }
-    // a static method called through an object is bound to the receiver's declared class (qore#5990)
-    if (o->getClass() != qc && o->getClass() != method->getClass() && !method->isStatic()) {
         return false;
     }
     if (int entry = qore_object_private::checkFastCallEntry(o)) [[unlikely]] {
