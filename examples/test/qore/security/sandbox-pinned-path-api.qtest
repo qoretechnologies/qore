@@ -1,0 +1,562 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - pinned directories opened without following links, openat()/renameat()/unlinkat() with O_NOFOLLOW and the open flags of the platform
+
+# The module API for pinned paths (qore_pin_path() and the qore_pinned_path_*() functions; qore#8548): a binary module
+# pins a path checked with the filesystem policy of the calling code, and creates, writes, renames and removes files
+# relative to the directory pinned, without following a link.  A change of the file system after the check (the file
+# or a directory of the path replaced by a link, a directory renamed) cannot make an operation act on a file that the
+# policy does not allow.  The API is called through the debug hooks dbg_pin_path(), dbg_pinned_path_op() and
+# dbg_pinned_path_free() (debug builds), from the code of a sandboxed Program, so that its policy applies; the test
+# changes the file system between the pin and the operations itself.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxPinnedPathApiTest
+
+class SandboxPinnedPathApiTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+        #! the directory that the sandbox allows
+        string allowed;
+        #! the directory outside of the allowed directory
+        string outside;
+        #! the file outside of the allowed directory, which no operation may change
+        string secret;
+        #! the sandbox that allows the allowed directory
+        Program sandbox;
+        #! the sandbox that allows a single file of the allowed directory
+        Program exact;
+        #! the sandbox that denies a name in the allowed directory
+        Program denying;
+        #! code without a sandbox
+        Program plain;
+    }
+
+    #! the code of the sandboxes: the debug hooks called from the code of the sandbox, so that its policy applies
+    const PinCode = '
+hash<auto> sub pin(string path, list<string> mode, bool resolve = False, int raw_flags = 0) {
+    return call_function("dbg_pin_path", path, mode, resolve, raw_flags);
+}
+hash<auto> sub op(int id, string op, *hash<auto> args) {
+    return call_function("dbg_pinned_path_op", id, op, args);
+}
+hash<auto> sub op_thread(int id, string op, *hash<auto> args) {
+    Queue q();
+    background sub () {
+        try {
+            q.push(call_function("dbg_pinned_path_op", id, op, args));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err, "desc": ex.desc});
+        }
+    }();
+    return q.get(60s);
+}
+bool sub free(int id) {
+    return call_function("dbg_pinned_path_free", id);
+}
+';
+
+    constructor() : QUnit::Test("module API for pinned paths", "1.0", \ARGV) {
+        addTestCase("a file is created and written in the directory pinned", \createTest());
+        addTestCase("a file replaced by a link after the pin is not followed", \leafSwapTest());
+        addTestCase("a directory replaced by a link after the pin is not followed", \dirSwapTest());
+        addTestCase("the directory pinned removed after the pin", \dirRemovedTest());
+        addTestCase("a link at the path when it is pinned", \leafLinkTest());
+        addTestCase("paths that name a directory are refused", \dirNameTest());
+        addTestCase("invalid modes and flags of the pin are refused", \pinArgsTest());
+        addTestCase("the names of the other files are single components", \siblingNameTest());
+        addTestCase("the flags of an open", \openFlagsTest());
+        addTestCase("the access of the file of the path is the access pinned", \leafAccessTest());
+        addTestCase("the other files are checked with the policy", \siblingPolicyTest());
+        addTestCase("a policy that allows a single file", \exactFileTest());
+        addTestCase("a rename and a removal need delete access", \renameTest());
+        addTestCase("the other files are checked on the thread that pinned the path", \threadTest());
+        addTestCase("a path is pinned without a sandbox", \noSandboxTest());
+        addTestCase("errors name the path as given", \messageTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-pinned-path-api-");
+        allowed = dir + DirSep + "allowed";
+        outside = dir + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        secret = outside + DirSep + "secret.txt";
+        File f();
+        f.open2(secret, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("secret");
+        f.close();
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        sandbox = makeSandbox(manager);
+
+        SandboxManager exact_manager();
+        exact_manager.setFilesystemDefaultPolicy(False);
+        exact_manager.addFilesystemAllowedPath(allowed + DirSep + "exact.csv", QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        exact = makeSandbox(exact_manager);
+
+        SandboxManager denying_manager();
+        denying_manager.setFilesystemDefaultPolicy(False);
+        denying_manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        denying_manager.addFilesystemDeniedPath(allowed + DirSep + "denied.tmp");
+        denying = makeSandbox(denying_manager);
+
+        plain = new Program(PO_MODERN);
+        plain.parse(PinCode, "plain");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the module API is called through the debug hooks");
+        }
+        # every case starts with an empty allowed directory
+        foreach string e in (getEntries(allowed)) {
+            removeEntry(allowed + DirSep + e);
+        }
+        foreach string e in (getEntries(outside)) {
+            if (e != "secret.txt") {
+                removeEntry(outside + DirSep + e);
+            }
+        }
+    }
+
+    createTest() {
+        string path = allowed + DirSep + "out.csv";
+        int id = pinOk(sandbox, path, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        hash<auto> r = op(sandbox, id, "open", {"flags": ("O_WRONLY", "O_CREAT", "O_EXCL"), "data": "abc"});
+        assertEq(0, r.rc, "the file is created");
+        assertEq("file", r.type);
+        assertEq("abc", ReadOnlyFile::readTextFile(path), "the file is written");
+        assertEq(0, op(sandbox, id, "dirfd").rc, "the directory is pinned");
+        assertEq("out.csv", op(sandbox, id, "leaf").leaf, "the name of the file in the directory");
+        # the status of the file of the path needs no access
+        r = op(sandbox, id, "stat");
+        assertEq(0, r.rc);
+        assertEq(3, r.size);
+        # a file in the directory is created, written and renamed over the file of the path, as an atomic write does
+        r = op(sandbox, id, "open", {"name": ".tmp-1", "flags": ("O_WRONLY", "O_CREAT", "O_EXCL"), "data": "new"});
+        assertEq(0, r.rc, "a temporary file is created");
+        assertEq(-1, op(sandbox, id, "rename", {"name": ".tmp-1"}, False).rc,
+            "the path was not pinned for deletion, which the rename over the file of the path needs");
+        int id2 = pinOk(sandbox, path, ("write", "create", "delete"));
+        on_exit freePin(sandbox, id2);
+        assertEq(0, op(sandbox, id2, "rename", {"name": ".tmp-1"}).rc, "the temporary file replaces the file");
+        assertEq("new", ReadOnlyFile::readTextFile(path));
+        assertEq(("out.csv",), getEntries(allowed), "the temporary file was renamed");
+    }
+
+    leafSwapTest() {
+        string path = allowed + DirSep + "out.csv";
+        writeFile(path, "orig");
+        int id = pinOk(sandbox, path, ("write", "create", "delete"));
+        on_exit freePin(sandbox, id);
+        # the file is replaced by a link to a file outside of the allowed directory after the pin
+        unlink(path);
+        symlink(secret, path);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "changed while it was checked", \op(), (sandbox, id, "open",
+            {"flags": ("O_WRONLY", "O_TRUNC"), "data": "x"}), "the link is not followed");
+        assertEq({"rc": -1, "errno": ELOOP}, op(sandbox, id, "open", {"flags": ("O_WRONLY",), "sink": False}),
+            "without an exception sink the error is ELOOP");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (sandbox, id, "access", {"amode": ("W_OK",)}),
+            "the access of the link is not checked through it");
+        assertEq("link", op(sandbox, id, "stat").type, "the status is that of the link itself");
+        assertEq("secret", ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
+        # a rename over the file of the path replaces the link itself
+        op(sandbox, id, "open", {"name": ".tmp-2", "flags": ("O_WRONLY", "O_CREAT", "O_EXCL"), "data": "new"});
+        assertEq(0, op(sandbox, id, "rename", {"name": ".tmp-2"}).rc);
+        assertEq("REGULAR", hlstat(path).type, "the link was replaced");
+        assertEq("new", ReadOnlyFile::readTextFile(path));
+        assertEq("secret", ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
+        # the removal of the file of the path removes a link itself
+        unlink(path);
+        symlink(secret, path);
+        assertEq(0, op(sandbox, id, "unlink").rc);
+        assertEq(("secret.txt",), getEntries(outside), "the file outside is not removed");
+    }
+
+    dirSwapTest() {
+        string subd = allowed + DirSep + "sub";
+        mkdir(subd);
+        string path = subd + DirSep + "out.csv";
+        int id = pinOk(sandbox, path, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        # the directory of the path is renamed and replaced by a link to a directory outside after the pin
+        rename(subd, subd + ".moved");
+        symlink(outside, subd);
+        assertEq(0, op(sandbox, id, "open", {"flags": ("O_WRONLY", "O_CREAT", "O_EXCL"), "data": "x"}).rc);
+        assertEq(("secret.txt",), getEntries(outside), "nothing is created outside");
+        assertEq("x", ReadOnlyFile::readTextFile(subd + ".moved" + DirSep + "out.csv"),
+            "the file is created in the directory pinned, which was moved");
+        # the other files too
+        assertEq(0, op(sandbox, id, "open", {"name": "other", "flags": ("O_WRONLY", "O_CREAT")}).rc);
+        assertEq(("secret.txt",), getEntries(outside), "nothing is created outside");
+        # a file of the same name outside is neither renamed nor removed: the operations act in the directory pinned
+        writeFile(outside + DirSep + "other", "outside");
+        assertEq(0, op(sandbox, id, "rename", {"name": "other", "to": "renamed"}).rc);
+        assertEq(("other", "secret.txt"), getEntries(outside), "nothing is renamed outside");
+        assertEq(("out.csv", "renamed"), getEntries(subd + ".moved"), "the file is renamed in the directory pinned");
+        writeFile(outside + DirSep + "renamed", "outside");
+        assertEq(0, op(sandbox, id, "unlink", {"name": "renamed"}).rc);
+        assertEq(("other", "renamed", "secret.txt"), getEntries(outside), "nothing is removed outside");
+        assertEq(("out.csv",), getEntries(subd + ".moved"), "the file is removed in the directory pinned");
+    }
+
+    dirRemovedTest() {
+        string subd = allowed + DirSep + "gone";
+        mkdir(subd);
+        int id = pinOk(sandbox, subd + DirSep + "out.csv", ("write", "create"));
+        on_exit freePin(sandbox, id);
+        rmdir(subd);
+        assertEq({"rc": -1, "errno": ENOENT}, op(sandbox, id, "open", {"flags": ("O_WRONLY", "O_CREAT")}),
+            "a file is not created in a removed directory");
+        assertEq((), getEntries(allowed), "nothing is created elsewhere");
+    }
+
+    leafLinkTest() {
+        string target = allowed + DirSep + "target.csv";
+        writeFile(target, "orig");
+        string link = allowed + DirSep + "link.csv";
+        symlink("target.csv", link);
+        # without resolving the link, an open of it is refused
+        int id = pinOk(sandbox, link, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "symbolic link", \op(), (sandbox, id, "open",
+            {"flags": ("O_WRONLY",)}));
+        # resolved when the path is pinned: the file at the end of the link is opened, and the link is kept
+        int rid = pinOk(sandbox, link, ("write", "create"), True);
+        on_exit freePin(sandbox, rid);
+        assertEq("target.csv", op(sandbox, rid, "leaf").leaf, "the file at the end of the link is pinned");
+        assertEq(0, op(sandbox, rid, "open", {"flags": ("O_WRONLY", "O_TRUNC"), "data": "new"}).rc);
+        assertEq("new", ReadOnlyFile::readTextFile(target));
+        assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+        # a chain of links that ends outside of the allowed directory is denied when the path is pinned
+        string out_link = allowed + DirSep + "out-link.csv";
+        symlink("link2.csv", out_link);
+        symlink(secret, allowed + DirSep + "link2.csv");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, out_link, ("write", "create"), True),
+            "a link to a file outside is denied");
+        assertEq("secret", ReadOnlyFile::readTextFile(secret));
+        # a dangling link: the file at its end is created
+        string dangling = allowed + DirSep + "dangling.csv";
+        symlink("created.csv", dangling);
+        int did = pinOk(sandbox, dangling, ("write", "create"), True);
+        on_exit freePin(sandbox, did);
+        assertEq(0, op(sandbox, did, "open", {"flags": ("O_WRONLY", "O_CREAT", "O_EXCL"), "data": "c"}).rc);
+        assertEq("c", ReadOnlyFile::readTextFile(allowed + DirSep + "created.csv"),
+            "the file at the end of a dangling link is created");
+        assertEq("SYMBOLIC-LINK", hlstat(dangling).type, "the link is kept");
+        # a dangling link to a file outside is denied
+        string dangling_out = allowed + DirSep + "dangling-out.csv";
+        symlink(outside + DirSep + "new.csv", dangling_out);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, dangling_out, ("write", "create"), True));
+        assertEq(("secret.txt",), getEntries(outside), "nothing is created outside");
+        # a loop of links: the policy cannot resolve the path that it checks, as for every check of a policy; without
+        # a policy, it is an error of the system
+        symlink("loop-b", allowed + DirSep + "loop-a");
+        symlink("loop-a", allowed + DirSep + "loop-b");
+        assertThrows("SANDBOX-PATH-ERROR", \pin(), (sandbox, allowed + DirSep + "loop-a", ("write", "create"), True));
+        assertEq({"errno": ELOOP}, pin(plain, allowed + DirSep + "loop-a", ("write", "create"), True));
+        # a missing directory is an error of the system
+        assertEq({"errno": ENOENT}, pin(plain, allowed + DirSep + "none" + DirSep + "x", ("write", "create")));
+        # a link replaced after a resolving pin is not followed
+        unlink(target);
+        symlink(secret, target);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "changed while it was checked", \op(), (sandbox, rid, "open",
+            {"flags": ("O_WRONLY", "O_TRUNC")}));
+        assertEq("secret", ReadOnlyFile::readTextFile(secret));
+    }
+
+    dirNameTest() {
+        foreach string p in ("/", allowed + "/", allowed + DirSep + "x/", allowed + DirSep + ".",
+                allowed + DirSep + "..", allowed + DirSep + "x/.") {
+            assertEq({"errno": EISDIR}, pin(sandbox, p, ("write", "create")), sprintf("%y is refused", p));
+        }
+        assertEq({"errno": ENOENT}, pin(sandbox, "", ("write",)), "an empty path is refused");
+        assertEq((), getEntries(allowed), "nothing is created");
+    }
+
+    pinArgsTest() {
+        string path = allowed + DirSep + "out.csv";
+        # the internal QSEC_PIN_QUERY and other bits are refused
+        assertEq({"errno": EINVAL}, pin(sandbox, path, ("read", "pin-query")), "QSEC_PIN_QUERY is refused");
+        assertEq({"errno": EINVAL}, pin(sandbox, path, ("read",), False, 2), "an unknown flag is refused");
+        assertEq({"errno": EINVAL}, pin(sandbox, path, ("read",), False, 1 << 30), "an unknown flag is refused");
+        # the policy checks the path
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, outside + DirSep + "new.csv", ("write", "create")));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, secret, ("read",)));
+    }
+
+    siblingNameTest() {
+        int id = pinOk(sandbox, allowed + DirSep + "out.csv", ("write", "create"));
+        on_exit freePin(sandbox, id);
+        foreach string n in ("", ".", "..", "a/b", "../outside", "/etc") {
+            foreach string o in ("open", "unlink", "access", "stat") {
+                hash<auto> args = {"name": n, "flags": ("O_WRONLY", "O_CREAT")};
+                assertEq({"rc": -1, "errno": EINVAL}, op(sandbox, id, o, args), sprintf("%s of %y is refused", o, n));
+            }
+            assertEq({"rc": -1, "errno": EINVAL}, op(sandbox, id, "rename", {"name": n}),
+                sprintf("a rename of %y is refused", n));
+            assertEq({"rc": -1, "errno": EINVAL}, op(sandbox, id, "rename", {"name": "x", "to": n}),
+                sprintf("a rename to %y is refused", n));
+        }
+        # a name longer than a name can be is the error of the system
+        assertEq({"rc": -1, "errno": ENAMETOOLONG}, op(sandbox, id, "open", {"name": strmul("a", 256),
+            "flags": ("O_WRONLY", "O_CREAT")}), "a name that is too long");
+        assertEq((), getEntries(allowed), "nothing is created");
+    }
+
+    openFlagsTest() {
+        string path = allowed + DirSep + "out.csv";
+        writeFile(path, "orig");
+        int id = pinOk(sandbox, path, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        # a path pinned for writing is not read
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "read access", \op(), (sandbox, id, "open",
+            {"flags": ("O_RDONLY",)}), "O_RDONLY needs read access");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "read access", \op(), (sandbox, id, "open",
+            {"flags": ("O_RDWR",)}), "O_RDWR needs read access");
+        assertEq({"rc": -1, "errno": EACCES}, op(sandbox, id, "open", {"flags": ("O_RDONLY",), "sink": False}));
+        # flags that the API does not accept
+        foreach string f in ("O_DIRECTORY", "O_PATH", "O_TMPFILE", "O_ASYNC") {
+            hash<auto> r = op(sandbox, id, "open", {"flags": ("O_WRONLY", f)});
+            if (r.unsupported) {
+                continue;
+            }
+            assertEq({"rc": -1, "errno": EINVAL}, r, sprintf("%s is refused", f));
+        }
+        # a path pinned for reading is not written, truncated, appended to or created
+        int rid = pinOk(sandbox, path, ("read",));
+        on_exit freePin(sandbox, rid);
+        foreach list<string> flags in (("O_WRONLY",), ("O_RDWR",), ("O_RDONLY", "O_TRUNC"), ("O_RDONLY", "O_APPEND")) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "write access", \op(), (sandbox, rid, "open",
+                {"flags": flags}), sprintf("%y needs write access", flags));
+        }
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "create access", \op(), (sandbox, rid, "open",
+            {"flags": ("O_RDONLY", "O_CREAT")}), "O_CREAT needs create access");
+        assertEq("orig", op(sandbox, rid, "open", {"flags": ("O_RDONLY",), "read": True}).data, "it is read");
+        assertEq("orig", ReadOnlyFile::readTextFile(path), "the file is unchanged");
+    }
+
+    leafAccessTest() {
+        string path = allowed + DirSep + "out.csv";
+        writeFile(path, "orig");
+        int id = pinOk(sandbox, path, ("write",));
+        on_exit freePin(sandbox, id);
+        assertEq(0, op(sandbox, id, "access", {"amode": ("W_OK",)}).rc, "write access");
+        assertEq(0, op(sandbox, id, "access").rc, "the file exists");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "read access", \op(), (sandbox, id, "access",
+            {"amode": ("R_OK",)}), "R_OK needs read access");
+        assertEq({"rc": -1, "errno": EINVAL}, op(sandbox, id, "access", {"amode": ("X_OK",)}),
+            "X_OK is not accepted");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "create access", \op(), (sandbox, id, "open",
+            {"flags": ("O_WRONLY", "O_CREAT")}), "O_CREAT needs create access");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "delete access", \op(), (sandbox, id, "unlink"),
+            "a removal needs delete access");
+        assertEq("orig", ReadOnlyFile::readTextFile(path), "the file is unchanged");
+    }
+
+    siblingPolicyTest() {
+        int id = pinOk(denying, allowed + DirSep + "out.csv", ("write", "create"));
+        on_exit freePin(denying, id);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (denying, id, "open", {"name": "denied.tmp",
+            "flags": ("O_WRONLY", "O_CREAT")}), "a name that the policy denies is not created");
+        assertEq({"rc": -1, "errno": EACCES}, op(denying, id, "open", {"name": "denied.tmp",
+            "flags": ("O_WRONLY", "O_CREAT"), "sink": False}));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (denying, id, "stat", {"name": "denied.tmp"}));
+        assertEq((), getEntries(allowed), "nothing is created");
+        # another name is allowed by the policy, with the accesses that the policy allows (not only those pinned)
+        hash<auto> r = op(denying, id, "open", {"name": "ok.tmp", "flags": ("O_RDWR", "O_CREAT"), "data": "x"});
+        assertEq(0, r.rc);
+        assertEq(0, op(denying, id, "unlink", {"name": "ok.tmp"}).rc);
+        # a file created by another process with a denied name is not renamed or removed
+        writeFile(allowed + DirSep + "denied.tmp", "d");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (denying, id, "rename", {"name": "denied.tmp"}));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (denying, id, "unlink", {"name": "denied.tmp"}));
+        assertEq(("denied.tmp",), getEntries(allowed));
+    }
+
+    exactFileTest() {
+        string path = allowed + DirSep + "exact.csv";
+        int id = pinOk(exact, path, ("write", "create", "delete"));
+        on_exit freePin(exact, id);
+        assertEq(0, op(exact, id, "open", {"flags": ("O_WRONLY", "O_CREAT"), "data": "e"}).rc,
+            "the file that the policy allows is written");
+        # a policy that allows a single file allows no other file of its directory
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (exact, id, "open", {"name": "exact.csv.tmp",
+            "flags": ("O_WRONLY", "O_CREAT")}), "a temporary file next to it is denied");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (exact, id, "stat", {"name": "other"}));
+        assertEq(("exact.csv",), getEntries(allowed));
+    }
+
+    renameTest() {
+        string path = allowed + DirSep + "out.csv";
+        writeFile(path, "orig");
+        writeFile(allowed + DirSep + "new.tmp", "new");
+        # the rename replaces the file of the path, which needs delete access
+        int id = pinOk(sandbox, path, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "delete access", \op(), (sandbox, id, "rename",
+            {"name": "new.tmp"}), "an existing file is not replaced without delete access");
+        assertEq("orig", ReadOnlyFile::readTextFile(path));
+        # the file of the path renamed away needs delete access
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "delete access", \op(), (sandbox, id, "rename",
+            {"to": "moved.csv"}), "the file of the path does not leave its name without delete access");
+        # with delete access
+        int did = pinOk(sandbox, path, ("write", "create", "delete"));
+        on_exit freePin(sandbox, did);
+        assertEq(0, op(sandbox, did, "rename", {"name": "new.tmp"}).rc);
+        assertEq("new", ReadOnlyFile::readTextFile(path));
+        assertEq(0, op(sandbox, did, "rename", {"to": "moved.csv"}).rc, "the file of the path is renamed");
+        assertEq(("moved.csv",), getEntries(allowed));
+        assertEq(0, op(sandbox, did, "unlink", {"name": "moved.csv"}).rc);
+        assertEq((), getEntries(allowed));
+    }
+
+    threadTest() {
+        string path = allowed + DirSep + "out.csv";
+        int id = pinOk(sandbox, path, ("write", "create"));
+        on_exit freePin(sandbox, id);
+        # the file of the path is used on any thread
+        hash<auto> r = callSandbox(sandbox, "op_thread", id, "open", {"flags": ("O_WRONLY", "O_CREAT"), "data": "t"});
+        assertEq(0, r.rc, "the file of the path is written on another thread");
+        assertEq("t", ReadOnlyFile::readTextFile(path));
+        # another file is checked on the thread that pinned the path
+        r = callSandbox(sandbox, "op_thread", id, "open", {"name": "other", "flags": ("O_WRONLY", "O_CREAT")});
+        assertEq("FILESYSTEM-ACCESS-DENIED", r.err, "another file is not used on another thread");
+        assertRegex("thread that pinned", r.desc);
+        assertEq(("out.csv",), getEntries(allowed));
+    }
+
+    noSandboxTest() {
+        string path = allowed + DirSep + "out.csv";
+        writeFile(path, "orig");
+        int id = pinOk(plain, path, ("write", "create", "delete"));
+        on_exit freePin(plain, id);
+        assertEq(0, op(plain, id, "dirfd").rc, "the path is pinned without a sandbox");
+        # the same protection: a link that replaces the file after the pin is not followed
+        unlink(path);
+        symlink(secret, path);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "changed while it was checked", \op(), (plain, id, "open",
+            {"flags": ("O_WRONLY", "O_TRUNC"), "data": "x"}));
+        assertEq("secret", ReadOnlyFile::readTextFile(secret));
+        # the gates of the access pinned apply
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "read access", \op(), (plain, id, "open",
+            {"flags": ("O_RDONLY",)}));
+        # the other files have no policy
+        assertEq(0, op(plain, id, "open", {"name": "x", "flags": ("O_RDWR", "O_CREAT")}).rc);
+        assertEq(0, callSandbox(plain, "op_thread", id, "unlink", {"name": "x"}).rc,
+            "without a policy, another file is used on any thread");
+    }
+
+    messageTest() {
+        # the path is given through a link to the allowed directory: errors name the path as given, not the canonical
+        # path of the directory pinned
+        string alias = dir + DirSep + "alias";
+        symlink(allowed, alias);
+        on_exit unlink(alias);
+        int id = pinOk(denying, alias + DirSep + "out.csv", ("write", "create"));
+        on_exit freePin(denying, id);
+        try {
+            op(denying, id, "open", {"name": "denied.tmp", "flags": ("O_WRONLY", "O_CREAT")});
+            fail("the name is denied");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+            assertRegex("'[^']*/alias/denied\\.tmp'", ex.desc, "the error names the file through the path given");
+        }
+        try {
+            op(denying, id, "open", {"flags": ("O_RDONLY",)});
+            fail("the read is denied");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("'[^']*/alias/out\\.csv'", ex.desc, "the error names the path given");
+        }
+    }
+
+    #! returns a sandbox with the given policy and the pin code
+    private Program makeSandbox(SandboxManager manager) {
+        # the debug hooks are uncontrolled APIs; the policy of the filesystem is not changed by allowing them
+        manager.setUncontrolledApiPolicy(True);
+        Program p(PO_MODERN);
+        p.setSandboxManager(manager);
+        p.parse(PinCode, "sandbox");
+        return p;
+    }
+
+    #! calls a function of the code of a sandbox
+    private auto callSandbox(Program p, string func) {
+        return p.callFunctionArgs(func, argv);
+    }
+
+    #! pins a path in a sandbox
+    private hash<auto> pin(Program p, string path, list<string> mode, bool resolve = False, int raw_flags = 0) {
+        return p.callFunction("pin", path, mode, resolve, raw_flags);
+    }
+
+    #! pins a path in a sandbox, which must succeed; returns the ID of the pinned path
+    private int pinOk(Program p, string path, list<string> mode, bool resolve = False) {
+        hash<auto> h = pin(p, path, mode, resolve);
+        assertEq(NOTHING, h.errno, sprintf("%y is pinned", path));
+        return h.id;
+    }
+
+    #! makes an operation with a pinned path in a sandbox
+    private hash<auto> op(Program p, int id, string o, *hash<auto> args, *bool sink) {
+        # a hash of its own: a literal hash given has the type of its values
+        hash<auto> a = {};
+        if (args) {
+            a += args;
+        }
+        if (exists sink) {
+            a.sink = sink;
+        }
+        return p.callFunction("op", id, o, a);
+    }
+
+    #! frees a pinned path
+    private freePin(Program p, int id) {
+        p.callFunction("free", id);
+    }
+
+    #! removes a file, a link or a directory tree
+    private removeEntry(string path) {
+        if (hlstat(path).type == "DIRECTORY") {
+            remove_tree(path);
+        } else {
+            unlink(path);
+        }
+    }
+
+    #! writes a file
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    #! returns the sorted entries of a directory
+    private list<string> getEntries(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.list() ?? ());
+    }
+}

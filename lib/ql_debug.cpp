@@ -47465,6 +47465,271 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock
+// never destroyed: code run at exit can use them (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_pins_lock_storage;
+static std::mutex& dbg_pins_lock = dbg_pins_lock_storage.value;
+static QoreNeverDestroyed<std::map<int64, QorePinnedPath*>> dbg_pins_storage;
+static std::map<int64, QorePinnedPath*>& dbg_pins = dbg_pins_storage.value;
+static int64 dbg_pins_next = 1;
+
+//! returns the value of a list of names of flags; raises an exception for an unknown name; sets \a unsupported for a
+//! flag that the system does not have
+static int dbg_pin_flags(const QoreListNode* l, const std::map<std::string, int>& names, bool& unsupported,
+        ExceptionSink* xsink) {
+    int rv = 0;
+    if (!l) {
+        return rv;
+    }
+    ConstListIterator i(l);
+    while (i.next()) {
+        QoreStringValueHelper str(i.getValue());
+        auto it = names.find(str->c_str());
+        if (it == names.end()) {
+            xsink->raiseException("DBG-PIN-ERROR", "unknown flag '%s'", str->c_str());
+            return -1;
+        }
+        if (it->second < 0) {
+            unsupported = true;
+        } else {
+            rv |= it->second;
+        }
+    }
+    return rv;
+}
+
+static const std::map<std::string, int>& dbg_pin_qsec_names() {
+    static const std::map<std::string, int> names = {
+        {"read", QSEC_READ}, {"write", QSEC_WRITE}, {"create", QSEC_CREATE}, {"delete", QSEC_DELETE},
+        {"execute", QSEC_EXECUTE}, {"pin-query", 1 << 30},
+    };
+    return names;
+}
+
+static const std::map<std::string, int>& dbg_pin_open_names() {
+    static const std::map<std::string, int> names = {
+        {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR}, {"O_CREAT", O_CREAT},
+        {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC}, {"O_APPEND", O_APPEND},
+#ifndef _Q_WINDOWS
+        {"O_NONBLOCK", O_NONBLOCK}, {"O_NOFOLLOW", O_NOFOLLOW}, {"O_DIRECTORY", O_DIRECTORY},
+        {"O_SYNC", O_SYNC},
+#endif
+#ifdef O_PATH
+        {"O_PATH", O_PATH},
+#else
+        {"O_PATH", -1},
+#endif
+#ifdef O_TMPFILE
+        {"O_TMPFILE", O_TMPFILE},
+#else
+        {"O_TMPFILE", -1},
+#endif
+#ifdef O_ASYNC
+        {"O_ASYNC", O_ASYNC},
+#endif
+    };
+    return names;
+}
+
+//! Debug-only: checks a path with the filesystem policy of the calling code and pins it with qore_pin_path()
+//! (qore#8548); returns a hash with the ID of the pinned path ("id"), or the error of the operating system ("errno")
+static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper path(get_param_value(params, 0));
+    bool unsupported = false;
+    int mode = dbg_pin_flags(get_param_value(params, 1).get<const QoreListNode>(), dbg_pin_qsec_names(),
+        unsupported, xsink);
+    if (mode < 0) {
+        return QoreValue();
+    }
+    int flags = get_param_value(params, 2).getAsBool() ? QORE_PIN_RESOLVE_LEAF_LINK : 0;
+    flags |= (int)get_param_value(params, 3).getAsBigInt();
+    errno = 0;
+    QorePinnedPath* pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    if (!pin) {
+        if (*xsink) {
+            return QoreValue();
+        }
+        h->setKeyValue("errno", (int64)errno, xsink);
+        return h.release();
+    }
+    std::lock_guard<std::mutex> lock(dbg_pins_lock);
+    int64 id = dbg_pins_next++;
+    dbg_pins[id] = pin;
+    h->setKeyValue("id", id, xsink);
+    return h.release();
+}
+
+//! returns the type of a file as a string
+static const char* dbg_pin_file_type(mode_t m) {
+#ifndef _Q_WINDOWS
+    if (S_ISLNK(m)) {
+        return "link";
+    }
+    if (S_ISFIFO(m)) {
+        return "fifo";
+    }
+#endif
+    if (S_ISREG(m)) {
+        return "file";
+    }
+    if (S_ISDIR(m)) {
+        return "dir";
+    }
+    return "other";
+}
+
+//! Debug-only: makes an operation with a path pinned with dbg_pin_path() (qore#8548)
+/** @param id the ID of the pinned path
+    @param op "open", "unlink", "rename", "access", "stat", "dirfd" or "leaf"
+    @param args the arguments: "name" (another file of the directory), "to" (rename), "flags" (open: a list of the
+    names of the flags), "mode" (open), "amode" (access: a list of "R_OK", "W_OK"), "data" (open: written to the file,
+    which is then closed), "read" (open: the file is read), "sink" (default True: a denial is raised; False: errno)
+
+    @return a hash: "rc", "errno" for an error, "data" (read), "type", "dev", "ino" and "size" (stat, and of the file
+    opened), "leaf"
+*/
+static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 id = get_param_value(params, 0).getAsBigInt();
+    QoreStringDataHelper op(get_param_value(params, 1));
+    const QoreHashNode* args = get_param_value(params, 2).get<const QoreHashNode>();
+    QorePinnedPath* pin;
+    {
+        std::lock_guard<std::mutex> lock(dbg_pins_lock);
+        auto i = dbg_pins.find(id);
+        if (i == dbg_pins.end()) {
+            xsink->raiseException("DBG-PIN-ERROR", "no pinned path %lld", (long long)id);
+            return QoreValue();
+        }
+        pin = i->second;
+    }
+    auto get_str = [&](const char* key, std::string& str) -> bool {
+        QoreValue v = args ? args->getKeyValue(key) : QoreValue();
+        if (v.isNothing()) {
+            return false;
+        }
+        QoreStringValueHelper s(v);
+        str = s->c_str();
+        return true;
+    };
+    std::string name_str, to_str;
+    const char* name = get_str("name", name_str) ? name_str.c_str() : nullptr;
+    const char* to = get_str("to", to_str) ? to_str.c_str() : nullptr;
+    QoreValue sinkv = args ? args->getKeyValue("sink") : QoreValue();
+    ExceptionSink* opsink = (sinkv.isNothing() || sinkv.getAsBool()) ? xsink : nullptr;
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    auto add_stat = [&](const struct stat& sbuf) {
+        h->setKeyValue("type", new QoreStringNode(dbg_pin_file_type(sbuf.st_mode)), xsink);
+        h->setKeyValue("dev", (int64)sbuf.st_dev, xsink);
+        h->setKeyValue("ino", (int64)sbuf.st_ino, xsink);
+        h->setKeyValue("size", (int64)sbuf.st_size, xsink);
+    };
+    errno = 0;
+    int rv;
+    if (op == "open") {
+        bool unsupported = false;
+        int flags = dbg_pin_flags(args ? args->getKeyValue("flags").get<const QoreListNode>() : nullptr,
+            dbg_pin_open_names(), unsupported, xsink);
+        if (flags < 0) {
+            return QoreValue();
+        }
+        if (unsupported) {
+            h->setKeyValue("unsupported", true, xsink);
+            return h.release();
+        }
+        int mode = args && args->existsKey("mode") ? (int)args->getKeyValue("mode").getAsBigInt() : 0644;
+        int fd = qore_pinned_path_open(pin, name, flags, mode, opsink);
+        rv = fd < 0 ? -1 : 0;
+        if (fd >= 0) {
+            ON_BLOCK_EXIT(close, fd);
+            struct stat sbuf;
+            if (!fstat(fd, &sbuf)) {
+                add_stat(sbuf);
+            }
+            QoreValue data = args ? args->getKeyValue("data") : QoreValue();
+            if (!data.isNothing()) {
+                QoreStringValueHelper str(data);
+                if (write(fd, str->c_str(), str->size()) != (ssize_t)str->size()) {
+                    rv = -1;
+                }
+            }
+            if (args && args->getKeyValue("read").getAsBool()) {
+                QoreStringNode* str = new QoreStringNode;
+                h->setKeyValue("data", str, xsink);
+                char buf[4096];
+                ssize_t n;
+                while ((n = read(fd, buf, sizeof buf)) > 0) {
+                    str->concat(buf, n);
+                }
+                if (n < 0) {
+                    rv = -1;
+                }
+            }
+        }
+    } else if (op == "unlink") {
+        rv = qore_pinned_path_unlink(pin, name, opsink);
+    } else if (op == "rename") {
+        rv = qore_pinned_path_rename(pin, name, to, opsink);
+    } else if (op == "access") {
+        int amode = F_OK;
+        const QoreListNode* l = args ? args->getKeyValue("amode").get<const QoreListNode>() : nullptr;
+        if (l) {
+            ConstListIterator i(l);
+            while (i.next()) {
+                QoreStringValueHelper s(i.getValue());
+                if (!strcmp(s->c_str(), "R_OK")) {
+                    amode |= R_OK;
+                } else if (!strcmp(s->c_str(), "W_OK")) {
+                    amode |= W_OK;
+                } else if (!strcmp(s->c_str(), "X_OK")) {
+                    amode |= X_OK;
+                }
+            }
+        }
+        rv = qore_pinned_path_access(pin, name, amode, opsink);
+    } else if (op == "stat") {
+        struct stat sbuf;
+        rv = qore_pinned_path_stat(pin, name, &sbuf, opsink);
+        if (!rv) {
+            add_stat(sbuf);
+        }
+    } else if (op == "dirfd") {
+        rv = qore_pinned_path_dirfd(pin) >= 0 ? 0 : -1;
+    } else if (op == "leaf") {
+        h->setKeyValue("leaf", new QoreStringNode(qore_pinned_path_leaf(pin)), xsink);
+        rv = 0;
+    } else {
+        xsink->raiseException("DBG-PIN-ERROR", "unknown operation '%s'", op.c_str());
+        return QoreValue();
+    }
+    int err = errno;
+    if (*xsink) {
+        return QoreValue();
+    }
+    h->setKeyValue("rc", (int64)rv, xsink);
+    if (rv) {
+        h->setKeyValue("errno", (int64)err, xsink);
+    }
+    return h.release();
+}
+
+//! Debug-only: frees a path pinned with dbg_pin_path() (qore#8548)
+static QoreValue f_dbg_pinned_path_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 id = get_param_value(params, 0).getAsBigInt();
+    QorePinnedPath* pin = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(dbg_pins_lock);
+        auto i = dbg_pins.find(id);
+        if (i != dbg_pins.end()) {
+            pin = i->second;
+            dbg_pins.erase(i);
+        }
+    }
+    qore_pinned_path_free(pin);
+    return pin != nullptr;
+}
+
 //! Debug-only: the next request submitted on an HTTP/2 client session fails as when the session has no stream ID left
 //! (NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE, raised as HTTP2-ERROR; qore#7443)
 static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -52856,6 +53121,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
+    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 4,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
+        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags");
+    qns.addBuiltinVariant("dbg_pinned_path_op", f_dbg_pinned_path_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
+        3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id", stringTypeInfo, QORE_PARAM_NO_ARG, "op", hashOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "args");
+    qns.addBuiltinVariant("dbg_pinned_path_free", f_dbg_pinned_path_free, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
     qns.addBuiltinVariant("dbg_quic_server_retry_counts", f_dbg_quic_server_retry_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_responses_on_closed_streams", f_dbg_quic_responses_on_closed_streams,

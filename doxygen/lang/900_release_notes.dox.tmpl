@@ -1682,6 +1682,11 @@
     @ref False "False" opts out (see @ref restclient_service_tls).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Pinned Paths for Binary Modules
+    Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
+    through it, so that a link swapped into the path after the check is not followed (see
+    @ref interruptible_io_pinned_paths; <a href="https://github.com/qoretechnologies/qore/issues/8548">issue 8548</a>).
+
     @par Data Provider Request Observation
     @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
     and outcome of a single call, with sensitive fields redacted.
