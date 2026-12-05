@@ -52,7 +52,7 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "3.13";
+    version = "3.14";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1869,6 +1869,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_14 DataProvider v3.14
+    - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
+      denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
+      \c APP-SANDBOX-ACCESS-DENIED) with their original code and description during app-action provider resolution
+      and child-provider traversal, while ordinary failures still raise \c CONTEXT-ERROR; added
+      @ref DataProvider::DpqlPreservesSandboxDenials "DataProvider::DpqlPreservesSandboxDenials" so callers can
+      detect this contract
+      (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

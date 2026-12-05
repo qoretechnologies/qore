@@ -25,6 +25,17 @@
 #! Contains all public definitions in the DataProvider namespace
 public namespace DataProvider {
 
+#! Indicates that @ref DpqlActionSession preserves typed sandbox and security policy denial exceptions
+/** When @ref True "True", typed sandbox and security policy denials (such as \c FILESYSTEM-ACCESS-DENIED,
+    \c NETWORK-ACCESS-DENIED, \c APP-SANDBOX-ACCESS-DENIED, \c DATASOURCE-ACCESS-DENIED, \c PROCESS-ACCESS-DENIED,
+    \c ACCESS-DENIED, and \c SANDBOX-OBJECT-ACCESS-ERROR) raised during app-action connection resolution,
+    provider acquisition, or child-provider traversal in @ref DpqlActionSession reach DPQL callers with their
+    original exception code and description unchanged; ordinary provider failures still raise \c CONTEXT-ERROR.
+
+    @since DataProvider 3.14
+*/
+public const DpqlPreservesSandboxDenials = True;
+
 #! Action-based DPQL language session for Creator WebSocket integration
 /** This class provides an action-first interface for DPQL parsing, validation,
     completions, and context management. It is transport-agnostic and intended
@@ -52,6 +63,34 @@ public class DpqlActionSession {
     }
 
     private {
+        #! Exception error codes representing typed sandbox or security policy denials that must not be wrapped
+        #! in \c CONTEXT-ERROR (qore#8594)
+        const SandboxDenialErrorCodes = {
+            "ACCESS-DENIED": True,
+            "APP-SANDBOX-ACCESS-DENIED": True,
+            "DATASOURCE-ACCESS-DENIED": True,
+            "DB-SANDBOX-ERROR": True,
+            "EMBEDDER-RATE-LIMIT-ACCESS-DENIED": True,
+            "FILESYSTEM-ACCESS-DENIED": True,
+            "NETWORK-ACCESS-DENIED": True,
+            "PERMISSION-DENIED": True,
+            "PROCESS-ACCESS-DENIED": True,
+            "SANDBOX-ACCESS-ERROR": True,
+            "SANDBOX-BARRIER-ERROR": True,
+            "SANDBOX-CAPABILITY-ERROR": True,
+            "SANDBOX-CONFINEMENT-ERROR": True,
+            "SANDBOX-ERROR": True,
+            "SANDBOX-ISOLATION-ERROR": True,
+            "SANDBOX-MEMORY-LIMIT": True,
+            "SANDBOX-OBJECT-ACCESS-ERROR": True,
+            "SANDBOX-PATH-ERROR": True,
+            "SANDBOX-REGISTRATION-ERROR": True,
+            "SANDBOX-STANDARD-DESCRIPTOR-ERROR": True,
+            "SANDBOX-TIMEOUT": True,
+            "SANDBOX-TIMEZONE-LIMIT": True,
+            "TEMPLATE-SANDBOX-ERROR": True,
+        };
+
         #! Current provider
         *AbstractDataProvider provider;
 
@@ -929,6 +968,9 @@ public class DpqlActionSession {
             try {
                 conn = call_function("get_connection", connection);
             } catch (hash<ExceptionInfo> ex) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                    rethrow;
+                }
                 rethrow "CONTEXT-ERROR", sprintf("unable to resolve connection %y: %s: %s", connection, ex.err,
                     ex.desc);
             }
@@ -936,6 +978,9 @@ public class DpqlActionSession {
             try {
                 scheme_info = call_function("ConnectionSchemeCache::getSchemeEx", app.scheme);
             } catch (hash<ExceptionInfo> ex) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                    rethrow;
+                }
                 rethrow "CONTEXT-ERROR", sprintf("ConnectionProvider module is required for scheme %y: %s: %s",
                     app.scheme, ex.err, ex.desc);
             }
@@ -972,10 +1017,21 @@ public class DpqlActionSession {
                 prov = prov.getChildProviderEx(seg);
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                rethrow;
+            }
             rethrow "CONTEXT-ERROR", sprintf("error acquiring data provider for app %y action: %y: %s: %s", app.name,
                 action.action, ex.err, ex.desc);
         }
         return prov;
+    }
+
+    #! Returns @ref True "True" if \a err is a typed sandbox or security policy denial exception code (qore#8594)
+    private static bool isSandboxDenialError(auto err) {
+        if (err.typeCode() != NT_STRING) {
+            return False;
+        }
+        return SandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/);
     }
 
     #! Returns a data provider for a connection or factory string
