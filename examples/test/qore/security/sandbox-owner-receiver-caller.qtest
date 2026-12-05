@@ -6,8 +6,10 @@
 # The owner checks of an object decide for the code that called the object's method, not for the object's own
 # provenance (issue #8570): trusted code that calls a method of an object that trusted code created while it served
 # sandboxed code (a data provider of a lent connection, an object of a host factory that sandboxed code called) may
-# change the object, as trusted code may change any object; sandboxed code that does not own the object, code that it
-# gave the host (a closure) and code that acts for it (a method of another object of its provenance) are still refused.
+# change the object, as trusted code may change any object, also through a builtin method (of the object or of
+# another object that it checks) and through nested calls; sandboxed code that does not own the object, code that it
+# gave the host (a closure), code that host code made for it (a closure, a thread) and code that acts for it (a method
+# of another object of its provenance) are refused.
 
 %modern
 
@@ -15,20 +17,33 @@
 %requires QUnit
 %requires Logger
 %requires ConnectionProvider
+# FilesystemConnection loads it on demand; trusted code loads it here, so that the sandboxed code of the tests never
+# has to (its loads are restricted to the module path, which differs with the environment)
+%requires FileDataProvider
 %requires FsUtil
 
 %exec-class SandboxOwnerReceiverCallerTest
+
+#! the owner check of a setter in the given object's method; returns "ok" or the exception code
+string sub check_owner(object obj) {
+    try {
+        SandboxManager::checkObjectOwnedByCaller(obj, "change");
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! calls the setter of the given object from a host function
+string sub host_set(Thing t) {
+    return t.set();
+}
 
 #! an object whose methods make the owner checks
 class Thing {
     #! the owner check of a setter: SandboxManager::checkObjectOwnedByCaller()
     string set() {
-        try {
-            SandboxManager::checkObjectOwnedByCaller(self, "change");
-            return "ok";
-        } catch (hash<ExceptionInfo> ex) {
-            return ex.err;
-        }
+        return check_owner(self);
     }
 
     #! the owner check of trusted infrastructure: SandboxManager::isObjectOwnedByCaller()
@@ -40,12 +55,60 @@ class Thing {
     string relay(Thing other) {
         return other.set();
     }
+
+    #! a nested call of the setter
+    string nested() {
+        return self.set();
+    }
+
+    #! calls the setter from a host function
+    string viaFunc() {
+        return host_set(self);
+    }
+
+    #! calls the given code with this object
+    string viaCode(code c) {
+        return c(self);
+    }
 }
 
 #! a host factory that the host lends to sandboxed code
 class Factory {
     Thing make() {
         return new Thing();
+    }
+
+    #! a file that the factory opens in the given directory
+    File makeFile(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        return f;
+    }
+
+    #! an object of a user class that inherits a builtin class
+    OwnFile makeOwnFile(string path) {
+        OwnFile f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        return f;
+    }
+
+    #! a closure that host code makes for its caller: code that acts for it
+    code makeSetter() {
+        return string sub (Thing t) { return t.set(); };
+    }
+
+    #! changes the object in a thread that the host code starts for its caller: code that acts for it
+    string setInThread(Thing t) {
+        Queue q();
+        background q.push(t.set());
+        return q.get();
+    }
+}
+
+#! a user class that inherits a builtin class: its objects record the restrictions of the code that created them
+class OwnFile inherits File {
+    string set() {
+        return check_owner(self);
     }
 }
 
@@ -61,6 +124,22 @@ object sub make_thing(object factory) {
     return factory.make();
 }
 
+object sub make_file(object factory, string path) {
+    return factory.makeFile(path);
+}
+
+object sub make_own_file(object factory, string path) {
+    return factory.makeOwnFile(path);
+}
+
+code sub make_setter(object factory) {
+    return factory.makeSetter();
+}
+
+string sub set_in_thread(object factory, object thing) {
+    return factory.setInThread(thing);
+}
+
 string sub set_logger(object obj) {
     try {
         obj.setLogger(new Logger::Logger(\"borrower\"));
@@ -74,8 +153,25 @@ string sub set(object thing) {
     return thing.set();
 }
 
+string sub nested(object thing) {
+    return thing.nested();
+}
+
+string sub via_func(object thing) {
+    return thing.viaFunc();
+}
+
 bool sub owned(object thing) {
     return thing.owned();
+}
+
+string sub redirect(object file, object target) {
+    try {
+        file.redirect(target);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
 }
 
 string sub delete_it(object obj) {
@@ -105,6 +201,13 @@ code sub logger_setter() {
 }
 ";
 
+#! the code of another trusted Program
+const OtherSource = "%modern
+code sub setter() {
+    return string sub (object thing) { return thing.set(); };
+}
+";
+
 class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
     public {
         #! the exception of a refused change
@@ -120,18 +223,23 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
     }
 
     private {
-        #! the directory of the lent connection, removed with the object
+        #! the directory of the lent connection and of the files, removed with the object
         FsUtil::TmpDir tmp;
         #! its path
         string dir;
+        #! the number of the files created
+        int files = 0;
     }
 
     constructor() : QUnit::Test("sandbox owner checks decide for the caller of the receiver", "1.0", \ARGV) {
         foreach string mode in (keys ExecModes) {
             addTestCase("lent connection, borrower in " + mode, getTest(\lentConnectionTest(), mode));
             addTestCase("host factory, borrower in " + mode, getTest(\hostFactoryTest(), mode));
+            addTestCase("nested calls, borrower in " + mode, getTest(\nestedCallTest(), mode));
+            addTestCase("builtin methods, borrower in " + mode, getTest(\builtinMethodTest(), mode));
             addTestCase("code of the borrower, borrower in " + mode, getTest(\borrowerCodeTest(), mode));
-            addTestCase("delete, borrower in " + mode, getTest(\deleteTest(), mode));
+            addTestCase("code acting for the borrower, borrower in " + mode, getTest(\actingCodeTest(), mode));
+            addTestCase("delete operator, borrower in " + mode, getTest(\deleteTest(), mode));
         }
         set_return_value(main());
     }
@@ -150,9 +258,17 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
         return sub () { test(mode); };
     }
 
+    #! returns the path of a new file in the directory
+    private string newFile() {
+        return sprintf("%s/f%d", dir, ++files);
+    }
+
     #! creates the borrower: sandboxed code at the default enforcement level (tenant isolation)
-    private Program borrower(string mode) {
-        Program p(PO_NEW_STYLE);
+    /** @param po additional parse options, such as a restriction, which the objects of user classes that inherit
+        builtin classes record when they are created for the borrower
+    */
+    private Program borrower(string mode, int po = 0) {
+        Program p(PO_NEW_STYLE | po);
         SandboxManager sm();
         sm.addFilesystemAllowedPath(dir, QSEC_ALL);
         p.setSandboxManager(sm);
@@ -201,28 +317,90 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
         assertFalse(p.callFunction("owned", lent_thing), "the borrower's object: borrower does not own it");
     }
 
-    #! code that the borrower gave the host, and code that acts for the borrower
+    #! nested calls of the object's methods, through host code and through the code of another trusted Program
+    nestedCallTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        assertEq("ok", lent_thing.nested(), "the host: a nested call");
+        assertEq("ok", lent_thing.viaFunc(), "the host: a call through a host function");
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { return t.set(); }), "the host: its own closure");
+        # the call of the closure switches to the other Program, which applies the object's provenance again
+        Program other(PO_NEW_STYLE);
+        other.parse(OtherSource, "other");
+        code c = other.callFunction("setter");
+        assertEq("ok", lent_thing.viaCode(c), "the host: a closure of another trusted Program");
+
+        assertEq(Err, p.callFunction("nested", lent_thing), "the borrower: a nested call");
+        assertEq(Err, p.callFunction("via_func", lent_thing), "the borrower: a call through a host function");
+    }
+
+    #! the owner checks of builtin methods: of the receiver and of another object
+    builtinMethodTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        File lent_file = p.callFunction("make_file", f, newFile());
+        File lent_file2 = p.callFunction("make_file", f, newFile());
+        File host_file = f.makeFile(newFile());
+
+        # a builtin method that checks another object: the code that called it decides
+        assertEq("ok", redirectResult(lent_file, host_file), "the host redirects the borrower's file to its own");
+        assertEq("ok", redirectResult(lent_file, lent_file2), "the host redirects the borrower's file to another");
+        assertEq("ok", redirectResult(host_file, lent_file), "the host redirects its file to the borrower's");
+        assertEq(Err, p.callFunction("redirect", lent_file, host_file),
+            "the borrower redirects its file to the host's");
+        assertEq(Err, p.callFunction("redirect", host_file, lent_file),
+            "the borrower redirects the host's file to its own");
+
+        # an object of a user class that inherits a builtin class, created for restricted code: the call of a builtin
+        # method applies two frames for it (its provenance and its builtin origin)
+        Program rp = borrower(mode, PO_NO_PROCESS_CONTROL);
+        OwnFile own = rp.callFunction("make_own_file", f, newFile());
+        assertEq("ok", own.set(), "the host: a user method of the object");
+        assertEq("ok", redirectResult(own, own), "the host: a builtin method of the object");
+        assertEq(Err, rp.callFunction("set", own), "the borrower: a user method of the object");
+    }
+
+    #! code that the borrower gave the host
     borrowerCodeTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing host_thing = f.make();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        code c = p.callFunction("setter");
+        assertEq(Err, c(lent_thing), "the borrower's closure on the borrower's object");
+        assertEq(Err, c(host_thing), "the borrower's closure on the host's object");
+        assertEq(Err, lent_thing.viaCode(c), "the borrower's closure, called by the object's method");
+    }
+
+    #! code that acts for the borrower: host code that it called, and the method of an object of its provenance
+    actingCodeTest(string mode) {
         Program p = borrower(mode);
         Factory f();
         Thing host_thing = f.make();
         Thing lent_thing = p.callFunction("make_thing", f);
         Thing other_lent_thing = p.callFunction("make_thing", f);
 
-        # a closure of the borrower, called by the host: the borrower's code
-        code c = p.callFunction("setter");
-        assertEq(Err, c(lent_thing), "the borrower's closure on the borrower's object");
-        assertEq(Err, c(host_thing), "the borrower's closure on the host's object");
+        # a closure that host code made while it served the borrower
+        code c = p.callFunction("make_setter", f);
+        assertEq(Err, c(lent_thing), "a closure made for the borrower on the borrower's object");
+        assertEq(Err, c(host_thing), "a closure made for the borrower on the host's object");
+        assertEq(Err, lent_thing.viaCode(c), "a closure made for the borrower, called by the object's method");
+        # a thread that host code started for the borrower
+        assertEq(Err, p.callFunction("set_in_thread", f, lent_thing), "a thread started for the borrower");
 
-        # a method of an object of the borrower's provenance that changes another object: code that acts for the
-        # borrower; only the provenance frame that the call applied for the object that is checked does not count
+        # a method of an object of the borrower's provenance that changes another object; only the frames that the
+        # calls applied for the object that is checked do not count
         assertEq(Err, other_lent_thing.relay(lent_thing), "acting for the borrower on the borrower's object");
         assertEq(Err, other_lent_thing.relay(host_thing), "acting for the borrower on the host's object");
         # a method of the host's object that changes an object of the borrower's provenance: the host
         assertEq("ok", host_thing.relay(lent_thing), "the host's object on the borrower's object");
     }
 
-    #! the owner check of the delete operator
+    #! the delete operator, which makes its own owner check (the Program and class of the deleting code): the
+    #! borrower cannot delete what its sandbox did not create, and the host deletes any object
     deleteTest(string mode) {
         Program p = borrower(mode);
         Factory f();
@@ -246,6 +424,16 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
     private static string setLoggerResult(object obj) {
         try {
             obj.setLogger(new Logger("host"));
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the host redirects the file to the target; returns "ok" or the exception code
+    private static string redirectResult(File file, File target) {
+        try {
+            file.redirect(target);
             return "ok";
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;

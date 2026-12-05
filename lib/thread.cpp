@@ -10844,6 +10844,88 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
     return collect.combine();
 }
 
+//! The provenance frames that a lookup of the sandboxes of the calling code leaves out
+/** Either one frame (the frame that the call of a builtin method of Serializable applied for the object that it
+    serializes; qore#7146), or, for the owner checks of an object (qore_owner_check_caller_created_object();
+    qore#8570), every frame that a call applied for that object as its receiver, wherever it is on the stack (the
+    object's own provenance governs what its code does, not whether the code that called it may change it), and the
+    innermost frames that the calls of builtin methods applied for their receivers (the code of a builtin method acts
+    for its caller, as for qore_caller_no_host_dirs(), qore#7039).  Allocates nothing
+*/
+namespace {
+class QoreProvenanceFrameSkip {
+public:
+    //! skips one frame
+    explicit QoreProvenanceFrameSkip(const QoreSandboxProvenanceHelper* frame) : frame(frame) {
+    }
+
+    //! skips the frames of the owner checks of \a obj on the thread of \a td
+    QoreProvenanceFrameSkip(const ThreadData* td, const QoreObject* obj) : td(td), obj(obj) {
+        assert(td && obj);
+        // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
+        // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
+        builtin_bottom = td->sandbox_provenance;
+        for (size_t i = td->receiver_provenance.size(); builtin_bottom && i; --i) {
+            const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
+            if (rp.frame != builtin_bottom || !rp.builtin_method) {
+                break;
+            }
+            builtin_bottom = builtin_bottom->getPrevious();
+        }
+    }
+
+    //! returns true if \a f does not count
+    bool skips(const QoreSandboxProvenanceHelper* f) const {
+        if (f == frame) {
+            return true;
+        }
+        if (!td) {
+            return false;
+        }
+        // one of the innermost builtin method receiver frames
+        for (const QoreSandboxProvenanceHelper* top = td->sandbox_provenance; top && top != builtin_bottom;
+                top = top->getPrevious()) {
+            if (top == f) {
+                return true;
+            }
+        }
+        // a frame that a call applied for the object
+        for (const ThreadData::ReceiverProvenance& rp : td->receiver_provenance) {
+            if (rp.frame == f && rp.receiver == obj) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns true if a frame of the thread does not count
+    bool skipsAny() const {
+        if (frame) {
+            return true;
+        }
+        if (!td) {
+            return false;
+        }
+        for (const QoreSandboxProvenanceHelper* f = td->sandbox_provenance; f; f = f->getPrevious()) {
+            if (skips(f)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! the one frame that does not count, or nullptr
+    const QoreSandboxProvenanceHelper* frame = nullptr;
+    //! the thread whose frames are looked at for the owner checks of \a obj, or nullptr
+    const ThreadData* td = nullptr;
+    //! the object of the owner checks
+    const QoreObject* obj = nullptr;
+    //! the frames above it (the innermost ones) were applied by the calls of builtin methods for their receivers
+    const QoreSandboxProvenanceHelper* builtin_bottom = nullptr;
+};
+}  // namespace
+
 //! Visits the sandbox managers of the provenance of the objects and callbacks that the current thread runs
 /** The walk allocates nothing: \a visit is called with each manager (non-null, valid for the call) and returns false
     to end the walk.  With \a skip_inherited, the provenance of host code created where only an inherited sandbox
@@ -10853,7 +10935,7 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
 */
 template <typename V>
 static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inherited, V& visit,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     assert(td);
     const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
         || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
@@ -10861,8 +10943,8 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
         if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
             break;
         }
-        // the frame of the receiver of a builtin method that serializes it (qore_receiver_caller_is_restricted())
-        if (frame == skip_frame) {
+        // a frame that does not count (see QoreProvenanceFrameSkip)
+        if (skip && skip->skips(frame)) {
             continue;
         }
         // the provenance of the code that loads a module is not that of the module's initialization
@@ -10913,13 +10995,13 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_no_sandbox_manager_seen() {
 }
 
 static QoreSandboxManager* find_thread_provenance_ref(bool policy,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return nullptr;
     }
     QoreSandboxManagerCollector collect;
-    visit_thread_provenance(td, policy, false, collect, skip_frame);
+    visit_thread_provenance(td, policy, false, collect, skip);
     return collect.combine();
 }
 
@@ -11012,7 +11094,7 @@ bool qore_caller_tenant_isolated() {
 }
 
 static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_id_t* pgm_id = nullptr,
-        bool policy = false, const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        bool policy = false, const QoreProvenanceFrameSkip* skip = nullptr) {
     // no manager exists: none governs the code (qore#7374)
     if (qore_no_sandbox_manager_seen()) {
         if (pgm_id) {
@@ -11021,7 +11103,7 @@ static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_i
         return nullptr;
     }
     ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_stack_ref_intern(pgm_id, policy), nullptr);
-    ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(policy, skip_frame), nullptr);
+    ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(policy, skip), nullptr);
 #ifdef DEBUG
     // a manager exists: the fast path above was not taken
     if (base || provenance) {
@@ -11873,11 +11955,10 @@ bool qore_calling_code_is_sandboxed() {
     reports restricted, a hidden sandboxed caller that was restricted, and a governing sandbox that refuses uncontrolled
     APIs (for a composition: any member that refuses them); the walk is the same, so that both classifications see
     the same code
-    @param skip_frame a provenance frame that does not count (the frame that the call of a builtin method of
-    Serializable applied for the object that it serializes; qore#7146)
+    @param skip the provenance frames that do not count (see QoreProvenanceFrameSkip)
 */
 static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool restricted_only,
-        const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     // the ID is 0 unless a sandboxed (or restricted) Program is found
     if (pgm_id) {
         *pgm_id = 0;
@@ -12001,7 +12082,7 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
 #endif
         qore_program_id_t sm_pgm_id = 0;
         ReferenceHolder<QoreSandboxManager> sm(find_thread_sandbox_manager_ref_intern(pgm_id ? &sm_pgm_id : nullptr,
-            false, skip_frame), nullptr);
+            false, skip), nullptr);
         // a composition trusts its code only if every member does (QoreSandboxManager::trustsUncontrolledApis())
         if (!sm || (restricted_only && sm->trustsUncontrolledApis())) {
             // the walk above ends at the first Program whose own manager governs alone, so a trusting one hides the
@@ -12028,7 +12109,7 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
                         break;
                     }
                     // the frame that the call of a builtin method of Serializable applied for its object (qore#7146)
-                    if (frame == skip_frame) {
+                    if (skip && skip->skips(frame)) {
                         continue;
                     }
                     if (frame->getContext()->restricted) {
@@ -15312,11 +15393,12 @@ bool qore_caller_created_object(const QoreObject& obj) {
 bool qore_owner_check_caller_created_object(const QoreObject& obj) {
     ThreadData* td = thread_data.get();
     if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
-        const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
-        // the innermost frame is the one that the call of a method of the object applied for it: the code that called
-        // the method decides (qore#8570); unknown (-1) counts as sandboxed (fails closed)
-        if (rp.receiver == &obj && rp.frame == td->sandbox_provenance) {
-            if (!qore_caller_sandbox_state_intern(nullptr, false, rp.frame)) {
+        // the frames that calls applied for the object as their receiver and the innermost frames of builtin method
+        // calls do not count: the code that called them decides (qore#8570); unknown (-1) counts as sandboxed (fails
+        // closed), and sandboxed code is compared with the object's owner as before
+        QoreProvenanceFrameSkip skip(td, &obj);
+        if (skip.skipsAny()) {
+            if (!qore_caller_sandbox_state_intern(nullptr, false, &skip)) {
                 return true;
             }
             const QoreSandboxContext* owner = qore_object_private::get(obj)->getSandboxOwner();
@@ -15658,7 +15740,8 @@ bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver) {
         const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
         // as qore_receiver_caller_is_restricted(), for any sandboxed code (the owner rule of qore#7033 decides by it)
         if (rp.serializing && rp.frame == td->sandbox_provenance && rp.receiver == receiver) {
-            return qore_caller_sandbox_state_intern(nullptr, false, rp.frame) != 0;
+            QoreProvenanceFrameSkip skip(rp.frame);
+            return qore_caller_sandbox_state_intern(nullptr, false, &skip) != 0;
         }
     }
     return qore_caller_is_sandboxed();
@@ -15671,7 +15754,8 @@ bool qore_receiver_caller_is_restricted(const QoreObject* receiver) {
         // the innermost frame was applied by the call of the builtin method that serializes the receiver: it does not
         // count; restricted code as the restriction rules decide it (qore#7737); unknown (-1) counts (fails closed)
         if (rp.serializing && rp.frame == td->sandbox_provenance && rp.receiver == receiver) {
-            return qore_caller_sandbox_state_intern(nullptr, true, rp.frame) != 0;
+            QoreProvenanceFrameSkip skip(rp.frame);
+            return qore_caller_sandbox_state_intern(nullptr, true, &skip) != 0;
         }
     }
     return qore_caller_is_restricted();
