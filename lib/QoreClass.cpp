@@ -10348,7 +10348,7 @@ int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSi
 static thread_local int64 method_eval_lookup_count = 0;
 
 //! Debug-only: returns the number of method lookups of getMethodForEval() in this thread (qore#8162)
-int64 qore_dbg_method_eval_lookup_count() {
+DLLLOCAL int64 qore_dbg_method_eval_lookup_count() {
     return method_eval_lookup_count;
 }
 #endif
@@ -11430,7 +11430,7 @@ static thread_local int64 missing_method_eval_count = 0;
 //! Debug-only: returns the number of calls in this thread that went to qore_eval_missing_method(): a call of a name
 //! that is not a method of the object's class (a member holding a call reference, a pseudo-method, methodGate() or an
 //! exception), for the tests that check that a call site resolves such a call without the method lookups (qore#8144)
-int64 qore_dbg_missing_method_eval_count() {
+DLLLOCAL int64 qore_dbg_missing_method_eval_count() {
     return missing_method_eval_count;
 }
 #endif

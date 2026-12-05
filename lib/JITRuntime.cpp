@@ -7953,7 +7953,7 @@ static thread_local int64 missing_return_coercion_error_count = 0;
 
 //! Debug-only: returns the number of missing return values that the fast entries of native code have rejected in this
 //! thread (qore_rt_coerce_nothing_return_value()); for the tests that check that native code ran its fast entries
-int64 qore_rt_dbg_missing_return_coercion_error_count() {
+DLLLOCAL int64 qore_rt_dbg_missing_return_coercion_error_count() {
     return missing_return_coercion_error_count;
 }
 
@@ -7963,7 +7963,7 @@ static thread_local int64 static_method_runtime_calls = 0;
 
 //! Debug-only: returns the number of static method calls that this thread made through the runtime call helpers
 //! instead of the fast entry of the method; for the tests that check that native code called the fast entry
-int64 qore_rt_dbg_static_method_runtime_call_count() {
+DLLLOCAL int64 qore_rt_dbg_static_method_runtime_call_count() {
     return static_method_runtime_calls;
 }
 
@@ -7974,7 +7974,7 @@ static thread_local int64 method_runtime_calls = 0;
 
 //! Debug-only: returns the number of calls of a method of an object that this thread made through the runtime call
 //! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
-int64 qore_rt_dbg_method_runtime_call_count() {
+DLLLOCAL int64 qore_rt_dbg_method_runtime_call_count() {
     return method_runtime_calls;
 }
 
@@ -7985,7 +7985,7 @@ static thread_local int64 self_method_runtime_calls = 0;
 
 //! Debug-only: returns the number of implicit-self method calls that this thread made through the runtime call
 //! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
-int64 qore_rt_dbg_self_method_runtime_call_count() {
+DLLLOCAL int64 qore_rt_dbg_self_method_runtime_call_count() {
     return self_method_runtime_calls;
 }
 #endif
@@ -15960,7 +15960,7 @@ DLLLOCAL void qore_rt_dbg_count_aot_native_method_entry() {
 
 //! returns the number of calls that the runtime dispatched to the native entry of a method's body in this thread
 //! (dbg_get_aot_native_method_entry_count()); for the tests that check that the native entries ran
-int64 qore_rt_dbg_aot_native_method_entry_count() {
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_entry_count() {
     return aot_native_method_entry_count;
 }
 #endif
@@ -16852,7 +16852,7 @@ static thread_local int64 method_fast_entries = 0;
 
 //! Debug-only: returns the number of methods of objects that this thread called through their fast entries; for the
 //! tests that check that native code took the fast entry of a method
-int64 qore_rt_dbg_method_fast_entry_count() {
+DLLLOCAL int64 qore_rt_dbg_method_fast_entry_count() {
     return method_fast_entries;
 }
 #endif
@@ -28611,7 +28611,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
 //! reclamation counters
 /** Retirements free entries in batches, so up to a batch of them can wait without a reader holding them
 */
-QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats() {
+DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats() {
     QoreAOTMethodDispatchReclaimer::reclaim();
     QoreAOTMethodDispatchReclaimer::Stats st = QoreAOTMethodDispatchReclaimer::getStats();
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
@@ -28638,7 +28638,7 @@ QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats() {
     after the run), \c hits (the lookups that matched) and \c wrong_hits (hits with a method or variant other than
     the key's)
 */
-QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
+DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
         ExceptionSink* xsink) {
     const QoreClass* cls = target->getClass();
     const QoreMethod* methods[3] = { cls->findMethod("value"), cls->findMethod("other"),
