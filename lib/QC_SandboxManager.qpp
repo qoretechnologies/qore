@@ -3124,7 +3124,8 @@ static auto SandboxManager::callDetached(code call, *softlist<auto> call_args) {
     it: if every sandbox manager that governs the code also governed the creation of the object (see
     @ref sandbox_object_ownership).  The check fails closed: sandboxed code that no sandbox manager governs, and code
     whose sandbox cannot be resolved, owns no object.  The object's own provenance, which the calls of its methods apply
-    and which governs what its code does, does not count, nor does that of the receiver of a builtin method that makes
+    and which governs what its code does (not the code of another object of the same provenance, such as a copy),
+    does not count, nor does that of the receiver of a builtin method whose own code makes
     the check: trusted code that calls a method of an object that trusted code created while it served sandboxed code
     does not act for sandboxed code (see @ref sandbox_object_ownership).
 

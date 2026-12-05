@@ -1713,7 +1713,8 @@ class QoreObject;
     creation of the object; code that only sandboxes at the level @ref QSEL_CODE_SAFETY govern owns every object.
     It fails closed: sandboxed code that no sandbox manager governs, and code whose sandbox cannot be resolved, owns
     no object.  The provenance that the calls of the methods of \a obj applied for it does not count, nor that of the
-    receiver of the builtin method that makes the check, so that trusted code may change an object that trusted code
+    receiver of the builtin method that makes the check (in the builtin's own code, not in %Qore code that it calls
+    back), so that trusted code may change an object that trusted code
     created while it served sandboxed code, as it may change any object.  The C++ counterpart of
     \c SandboxManager::isObjectOwnedByCaller().
 

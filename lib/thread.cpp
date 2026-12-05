@@ -2060,11 +2060,20 @@ public:
         bool serializing = false;
         //! true if the frame was applied by the call of a builtin method (see qore_caller_no_host_dirs(); qore#7039)
         bool builtin_method = false;
+        //! the stack location of the call of the builtin method that applied the frame, or nullptr (qore#8570)
+        const QoreStackLocation* call_loc = nullptr;
+        //! the helper of a call of a method of \a receiver that applied no frame, as \a frame, the innermost one,
+        //! had its context already (a copy has its source's context), or nullptr for a frame applied for
+        //! \a receiver; such a record only means that code of \a receiver runs under \a frame too (qore#8570)
+        const QoreSandboxProvenanceHelper* elided_by = nullptr;
         DLLLOCAL ReceiverProvenance(const QoreSandboxProvenanceHelper* frame, const QoreObject* receiver)
                 : frame(frame), receiver(receiver) {
         }
     };
     std::vector<ReceiverProvenance> receiver_provenance;
+    //! the outermost helper of a call whose record of an elided frame could not be made, or nullptr: while set, the
+    //! owner checks count every frame (qore_owner_check_caller_created_object(); fails closed)
+    const QoreSandboxProvenanceHelper* receiver_elision_lost = nullptr;
 
     //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
     struct CapabilityScope {
@@ -10850,7 +10859,10 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
     qore#8570), every frame that a call applied for that object as its receiver, wherever it is on the stack (the
     object's own provenance governs what its code does, not whether the code that called it may change it), and the
     innermost frames that the calls of builtin methods applied for their receivers (the code of a builtin method acts
-    for its caller, as for qore_caller_no_host_dirs(), qore#7039).  Allocates nothing
+    for its caller, as for qore_caller_no_host_dirs(), qore#7039) while the builtin's own code runs (the innermost
+    stack location is its call's: Qore code that it calls back is not its code).  A frame under which code of another
+    object runs (a call whose receiver had the frame's context already, such as a copy of the object, applies none)
+    counts.  Allocates nothing
 */
 namespace {
 class QoreProvenanceFrameSkip {
@@ -10865,9 +10877,11 @@ public:
         // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
         // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
         builtin_bottom = td->sandbox_provenance;
+        // only while the builtin's own code runs: its call's location is the innermost one
+        const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
         for (size_t i = td->receiver_provenance.size(); builtin_bottom && i; --i) {
             const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
-            if (rp.frame != builtin_bottom || !rp.builtin_method) {
+            if (rp.frame != builtin_bottom || !rp.builtin_method || !rp.call_loc || rp.call_loc != loc) {
                 break;
             }
             builtin_bottom = builtin_bottom->getPrevious();
@@ -10889,13 +10903,19 @@ public:
                 return true;
             }
         }
-        // a frame that a call applied for the object
+        // a frame that a call applied for the object, under which no code of another object runs
+        bool applied = false;
         for (const ThreadData::ReceiverProvenance& rp : td->receiver_provenance) {
-            if (rp.frame == f && rp.receiver == obj) {
-                return true;
+            if (rp.frame == f) {
+                if (rp.receiver != obj) {
+                    return false;
+                }
+                if (!rp.elided_by) {
+                    applied = true;
+                }
             }
         }
-        return false;
+        return applied;
     }
 
     //! returns true if a frame of the thread does not count
@@ -15392,7 +15412,8 @@ bool qore_caller_created_object(const QoreObject& obj) {
 
 bool qore_owner_check_caller_created_object(const QoreObject& obj) {
     ThreadData* td = thread_data.get();
-    if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
+    // a record of an elided frame that is missing would make a frame look like the object's alone: every frame counts
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty() && !td->receiver_elision_lost) {
         // the frames that calls applied for the object as their receiver and the innermost frames of builtin method
         // calls do not count: the code that called them decides (qore#8570); unknown (-1) counts as sandboxed (fails
         // closed), and sandboxed code is compared with the object's owner as before
@@ -15617,8 +15638,10 @@ bool QoreCallerSandboxHelper::applyProvenance(QoreSandboxProvenanceHelper& helpe
     context = captured;
     previous = td->sandbox_provenance;
     if (qore_provenance_already_applied(td, previous, captured)) {
-        // not taken: the caller keeps its reference
+        // not taken: the caller keeps its reference; no previous helper (an inactive helper with one has a record of
+        // an elided frame, see QoreSandboxProvenanceHelper::set())
         context = nullptr;
+        previous = nullptr;
         return false;
     }
     td->sandbox_provenance = self;
@@ -15649,6 +15672,32 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
     }
 }
 
+// records that code of \a object runs under the innermost frame, which the call of its method did not apply as the
+// frame had its context already (qore#8570): only when the frame is recorded for another receiver (else the record
+// would change nothing); returns the frame if the helper has to remove the record or end the lost state, else nullptr
+[[gnu::noinline, gnu::cold]] static const QoreSandboxProvenanceHelper* qore_record_elided_receiver(
+        const QoreSandboxProvenanceHelper* helper, const QoreObject* object) {
+    ThreadData* td = thread_data.get();
+    if (!td || !td->sandbox_provenance || td->receiver_provenance.empty()) {
+        return nullptr;
+    }
+    const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
+    const ThreadData::ReceiverProvenance& last = td->receiver_provenance.back();
+    if (last.frame != frame || last.receiver == object) {
+        return nullptr;
+    }
+    try {
+        td->receiver_provenance.emplace_back(frame, object);
+        td->receiver_provenance.back().elided_by = helper;
+    } catch (std::bad_alloc&) {
+        // not recorded: the owner checks count every frame until the call returns (fails closed)
+        if (!td->receiver_elision_lost) {
+            td->receiver_elision_lost = helper;
+        }
+    }
+    return frame;
+}
+
 void QoreSandboxProvenanceHelper::set(const QoreObject* object) {
     if (object) {
         auto* captured = qore_object_private::get(*object)->sandbox_provenance;
@@ -15657,6 +15706,9 @@ void QoreSandboxProvenanceHelper::set(const QoreObject* object) {
             apply(captured);
             if (context) {
                 qore_record_receiver_provenance(this, object);
+            } else {
+                // the frame was in effect already: an inactive helper with a previous helper has a record to remove
+                previous = qore_record_elided_receiver(this, object);
             }
         }
     }
@@ -15673,7 +15725,7 @@ void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHelper& fra
     }
 }
 
-void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) {
+void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame, const QoreStackLocation* call_loc) {
     // only a frame that the call applied: none if the innermost frame had the same context
     if (!frame.getContext()) {
         return;
@@ -15681,10 +15733,11 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) 
     ThreadData* td = thread_data.get();
     if (td && !td->receiver_provenance.empty() && td->receiver_provenance.back().frame == &frame) {
         td->receiver_provenance.back().builtin_method = true;
+        td->receiver_provenance.back().call_loc = call_loc;
     }
 }
 
-int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
+int QoreBuiltinOriginFrame::push(const QoreObject* self, const QoreStackLocation* call_loc, ExceptionSink* xsink) {
     assert(!pushed);
     if (!self) {
         return 0;
@@ -15707,7 +15760,7 @@ int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
         return 0;
     }
     qore_record_receiver_provenance(frame.get(), self);
-    qore_mark_builtin_receiver_frame(*frame);
+    qore_mark_builtin_receiver_frame(*frame, call_loc);
     frame.release();
     pushed = true;
     return 0;
@@ -15991,6 +16044,16 @@ QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() {
             td->call_site_lost = nullptr;
         }
         context->deref();
+    } else if (previous) [[unlikely]] {
+        // a call that applied no frame, as the innermost one had its context, with a record of it (qore#8570)
+        ThreadData* td = thread_data.get();
+        assert(td);
+        if (!td->receiver_provenance.empty() && td->receiver_provenance.back().elided_by == this) {
+            td->receiver_provenance.pop_back();
+        }
+        if (td->receiver_elision_lost == this) {
+            td->receiver_elision_lost = nullptr;
+        }
     }
 }
 

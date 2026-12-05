@@ -70,6 +70,51 @@ class Thing {
     string viaCode(code c) {
         return c(self);
     }
+
+    #! a method that makes no owner check
+    int ping() {
+        return 1;
+    }
+
+    #! has the other object change this one, from this object's method
+    string viaOther(Thing other) {
+        return other.relay(self);
+    }
+}
+
+#! a host input stream whose read() makes the owner check of an object: Qore code that a builtin method calls back
+class CheckingInputStream inherits InputStream {
+    public {
+        #! the results of the owner checks
+        list<string> results = ();
+    }
+
+    private {
+        #! the object checked
+        Thing target;
+        #! the data of the stream
+        string data = "x\n";
+        #! the offset of the next byte
+        int pos = 0;
+    }
+
+    constructor(Thing target) {
+        self.target = target;
+    }
+
+    *binary read(int limit) {
+        results += check_owner(target);
+        if (pos >= data.size()) {
+            return;
+        }
+        string rv = data.substr(pos, limit);
+        pos += rv.size();
+        return binary(rv);
+    }
+
+    int peek() {
+        return pos < data.size() ? ord(data[pos]) : -1;
+    }
 }
 
 #! a host factory that the host lends to sandboxed code
@@ -95,6 +140,11 @@ class Factory {
     #! a closure that host code makes for its caller: code that acts for it
     code makeSetter() {
         return string sub (Thing t) { return t.set(); };
+    }
+
+    #! a builtin object that reads the given stream, which the factory makes for its caller
+    StreamReader makeReader(InputStream is) {
+        return new StreamReader(is);
     }
 
     #! changes the object in a thread that the host code starts for its caller: code that acts for it
@@ -126,6 +176,14 @@ object sub make_thing(object factory) {
 
 object sub make_file(object factory, string path) {
     return factory.makeFile(path);
+}
+
+object sub make_reader(object factory, object is) {
+    return factory.makeReader(is);
+}
+
+object sub copy_thing(object thing) {
+    return thing.copy();
 }
 
 object sub make_own_file(object factory, string path) {
@@ -240,6 +298,8 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
             addTestCase("code of the borrower, borrower in " + mode, getTest(\borrowerCodeTest(), mode));
             addTestCase("code acting for the borrower, borrower in " + mode, getTest(\actingCodeTest(), mode));
             addTestCase("delete operator, borrower in " + mode, getTest(\deleteTest(), mode));
+            addTestCase("copies of the object, borrower in " + mode, getTest(\copyTest(), mode));
+            addTestCase("builtin method callbacks, borrower in " + mode, getTest(\builtinCallbackTest(), mode));
         }
         set_return_value(main());
     }
@@ -397,6 +457,58 @@ class SandboxOwnerReceiverCallerTest inherits QUnit::Test {
         assertEq(Err, other_lent_thing.relay(host_thing), "acting for the borrower on the host's object");
         # a method of the host's object that changes an object of the borrower's provenance: the host
         assertEq("ok", host_thing.relay(lent_thing), "the host's object on the borrower's object");
+    }
+
+    #! copies of the object: a copy has the object's provenance, so a call of its method in a method of the object
+    #! applies no frame of its own; its code is not the object's and acts for the borrower
+    copyTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing host_thing = f.make();
+        Thing lent_thing = p.callFunction("make_thing", f);
+        Thing host_copy = lent_thing.copy();
+        Thing borrower_copy = p.callFunction("copy_thing", lent_thing);
+
+        # the host changes the object and its copies
+        assertEq("ok", host_copy.set(), "the host changes its copy");
+        assertEq("ok", borrower_copy.set(), "the host changes the borrower's copy");
+        assertEq("ok", lent_thing.nested(), "the host: a nested call of the object's method");
+
+        # a copy's method that changes the object
+        assertEq(Err, host_copy.relay(lent_thing), "the host's copy changes the object");
+        assertEq(Err, borrower_copy.relay(lent_thing), "the borrower's copy changes the object");
+        # ... called by the object's method, under the frame that the call applied for the object
+        assertEq(Err, lent_thing.viaOther(host_copy), "the host's copy, called by the object's method");
+        assertEq(Err, lent_thing.viaOther(borrower_copy), "the borrower's copy, called by the object's method");
+        assertEq(Err, lent_thing.viaCode(string sub (Thing t) { return host_copy.relay(t); }),
+            "the host's copy, called by a host closure that the object's method calls");
+        # the copy's own setter, called by a host closure that the object's method calls: the closure acts for the
+        # object, another object of the copy's provenance
+        assertEq(Err, lent_thing.viaCode(string sub (Thing t) { return host_copy.set(); }),
+            "the host's closure under the object's frame changes the copy");
+        # the object's setter after a call of the copy's method returned: the copy's code no longer runs there
+        assertEq("ok", lent_thing.viaCode(string sub (Thing t) { host_copy.ping(); return t.set(); }),
+            "the host's closure changes the object after the copy's call returned");
+        # an object of the host, without provenance, called by the object's method: the host
+        assertEq("ok", lent_thing.viaOther(host_thing), "the host's object, called by the object's method");
+    }
+
+    #! Qore code that a builtin method calls back: the frame of the builtin method's receiver counts for it
+    builtinCallbackTest(string mode) {
+        Program p = borrower(mode);
+        Factory f();
+        Thing lent_thing = p.callFunction("make_thing", f);
+
+        # a builtin object that the factory made for the borrower, which reads a host stream
+        CheckingInputStream is(lent_thing);
+        StreamReader reader = p.callFunction("make_reader", f, is);
+        assertEq("x", reader.readLine(), "the host reads the line");
+        assertGt(0, is.results.size(), "the stream was read");
+        foreach string result in (is.results) {
+            assertEq(Err, result, "the host's stream, called back by the borrower's reader");
+        }
+        # the host changes the object outside of the callback
+        assertEq("ok", lent_thing.set(), "the host changes the object");
     }
 
     #! the delete operator, which makes its own owner check (the Program and class of the deleting code): the

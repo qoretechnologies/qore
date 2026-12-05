@@ -3583,7 +3583,7 @@ public:
     /** @return 0 if a frame was pushed or none is needed, -1 if the frame could not be allocated (MEMORY-ALLOCATION-ERROR
         is raised in \a xsink: the builtin method must not run without its receiver's origin)
     */
-    DLLLOCAL int push(const QoreObject* self, ExceptionSink* xsink);
+    DLLLOCAL int push(const QoreObject* self, const QoreStackLocation* call_loc, ExceptionSink* xsink);
 
     QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
     QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
@@ -3596,9 +3596,12 @@ private:
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
-/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
+/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one; the
+    owner checks (qore_owner_check_caller_created_object()) do not count it while \a call_loc, the stack location of
+    the call, is the innermost one (the builtin's own code makes the check; qore#8570)
 */
-DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame);
+DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame,
+        const QoreStackLocation* call_loc);
 
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
 //! Serializable::serializeToData()) (qore#7146)

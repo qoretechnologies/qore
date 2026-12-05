@@ -16250,7 +16250,7 @@ public:
         provenance.set(self);
         if (provenance.getContext()) [[unlikely]] {
             // the receiver frame of a builtin method's call (qore#7039)
-            qore_mark_builtin_receiver_frame(provenance);
+            qore_mark_builtin_receiver_frame(provenance, this);
             // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
             if (qore_sandbox_check_isolation(td, xsink, "calling a method")) {
                 return -1;
@@ -16258,7 +16258,8 @@ public:
         }
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
-        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, xsink)) [[unlikely]] {
+        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, this, xsink))
+                [[unlikely]] {
             return -1;
         }
 #ifdef QORE_MANAGE_STACK

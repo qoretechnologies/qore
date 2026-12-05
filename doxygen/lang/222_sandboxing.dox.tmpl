@@ -1281,10 +1281,11 @@ authenticate();
     @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()", and in C++
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object()) does not count the object's own provenance,
     which the calls of its methods apply and which governs only what its code does, nor the provenance of the receiver
-    of the builtin method that makes the check, whose code acts for its caller.  Sandboxed code that calls a method of
-    the object, a closure or thread of sandboxed code, a closure or thread that trusted code made for it and the method
-    of another object of its provenance are code that is sandboxed or acts for sandboxed code, and do not own such an
-    object.  Trusted code that creates an object for the sandboxed code that
+    of the builtin method that makes the check, whose code acts for its caller (not for %Qore code that the builtin
+    method calls back).  Sandboxed code that calls a method of the object, a closure or thread of sandboxed code, a
+    closure or thread that trusted code made for it and the method of another object of its provenance (also a copy of
+    the object, which has the object's provenance) are code that is sandboxed or acts for sandboxed code, and do not
+    own such an object.  Trusted code that creates an object for the sandboxed code that
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
