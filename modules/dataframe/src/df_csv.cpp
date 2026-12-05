@@ -140,13 +140,24 @@ static size_t formatCsvDate(char (&buf)[CsvDateBufSize], int64_t micros) {
 //! duration in seconds, as pivot() labels it (ex: \c "PT90S", \c "PT1.5S", \c "-PT0.000001S") (qore#8502)
 /** The text is formatted in a buffer on the stack, so that no memory is allocated for a cell.
 */
-static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration) {
+static void writeCsvText(std::ofstream& file, const std::string& s, char sep, char quote_char, bool only_field);
+
+//! Writes a formatted scalar (int, float, bool, date) to CSV, quoting if custom sep/quote_char collides with it
+static void writeCsvScalar(std::ofstream& file, const char* data, size_t len, char sep, char quote_char) {
+    if (sep == ',' && quote_char == '"') {
+        file.write(data, static_cast<std::streamsize>(len));
+        return;
+    }
+    writeCsvText(file, std::string(data, len), sep, quote_char, false);
+}
+
+static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration, char sep, char quote_char) {
     if (duration) {
         char buf[DataFrameDurationBufSize];
-        file.write(buf, dataFrameFormatDuration(buf, micros));
+        writeCsvScalar(file, buf, dataFrameFormatDuration(buf, micros), sep, quote_char);
     } else {
         char buf[CsvDateBufSize];
-        file.write(buf, formatCsvDate(buf, micros));
+        writeCsvScalar(file, buf, formatCsvDate(buf, micros), sep, quote_char);
     }
 }
 
@@ -347,7 +358,10 @@ public:
     static constexpr size_t BufSize = 65536;
     //! Maximum single CSV field size (64 MiB) to bound memory on unterminated quotes or malformed streams (qore#8507)
     static constexpr size_t MaxFieldSize = 64 * 1024 * 1024;
-    //! Maximum single CSV record size (128 MiB, counting field bytes plus per-field vector entry overhead)
+    //! Fixed platform-independent per-field charge (32 bytes) applied toward MaxRecordSize so the record limit
+    //! does not vary with sizeof(std::string) across C++ standard libraries (qore#8507)
+    static constexpr size_t FieldOverheadBytes = 32;
+    //! Maximum single CSV record size (128 MiB, counting field bytes plus FieldOverheadBytes per field)
     //! so a record with millions of small/empty fields cannot grow memory without bound (qore#8507)
     static constexpr size_t MaxRecordSize = 128 * 1024 * 1024;
 
@@ -460,13 +474,13 @@ public:
         bool after_quote = false;
         int64_t quote_start_line = line_num;
         auto pushField = [&]() -> bool {
-            if (record_bytes + sizeof(std::string) > MaxRecordSize) {
+            if (record_bytes + FieldOverheadBytes > MaxRecordSize) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
                     "CSV record exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
                     MaxRecordSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
                 return false;
             }
-            record_bytes += sizeof(std::string);
+            record_bytes += FieldOverheadBytes;
             fields.push_back(std::move(field));
             field.clear();
             if (!stream && !(fields.size() & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
@@ -1501,24 +1515,34 @@ static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, char qu
                 file << quote_char << quote_char;
             }
             return 0;
-        case NT_INT:
-            file << v.getAsBigInt();
-            return 0;
-        case NT_FLOAT: {
-            char buf[CsvFloatBufSize];
-            file.write(buf, formatCsvFloat(buf, v.getAsFloat()));
+        case NT_INT: {
+            int64 iv = v.getAsBigInt();
+            if (sep == ',' && quote_char == '"') {
+                file << iv;
+            } else {
+                char buf[32];
+                int n = snprintf(buf, sizeof(buf), QLLD, iv);
+                writeCsvScalar(file, buf, static_cast<size_t>(n), sep, quote_char);
+            }
             return 0;
         }
-        case NT_BOOLEAN:
-            file << (v.getAsBool() ? "true" : "false");
+        case NT_FLOAT: {
+            char buf[CsvFloatBufSize];
+            writeCsvScalar(file, buf, formatCsvFloat(buf, v.getAsFloat()), sep, quote_char);
             return 0;
+        }
+        case NT_BOOLEAN: {
+            bool bv = v.getAsBool();
+            writeCsvScalar(file, bv ? "true" : "false", bv ? 4 : 5, sep, quote_char);
+            return 0;
+        }
         case NT_DATE: {
             const DateTimeNode* dt = v.get<const DateTimeNode>();
             int64_t micros;
             if (dataFrameDateMicros(dt, micros, xsink)) {
                 return -1;
             }
-            writeCsvDate(file, micros, dt->isRelative());
+            writeCsvDate(file, micros, dt->isRelative(), sep, quote_char);
             return 0;
         }
         case NT_STRING:
@@ -1634,11 +1658,17 @@ void QoreDataFrame::writeCSV(const std::string& path,
             }
             switch (cd.type) {
                 case ColumnType::INT64:
-                    file << cd.int_data[r];
+                    if (sep == ',' && quote_char == '"') {
+                        file << cd.int_data[r];
+                    } else {
+                        char buf[32];
+                        int n = snprintf(buf, sizeof(buf), QLLD, static_cast<int64>(cd.int_data[r]));
+                        writeCsvScalar(file, buf, static_cast<size_t>(n), sep, quote_char);
+                    }
                     break;
                 case ColumnType::FLOAT64: {
                     char buf[CsvFloatBufSize];
-                    file.write(buf, formatCsvFloat(buf, cd.float_data(r)));
+                    writeCsvScalar(file, buf, formatCsvFloat(buf, cd.float_data(r)), sep, quote_char);
                     break;
                 }
                 case ColumnType::STRING:
@@ -1652,12 +1682,14 @@ void QoreDataFrame::writeCSV(const std::string& path,
                         return;
                     }
                     break;
-                case ColumnType::BOOL:
-                    file << (cd.bool_data[r] ? "true" : "false");
+                case ColumnType::BOOL: {
+                    bool bv = cd.bool_data[r];
+                    writeCsvScalar(file, bv ? "true" : "false", bv ? 4 : 5, sep, quote_char);
                     break;
+                }
                 case ColumnType::DATE: {
                     // ISO-8601, which readCSV() reads back as a date (qore#8502)
-                    writeCsvDate(file, cd.date_data[r], cd.isDuration());
+                    writeCsvDate(file, cd.date_data[r], cd.isDuration(), sep, quote_char);
                     break;
                 }
                 case ColumnType::AUTO:

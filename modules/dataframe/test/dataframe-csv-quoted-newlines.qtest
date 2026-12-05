@@ -405,7 +405,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             File f();
             f.open2(p_rec_over, O_CREAT | O_WRONLY | O_TRUNC);
             string commas = strmul(",", 65536);
-            # 66 * 65536 = 4,325,376 empty fields -> > 128 MiB of std::string entries (32B each)
+            # 66 * 65536 = 4,325,376 empty fields -> > 128 MiB at the fixed 32 B per-field overhead (platform-independent)
             for (int i = 0; i < 66; ++i) {
                 f.write(commas);
             }
@@ -478,6 +478,26 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             assertEq("s\n''\nhi\n''\n", File::readTextFile(p_q1), "writeCSV uses custom quote_char for sole null");
             DataFrame::DataFrame rt1 = DataFrame::DataFrame::readCSV(p_q1, qopts);
             assertEq((NOTHING, "hi", NOTHING), rt1.getColumn("s"), "custom quote_char sole null round-trip");
+
+            # Non-string values whose formatted text contains or starts with custom quote_char (e.g. '-' on
+            # negative numbers and ISO-8601 dates/durations) must be quoted so readCSV() round-trips them cleanly
+            string p_qdash = nextPath("custom-quote-dash");
+            date d_utc = 2026-12-04T15:30:00Z;
+            DataFrame::DataFrame df_qdash({
+                "i": (-5, 0, 42),
+                "f": (-1.5, 2.5, 0.0),
+                "d": (d_utc, d_utc, d_utc),
+                "dur": (-1500ms, 2s, 0s),
+            });
+            hash<DataFrame::CsvOptions> dash_opts = <DataFrame::CsvOptions>{"quote_char": "-"};
+            df_qdash.writeCSV(p_qdash, dash_opts);
+            string raw_dash = File::readTextFile(p_qdash);
+            assertRegex("---5-", raw_dash, "writeCSV quotes and doubles '-' in negative integer");
+            DataFrame::DataFrame rt_dash = DataFrame::DataFrame::readCSV(p_qdash, dash_opts);
+            assertEq((-5, 0, 42), rt_dash.getColumn("i"), "quote_char='-' round-trip int column");
+            assertEq((-1.5, 2.5, 0.0), rt_dash.getColumn("f"), "quote_char='-' round-trip float column");
+            assertEq((d_utc, d_utc, d_utc), rt_dash.getColumn("d"), "quote_char='-' round-trip date column");
+            assertEq((-1500ms, 2s, 0s), rt_dash.getColumn("dur"), "quote_char='-' round-trip duration column");
         }
     }
 

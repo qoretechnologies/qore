@@ -401,10 +401,6 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
         if (exists epipe_seen) {
             epipe_seen = False;
         }
-        # Open a non-blocking read end before spawning the writer so f.open2(fifo, O_WRONLY)
-        # never blocks indefinitely if readCSV() throws before opening the FIFO.
-        File rd_keep();
-        rd_keep.open2(fifo, O_RDONLY | O_NONBLOCK);
         bool aborted = False;
         *hash<ExceptionInfo> writer_ex;
         Counter writer_opened(1);
@@ -419,6 +415,9 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             }
             try {
                 File f();
+                # Blocking O_WRONLY open waits until readCSV() opens the FIFO for reading (or the catch
+                # path below opens a temporary non-blocking reader to unblock it), preventing the writer
+                # from finishing and closing before readCSV() opens the FIFO.
                 f.open2(fifo, O_WRONLY);
                 signaled_open = True;
                 writer_opened.dec();
@@ -443,17 +442,16 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             df = DataFrame::DataFrame::readCSV(fifo, opts);
         } catch (hash<ExceptionInfo> ex) {
             aborted = True;
-            # Wait until writer has completed open2(O_WRONLY) before closing rd_keep so open2 can never block
-            writer_opened.waitForZero(10s);
-            rd_keep.close();
-            done.waitForZero(10s);
+            # Open a temporary non-blocking reader to release a writer blocked in open2(O_WRONLY),
+            # then close it after the writer has opened so any write receives EPIPE and exits.
+            File unblock();
+            unblock.open2(fifo, O_RDONLY | O_NONBLOCK);
+            writer_opened.waitForZero();
+            unblock.close();
+            done.waitForZero();
             rethrow;
         }
-        # Close our non-blocking read end after writer has opened so any writer blocked on a full pipe buffer
-        # after max_rows early-close deterministically receives EPIPE and exits.
-        writer_opened.waitForZero(10s);
-        rd_keep.close();
-        done.waitForZero(10s);
+        done.waitForZero();
         if (exists writer_ex) {
             throw writer_ex.err, sprintf("unexpected FIFO writer error: %s", writer_ex.desc), writer_ex.arg;
         }

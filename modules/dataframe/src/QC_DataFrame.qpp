@@ -1349,7 +1349,7 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
 
 //! Reads a CSV file into a new DataFrame
 /** @param path the file path to read
-    @param options optional CsvOptions hash controlling \c separator and \c quote_char, quoting, headers, etc.
+    @param options optional CsvOptions hash controlling \c separator, \c quote_char, headers, etc.
 
     @return new DataFrame object with inferred column types
 
@@ -1390,8 +1390,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF line breaks
     are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  Unexpected characters after a
     closing quote, an unterminated quoted field at end-of-file, a single field exceeding 64 MiB, or a single record
-    exceeding 128 MiB raise \c DATAFRAME-IO-ERROR; invalid \c separator or \c quote_char options (equal to each
-    other, CR, or LF) raise \c DATAFRAME-OPTION-ERROR.
+    exceeding 128 MiB (counting field bytes plus 32 bytes per field) raise \c DATAFRAME-IO-ERROR; invalid \c separator
+    or \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-OPTION-ERROR.
 
     @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
     early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), the entire pipe
@@ -1409,7 +1409,7 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened, seeking a regular file
     fails between the inference and data passes, a read error occurs, a quoted field is unterminated at end-of-file,
     unexpected text appears after a closing quote, a single field exceeds the 64 MiB maximum size, or a single record
-    exceeds the 128 MiB maximum size
+    exceeds the 128 MiB maximum size (counting field bytes plus 32 bytes per field)
     @throw DATAFRAME-ENCODING-ERROR if the \c null_string option has a character that the default character
     encoding cannot represent
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be read
