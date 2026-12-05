@@ -31874,8 +31874,8 @@ static QoreValue f_dbg_has_pending_program_entry(const QoreListNode* params, Run
     return qore_has_pending_program_entry();
 }
 
-extern std::atomic<bool> qore_dbg_keep_pending_entry;
-extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
+extern DLLLOCAL std::atomic<bool> qore_dbg_keep_pending_entry;
+extern DLLLOCAL std::atomic<bool> qore_dbg_ir_inline_method_decline;
 
 //! Debug-only: makes the next method call that the IR interpreter would run inline decline before it enters the
 //! method's Program, as when the method's native code appears between the resolution of the call and its execution
@@ -34816,7 +34816,7 @@ private:
 };
 
 #ifdef __APPLE__
-extern std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd;
+extern DLLLOCAL std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd;
 #endif
 
 //! Debug-only: enables or disables the use of the per-thread working directory (macOS pthread_fchdir_np()) to reach
