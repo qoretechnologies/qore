@@ -154,33 +154,39 @@ class CommandLineLongOptionsTest inherits QUnit::Test {
 
     groupedErrorTest() {
         list<auto> r = run(quote("-b --no-such-option") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: '--no-such-option' is not a valid long option", r[0]);
         r = run(quote("-b --no-such-option=1") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: '--no-such-option' is not a valid long option", r[0]);
         r = run(quote("-b --disable-signals=1") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("option 'disable-signals' does not take an argument", r[0]);
         r = run(quote("-b --exec-mode"));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("option 'exec-mode' requires an argument", r[0]);
         r = run(quote("-b -") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: '-' is not followed by an option", r[0]);
         # a word that is not an option: --exec-class takes no value after a blank
         r = run(quote("-b --exec-class Other") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: 'Other' in an argument of options is not an option", r[0]);
         r = run(quote("-b foo") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: 'foo' in an argument of options is not an option", r[0]);
         # -- does not end the options there
         r = run(quote("-b --") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: '--' is not a valid long option", r[0]);
+        r = run(quote("-b - -G") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertEq("error: '-' is not followed by an option.\n", r[0].split("try")[0]);
+        r = run(quote("-b G") + " " + quote(probe));
+        assertEq(1, r[1], r[0]);
+        assertRegex("error: 'G' in an argument of options is not an option", r[0]);
         r = run(quote("-b -q") + " " + quote(probe));
-        assertNeq(0, r[1]);
+        assertEq(1, r[1], r[0]);
         assertRegex("error: '-q' is not a valid short option", r[0]);
     }
 

@@ -1588,6 +1588,11 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
          return process_grouped_str_opt(argv, i, j, argc);
       }
       (*j)++;
+      // a '-' that is not followed by an option character
+      if (!argv[*i][*j] || isblank(static_cast<unsigned char>(argv[*i][*j]))) {
+         invalid_option('\0');
+         return 1;
+      }
    }
 
    char c = argv[*i][*j];
