@@ -31,7 +31,7 @@ public namespace Hl7v2Util {
 
             const ConstructorOptions = {
                 "path": <DataProviderOptionInfo>{
-                    "display_name": "Schema Location",
+                    "display_name": "Schema location",
                     "short_desc": "Location of a generated HL7 v2 schema artifact",
                     "type": AbstractDataProviderType::get(StringType, NOTHING, {
                         DTT_FromLocation: True,
@@ -40,20 +40,20 @@ public namespace Hl7v2Util {
                         "artifact in Qore value format.",
                 },
                 "version": <DataProviderOptionInfo>{
-                    "display_name": "Schema Version",
+                    "display_name": "Schema version",
                     "short_desc": "HL7 v2 version to load",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "HL7 v2 version to load from `schema_dir`. Use this with `schema_dir` when schemas "
                         "are stored as `<schema_dir>/<version>/schema.qv`.",
                 },
                 "schema_dir": <DataProviderOptionInfo>{
-                    "display_name": "Schema Directory",
+                    "display_name": "Schema directory",
                     "short_desc": "Root directory containing generated schemas",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Root directory containing generated HL7 v2 schemas organized by version.",
                 },
                 "summary_only": <DataProviderOptionInfo>{
-                    "display_name": "Summary Only",
+                    "display_name": "Summary only",
                     "short_desc": "Return summary only",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, return schema metadata and counts without the full schema hash.",

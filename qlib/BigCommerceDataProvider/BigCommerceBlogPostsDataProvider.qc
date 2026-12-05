@@ -47,7 +47,7 @@ public class BigCommerceBlogPostsDataProvider inherits BigCommerceDataProviderBa
         #! Search options
         const SearchOptions = {
             "is_published": <DataProviderOptionInfo>{
-                "display_name": "Is Published",
+                "display_name": "Is published",
                 "short_desc": "Filter by published status",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter blog posts by published status",

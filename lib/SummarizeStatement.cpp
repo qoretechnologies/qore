@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -38,7 +38,7 @@ int SummarizeStatement::execImpl(QoreValue& return_value, ExceptionSink* xsink) 
     int sort_type = sort_ascending ? CM_SORT_ASCENDING : (sort_descending ? CM_SORT_DESCENDING : -1);
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // create the context
     ReferenceHolder<Context> context(new Context(name, xsink, exp, where_exp, sort_type, sort, summarize), xsink);
@@ -67,7 +67,7 @@ int SummarizeStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Exc
     int sort_type = sort_ascending ? CM_SORT_ASCENDING : (sort_descending ? CM_SORT_DESCENDING : -1);
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // create the context
     ReferenceHolder<Context> context(new Context(name, xsink, exp, where_exp, sort_type, sort, summarize), xsink);

@@ -30,7 +30,7 @@ public class InstantlyCampaignCompletedEventDataProvider inherits InstantlyBaseE
     public {
         const ProviderInfo = <DataProviderInfo>{
             "type": "InstantlyCampaignCompletedEventDataProvider",
-            "display_name": "Campaign Completed",
+            "display_name": "Campaign completed",
             "short_desc": "Watch for campaign completion events",
             "desc": "Triggers when a campaign finishes sending all scheduled emails",
             "constructor_options": ConstructorOptions,

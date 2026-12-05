@@ -400,8 +400,8 @@
           "message": "The priority of the issue"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
-          "message": "No Priority"
+          "source": "No priority",
+          "message": "No priority"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
           "source": "No priority",
@@ -512,8 +512,8 @@
           "message": "Labels to attach to the issue"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
-          "message": "Parent Issue"
+          "source": "Parent issue",
+          "message": "Parent issue"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
           "source": "The parent issue",
@@ -608,8 +608,8 @@
           "message": "Filter issues by priority level"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
-          "message": "No Priority"
+          "source": "No priority",
+          "message": "No priority"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjE.display_name": {
           "source": "Urgent",
@@ -724,8 +724,8 @@
           "message": "The new priority of the issue"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
-          "message": "No Priority"
+          "source": "No priority",
+          "message": "No priority"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
           "source": "No priority",
@@ -836,8 +836,8 @@
           "message": "Labels to set on the issue (replaces existing labels)"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
-          "message": "Parent Issue"
+          "source": "Parent issue",
+          "message": "Parent issue"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
           "source": "The parent issue",
@@ -1032,8 +1032,8 @@
           "message": "The planned start date of the project"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.display_name": {
-          "source": "Target Date",
-          "message": "Target Date"
+          "source": "Target date",
+          "message": "Target date"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.short_desc": {
           "source": "The project target date",
@@ -1156,8 +1156,8 @@
           "message": "The name of the cycle"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.display_name": {
-          "source": "Starts At",
-          "message": "Starts At"
+          "source": "Starts at",
+          "message": "Starts at"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.short_desc": {
           "source": "When the cycle starts",
@@ -1168,8 +1168,8 @@
           "message": "The start date of the cycle"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.display_name": {
-          "source": "Ends At",
-          "message": "Ends At"
+          "source": "Ends at",
+          "message": "Ends at"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.short_desc": {
           "source": "When the cycle ends",

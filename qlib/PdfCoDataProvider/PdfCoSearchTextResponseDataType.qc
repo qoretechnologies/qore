@@ -61,7 +61,7 @@ public class PdfCoSearchMatchDataType inherits HashDataType {
             },
             "pageIndex": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Index",
+                "display_name": "Page index",
                 "short_desc": "Page index where the match was found",
                 "desc": "Page index where the match was found (0-indexed)",
             },
@@ -80,7 +80,7 @@ public class PdfCoSearchTextResponseDataType inherits HashDataType {
         const Fields = {
             "body": {
                 "type": new SoftListDataType("SearchMatches", new PdfCoSearchMatchDataType(), True),
-                "display_name": "Search Results",
+                "display_name": "Search results",
                 "short_desc": "List of found text occurrences with position data",
                 "desc": "List of found text occurrences, each containing the matched `text` "
                     "and position coordinates (`left`, `top`, `width`, `height`, `pageIndex`)",
@@ -123,7 +123,7 @@ public class PdfCoSearchTextResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },

@@ -536,8 +536,8 @@
           "message": "Retrieves a single balance transaction, showing the gross amount, the fee Stripe took and the net amount that reached the balance.\n\nThe `source` field links back to whatever caused it - the charge, refund or dispute."
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
-          "message": "Balance Transaction"
+          "source": "Balance transaction",
+          "message": "Balance transaction"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
           "source": "The balance transaction to retrieve",
@@ -656,8 +656,8 @@
           "message": "Retrieves a connected account, including its `requirements` - the information Stripe still needs before the account can accept payments or receive payouts.\n\nChecking `requirements.currently_due` is how an onboarding flow knows what to ask the account holder for next."
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
           "source": "Expand",
@@ -684,8 +684,8 @@
           "message": "Updates a connected account. Only the fields supplied are changed; everything else is left as it is.\n\nThis is how an onboarding flow submits the details Stripe asked for in the account's `requirements`, such as `business_profile`, `company` or `individual`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
           "source": "Email",
@@ -2252,8 +2252,8 @@
           "message": "Invoices"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
-          "message": "Default account tax ids"
+          "source": "Default account tax IDs",
+          "message": "Default account tax IDs"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
           "source": "Hosted payment method save",
@@ -2428,8 +2428,8 @@
           "message": "Deletes a connected account.\n\n**This cannot be undone.** Stripe only allows it for accounts the platform itself created and that have no balance left; an account holding funds must be paid out first."
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
           "source": "Create account link",
@@ -2444,8 +2444,8 @@
           "message": "Creates a single-use URL that sends a connected account holder into Stripe's hosted onboarding, where they enter the identity and bank details Stripe requires.\n\nThe link **expires a few minutes after it is created** and can only be used once, so create it at the moment the user is ready to be redirected rather than storing it. `refresh_url` is where Stripe sends them if it has expired, and `return_url` is where they land when they are done."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
           "source": "The identifier of the account to create an account link for",
@@ -2580,8 +2580,8 @@
           "message": "Creates a single-use URL that logs a connected account holder into their Express dashboard, where they can see their payouts and update their details.\n\nOnly works for Express accounts. The link is short-lived, so generate it when the user clicks rather than in advance."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
           "source": "Expand",
@@ -2608,8 +2608,8 @@
           "message": "Lists the bank accounts and debit cards a connected account is paid out to.\n\nSet `object` to `bank_account` or `card` to see only one kind."
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
           "source": "Object",
@@ -2692,8 +2692,8 @@
           "message": "Attaches a bank account or debit card to a connected account as a payout destination.\n\nSupply a token created by Stripe's client libraries rather than raw bank or card numbers, so the details never pass through your own systems. Set `default_for_currency` to make it the destination for payouts in its currency."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
           "source": "External account",
@@ -2840,8 +2840,8 @@
           "message": "Lists the people Stripe holds on a connected account's legal entity - its directors, owners, executives and representative.\n\nRegulations require these to be identified before an account can be paid out, so this is what an onboarding flow reads to see who is still missing."
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
           "source": "Relationship",
@@ -2940,8 +2940,8 @@
           "message": "Adds a person to a connected account's legal entity and records their `relationship` to it - director, owner, executive or representative.\n\nWhich details Stripe requires depends on the country and the person's relationship; the account's `requirements` says what is still outstanding."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
-          "message": "Connected Account"
+          "source": "Connected account",
+          "message": "Connected account"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
           "source": "First name",
@@ -6876,8 +6876,8 @@
           "message": "All invoices will be billed using the specified settings."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
-          "message": "Account tax ids"
+          "source": "Account tax IDs",
+          "message": "Account tax IDs"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
           "source": "Custom fields",
@@ -7824,8 +7824,8 @@
           "message": "Set of [key-value pairs](https://docs.stripe.com/api/metadata) that you can attach to an object. This can be useful for storing additional information about the object in a structured format. Individual keys can be unset by posting an empty value to them. All keys can be unset by posting an empty value to `metadata`."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
-          "message": "Account tax ids"
+          "source": "Account tax IDs",
+          "message": "Account tax IDs"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
           "source": "The account tax IDs associated with the invoice",
@@ -8820,8 +8820,8 @@
           "message": "Set of [key-value pairs](https://docs.stripe.com/api/metadata) that you can attach to an object. This can be useful for storing additional information about the object in a structured format. Individual keys can be unset by posting an empty value to them. All keys can be unset by posting an empty value to `metadata`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
-          "message": "Account tax ids"
+          "source": "Account tax IDs",
+          "message": "Account tax IDs"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
           "source": "The account tax IDs associated with the invoice",

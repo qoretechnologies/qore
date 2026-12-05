@@ -396,7 +396,7 @@
           "message": "초기 주문 상태입니다. `list-order-statuses`을(를) 참조하세요."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGF0ZV9hZGQ.display_name": {
-          "source": "Date Added",
+          "source": "Date added",
           "message": "추가된 날짜"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGF0ZV9hZGQ.short_desc": {
@@ -428,7 +428,7 @@
           "message": "결제 수단 설명"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2RfY29k.display_name": {
-          "source": "Cash On Delivery",
+          "source": "Cash on delivery",
           "message": "대금 상환(COD)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2RfY29k.short_desc": {
@@ -452,7 +452,7 @@
           "message": "`True`은(는) 생성 시점에 주문을 전액 결제 완료로 표시합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9jb21tZW50cw.display_name": {
-          "source": "Customer Comments",
+          "source": "Customer comments",
           "message": "고객 의견"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9jb21tZW50cw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "구매자의 자유 형식 의견"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
+          "source": "Admin comments",
           "message": "관리자 메모"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.YWRtaW5fY29tbWVudHM.short_desc": {
@@ -484,7 +484,7 @@
           "message": "고객 전화번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
+          "source": "User login",
           "message": "사용자 로그인"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9sb2dpbg.short_desc": {
@@ -500,7 +500,7 @@
           "message": "배송 방법 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
+          "source": "Delivery price",
           "message": "배송비"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
@@ -516,7 +516,7 @@
           "message": "수령인 전체 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
+          "source": "Delivery company",
           "message": "배송 회사"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "도로명 주소"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
+          "source": "Delivery postcode",
           "message": "배송 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
@@ -540,7 +540,7 @@
           "message": "우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
+          "source": "Delivery city",
           "message": "배송 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
+          "source": "Delivery state/province",
           "message": "배송 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
@@ -576,7 +576,7 @@
           "message": "청구서 수취인 성명"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb21wYW55.display_name": {
-          "source": "Invoice Company",
+          "source": "Invoice company",
           "message": "청구서 회사"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb21wYW55.short_desc": {
@@ -584,7 +584,7 @@
           "message": "청구서 회사 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9uaXA.display_name": {
-          "source": "Invoice Tax ID",
+          "source": "Invoice tax ID",
           "message": "청구서 세금 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9uaXA.short_desc": {
@@ -600,7 +600,7 @@
           "message": "청구지 상세 주소"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9wb3N0Y29kZQ.display_name": {
-          "source": "Invoice Postcode",
+          "source": "Invoice postcode",
           "message": "청구서 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9wb3N0Y29kZQ.short_desc": {
@@ -608,7 +608,7 @@
           "message": "청구서 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jaXR5.display_name": {
-          "source": "Invoice City",
+          "source": "Invoice city",
           "message": "청구지 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jaXR5.short_desc": {
@@ -616,7 +616,7 @@
           "message": "청구지 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9zdGF0ZQ.display_name": {
-          "source": "Invoice State/Province",
+          "source": "Invoice state/province",
           "message": "청구서 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9zdGF0ZQ.short_desc": {
@@ -632,7 +632,7 @@
           "message": "청구서 2자리 ISO 국가 코드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfaWQ.display_name": {
-          "source": "Delivery Point ID",
+          "source": "Delivery point ID",
           "message": "픽업 지점 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfaWQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "픽업 지점 / 택배 보관함 식별자(예: InPost 보관함 코드)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.display_name": {
-          "source": "Delivery Point Name",
+          "source": "Delivery point name",
           "message": "픽업 지점 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "픽업 지점 표시 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.display_name": {
-          "source": "Delivery Point Address",
+          "source": "Delivery point address",
           "message": "픽업 지점 주소"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "픽업 지점 주소"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Point Postcode",
+          "source": "Delivery point postcode",
           "message": "픽업 지점 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.short_desc": {
@@ -668,7 +668,7 @@
           "message": "픽업 지점 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.display_name": {
-          "source": "Delivery Point City",
+          "source": "Delivery point city",
           "message": "픽업 지점 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.short_desc": {
@@ -676,7 +676,7 @@
           "message": "픽업 지점 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.d2FudF9pbnZvaWNl.display_name": {
-          "source": "Wants Invoice",
+          "source": "Wants invoice",
           "message": "청구서 요청 여부"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.d2FudF9pbnZvaWNl.short_desc": {
@@ -696,7 +696,7 @@
           "message": "사용자 지정 개인 주문 소스의 식별자입니다(`list-order-sources` 참조)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
+          "source": "Extra field 1",
           "message": "추가 필드 1"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
@@ -704,7 +704,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
+          "source": "Extra field 2",
           "message": "추가 필드 2"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMg.short_desc": {
@@ -712,7 +712,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
+          "source": "Custom extra fields",
           "message": "사용자 지정 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
@@ -748,7 +748,7 @@
           "message": "쉼표로 구분된 변형 속성 목록입니다(예: `Size: L, Color: Red`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
+          "source": "Marketplace listing ID",
           "message": "마켓플레이스 리스팅 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.short_desc": {
@@ -784,7 +784,7 @@
           "message": "창고 위치 코드입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "제품 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "주문 항목에 표시되는 제품 이름입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
+          "source": "Price (gross)",
           "message": "가격(세금 포함)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.short_desc": {
@@ -856,15 +856,15 @@
           "message": "제품이 출고되는 저장소입니다. `db`, `shop`, `warehouse` 중 하나입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
+          "source": "BaseLinker inventory",
           "message": "BaseLinker 재고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
+          "source": "External shop",
           "message": "외부 상점"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
+          "source": "Legacy warehouse",
           "message": "레거시 창고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZV9pZA.display_name": {
@@ -960,7 +960,7 @@
           "message": "결제 수단 설명"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2RfY29k.display_name": {
-          "source": "Cash On Delivery",
+          "source": "Cash on delivery",
           "message": "대금 상환(COD)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2RfY29k.short_desc": {
@@ -972,7 +972,7 @@
           "message": "`True`은(는) 주문을 대금 상환(착불)으로 표시합니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9jb21tZW50cw.display_name": {
-          "source": "Customer Comments",
+          "source": "Customer comments",
           "message": "고객 의견"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9jb21tZW50cw.short_desc": {
@@ -980,7 +980,7 @@
           "message": "구매자의 자유 형식 의견"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
+          "source": "Admin comments",
           "message": "관리자 메모"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.YWRtaW5fY29tbWVudHM.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "고객 전화번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
+          "source": "User login",
           "message": "사용자 로그인"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9sb2dpbg.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "배송 방법 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
+          "source": "Delivery price",
           "message": "배송비"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "수령인 전체 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
+          "source": "Delivery company",
           "message": "배송 회사"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "도로명 주소"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
+          "source": "Delivery postcode",
           "message": "배송 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
+          "source": "Delivery city",
           "message": "배송 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
+          "source": "Delivery state/province",
           "message": "배송 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "청구서 수취인 성명"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb21wYW55.display_name": {
-          "source": "Invoice Company",
+          "source": "Invoice company",
           "message": "청구서 회사"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb21wYW55.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "청구서 회사 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9uaXA.display_name": {
-          "source": "Invoice Tax ID",
+          "source": "Invoice tax ID",
           "message": "청구서 세금 ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9uaXA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "청구지 상세 주소"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9wb3N0Y29kZQ.display_name": {
-          "source": "Invoice Postcode",
+          "source": "Invoice postcode",
           "message": "청구서 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9wb3N0Y29kZQ.short_desc": {
@@ -1128,7 +1128,7 @@
           "message": "청구서 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jaXR5.display_name": {
-          "source": "Invoice City",
+          "source": "Invoice city",
           "message": "청구지 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jaXR5.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "청구지 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9zdGF0ZQ.display_name": {
-          "source": "Invoice State/Province",
+          "source": "Invoice state/province",
           "message": "청구서 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9zdGF0ZQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "청구서 2자리 ISO 국가 코드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfaWQ.display_name": {
-          "source": "Delivery Point ID",
+          "source": "Delivery point ID",
           "message": "픽업 지점 ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfaWQ.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "픽업 지점 / 택배 보관함 식별자(예: InPost 보관함 코드)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.display_name": {
-          "source": "Delivery Point Name",
+          "source": "Delivery point name",
           "message": "픽업 지점 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "픽업 지점 표시 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.display_name": {
-          "source": "Delivery Point Address",
+          "source": "Delivery point address",
           "message": "픽업 지점 주소"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "픽업 지점 주소"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Point Postcode",
+          "source": "Delivery point postcode",
           "message": "픽업 지점 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "픽업 지점 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.display_name": {
-          "source": "Delivery Point City",
+          "source": "Delivery point city",
           "message": "픽업 지점 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "픽업 지점 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.d2FudF9pbnZvaWNl.display_name": {
-          "source": "Wants Invoice",
+          "source": "Wants invoice",
           "message": "청구서 요청 여부"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.d2FudF9pbnZvaWNl.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "고객의 청구서 요청 여부"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
+          "source": "Extra field 1",
           "message": "추가 필드 1"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
+          "source": "Extra field 2",
           "message": "추가 필드 2"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMg.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
+          "source": "Custom extra fields",
           "message": "사용자 지정 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "`{\"<extra_field_id>\": <value>}`의 맵입니다. 텍스트 필드는 문자열을 받고, 파일 필드는 Base64로 인코딩된 파일이 2MB를 초과하지 않는 `{\"title\": \"<filename>\", \"file\": \"<base64>\"}` 해시를 받습니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.display_name": {
-          "source": "Pick State",
+          "source": "Pick state",
           "message": "수거 상태"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "제품 수거(피킹) 워크플로 플래그입니다. `0` = 일부 제품만 수거됨; `1` = 모든 제품 수거됨."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.allowed-value.aW50OjA.display_name": {
-          "source": "Not Collected",
+          "source": "Not collected",
           "message": "수거되지 않음"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.allowed-value.aW50OjE.display_name": {
@@ -1252,7 +1252,7 @@
           "message": "수거됨"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.display_name": {
-          "source": "Pack State",
+          "source": "Pack state",
           "message": "포장 상태"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "제품 포장 워크플로 플래그입니다. `0` = 일부 제품만 포장됨; `1` = 모든 제품 포장됨."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.allowed-value.aW50OjA.display_name": {
-          "source": "Not Packed",
+          "source": "Not packed",
           "message": "포장되지 않음"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.allowed-value.aW50OjE.display_name": {
@@ -1272,7 +1272,7 @@
           "message": "포장됨"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.display_name": {
-          "source": "Star Rating",
+          "source": "Star rating",
           "message": "별점 등급"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.short_desc": {
@@ -1284,27 +1284,27 @@
           "message": "`0`-`5` 범위의 별점 등급이며, 여기서 `0`은(는) 별 없음을 의미합니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjA.display_name": {
-          "source": "No Star",
+          "source": "No star",
           "message": "별 없음"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjE.display_name": {
-          "source": "1 Star",
+          "source": "1 star",
           "message": "별 1개"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjI.display_name": {
-          "source": "2 Stars",
+          "source": "2 stars",
           "message": "별 2개"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjM.display_name": {
-          "source": "3 Stars",
+          "source": "3 stars",
           "message": "별 3개"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjQ.display_name": {
-          "source": "4 Stars",
+          "source": "4 stars",
           "message": "별 4개"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjU.display_name": {
-          "source": "5 Stars",
+          "source": "5 stars",
           "message": "별 5개"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXN0YXR1cw.display_name": {
@@ -1360,7 +1360,7 @@
           "message": "결제가 기록되는 주문"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kb25l.display_name": {
-          "source": "Amount Paid",
+          "source": "Amount paid",
           "message": "결제 금액"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kb25l.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "결제가 수신된 시점입니다. BaseLinker `setOrderPayment` API에 Unix 초 단위로 전송되며(변환은 `doRequestImpl()` 내에서 수행됨), 사용자에게 원시 epoch 번호를 묻는 대신 UI에서 날짜/시간 선택기를 렌더링할 수 있도록 날짜로 노출됩니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9jb21tZW50.display_name": {
-          "source": "Payment Comment",
+          "source": "Payment comment",
           "message": "결제 메모"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9jb21tZW50.short_desc": {
@@ -1456,15 +1456,15 @@
           "message": "제품이 출고되는 저장소입니다. `db`, `shop`, `warehouse` 중 하나입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
+          "source": "BaseLinker inventory",
           "message": "BaseLinker 재고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
+          "source": "External shop",
           "message": "외부 상점"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
+          "source": "Legacy warehouse",
           "message": "레거시 창고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZV9pZA.display_name": {
@@ -1504,7 +1504,7 @@
           "message": "선택적 제품 변형 식별자입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "제품 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bmFtZQ.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "쉼표로 구분된 변형 속성 목록입니다(예: `Size: L, Color: Red`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
+          "source": "Price (gross)",
           "message": "가격(세금 포함)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.cHJpY2VfYnJ1dHRv.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "킬로그램 단위의 개당 무게입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
+          "source": "Marketplace listing ID",
           "message": "마켓플레이스 리스팅 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.YXVjdGlvbl9pZA.short_desc": {
@@ -1676,15 +1676,15 @@
           "message": "제품이 출고되는 저장소입니다. `db`, `shop`, `warehouse` 중 하나입니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
+          "source": "BaseLinker inventory",
           "message": "BaseLinker 재고"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
+          "source": "External shop",
           "message": "외부 상점"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
+          "source": "Legacy warehouse",
           "message": "레거시 창고"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZV9pZA.display_name": {
@@ -1724,7 +1724,7 @@
           "message": "선택적 제품 변형 식별자입니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "제품 이름"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bmFtZQ.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "쉼표로 구분된 변형 속성 목록입니다(예: `Size: L, Color: Red`)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
+          "source": "Price (gross)",
           "message": "가격(세금 포함)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.cHJpY2VfYnJ1dHRv.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "킬로그램 단위의 개당 무게입니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
+          "source": "Marketplace listing ID",
           "message": "마켓플레이스 리스팅 ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.YXVjdGlvbl9pZA.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "`addOrderReturn`을(를) 통해 새 BaseLinker 주문 반품을 생성합니다. 성공 시 새 `return_id`을(를) 반환합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.b3JkZXJfaWQ.display_name": {
-          "source": "Source Order ID",
+          "source": "Source order ID",
           "message": "소스 주문 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.b3JkZXJfaWQ.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "이 반품과 연결된 원본 주문의 식별자입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.c3RhdHVzX2lk.display_name": {
-          "source": "Return Status ID",
+          "source": "Return status ID",
           "message": "반품 상태 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.c3RhdHVzX2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "반품에 대한 외부 참조 번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGF0ZV9hZGQ.display_name": {
-          "source": "Date Added",
+          "source": "Date added",
           "message": "추가된 날짜"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGF0ZV9hZGQ.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "`True`은(는) 반품을 환불 완료로 표시합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
+          "source": "Admin comments",
           "message": "관리자 메모"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.YWRtaW5fY29tbWVudHM.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "고객 전화번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
+          "source": "User login",
           "message": "사용자 로그인"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.dXNlcl9sb2dpbg.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "고객 로그인(마켓플레이스 사용자 이름)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
+          "source": "Delivery price",
           "message": "배송비"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "발송인 성명"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
+          "source": "Delivery company",
           "message": "배송 회사"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "도로명 주소"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
+          "source": "Delivery postcode",
           "message": "배송 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
+          "source": "Delivery city",
           "message": "배송 도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "도시"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
+          "source": "Delivery state/province",
           "message": "배송 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "ISO 3166-1 alpha-2 국가 코드(예: `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
+          "source": "Extra field 1",
           "message": "추가 필드 1"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
+          "source": "Extra field 2",
           "message": "추가 필드 2"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMg.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
+          "source": "Custom extra fields",
           "message": "사용자 지정 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "BaseLinker에 구성된 사용자 지정 주문 반품 추가 필드에 대한 `{\"<extra_field_id>\": <value>}`의 맵입니다. 텍스트 필드는 문자열을 사용하고, 파일 필드는 base64로 인코딩된 파일 크기가 2MB를 초과하지 않아야 하는 `{\"title\": \"<filename>\", \"file\": \"<base64>\"}` 해시를 사용합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmdW5kX2FjY291bnRfbnVtYmVy.display_name": {
-          "source": "Refund Account Number",
+          "source": "Refund account number",
           "message": "환불 계좌 번호"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmdW5kX2FjY291bnRfbnVtYmVy.short_desc": {
@@ -2184,7 +2184,7 @@
           "message": "쉼표로 구분된 변형 속성 목록입니다(예: `Size: L, Color: Red`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
+          "source": "Marketplace listing ID",
           "message": "마켓플레이스 리스팅 ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.short_desc": {
@@ -2220,7 +2220,7 @@
           "message": "창고 위치 코드입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "제품 이름"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {
@@ -2232,7 +2232,7 @@
           "message": "주문 항목에 표시되는 제품 이름입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
+          "source": "Price (gross)",
           "message": "가격(세금 포함)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.short_desc": {
@@ -2292,15 +2292,15 @@
           "message": "제품이 출고되는 저장소입니다. `db`, `shop`, `warehouse` 중 하나입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
+          "source": "BaseLinker inventory",
           "message": "BaseLinker 재고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
+          "source": "External shop",
           "message": "외부 상점"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
+          "source": "Legacy warehouse",
           "message": "레거시 창고"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZV9pZA.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "업데이트할 반품"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
+          "source": "Admin comments",
           "message": "관리자 메모"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.YWRtaW5fY29tbWVudHM.short_desc": {
@@ -2408,7 +2408,7 @@
           "message": "고객 전화번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
+          "source": "User login",
           "message": "사용자 로그인"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.dXNlcl9sb2dpbg.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "고객 로그인(마켓플레이스 사용자 이름)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
+          "source": "Delivery price",
           "message": "배송비"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "발송인 성명"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
+          "source": "Delivery company",
           "message": "배송 회사"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "도로명 주소"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
+          "source": "Delivery postcode",
           "message": "배송 우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "우편번호"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
+          "source": "Delivery city",
           "message": "배송 도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "도시"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
+          "source": "Delivery state/province",
           "message": "배송 시/도"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "ISO 3166-1 alpha-2 국가 코드(예: `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
+          "source": "Extra field 1",
           "message": "추가 필드 1"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
+          "source": "Extra field 2",
           "message": "추가 필드 2"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMg.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "자유 형식 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
+          "source": "Custom extra fields",
           "message": "사용자 지정 추가 필드"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "전환할 반품"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1zdGF0dXM.option.c3RhdHVzX2lk.display_name": {
-          "source": "Return Status ID",
+          "source": "Return status ID",
           "message": "반품 상태 ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1zdGF0dXM.option.c3RhdHVzX2lk.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "환불 대상 반품"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.b3JkZXJfcmVmdW5kX2RvbmU.display_name": {
-          "source": "Refund Amount",
+          "source": "Refund amount",
           "message": "환불 금액"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.b3JkZXJfcmVmdW5kX2RvbmU.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "환불이 실행된 시점입니다. BaseLinker `setOrderReturnRefund` API에 Unix 초 단위로 전송되며(변환은 `doRequestImpl()` 내에서 수행됨), 사용자에게 원시 epoch 번호를 묻는 대신 UI에서 날짜/시간 선택기를 렌더링할 수 있도록 날짜로 노출됩니다."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2NvbW1lbnQ.display_name": {
-          "source": "Refund Comment",
+          "source": "Refund comment",
           "message": "환불 메모"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2NvbW1lbnQ.short_desc": {
@@ -2600,7 +2600,7 @@
           "message": "환불에 첨부된 짧은 자유 텍스트 메모(최대 50자)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.ZXh0ZXJuYWxfcmVmdW5kX2lk.display_name": {
-          "source": "External Refund ID",
+          "source": "External refund ID",
           "message": "외부 환불 ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.ZXh0ZXJuYWxfcmVmdW5kX2lk.short_desc": {
@@ -2708,7 +2708,7 @@
           "message": "이 제품이 변형 또는 번들 구성 요소일 때 상위 제품의 식별자입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.aXNfYnVuZGxl.display_name": {
-          "source": "Is Bundle",
+          "source": "Is bundle",
           "message": "번들 여부"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.aXNfYnVuZGxl.short_desc": {
@@ -2824,27 +2824,27 @@
           "message": "`0`~`5` 범위의 내부 제품 평점이며, `0`은 평점 없음을 의미합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjA.display_name": {
-          "source": "No Rating",
+          "source": "No rating",
           "message": "평점 없음"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjE.display_name": {
-          "source": "1 Star",
+          "source": "1 star",
           "message": "별 1개"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjI.display_name": {
-          "source": "2 Stars",
+          "source": "2 stars",
           "message": "별 2개"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjM.display_name": {
-          "source": "3 Stars",
+          "source": "3 stars",
           "message": "별 3개"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjQ.display_name": {
-          "source": "4 Stars",
+          "source": "4 stars",
           "message": "별 4개"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjU.display_name": {
-          "source": "5 Stars",
+          "source": "5 stars",
           "message": "별 5개"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.bWFudWZhY3R1cmVyX2lk.display_name": {
@@ -2908,7 +2908,7 @@
           "message": "`{\"<warehouse_id>\": \"<location>\"}` 맵입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGV4dF9maWVsZHM.display_name": {
-          "source": "Text Fields",
+          "source": "Text fields",
           "message": "텍스트 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGV4dF9maWVsZHM.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "이 제품과 연결할 태그 이름(문자열) 목록입니다."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YnVuZGxlX3Byb2R1Y3Rz.display_name": {
-          "source": "Bundle Products",
+          "source": "Bundle products",
           "message": "번들 제품"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YnVuZGxlX3Byb2R1Y3Rz.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "배송할 주문"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "택배사 코드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.Y291cmllcl9jb2Rl.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "택배사 계정 식별자입니다. `list-courier-accounts`을(를) 참조하세요."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.display_name": {
-          "source": "Courier Fields",
+          "source": "Courier fields",
           "message": "택배사 필드"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "소포 높이"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.cGFja2FnZXM.field.aW5zdXJhbmNl.display_name": {
-          "source": "Insurance Amount",
+          "source": "Insurance amount",
           "message": "보험 금액"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.cGFja2FnZXM.field.aW5zdXJhbmNl.short_desc": {
@@ -3284,7 +3284,7 @@
           "message": "`getLabel`을(를) 통해 택배 패키지의 배송 라벨을 조회합니다. 라벨은 base64로 인코딩된 blob(일반적으로 PDF)으로 반환됩니다."
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "택배사 코드"
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.Y291cmllcl9jb2Rl.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "`deleteCourierPackage`을(를) 통해 택배 패키지(배송건)를 삭제합니다."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "택배사 코드"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Y291cmllcl9jb2Rl.short_desc": {
@@ -3360,7 +3360,7 @@
           "message": "운송업체가 할당한 운송장/패키지 번호입니다. 이것 또는 `package_id` 중 하나를 입력하십시오."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Zm9yY2VfZGVsZXRl.display_name": {
-          "source": "Force Delete",
+          "source": "Force delete",
           "message": "강제 삭제"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Zm9yY2VfZGVsZXRl.short_desc": {

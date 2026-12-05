@@ -68,7 +68,7 @@ public class PdfCoSplitResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },
@@ -93,7 +93,7 @@ public class PdfCoSplitResponseDataType inherits HashDataType {
             },
             "outputLinkValidTill": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Output Link Valid Till",
+                "display_name": "Output link valid till",
                 "short_desc": "Expiration timestamp for the output link",
                 "desc": "The expiration timestamp for the output URLs; the links will not be accessible "
                     "after this time",

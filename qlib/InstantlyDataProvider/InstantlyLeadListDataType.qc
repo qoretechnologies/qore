@@ -30,7 +30,7 @@ public class InstantlyLeadListDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Lead List ID",
+                "display_name": "Lead list ID",
                 "short_desc": "Lead list UUID",
                 "type": StringOrNothingType,
                 "desc": "The unique identifier (UUID) of the lead list",
@@ -49,7 +49,7 @@ public class InstantlyLeadListDataType inherits HashDataType {
                 "desc": "The UUID of the organization this lead list belongs to",
             },
             "has_enrichment_task": {
-                "display_name": "Has Enrichment Task",
+                "display_name": "Has enrichment task",
                 "short_desc": "Auto-enrichment enabled",
                 "type": BoolOrNothingType,
                 "desc": "Whether auto-enrichment is enabled for this lead list",

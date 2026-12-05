@@ -44,7 +44,7 @@
           "message": "設定 Google Drive API 的客戶端選項，以存取使用者所有 Drive 內容；若要存取應用程式未建立的檔案，此選項為必要"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "Full Drive Access",
+          "source": "Full Drive access",
           "message": "完整 Drive 存取權"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.short_desc": {
@@ -56,7 +56,7 @@
           "message": "設定 Google Drive API 的客戶端選項，僅存取此應用程式建立的檔案，或使用者明確以該應用程式開啟的檔案；若整合僅需讀取自身寫入的內容，**建議使用此範圍**"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.display_name": {
-          "source": "Application Files Only",
+          "source": "Application files only",
           "message": "僅限應用程式檔案"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.short_desc": {

@@ -34,59 +34,59 @@ public class SGLangServerInfoResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "version": {
-                "display_name": "SGLang Version",
+                "display_name": "SGLang version",
                 "desc": "The running SGLang server version string.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "model_path": {
-                "display_name": "Model Path",
+                "display_name": "Model path",
                 "desc": "Filesystem path or HuggingFace repo id of the loaded model.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tokenizer_path": {
-                "display_name": "Tokenizer Path",
+                "display_name": "Tokenizer path",
                 "desc": "Filesystem path or repo id of the loaded tokenizer.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "max_total_tokens": {
-                "display_name": "Max Total Tokens",
+                "display_name": "Max total tokens",
                 "desc": "Maximum total tokens (prompt + completion) supported across all concurrent "
                     "requests.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_prefill_tokens": {
-                "display_name": "Max Prefill Tokens",
+                "display_name": "Max prefill tokens",
                 "desc": "Maximum number of tokens the server will prefill in a single batch.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_running_requests": {
-                "display_name": "Max Running Requests",
+                "display_name": "Max running requests",
                 "desc": "Maximum number of concurrent in-flight requests.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "context_length": {
-                "display_name": "Context Length",
+                "display_name": "Context length",
                 "desc": "Maximum context length of the loaded model (in tokens).",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "chat_template": {
-                "display_name": "Chat Template",
+                "display_name": "Chat template",
                 "desc": "Name or inline source of the chat template applied on the "
                     "`/v1/chat/completions` endpoint.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tp_size": {
-                "display_name": "Tensor Parallel Size",
+                "display_name": "Tensor parallel size",
                 "desc": "Number of GPUs used for tensor parallelism.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "dp_size": {
-                "display_name": "Data Parallel Size",
+                "display_name": "Data parallel size",
                 "desc": "Number of data-parallel replicas.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "cuda_device": {
-                "display_name": "CUDA Device",
+                "display_name": "CUDA device",
                 "desc": "CUDA device identifier(s) the server is bound to.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

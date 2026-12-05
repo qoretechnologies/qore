@@ -96,7 +96,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
         return {
             "mode": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
-                "display_name": "Detection Mode",
+                "display_name": "Detection mode",
                 "short_desc": "Whether to use ONNX classification, LLM classification, or both",
                 "desc": "Toxicity can be detected by a local ONNX classification "
                     "model, by an LLM classification call, or by running both "
@@ -134,7 +134,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
             },
             "onnx_threshold": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "ONNX Confidence Threshold",
+                "display_name": "ONNX confidence threshold",
                 "short_desc": "Minimum ONNX classifier score (0.0-1.0) that "
                     "counts as toxic",
                 "desc": "The ONNX classifier returns a confidence score in "
@@ -148,7 +148,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
             },
             "llm_threshold": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "LLM Confidence Threshold",
+                "display_name": "LLM confidence threshold",
                 "short_desc": "Minimum LLM classifier confidence (0.0-1.0) that "
                     "counts as toxic",
                 "desc": "Threshold applied to the LLM classifier's confidence "
@@ -159,7 +159,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
             },
             "model_path": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringOrNothingType),),
-                "display_name": "ONNX Model Path",
+                "display_name": "ONNX model path",
                 "short_desc": "Filesystem path to the ONNX toxicity model",
                 "desc": "Absolute path to an ONNX toxicity classification model "
                     "on the Qorus host.  Required when `mode` is `onnx` or "
@@ -169,7 +169,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
             },
             "tokenizer_config": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoHashOrNothingType),),
-                "display_name": "Tokenizer Config",
+                "display_name": "Tokenizer config",
                 "short_desc": "HuggingFace tokenizer config hash for the ONNX model",
                 "desc": "HuggingFace tokenizer configuration used by the ONNX "
                     "classifier.  Required when `mode` is `onnx` or `both`.  "

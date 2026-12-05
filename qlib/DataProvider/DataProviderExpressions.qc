@@ -1306,13 +1306,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "label_after": "in range of",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Lower Bound",
+                    "display_name": "Lower bound",
                     "short_desc": "The lower bound (inclusive)",
                     "desc": "The lower bound; the value must be greater than or equal to this",
                     "label_after": "and",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Upper Bound",
+                    "display_name": "Upper bound",
                     "short_desc": "The upper bound (exclusive)",
                     "desc": "The upper bound; the value must be strictly less than this",
                 },
@@ -1338,7 +1338,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Value To Check",
+                    "display_name": "Value to check",
                     "short_desc": "The value to check",
                     "desc": "The value to check as a boolean type",
                 },
@@ -1364,7 +1364,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Value To Add",
+                    "display_name": "Value to add",
                     "short_desc": "A value to add",
                     "desc": "A value to add",
                 },
@@ -1421,7 +1421,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureNumberType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Value To Multiply",
+                    "display_name": "Value to multiply",
                     "short_desc": "A value to multiply",
                     "desc": "A value to multiply",
                 },
@@ -1489,13 +1489,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "label_after": "?",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "True Value",
+                    "display_name": "True value",
                     "short_desc": "The value to return if the condition is true",
                     "desc": "The value to return if the condition is true",
                     "label_after": ":",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "False Value",
+                    "display_name": "False value",
                     "short_desc": "The value to return if the condition is false",
                     "desc": "The value to return if the condition is false",
                 },
@@ -1521,18 +1521,18 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string value to check",
                     "desc": "The string value to check",
                     "label_after": "starts with",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Start String",
+                    "display_name": "Start string",
                     "short_desc": "The characters to check at the beginning",
                     "desc": "The characters to check at the beginning of the first argument",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Case / Locale Options",
+                    "display_name": "Case / locale options",
                     "short_desc": "Bool ignore-case flag or locale options hash",
                     "desc": "If a bool is supplied, `True` ignores case. If a hash is supplied, it must contain "
                         "a string `locale` key and is evaluated with locale-sensitive ICU collation; supported "
@@ -1559,18 +1559,18 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string value to check",
                     "desc": "The string value to check",
                     "label_after": "ends with",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "End String",
+                    "display_name": "End string",
                     "short_desc": "The characters to check at the end",
                     "desc": "The characters to check at the end of the first argument",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Case / Locale Options",
+                    "display_name": "Case / locale options",
                     "short_desc": "Bool ignore-case flag or locale options hash",
                     "desc": "If a bool is supplied, `True` ignores case. If a hash is supplied, it must contain "
                         "a string `locale` key and is evaluated with locale-sensitive ICU collation; supported "
@@ -1598,7 +1598,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string value to check",
                     "desc": "The string value to check",
                     "label_after": "contains",
@@ -1609,7 +1609,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The characters to check if they are anywhere in the first argument",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Case / Locale Options",
+                    "display_name": "Case / locale options",
                     "short_desc": "Bool ignore-case flag or locale options hash",
                     "desc": "If a bool is supplied, `True` ignores case. If a hash is supplied, it must contain "
                         "a string `locale` key and is evaluated with locale-sensitive ICU collation; supported "
@@ -1636,7 +1636,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureListType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "List Value",
+                    "display_name": "List value",
                     "short_desc": "The list to check",
                     "desc": "The list value to check",
                     "label_after": "contains",
@@ -1669,7 +1669,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string value to check",
                     "desc": "The string value to check",
                     "label_after": "contains any of",
@@ -1681,7 +1681,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                         "argument or repeated string arguments",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Case / Locale Options",
+                    "display_name": "Case / locale options",
                     "short_desc": "Bool ignore-case flag or locale options hash",
                     "desc": "If a bool is supplied, `True` ignores case. If a hash is supplied, it must contain "
                         "a string `locale` key and each substring is evaluated with locale-sensitive ICU collation; "
@@ -1727,7 +1727,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureListType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "List Value",
+                    "display_name": "List value",
                     "short_desc": "The list to check",
                     "desc": "The list value to check",
                     "label_after": "contains any of",
@@ -1782,7 +1782,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                         "list with that value",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Value Location",
+                    "display_name": "Value location",
                     "short_desc": "Dot-notation path to the value in list elements",
                     "desc": "The location of the value in the list elements in dot notation: `.` separates keys, "
                         "`\\.` is a dot in a key, `[n]` or `[-n]` after a key reads an element of a list, and a "
@@ -1827,7 +1827,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalBoolType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string to match",
                     "desc": "The string value to match against the pattern",
                     "label_after": "like",
@@ -1840,7 +1840,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "example_value": "%example%",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Ignore Case?",
+                    "display_name": "Ignore case?",
                     "short_desc": "If True then case is ignored (default: False)",
                     "desc": "If `True` then case will be ignored; default: `False`",
                     "default_value": False,
@@ -1933,23 +1933,23 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureStringType, DataProviderSignatureOptionalStringListValueType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string to process",
                     "desc": "The string value to be processed for substitution",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Regular Expression",
+                    "display_name": "Regular expression",
                     "short_desc": "The regular expression to match",
                     "desc": "The regular expression pattern to match",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Substitution String",
+                    "display_name": "Substitution string",
                     "short_desc": "The replacement string",
                     "desc": "The replacement string; use `$1`, `$2`, etc for captured groups",
                     "label_after": "/",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Regex Options",
+                    "display_name": "Regex options",
                     "short_desc": "Optional regex flags",
                     "desc": "Regular expression options",
                 },
@@ -1982,7 +1982,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalIntType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string to process",
                     "desc": "The string value to be processed for replacements",
                 },
@@ -1997,13 +1997,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The string to substitute for the pattern",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Start Character",
+                    "display_name": "Start character",
                     "short_desc": "Start position (default: 0)",
                     "desc": "The start character position; negative values are offsets from the end; default: `0`",
                     "default_value": 0,
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "End Character",
+                    "display_name": "End character",
                     "short_desc": "End position (default: -1)",
                     "desc": "The end character position; negative values are offsets from the end; default: `-1`",
                     "default_value": -1,
@@ -2242,7 +2242,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalIntType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String Value",
+                    "display_name": "String value",
                     "short_desc": "The string to extract from",
                     "desc": "The string value to extract the substring from",
                 },
@@ -2278,12 +2278,12 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureDateType, DataProviderSignatureStringType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Date To Format",
+                    "display_name": "Date to format",
                     "short_desc": "The date/time value to format",
                     "desc": "The date/time value to format",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Format String",
+                    "display_name": "Format string",
                     "short_desc": "The format template string",
                     "desc": "The format string; common codes: `YYYY` (year), `MM` (month), `DD` (day), "
                         "`HH` (hour), `mm` (minute), `SS` (second), `us` (microseconds)",
@@ -2316,14 +2316,14 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The number value to format",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Thousands Separator",
+                    "display_name": "Thousands separator",
                     "short_desc": "Thousands separator (default: ',')",
                     "desc": "The thousands separator: a single character, or `?` or an empty string for no "
                         "thousands separator; a longer string raises a `FORMAT-NUMBER-ERROR`; default: `,`",
                     "default_value": ",",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Decimal Separator",
+                    "display_name": "Decimal separator",
                     "short_desc": "Decimal separator (default: '.')",
                     "desc": "The decimal separator: a single character, or a `FORMAT-NUMBER-ERROR` is raised; with "
                         "a precision of `0` there is no decimal separator, and this argument is not evaluated; "
@@ -2381,7 +2381,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalStringListValueType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String To Split",
+                    "display_name": "String to split",
                     "short_desc": "The string to split",
                     "desc": "The string to split",
                 },
@@ -2391,7 +2391,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The regular expression pattern to split by",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Regex Options",
+                    "display_name": "Regex options",
                     "short_desc": "Regular expression options",
                     "desc": "Optional regular expression options",
                 },
@@ -2421,7 +2421,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalStringType, DataProviderSignatureOptionalBoolType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String To Split",
+                    "display_name": "String to split",
                     "short_desc": "The string to split",
                     "desc": "The string to split",
                 },
@@ -2432,13 +2432,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "example_value": ",",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Quote Character",
+                    "display_name": "Quote character",
                     "short_desc": "The quote character",
                     "desc": "The quote character for quoted fields",
                     "example_value": "\"",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Trim Unquoted?",
+                    "display_name": "Trim unquoted?",
                     "short_desc": "Trim whitespace from unquoted fields",
                     "desc": "If true, unquoted fields are trimmed of leading/trailing whitespace",
                 },
@@ -2497,7 +2497,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The string or binary value to encode as base64",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Max Line Length",
+                    "display_name": "Max line length",
                     "short_desc": "Maximum line length for output",
                     "desc": "Maximum line length; negative or omitted means no limit",
                 },
@@ -2545,7 +2545,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureStringType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Hex String",
+                    "display_name": "Hex string",
                     "short_desc": "The hex string to parse",
                     "desc": "The string of hexadecimal characters to parse to binary",
                 },
@@ -2568,7 +2568,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureStringType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Base64 String",
+                    "display_name": "Base64 string",
                     "short_desc": "The base64 string to parse",
                     "desc": "The base64-encoded string to parse",
                 },
@@ -2591,7 +2591,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureDataType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Base64-URL String",
+                    "display_name": "Base64-URL string",
                     "short_desc": "The base64-URL string to parse",
                     "desc": "The base64-URL-encoded string to parse",
                 },
@@ -2614,7 +2614,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureStringType, DataProviderSignatureOptionalStringType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Base64 String",
+                    "display_name": "Base64 string",
                     "short_desc": "The base64 string to parse",
                     "desc": "The base64-encoded string to parse",
                 },
@@ -2643,7 +2643,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureDataType, DataProviderSignatureOptionalStringType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Base64-URL String",
+                    "display_name": "Base64-URL string",
                     "short_desc": "The base64-URL string to parse",
                     "desc": "The base64-URL-encoded string to parse",
                 },
@@ -2677,7 +2677,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The string to encode with URL encoding",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Encode All?",
+                    "display_name": "Encode all?",
                     "short_desc": "Also encode RFC 3986 reserved characters",
                     "desc": "If `true`, also encodes reserved characters per RFC 3986",
                 },
@@ -2735,12 +2735,12 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The string or binary value to compute the digest for",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Digest Algorithm",
+                    "display_name": "Digest algorithm",
                     "short_desc": "The algorithm (e.g., 'sha256', 'md5')",
                     "desc": "The cryptographic algorithm to use",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Output Encoding",
+                    "display_name": "Output encoding",
                     "short_desc": "Output encoding: \"hex\" (default), \"base64\", or \"binary\"",
                     "desc": "The encoding of the returned digest; `hex` (the default) and `base64` "
                         "return a string, `binary` returns the raw digest as a binary value",
@@ -2788,7 +2788,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The string or binary value to compute the HMAC for",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Digest Algorithm",
+                    "display_name": "Digest algorithm",
                     "short_desc": "The algorithm (e.g., 'sha256')",
                     "desc": "The cryptographic algorithm to use",
                 },
@@ -3575,7 +3575,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "label_after": "not in",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Search Source",
+                    "display_name": "Search source",
                     "short_desc": "The list to search in (haystack)",
                     "desc": "The list to search in (haystack)",
                 },
@@ -3644,7 +3644,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The value to return if the two arguments are not equal",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Compare Value",
+                    "display_name": "Compare value",
                     "short_desc": "The value to compare against",
                     "desc": "If this value equals the first argument, NOTHING is returned",
                 },
@@ -3906,7 +3906,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureStringType, DataProviderSignatureStringType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "String To Split",
+                    "display_name": "String to split",
                     "short_desc": "The string to split",
                     "desc": "The string to split",
                 },
@@ -3972,7 +3972,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureOptionalAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Body Expression",
+                    "display_name": "Body expression",
                     "short_desc": "Expression applied to each element",
                     "desc": "The expression to apply to each element; field references resolve against the "
                         "current element",
@@ -3984,7 +3984,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                         "expression",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Filter Expression",
+                    "display_name": "Filter expression",
                     "short_desc": "Optional filter condition",
                     "desc": "Optional condition: only the elements for which it is true are kept",
                     "default_value": True,
@@ -4021,7 +4021,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The list (or hash) whose items the accessors are applied to",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Item Expression",
+                    "display_name": "Item expression",
                     "short_desc": "The accessors evaluated for each item",
                     "desc": "The expression evaluated for each item, as the body of `map` is",
                 },
@@ -4056,7 +4056,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The hash (or list) whose values the accessors are applied to",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Value Expression",
+                    "display_name": "Value expression",
                     "short_desc": "The accessors evaluated for each value",
                     "desc": "The expression evaluated for each value, as the body of `map` is; it starts with "
                         "`@value`",
@@ -4115,7 +4115,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The list or hash source to filter",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Predicate Expression",
+                    "display_name": "Predicate expression",
                     "short_desc": "Expression evaluated for each source item",
                     "desc": "A condition checked for each item; the items for which it is true are kept",
                 },
@@ -4164,7 +4164,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureOptionalAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Source or Predicate Expression",
+                    "display_name": "Source or predicate expression",
                     "short_desc": "Source for one-argument form, predicate for two-argument form",
                     "desc": "Source for one-argument form, predicate expression for two-argument form",
                 },
@@ -4223,7 +4223,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureOptionalAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Source or Predicate Expression",
+                    "display_name": "Source or predicate expression",
                     "short_desc": "Source for one-argument form, predicate for two-argument form",
                     "desc": "Source for one-argument form, predicate expression for two-argument form",
                 },
@@ -4289,7 +4289,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Predicate Expression",
+                    "display_name": "Predicate expression",
                     "short_desc": "Expression evaluated for each source item",
                     "desc": "Expression evaluated for each source item",
                 },
@@ -4340,7 +4340,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureOptionalAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Source or Predicate Expression",
+                    "display_name": "Source or predicate expression",
                     "short_desc": "Source for one-argument form, predicate for two-argument form",
                     "desc": "Source for one-argument form, predicate expression for two-argument form",
                 },
@@ -4518,7 +4518,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Predicate Expression",
+                    "display_name": "Predicate expression",
                     "short_desc": "Expression evaluated for each source item",
                     "desc": "Expression evaluated for each source item",
                 },
@@ -4574,7 +4574,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Predicate Expression",
+                    "display_name": "Predicate expression",
                     "short_desc": "Expression evaluated for each source item",
                     "desc": "Expression evaluated for each source item",
                 },
@@ -4633,13 +4633,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 DataProviderSignatureAnyType, DataProviderSignatureOptionalAnyType),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "Key Expression",
+                    "display_name": "Key expression",
                     "short_desc": "Expression for the hash key",
                     "desc": "The expression that produces the hash key for each element; field references resolve "
                         "against the current element",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Value Expression",
+                    "display_name": "Value expression",
                     "short_desc": "Expression for the hash value",
                     "desc": "The expression that produces the hash value for each element; field references resolve "
                         "against the current element",
@@ -4650,7 +4650,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     "desc": "The list or hash to iterate over; each element becomes the context for the expressions",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Filter Expression",
+                    "display_name": "Filter expression",
                     "short_desc": "Optional filter condition",
                     "desc": "Optional condition: only the elements for which it is true are kept",
                     "default_value": True,
@@ -4738,7 +4738,7 @@ public const hash<auto> YamlExpressionImplementations = {
             "args": (DataProviderSignatureStringType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "YAML String",
+                    "display_name": "YAML string",
                     "short_desc": "The YAML string to parse",
                     "desc": "The YAML string to deserialize",
                 },
@@ -4791,7 +4791,7 @@ public const hash<auto> JsonExpressionImplementations = {
             "args": (DataProviderSignatureStringType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "JSON String",
+                    "display_name": "JSON string",
                     "short_desc": "The JSON string to parse",
                     "desc": "The JSON string to deserialize",
                 },
@@ -4845,7 +4845,7 @@ public const hash<auto> XmlExpressionImplementations = {
             "args": (DataProviderSignatureStringType,),
             "arg_info": (
                 <DataProviderArgInfo>{
-                    "display_name": "XML String",
+                    "display_name": "XML string",
                     "short_desc": "The XML string to parse",
                     "desc": "The XML string to deserialize",
                 },

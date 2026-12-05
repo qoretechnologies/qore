@@ -83,7 +83,7 @@ public class SmartSheetEventDataType inherits HashDataType {
             },
             "additionalDetails": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Additional Details",
+                "display_name": "Additional details",
                 "short_desc": "Extra event-specific details",
                 "desc": "Additional details about the event, such as `sheetId` for row-level events",
             },

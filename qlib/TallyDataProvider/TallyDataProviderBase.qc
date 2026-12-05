@@ -32,7 +32,7 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Tally API Key",
+                "display_name": "Tally API key",
                 "short_desc": "The API key required to communicate with Tally servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Tally API key used for authentication; sent as the `Authorization: Bearer` header",

@@ -422,7 +422,7 @@ public class DeepSeekDataProviderTest inherits QUnit::Test {
             assertEq(("none", "minimal", "low", "medium", "high", "xhigh", "max"),
                 map $1.value, effort.getAllowedValues());
             assertEq("xhigh", effort.acceptsValue("xhigh"));
-            assertThrows("FIELD-VALUE-ERROR", \effort.acceptsValue(), "Extra High");
+            assertThrows("FIELD-VALUE-ERROR", \effort.acceptsValue(), "Extra high");
             foreach hash<auto> schema in ({}, {"type": "object", "properties": {"value": {"type": "string"}},
                     "default": {"value": "ORD-1001"}}) {
                 foreach string name in ("reply", "", " ") {

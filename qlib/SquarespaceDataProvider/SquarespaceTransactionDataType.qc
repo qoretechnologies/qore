@@ -38,13 +38,13 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "createdOn": {
                 "type": DateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "When the transaction was created",
                 "desc": "The timestamp when the transaction was created",
             },
             "modifiedOn": {
                 "type": DateOrNothingType,
-                "display_name": "Modified On",
+                "display_name": "Modified on",
                 "short_desc": "When the transaction was last modified",
                 "desc": "The timestamp when the transaction was last modified",
             },
@@ -74,19 +74,19 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "totalNetSales": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Total Net Sales",
+                "display_name": "Total net sales",
                 "short_desc": "The total net sales amount",
                 "desc": "The total net sales amount for the transaction",
             },
             "totalNetShipping": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Total Net Shipping",
+                "display_name": "Total net shipping",
                 "short_desc": "The total net shipping amount",
                 "desc": "The total net shipping amount for the transaction",
             },
             "totalTaxes": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Total Taxes",
+                "display_name": "Total taxes",
                 "short_desc": "The total tax amount",
                 "desc": "The total tax amount for the transaction",
             },
@@ -98,7 +98,7 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "totalNetPayment": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Total Net Payment",
+                "display_name": "Total net payment",
                 "short_desc": "The total net payment amount",
                 "desc": "The total net payment amount for the transaction",
             },
@@ -110,7 +110,7 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "salesLineItems": {
                 "type": new ListDataType("SalesLineItems", AutoHashType, True),
-                "display_name": "Sales Line Items",
+                "display_name": "Sales line items",
                 "short_desc": "The sales line items",
                 "desc": "The list of sales line items in the transaction",
             },
@@ -122,13 +122,13 @@ public class SquarespaceTransactionDataType inherits HashDataType {
             },
             "shippingLineItems": {
                 "type": new ListDataType("ShippingLineItems", AutoHashType, True),
-                "display_name": "Shipping Line Items",
+                "display_name": "Shipping line items",
                 "short_desc": "The shipping line items",
                 "desc": "The list of shipping line items in the transaction",
             },
             "paymentGatewayError": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Payment Gateway Error",
+                "display_name": "Payment gateway error",
                 "short_desc": "Payment gateway error details",
                 "desc": "The payment gateway error details if the transaction encountered a payment error",
             },

@@ -400,7 +400,7 @@
           "message": "Пріоритет завдання"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Без пріоритету"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -512,7 +512,7 @@
           "message": "Мітки для прикріплення до завдання"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "Батьківське завдання"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Фільтрувати завдання за рівнем пріоритету"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Без пріоритету"
         },
         "app.TGluZWFy.action.c2VhcmNoLWlzc3Vlcw.option.cHJpb3JpdHk.allowed-value.aW50OjE.display_name": {
@@ -724,7 +724,7 @@
           "message": "Новий пріоритет проблеми"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.display_name": {
-          "source": "No Priority",
+          "source": "No priority",
           "message": "Без пріоритету"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cHJpb3JpdHk.allowed-value.aW50OjA.desc": {
@@ -836,7 +836,7 @@
           "message": "Мітки для встановлення на завдання (замінює наявні мітки)"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Issue",
+          "source": "Parent issue",
           "message": "Батьківське завдання"
         },
         "app.TGluZWFy.action.dXBkYXRlLWlzc3Vl.option.cGFyZW50SWQ.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "Запланована дата початку проєкту"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.display_name": {
-          "source": "Target Date",
+          "source": "Target date",
           "message": "Цільова дата"
         },
         "app.TGluZWFy.action.Y3JlYXRlLXByb2plY3Q.option.dGFyZ2V0RGF0ZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Назва циклу"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.display_name": {
-          "source": "Starts At",
+          "source": "Starts at",
           "message": "Починається"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.c3RhcnRzQXQ.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Дата початку циклу"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.display_name": {
-          "source": "Ends At",
+          "source": "Ends at",
           "message": "Завершується"
         },
         "app.TGluZWFy.action.Y3JlYXRlLWN5Y2xl.option.ZW5kc0F0.short_desc": {

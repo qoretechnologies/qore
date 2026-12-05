@@ -102,7 +102,7 @@ public class ElevenLabsGetDubbingAudioRequestType inherits HashDataType {
                 "ref_data": "dubbing",
             },
             "language_code": {
-                "display_name": "Language Code",
+                "display_name": "Language code",
                 "short_desc": "The target language code",
                 "desc": "The language code for the dubbed audio to download (e.g., `es`, `fr`, `de`)",
                 "type": AbstractDataProviderTypeMap."string",

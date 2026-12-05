@@ -47,6 +47,7 @@
 #include "qore/intern/QoreParseClass.h"
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
@@ -777,7 +778,9 @@ uint64_t qore_class_next_allocation_id() {
     return seq.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
-QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreClassDataLock[QoreClassDataLockCount]> qore_class_data_locks_storage;
+QoreClassDataLock (&qore_class_data_locks)[QoreClassDataLockCount] = qore_class_data_locks_storage.value;
 
 namespace {
 //! the fork handler of the class data locks, which are never held together (see QoreForkHandlers.h)
@@ -3781,7 +3784,11 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
     // class for the frame
     QoreClassSourceProgramInfo spgm_info;
     CodeContextHelperBase cch("constructor", &o, this, xsink, false, spgm_info);
-    SelfInstantiatorHelper sih(&selfid, &o);
+    SelfInstantiatorHelper sih(&selfid, &o, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated: the members are not initialized (qore#8470)
+    if (!sih) {
+        return -1;
+    }
 
     // if no initializer evaluates anything, the common case, the members are initialized directly
     if (int8_t mic = getMemberInitCode()) {
@@ -9548,7 +9555,9 @@ static const QoreClass* getStackClass() {
 }
 
 //! serializes the API's member additions with the marking of classes as reachable (issue #6422)
-static std::mutex qore_class_member_add_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_class_member_add_lock_storage;
+static std::mutex& qore_class_member_add_lock = qore_class_member_add_lock_storage.value;
 //! a child of fork() gets the lock free (qore#7554); its holders add a member, which takes leaf locks
 static QoreNeverDestroyed<QoreForkStdMutex> qore_class_member_add_fork_handler(qore_class_member_add_lock,
     QFLR_CLASS_MEMBER_ADD, "class_member_add");
@@ -10344,7 +10353,7 @@ int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSi
 static thread_local int64 method_eval_lookup_count = 0;
 
 //! Debug-only: returns the number of method lookups of getMethodForEval() in this thread (qore#8162)
-int64 qore_dbg_method_eval_lookup_count() {
+DLLLOCAL int64 qore_dbg_method_eval_lookup_count() {
     return method_eval_lookup_count;
 }
 #endif
@@ -11426,7 +11435,7 @@ static thread_local int64 missing_method_eval_count = 0;
 //! Debug-only: returns the number of calls in this thread that went to qore_eval_missing_method(): a call of a name
 //! that is not a method of the object's class (a member holding a call reference, a pseudo-method, methodGate() or an
 //! exception), for the tests that check that a call site resolves such a call without the method lookups (qore#8144)
-int64 qore_dbg_missing_method_eval_count() {
+DLLLOCAL int64 qore_dbg_missing_method_eval_count() {
     return missing_method_eval_count;
 }
 #endif
@@ -15837,6 +15846,24 @@ void UserConstructorVariant::setBCAList(BCAList* n_bcal) {
     bcal = n_bcal;
 }
 
+//! Instantiates the argv variable of a constructor call for the arguments of its base class constructors
+/** If argv cannot be instantiated (std::bad_alloc), it has released the list and is not on the stack
+    (LocalVar::instantiate()): MEMORY-ALLOCATION-ERROR is raised in the call's frame, and the call's parameters and
+    self are released by their helpers (qore#8470)
+
+    @return 0 if argv was instantiated, -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_constructor_argv(const UserSignature& signature,
+        QoreListNode* argv, ExceptionSink* xsink) {
+    try {
+        signature.argvid->instantiate(argv);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the instantiation of $argv");
+        return -1;
+    }
+    return 0;
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
@@ -15851,12 +15878,18 @@ QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(Lexic
     // (otherwise the orphaned self lvalue trips QoreLValue::removeValue's static_assignment assert
     // at later program teardown — or in release races a dispatcher worker holding the same object's ref)
     assert(signature.selfid);
-    SelfInstantiationHelper self_helper(signature.selfid, self);
+    SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the constructor does not run (qore#8470)
+    if (!self_helper) {
+        return false;
+    }
 
     // instantiate argv and push id on stack for base class constructors
     if (bcl) {
         ReferenceHolder<QoreListNode>& argv = uveh.getArgv();
-        signature.argvid->instantiate(argv ? argv->refSelf() : nullptr);
+        if (qore_instantiate_constructor_argv(signature, argv ? argv->listRefSelf() : nullptr, xsink)) {
+            return false;
+        }
         ArgvContextHelper argv_helper(argv ? argv->listRefSelf() : nullptr, xsink);
     }
 
@@ -15937,7 +15970,15 @@ bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, Q
     assert((args ? args->size() : 0) == num_params);
     for (unsigned i = 0; i < num_params; ++i) {
         QoreValue val = take_args ? qore_list_private::get(*args)->takeExists(i) : args->retrieveEntry(i).refSelf();
-        signature.lv[i]->instantiate(val, signature.getParamTypeInfo(i));
+        try {
+            signature.lv[i]->instantiate(val, signature.getParamTypeInfo(i));
+        } catch (const std::bad_alloc&) {
+            // all or none: the parameter has released the value and is not on the stack (LocalVar::instantiate()),
+            // and those before it are uninstantiated by their helper; the failure is raised in the call's frame, as
+            // for any other error of the binding (qore#8470)
+            qore_raise_allocation_failure(xsink, "the binding of a parameter");
+            return false;
+        }
         params.bound = i + 1;
     }
 
@@ -15945,11 +15986,17 @@ bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, Q
     CodeContextHelper cch(xsink, CT_USER, "constructor", self, qore_class_private::get(thisclass), false);
 
     assert(signature.selfid);
-    SelfInstantiationHelper self_helper(signature.selfid, self);
+    SelfInstantiationHelper self_helper(signature.selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the constructor does not run (qore#8470)
+    if (!self_helper) {
+        return false;
+    }
 
     // argv for base class constructors: the call has no arguments beyond its parameters
     if (bcl) {
-        signature.argvid->instantiate(static_cast<QoreListNode*>(nullptr));
+        if (qore_instantiate_constructor_argv(signature, nullptr, xsink)) {
+            return false;
+        }
         ArgvContextHelper argv_helper(nullptr, xsink);
     }
 

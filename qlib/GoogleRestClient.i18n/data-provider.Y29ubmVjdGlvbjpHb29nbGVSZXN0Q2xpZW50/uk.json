@@ -44,7 +44,7 @@
           "message": "Налаштуйте параметри клієнта для API Google Drive з доступом до всіх контентів користувача; необхідно для доступу до файлів, які додаток не створював"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "Full Drive Access",
+          "source": "Full Drive access",
           "message": "Повний доступ до Drive"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Налаштуйте параметри клієнта для API Google Drive з доступом лише до файлів, які створив цей додаток, або які користувач явно відкрив із ним; **передавайте цей дозвіл**, якщо інтеграція читає лише те, що було записано"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.display_name": {
-          "source": "Application Files Only",
+          "source": "Application files only",
           "message": "Файли додатка"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.short_desc": {

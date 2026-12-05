@@ -39,7 +39,7 @@ public class DeelRejectTimeOffRequestRequestDataType inherits HashDataType {
             },
             "rejection_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Rejection Reason",
+                "display_name": "Rejection reason",
                 "short_desc": "The reason for rejection",
                 "desc": "An explanation for why the time-off request was rejected",
                 "example_value": "Insufficient leave balance",

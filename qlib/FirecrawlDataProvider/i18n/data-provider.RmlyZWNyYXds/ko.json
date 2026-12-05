@@ -412,7 +412,7 @@
           "message": "오디오"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "변경 사항 추적"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -420,7 +420,7 @@
           "message": "브랜딩"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -432,7 +432,7 @@
           "message": "`True`인 경우 헤더, 내비게이션, 푸터 등을 제외한 페이지의 본문 콘텐츠만 반환됩니다. 기본값은 `True`입니다."
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "정리된 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -456,7 +456,7 @@
           "message": "출력에 포함할 HTML 태그 목록(예: `article`, `main`)입니다. 이 태그 내부의 콘텐츠만 반환됩니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -468,7 +468,7 @@
           "message": "출력에서 제외할 HTML 태그 목록(예: `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "대기 시간"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -576,7 +576,7 @@
           "message": "스크랩하기 전에 수행할 브라우저 작업 목록입니다. 각 작업은 `type` 키와 작업별 매개변수를 포함하는 해시입니다.\n\n**사용 가능한 작업**:\n- `wait` — 시간(`milliseconds`) 또는 요소(`selector`) 대기\n- `click` — 요소 클릭(`selector`, `all`)\n- `write` — 포커스된 요소에 텍스트 입력(`text`)\n- `press` — 키보드 키 누르기(`key`)\n- `scroll` — 페이지 스크롤(`direction`: `up`/`down`, 선택적 `selector`)\n- `screenshot` — 스크린샷 캡처(`fullPage`, `quality`, `viewport`)\n- `scrape` — 현재 상태의 페이지 콘텐츠 캡처\n- `executeJavascript` — JavaScript 코드 실행(`script`)\n- `pdf` — PDF 생성(`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "모든 일치 항목"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "전체 페이지"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -772,7 +772,7 @@
           "message": "현재 포커스된 요소에 입력할 텍스트. `write` 작업에서 사용됨"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "작업 유형"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "쓰기"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "키 누르기"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -868,7 +868,7 @@
           "message": "스크랩 요청과 함께 전송할 사용자 지정 HTTP 헤더"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -880,7 +880,7 @@
           "message": "`True`(이)면 출력에서 Base64로 인코딩된 이미지가 제거됩니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -892,7 +892,7 @@
           "message": "`True`(이)면 TLS 인증서 확인을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "`True`인 경우, 스크랩 중 광고를 차단합니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "최대 수명"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "캐시된 콘텐츠의 최대 수명(밀리초)입니다. 페이지의 캐시된 버전이 존재하고 이 값보다 최신인 경우 다시 스크랩하는 대신 캐시된 버전이 반환됩니다. 기본값은 `172800000`(48시간)입니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "최소 수명"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.short_desc": {
@@ -940,7 +940,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -992,7 +992,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "캐시에 저장"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "`True`(이)면 `maxAge` 이내의 후속 스크랩에서 재사용할 수 있도록 스크랩된 콘텐츠가 Firecrawl 캐시에 저장됩니다. 기본값은 `True`입니다"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "스크랩 요청 간에 세션 상태(쿠키, 로컬 스토리지)를 재사용하기 위한 지정된 브라우저 프로필입니다. 변경 사항을 프로필에 유지하려면 `saveChanges`을(를) `True`(으)로 설정하세요"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "프로필 이름"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "사용할 브라우저 프로필 이름입니다. 동일한 이름으로 처음 크롤링하면 프로필이 생성되며, 이후 크롤링에서는 세션 상태(쿠키, 로컬 스토리지)를 재사용합니다."
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "변경 사항 저장"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "오디오"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "변경 사항 추적"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -1132,7 +1132,7 @@
           "message": "브랜딩"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "`True`(이)면 각 페이지의 주요 콘텐츠만 반환됩니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "정리된 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "출력에 포함할 HTML 태그 목록(예: `article`, `main`)입니다. 이 태그 내부의 콘텐츠만 반환됩니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "출력에서 제외할 HTML 태그 목록(예: `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "대기 시간"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "각 페이지를 스크랩하기 전에 수행할 브라우저 액션 목록입니다. 각 액션은 `type` 키와 액션별 매개변수가 포함된 해시입니다.\n\n**사용 가능한 액션**:\n- `wait` — 지정된 시간(`milliseconds`) 또는 요소(`selector`) 대기\n- `click` — 요소 클릭(`selector`, `all`)\n- `write` — 포커스된 요소에 텍스트 입력(`text`)\n- `press` — 키보드 키 누르기(`key`)\n- `scroll` — 페이지 스크롤(`direction`: `up`/`down`, 선택 사항 `selector`)\n- `screenshot` — 스크린샷 캡처(`fullPage`, `quality`, `viewport`)\n- `scrape` — 현재 상태의 페이지 콘텐츠 캡처\n- `executeJavascript` — JavaScript 코드 실행(`script`)\n- `pdf` — PDF 생성(`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "모든 일치 항목"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "전체 페이지"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "현재 포커스된 요소에 입력할 텍스트. `write` 작업에서 사용됨"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "작업 유형"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "쓰기"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "키 누르기"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "뷰포트 너비 (픽셀)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "`True`(이)면 출력에서 Base64로 인코딩된 이미지가 제거됩니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "`True`(이)면 TLS 인증서 확인을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "`True`인 경우, 스크랩 중 광고를 차단합니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "최대 수명"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "캐시된 콘텐츠의 최대 수명(밀리초)입니다. 페이지의 캐시된 버전이 존재하고 이 값보다 최신인 경우 다시 스크랩하는 대신 캐시된 버전이 반환됩니다. 기본값은 `172800000`(48시간)입니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "최소 수명"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "캐시 전용 조회에 대한 최소 수명(밀리초)입니다. 설정된 경우 이 값보다 오래된 캐시 콘텐츠만 반환되며 캐시 항목이 없으면 새로운 스크랩이 트리거되지 않습니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "최대 동시성"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "동시 스크랩 요청의 최대 수"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "유효하지 않은 URL 무시"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "캐시에 저장"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "`True`(이)면 `maxAge` 이내의 후속 스크랩에서 재사용할 수 있도록 스크랩된 콘텐츠가 Firecrawl 캐시에 저장됩니다. 기본값은 `True`입니다"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "스크랩 요청 간에 세션 상태(쿠키, 로컬 스토리지)를 재사용하기 위한 지정된 브라우저 프로필입니다. 변경 사항을 프로필에 유지하려면 `saveChanges`을(를) `True`(으)로 설정하세요"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "프로필 이름"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "사용할 브라우저 프로필 이름입니다. 동일한 이름으로 처음 크롤링하면 프로필이 생성되며, 이후 크롤링에서는 세션 상태(쿠키, 로컬 스토리지)를 재사용합니다."
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "변경 사항 저장"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "크롤링할 최대 페이지 수입니다. 기본값은 `10000`입니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "제외할 경로"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "URL 경로명 정규식 패턴 목록으로, 일치하는 URL은 크롤링에서 제외됩니다(예: `^/admin/.*`, `\\.pdf$`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.display_name": {
-          "source": "Include Paths",
+          "source": "Include paths",
           "message": "포함할 경로"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "크롤링 결과 필터링 또는 처리를 위한 선택적 AI 프롬프트"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.display_name": {
-          "source": "Max Discovery Depth",
+          "source": "Max discovery depth",
           "message": "최대 탐색 깊이"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "사이트맵만"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "쿼리 매개변수 무시"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "`True`인 경우 쿼리 매개변수가 다른 URL을 동일한 페이지로 처리합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.display_name": {
-          "source": "Deduplicate Similar URLs",
+          "source": "Deduplicate similar URLs",
           "message": "유사한 URL 중복 제거"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "`True`인 경우 URL 변형(`www.`/비 `www.`, `http`/`https`, 후행 슬래시, `index.html`)이 정규화되어 중복으로 처리됩니다. 기본값은 `True`입니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.display_name": {
-          "source": "Crawl Entire Domain",
+          "source": "Crawl entire domain",
           "message": "전체 도메인 크롤링"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "`True`인 경우 모든 서브도메인을 포함하여 전체 도메인을 크롤링합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.display_name": {
-          "source": "Allow External Links",
+          "source": "Allow external links",
           "message": "외부 링크 허용"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "`True`인 경우 외부 도메인으로 연결되는 링크를 따릅니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.display_name": {
-          "source": "Allow Subdomains",
+          "source": "Allow subdomains",
           "message": "서브도메인 허용"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "크롤링 중 각 요청 간의 지연 시간(초)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "최대 동시성"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "웹훅 알림을 전송할 URL. 작업 라이프사이클 이벤트(시작됨, 페이지 스크래핑됨, 완료됨, 실패함)를 수신합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.display_name": {
-          "source": "Regex on Full URL",
+          "source": "Regex on full URL",
           "message": "전체 URL 기준 정규식"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "`True`인 경우, `includePaths` 및 `excludePaths` 패턴을 쿼리 매개변수를 포함한 전체 URL과 매칭합니다. `False`(기본값)인 경우 경로명(pathname)에 대해서만 패턴을 매칭합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "스크랩 옵션"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "`formats`, `onlyMainContent`, `includeTags`, `excludeTags` 등 크롤링된 각 페이지를 스크랩할 때 적용되는 옵션"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "`True`인 경우, 스크랩 중 광고를 차단합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "오디오"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "변경 사항 추적"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -2308,7 +2308,7 @@
           "message": "출력에 포함할 HTML 태그 목록 (예: `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "최대 수명"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "캐시된 콘텐츠의 최대 연령(밀리초). 기본값은 `172800000` (48시간)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "최소 수명"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "`True`(이)면 모바일 사용자 에이전트를 사용하여 페이지를 스크랩합니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "정리된 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "`True`(이)면 탐색, 광고 및 상용구를 제거하기 위해 각 페이지에 LLM 기반 정리 과정이 적용됩니다. 기본값은 `False`입니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "세션 상태(쿠키, 로컬 스토리지)를 재사용할 이름이 지정된 브라우저 프로필"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "프로필 이름"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "사용할 브라우저 프로필 이름입니다. 동일한 이름으로 처음 크롤링하면 프로필이 생성되며, 이후 크롤링에서는 세션 상태(쿠키, 로컬 스토리지)를 재사용합니다."
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "변경 사항 저장"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "자동"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "`True`(이)면 출력에서 Base64로 인코딩된 이미지가 제거됩니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "`True`(이)면 TLS 인증서 확인을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "캐시에 저장"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "각 스크랩이 완료될 때까지 대기하는 최대 시간(밀리초)입니다. 범위: `1000`~`300000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "대기 시간"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "각 페이지 로딩을 기다리는 밀리초 단위의 대기 시간"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "`True`인 경우 크롤링에서 `robots.txt` 지시어를 무시합니다. 엔터프라이즈 기능 — 활성화하려면 Firecrawl 지원팀에 문의하세요"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.display_name": {
-          "source": "robots.txt User Agent",
+          "source": "robots.txt user agent",
           "message": "robots.txt User-Agent"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "`robots.txt` 규칙을 평가할 때 사용할 User-Agent 문자열입니다. Enterprise 기능 — 활성화하려면 Firecrawl 지원팀에 문의하세요"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "반환할 최대 링크 수입니다. 기본값은 `5000`입니다."
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "서브도메인 포함"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "사이트맵만"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "쿼리 매개변수 무시"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "`True`인 경우 쿼리 매개변수가 다른 URL을 동일한 페이지로 처리합니다"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.display_name": {
-          "source": "Ignore Cache",
+          "source": "Ignore cache",
           "message": "캐시 무시"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "반환할 최대 결과 수입니다. 기본값은 `5`, 최댓값은 `100`입니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.display_name": {
-          "source": "Time Filter",
+          "source": "Time filter",
           "message": "시간 필터"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "검색이 완료될 때까지 대기하는 최대 시간(밀리초)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "유효하지 않은 URL 무시"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "스크랩 옵션"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2960,7 +2960,7 @@
           "message": "각 검색 결과 페이지를 스크랩할 때 적용되는 옵션(예: `formats`, `onlyMainContent`, `includeTags`, `excludeTags`)입니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "`True`인 경우, 스크랩 중 광고를 차단합니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "오디오"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "변경 사항 추적"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3064,7 +3064,7 @@
           "message": "출력에 포함할 HTML 태그 목록 (예: `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "최대 수명"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "캐시된 콘텐츠의 최대 연령(밀리초). 기본값은 `172800000` (48시간)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "최소 수명"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3100,7 +3100,7 @@
           "message": "`True`(이)면 모바일 사용자 에이전트를 사용하여 페이지를 스크랩합니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "정리된 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "`True`(이)면 탐색, 광고 및 상용구를 제거하기 위해 각 페이지에 LLM 기반 정리 과정이 적용됩니다. 기본값은 `False`입니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.short_desc": {
@@ -3200,7 +3200,7 @@
           "message": "세션 상태(쿠키, 로컬 스토리지)를 재사용할 이름이 지정된 브라우저 프로필"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "프로필 이름"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.short_desc": {
@@ -3212,7 +3212,7 @@
           "message": "사용할 브라우저 프로필 이름입니다. 동일한 이름으로 처음 크롤링하면 프로필이 생성되며, 이후 크롤링에서는 세션 상태(쿠키, 로컬 스토리지)를 재사용합니다."
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "변경 사항 저장"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "자동"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "`True`(이)면 출력에서 Base64로 인코딩된 이미지가 제거됩니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3272,7 +3272,7 @@
           "message": "`True`(이)면 TLS 인증서 확인을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "캐시에 저장"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3296,7 +3296,7 @@
           "message": "각 스크랩이 완료될 때까지 대기하는 최대 시간(밀리초)입니다. 범위: `1000`~`300000`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "대기 시간"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3308,7 +3308,7 @@
           "message": "각 페이지 로딩을 기다리는 밀리초 단위의 대기 시간"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3332,11 +3332,11 @@
           "message": "Zero Data Retention(ZDR)을 위한 엔터프라이즈 검색 옵션입니다. 팀에 대해 활성화되어 있어야 합니다"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOnpkcg.display_name": {
-          "source": "End-to-End Zero Data Retention",
+          "source": "End-to-end zero data retention",
           "message": "엔드투엔드 Zero Data Retention"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOmFub24.display_name": {
-          "source": "Anonymized Zero Data Retention",
+          "source": "Anonymized zero data retention",
           "message": "익명화된 Zero Data Retention"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.display_name": {
@@ -3388,7 +3388,7 @@
           "message": "추출할 데이터의 구조를 정의하는 JSON Schema 객체입니다. 추출을 안내하고 출력 형식을 검증하는 데 사용됩니다.\n\n**예시**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.display_name": {
-          "source": "Enable Web Search",
+          "source": "Enable web search",
           "message": "웹 검색 활성화"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "`True`인 경우 웹 검색이 활성화되어 검색 결과의 추가 데이터로 추출을 보완합니다."
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.display_name": {
-          "source": "Ignore Sitemap",
+          "source": "Ignore sitemap",
           "message": "사이트맵 무시"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "`True`인 경우 추출할 페이지를 탐색할 때 사이트맵을 무시합니다."
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "서브도메인 포함"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "`True`인 경우 서브도메인 URL이 추출에 포함됩니다."
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.display_name": {
-          "source": "Show Sources",
+          "source": "Show sources",
           "message": "소스 표시"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "`True`인 경우 추출에 사용된 소스 URL이 응답에 포함됩니다."
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "유효하지 않은 URL 무시"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "`True`(이)면 오류를 발생시키는 대신 목록의 유효하지 않은 URL을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "스크랩 옵션"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "추출 중 각 페이지를 스크랩할 때 적용되는 옵션입니다(예: `formats`, `onlyMainContent`, `includeTags`, `excludeTags`)."
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "`True`인 경우, 스크랩 중 광고를 차단합니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "오디오"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "변경 사항 추적"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "출력에 포함할 HTML 태그 목록 (예: `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "최대 수명"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "캐시된 콘텐츠의 최대 연령(밀리초). 기본값은 `172800000` (48시간)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "최소 수명"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "`True`(이)면 모바일 사용자 에이전트를 사용하여 페이지를 스크랩합니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "정리된 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "`True`(이)면 탐색, 광고 및 상용구를 제거하기 위해 각 페이지에 LLM 기반 정리 과정이 적용됩니다. 기본값은 `False`입니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "세션 상태(쿠키, 로컬 스토리지)를 재사용할 이름이 지정된 브라우저 프로필"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "프로필 이름"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "사용할 브라우저 프로필 이름입니다. 동일한 이름으로 처음 크롤링하면 프로필이 생성되며, 이후 크롤링에서는 세션 상태(쿠키, 로컬 스토리지)를 재사용합니다."
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "변경 사항 저장"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "자동"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "`True`(이)면 출력에서 Base64로 인코딩된 이미지가 제거됩니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "`True`(이)면 TLS 인증서 확인을 건너뜁니다"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "캐시에 저장"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "각 스크랩이 완료될 때까지 대기하는 최대 시간(밀리초)입니다. 범위: `1000`~`300000`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "대기 시간"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "각 페이지 로딩을 기다리는 밀리초 단위의 대기 시간"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "출력 데이터의 구조를 정의하는 JSON 스키마 객체입니다. 에이전트를 안내하고 출력 형식을 검증하는 데 사용됩니다.\n\n**예시**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.display_name": {
-          "source": "Max Credits",
+          "source": "Max credits",
           "message": "최대 크레딧"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "이 에이전트 작업에 사용할 최대 API 크레딧 수입니다. 기본값은 `2500`입니다"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.display_name": {
-          "source": "Strict Constrain to URLs",
+          "source": "Strict constrain to URLs",
           "message": "URL 엄격 제한"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.short_desc": {
@@ -4008,7 +4008,7 @@
           "message": "업로드하여 파싱할 문서입니다. 지원되는 파일 유형: `.html`, `.htm`, `.pdf`, `.docx`, `.doc`, `.odt`, `.rtf`, `.xlsx`, `.xls`. 최대 크기: 50MB"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "JSON"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "주요 콘텐츠만"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "출력에 포함할 HTML 태그 목록(예: `article`, `main`)입니다. 이 태그 내부의 콘텐츠만 반환됩니다"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "제외할 태그"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "PDF 처리를 위한 파서 구성 목록입니다. 각 항목은 파서 유형과 처리 옵션을 지정합니다"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "최대 페이지 수"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -4292,7 +4292,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "TLS 확인 건너뛰기"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "`True`인 경우 파싱 중 수행되는 임베디드 리소스 가져오기에 대한 TLS 인증서 검증을 건너뜁니다. 기본값은 `True`입니다"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Base64 이미지 제거"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "`True`인 경우 Base64로 인코딩된 이미지가 출력에서 제거됩니다(대체 텍스트는 보존됨). 기본값은 `True`입니다"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "광고 차단"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.short_desc": {
@@ -4348,7 +4348,7 @@
           "message": "자동"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "데이터 미보관(Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {

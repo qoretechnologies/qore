@@ -120,7 +120,7 @@ public class MongoDbDeleteRequestDataType inherits HashDataType {
                 "desc": "A query filter hash to match documents to delete",
             },
             "delete_one": {
-                "display_name": "Delete One",
+                "display_name": "Delete one",
                 "short_desc": "Delete only one document",
                 "type": SoftBoolType,
                 "desc": "If `True`, delete only the first matching document; otherwise delete all matching documents",

@@ -65,7 +65,7 @@ public const SiteIdSearchOption = {
 #! The \c drive_id search option
 public const DriveIdSearchOption = {
     "drive_id": <DataProviderOptionInfo>{
-        "display_name": "Document Library",
+        "display_name": "Document library",
         "short_desc": "The document library (drive)",
         "type": AbstractDataProviderTypeMap."string",
         "desc": "The document library to search",

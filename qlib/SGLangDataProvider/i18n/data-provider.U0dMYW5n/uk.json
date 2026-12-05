@@ -416,7 +416,7 @@
           "message": "Інструмент — результат виклику інструменту"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID виклику інструменту"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Необхідно, коли `role` — `tool` — визначає, до якого з попередніх повідомлень асистента з `tool_calls` це повідомлення повертає результат."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Виклики інструментів"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Список викликів інструментів, згенерованих асистентом. Наявний лише у повідомленнях асистента, які вибрали виклик інструменту."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Виклик функції"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Хеш з `name` (рядок) та `arguments` (рядок у форматі JSON), що описує функцію, яку модель хоче викликати."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID виклику інструменту"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Обмежити семплювання K найбільш імовірними наступними токенами. Специфічне для SGLang розширення OpenAI chat API; корисне для зменшення шуму низькоймовірних токенів. Установіть `-1` або пропустіть для вимкнення."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Штраф за частоту"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Штрафує токени залежно від того, як часто вони вже з'являлися у виводі. Діапазон від `-2.0` до `2.0`. Додатні значення зменшують дослівні повторення."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Штраф за наявність"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Накладає штраф на токени, які вже з'являлися у виведених даних, незалежно від частоти. Діапазон від `-2.0` до `2.0`. Додатні значення заохочують різноманітність тем."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Послідовності зупинки"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Список визначень інструментів, які модель може викликати. Кожен запис є хешем із полем `type` (`function`) та хешем `function`, що містить `name`, `description` та об'єкт JSON-схеми `parameters`.\n\n**Приклад**:\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Вибір інструмента"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Перетворює вхідні текстові дані на вектори ембеддингів за допомогою локальної моделі SGLang через сумісну з OpenAI кінцеву точку `/v1/embeddings`.\n\nСервер SGLang має бути налаштований з моделлю ембеддингів (наприклад, `bge-m3`).\n\n**Приклади використання**:\n- Наповнення векторного індексу RAG за допомогою локального інференсу\n- Локальний семантичний пошук без залежності від хмари"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Вхідний текст"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Використовує нативну кінцеву точку `/generate` SGLang з обмеженим декодуванням — модель гарантовано видає результат, що відповідає схемі JSON, шаблону regex або граматиці EBNF.\n\nЦе усуває цикли повторних спроб, характерні для примусового застосування схем у стилі OpenAI, оскільки обмеження застосовуються на етапі вибірки токенів, а не після генерації.\n\n**Приклади використання**:\n- Вилучення типізованих полів (рахунки-фактури, квитанції, договори) з гарантованою відповідністю схемі\n- Завдання класифікації, де результат має бути рівно однією з N міток\n- Генерація аргументів виклику інструментів, де аргументи повинні точно відповідати структурі\n\nВкажіть рівно один із параметрів `json_schema`, `regex` або `ebnf`, щоб обмежити вихідні дані."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "Текст запиту"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Необроблені запити (промпти) для надсилання моделі. Може бути одним рядком або списком рядків для пакетного доповнення.\n\nНа відміну від кінцевої точки чату, `/generate` не застосовує шаблон чату — текст токенізується і передається безпосередньо моделі. Включайте будь-які маркери ролей або форматування, які очікує модель, самостійно.\n\n**Приклад**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "Обмеження схемою JSON"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Зручне поле, що об'єднується з `sampling_params.json_schema`.\n\nСхема JSON, серіалізована у вигляді рядка, якій гарантовано відповідатиме результат. SGLang застосовує схему на рівні вибірки токенів, тому вихідні дані **завжди** є коректним JSON, що відповідає схемі — без помилок розбору та повторних спроб.\n\n**Приклад** (вилучення загальної суми рахунку):\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\nВзаємно виключає `regex`, `ebnf` та `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "Обмеження регулярним виразом"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Зручне поле, що об'єднується з `sampling_params.regex`.\n\nРегулярний вираз, якому гарантовано відповідатиме згенерований результат. Корисно для точного вилучення окремих значень (дати, ідентифікатори, класифікації).\n\n**Приклад** (класифікація рівно як однієї з трьох міток):\n`\"^(positive|negative|neutral)$\"`\n\nВзаємно виключає `json_schema`, `ebnf` та `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "Обмеження граматикою EBNF"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Зручне поле, що об'єднується з `sampling_params.temperature`.\n\n- `0.0` — детерміновано (жадібне декодування; рекомендовано для завдань вилучення)\n- `0.7` — збалансовано\n- `1.0`+ — більш різноманітний результат"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "Макс. нових токенів"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Зручне поле, що об'єднується з `sampling_params.max_new_tokens`. Максимальна кількість токенів для генерації. Збільшуйте для довгих вихідних даних; зменшуйте для обмеження витрат."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "Ідентифікатори вхідних токенів"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Альтернатива `text` — безпосередня передача попередньо токенізованого списку цілочисельних ідентифікаторів токенів. Корисно, коли ви вже виконали токенізацію самостійно і хочете пропустити повторну токенізацію. Вкажіть рівно один із параметрів `text` або `input_ids`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "Параметри вибірки"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Якщо встановлено `True`, сервер передає частковий результат у потоковому режимі через Server-Sent Events замість повернення однієї відповіді. Більшість потоків дій очікують непотоковий режим; вмикайте лише під час підключення до потокового споживача."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "Повертати логарифмічні ймовірності"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Якщо встановлено `True`, поле `meta_info` у відповіді включає логарифмічні ймовірності для кожного токена. Корисно для калібрування та оцінки впевненості; збільшує розмір відповіді."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "Початкова довжина логарифмічної ймовірності"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Зсув токенів, з якого починається звіт логарифмічних ймовірностей. Використовуйте `-1`, щоб звітувати, починаючи з першого згенерованого токена (типово). Не діє, якщо `return_logprob` не встановлено як `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "Кількість найкращих логарифмічних ймовірностей"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Для кожного згенерованого токена включати N найкращих альтернативних токенів та їхні логарифмічні ймовірності. Не діє, якщо `return_logprob` не встановлено як `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "Повертати текст у логарифмічних ймовірностях"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

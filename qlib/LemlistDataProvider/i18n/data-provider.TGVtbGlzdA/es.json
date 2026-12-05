@@ -424,7 +424,7 @@
           "message": "Crear una nueva campaña de Lemlist con el nombre especificado."
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNhbXBhaWdu.option.bmFtZQ.display_name": {
-          "source": "Campaign Name",
+          "source": "Campaign name",
           "message": "Nombre de la campaña"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNhbXBhaWdu.option.bmFtZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "URL del sitio web actualizada para el lead"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNQYXVzZWQ.display_name": {
-          "source": "Is Paused",
+          "source": "Is paused",
           "message": "Está pausado"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNQYXVzZWQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Establezca en `True` para pausar la prospección a este lead, `False` para reanudar"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNJbnRlcmVzdGVk.display_name": {
-          "source": "Is Interested",
+          "source": "Is interested",
           "message": "Está interesado"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNJbnRlcmVzdGVk.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Recupera una lista de actividades de Lemlist con filtrado opcional por tipo, campaña o lead."
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "Tipo de actividad"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Filtrar actividades por identificador de lead"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.aXNGaXJzdA.display_name": {
-          "source": "First Occurrence Only",
+          "source": "First occurrence only",
           "message": "Solo primera aparición"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.aXNGaXJzdA.short_desc": {
@@ -956,7 +956,7 @@
           "message": "Crear una nueva tarea manual en Lemlist para un lead (p. ej., correo electrónico, mensaje de LinkedIn, llamada)."
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.dHlwZQ.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Tipo de tarea"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.dHlwZQ.short_desc": {

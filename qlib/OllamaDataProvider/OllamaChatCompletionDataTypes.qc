@@ -54,7 +54,7 @@ public class OllamaChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -111,7 +111,7 @@ public class OllamaChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Stop sequences",
                 "desc": "String or list of strings; generation halts when emitted.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -268,14 +268,14 @@ public class OllamaEmbedRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "options": {
-                "display_name": "Model Options",
+                "display_name": "Model options",
                 "short_desc": "Per-model runtime options (num_ctx, etc.)",
                 "desc": "Hash of model-specific runtime options.  Ollama-specific extension; "
                     "common keys include `num_ctx`, `num_thread`.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "keep_alive": {
-                "display_name": "Keep Alive",
+                "display_name": "Keep alive",
                 "short_desc": "How long the model stays loaded after the request",
                 "desc": "Duration string controlling how long Ollama keeps the model loaded "
                     "in memory after the request completes (e.g. `\"5m\"`, `\"1h\"`, "
@@ -305,17 +305,17 @@ public class OllamaEmbedResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*list",
             },
             "total_duration": {
-                "display_name": "Total Duration (ns)",
+                "display_name": "Total duration (ns)",
                 "desc": "Total wall-clock time the request took, in nanoseconds.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "load_duration": {
-                "display_name": "Load Duration (ns)",
+                "display_name": "Load duration (ns)",
                 "desc": "Time spent loading the model into memory, in nanoseconds.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "prompt_eval_count": {
-                "display_name": "Prompt Token Count",
+                "display_name": "Prompt token count",
                 "desc": "Number of prompt tokens processed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },

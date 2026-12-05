@@ -161,7 +161,7 @@ public class StripeRecordTables {
         */
         const PaymentIntentsTable = <RestSchemaRecordTableInfo>{
             "name": "payment-intents",
-            "display_name": "Payment Intents",
+            "display_name": "Payment intents",
             "short_desc": "Stripe payment intents as records",
             "desc": "Stripe payment intents as records; an intent is confirmed or cancelled rather than "
                 "edited",
@@ -204,7 +204,7 @@ public class StripeRecordTables {
         #! The connected accounts table
         const AccountsTable = <RestSchemaRecordTableInfo>{
             "name": "connected-accounts",
-            "display_name": "Connected Accounts",
+            "display_name": "Connected accounts",
             "short_desc": "the connected accounts of a Stripe platform",
             "desc": "The connected accounts of a Stripe platform, as records",
             "list_action": "list-connected-accounts",
@@ -259,7 +259,7 @@ public class StripeRecordTables {
         #! The external accounts table
         const ExternalAccountsTable = <RestSchemaRecordTableInfo>{
             "name": "external-accounts",
-            "display_name": "External Accounts",
+            "display_name": "External accounts",
             "short_desc": "the bank accounts and cards of one connected account",
             "desc": "The bank accounts and cards a connected account is paid out to, as records",
             "list_action": "list-external-accounts",
@@ -280,7 +280,7 @@ public class StripeRecordTables {
         #! The account people table
         const AccountPeopleTable = <RestSchemaRecordTableInfo>{
             "name": "account-people",
-            "display_name": "Account People",
+            "display_name": "Account people",
             "short_desc": "the people associated with one connected account",
             "desc": "The people associated with one connected account, as records",
             "list_action": "list-account-people",
@@ -294,7 +294,7 @@ public class StripeRecordTables {
         #! The customer balance transactions table
         const CustomerBalanceTransactionsTable = <RestSchemaRecordTableInfo>{
             "name": "customer-balance-transactions",
-            "display_name": "Customer Balance Transactions",
+            "display_name": "Customer balance transactions",
             "short_desc": "the credit and debit entries on one customer's balance",
             "desc": "The credit and debit entries on one customer's balance, as records",
             "list_action": "list-customer-balance-transactions",
@@ -314,7 +314,7 @@ public class StripeRecordTables {
         #! The customer sources table
         const CustomerSourcesTable = <RestSchemaRecordTableInfo>{
             "name": "customer-sources",
-            "display_name": "Customer Payment Sources",
+            "display_name": "Customer payment sources",
             "short_desc": "the payment sources attached to one customer",
             "desc": "The payment sources attached to one customer, as records",
             "list_action": "list-customer-sources",
@@ -335,7 +335,7 @@ public class StripeRecordTables {
         #! The customer subscriptions table
         const CustomerSubscriptionsTable = <RestSchemaRecordTableInfo>{
             "name": "customer-subscriptions",
-            "display_name": "Customer Subscriptions",
+            "display_name": "Customer subscriptions",
             "short_desc": "the subscriptions of one customer",
             "desc": "The subscriptions of one customer, as records",
             "list_action": "list-customer-subscriptions",

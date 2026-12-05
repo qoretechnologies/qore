@@ -63,13 +63,13 @@ public class GorgiasUpdateTicketRequestDataType inherits HashDataType {
             },
             "assignee_user": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee User",
+                "display_name": "Assignee user",
                 "short_desc": "Assigned agent",
                 "desc": "The agent to assign, or `NOTHING` to unassign",
             },
             "assignee_team": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee Team",
+                "display_name": "Assignee team",
                 "short_desc": "Assigned team",
                 "desc": "The team to assign, or `NOTHING` to unassign",
             },
@@ -102,7 +102,7 @@ public class GorgiasUpdateTicketRequestDataType inherits HashDataType {
             },
             "snooze_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Snooze Until",
+                "display_name": "Snooze until",
                 "short_desc": "Snooze datetime",
                 "desc": "ISO 8601 timestamp until which to snooze the ticket",
             },

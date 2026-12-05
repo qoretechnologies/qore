@@ -53,7 +53,7 @@ class NormalizeTest(unittest.TestCase):
                     "enumDescriptions": ["Image quality scores", "Optical character recognition"]}
         converted = discovery.schema(original)
         self.assertEqual(original["enum"], converted["enum"])
-        self.assertEqual(["Image Quality", "OCR"], converted["x-enumNames"])
+        self.assertEqual(["Image quality", "OCR"], converted["x-enumNames"])
         self.assertEqual(original["enumDescriptions"], converted["x-enum-descriptions"])
         self.assertEqual(original["enum"], discovery.schema(original)["enum"])
 

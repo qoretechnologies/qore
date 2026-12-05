@@ -44,7 +44,7 @@
           "message": "Définir les options du client pour l’API Google Drive avec un accès à tout le contenu du Drive de l’utilisateur ; nécessaire pour accéder aux fichiers que l’application n’a pas créés"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "Full Drive Access",
+          "source": "Full Drive access",
           "message": "Accès complet au Drive"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Définir les options du client pour l’API Google Drive avec un accès uniquement aux fichiers créés par cette application, ou ouverts explicitement par l’utilisateur avec elle ; **privilégiez cette portée** lorsque l’intégration ne lit que ce qu’elle a écrit"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.display_name": {
-          "source": "Application Files Only",
+          "source": "Application files only",
           "message": "Fichiers de l’application uniquement"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.short_desc": {

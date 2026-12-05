@@ -352,7 +352,7 @@
           "message": "Získat informace o položkách objednávky ze systému Mews"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "Začátek data uzavření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Nejčasnější datum a čas data uzavření; tj. `ClosedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "Konec data uzavření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Horní mez rozsahu data (a času) uzavření; tj. `ClosedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "Začátek data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Nejčasnější datum a čas data aktualizace; tj. `CreatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Konec data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Horní mez rozsahu data (a času) vytvoření; tj. `CreatedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "Začátek data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Nejčasnější datum a čas data aktualizace; tj. `UpdatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Konec data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Horní mez rozsahu data (a času) aktualizace; tj. `UpdatedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "Začátek data naúčtování"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Nejčasnější datum a čas data naúčtování; tj. `ChargedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "Konec data naúčtování"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Horní mez rozsahu data (a času) naúčtování; tj. `ChargedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
-          "source": "Consumed Date Start",
+          "source": "Consumed date start",
           "message": "Začátek data spotřeby"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Nejčasnější datum a čas data spotřeby; tj. `ConsumedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Konec data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Horní mez rozsahu data (a času) spotřeby; tj. `UpdatedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
-          "source": "Canceled Date Start",
+          "source": "Canceled date start",
           "message": "Začátek data zrušení"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Nejčasnější datum a čas data zrušení; tj. `CanceledUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.display_name": {
-          "source": "Canceled Date End",
+          "source": "Canceled date end",
           "message": "Konec data zrušení"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "ID položky/položek objednávky pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.display_name": {
-          "source": "Service Order ID",
+          "source": "Service order ID",
           "message": "ID objednávky služby"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "ID účtu/účtů pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "Účetní stav"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Účetní stavy pro vyhledávání; `Open`, `Closed`, `Inactive` nebo `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.display_name": {
-          "source": "Order Item Type",
+          "source": "Order item type",
           "message": "Typ položky objednávky"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Kód měny, ve které mají být částky uváděny"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limit záznamů"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Získat informace o platbách z Mews"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "Začátek data uzavření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Nejčasnější datum a čas data uzavření; tj. `ClosedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "Konec data uzavření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Horní mez rozsahu data (a času) uzavření; tj. `ClosedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "Začátek data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Nejčasnější datum a čas data aktualizace; tj. `CreatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Konec data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Horní mez rozsahu data (a času) vytvoření; tj. `CreatedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "Začátek data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Nejčasnější datum a čas data aktualizace; tj. `UpdatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "Konec data aktualizace"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Horní mez rozsahu data (a času) aktualizace; tj. `UpdatedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "Začátek data naúčtování"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Nejčasnější datum a čas data naúčtování; tj. `ChargedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "Konec data naúčtování"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Horní mez rozsahu data (a času) naúčtování; tj. `ChargedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.display_name": {
-          "source": "Settlement Date Start",
+          "source": "Settlement date start",
           "message": "Začátek data zúčtování"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Nejstarší datum a čas data zúčtování; tj. `SettlementUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.display_name": {
-          "source": "Settlement Date End",
+          "source": "Settlement date end",
           "message": "Konec data zúčtování"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "ID účtu/účtů pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "Účetní stav"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Účetní stavy pro vyhledávání; `Open`, `Closed`, `Inactive` nebo `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.display_name": {
-          "source": "Payment State",
+          "source": "Payment state",
           "message": "Stav platby"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Kód měny, ve které mají být částky uváděny"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "Typ platby"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Typy plateb pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limit záznamů"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Omezit vyhledávání na zadané ID řetězce (řetězců)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.display_name": {
-          "source": "EMail Address",
+          "source": "EMail address",
           "message": "E-mailová adresa"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Vyhledat zákazníky se zadaným příjmením (příjmeními)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.display_name": {
-          "source": "Loyalty Code",
+          "source": "Loyalty code",
           "message": "Věrnostní kód"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Vyhledat zákazníky se zadaným věrnostním kódem (kódy)"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.display_name": {
-          "source": "Activity State",
+          "source": "Activity state",
           "message": "Stav aktivity"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.short_desc": {

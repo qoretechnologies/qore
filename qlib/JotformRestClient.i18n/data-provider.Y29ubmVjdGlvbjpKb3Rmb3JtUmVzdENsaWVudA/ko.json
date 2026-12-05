@@ -8,7 +8,7 @@
           "message": "양식 및 제출 관리를 위한 JotForm REST API에 대한 연결입니다.\n\n**API 키를 얻으려면:**\n1. JotForm 계정에 로그인합니다\n2. 설정 > API로 이동합니다\n3. '새 키 만들기'를 클릭하거나 기존 키를 복사합니다\n\n**도메인 선택:**\n- **표준**: 글로벌 사용자용 (api.jotform.com)\n- **EU**: 유럽 연합 데이터 보관/GDPR 준수용 (eu-api.jotform.com)\n- **HIPAA**: HIPAA 준수 의료 데이터용 (hipaa-api.jotform.com)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "JotForm REST Connection",
+          "source": "JotForm REST connection",
           "message": "JotForm REST 연결"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "글로벌 사용자를 위한 표준 JotForm API - api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "Standard (Global)",
+          "source": "Standard (global)",
           "message": "표준 (글로벌)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "의료 데이터용 HIPAA 준수 API - hipaa-api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "HIPAA Compliant",
+          "source": "HIPAA compliant",
           "message": "HIPAA 준수"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.short_desc": {

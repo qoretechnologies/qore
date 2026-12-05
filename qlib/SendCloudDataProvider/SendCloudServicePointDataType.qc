@@ -37,7 +37,7 @@ public class SendCloudServicePointOpeningHoursDataType inherits HashDataType {
             },
             "opening_times": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Opening Times",
+                "display_name": "Opening times",
                 "short_desc": "Time ranges",
                 "desc": "List of time-range hashes with from/to fields (opening hours for this day)",
             },
@@ -73,13 +73,13 @@ public class SendCloudServicePointDataType inherits HashDataType {
             },
             "shop_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shop Type",
+                "display_name": "Shop type",
                 "short_desc": "Type of shop / location",
                 "desc": "Type of physical location (e.g., parcel shop, locker)",
             },
             "extra_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Extra Data",
+                "display_name": "Extra data",
                 "short_desc": "Additional carrier-specific data",
                 "desc": "Additional carrier-specific fields for this service point",
             },
@@ -97,7 +97,7 @@ public class SendCloudServicePointDataType inherits HashDataType {
             },
             "house_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "House Number",
+                "display_name": "House number",
                 "short_desc": "Street number",
                 "desc": "House number of the service point address",
             },
@@ -121,7 +121,7 @@ public class SendCloudServicePointDataType inherits HashDataType {
             },
             "postal_box": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Box",
+                "display_name": "Postal box",
                 "short_desc": "Postal box",
                 "desc": "Postal box (if any)",
             },
@@ -170,7 +170,7 @@ public class SendCloudServicePointDataType inherits HashDataType {
             "opening_hours": {
                 "type": new ListDataType("ServicePointOpeningHours",
                     new SendCloudServicePointOpeningHoursDataType(), True),
-                "display_name": "Opening Hours",
+                "display_name": "Opening hours",
                 "short_desc": "Weekly opening hours",
                 "desc": "List of opening-hours entries per day of the week",
             },

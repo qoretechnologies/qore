@@ -424,7 +424,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Робоча область для роботи, вказана як її slug або як її UUID у дужках.\n\nУсе інше в межах робочої області (репозиторії, учасники) береться з цієї робочої області, тому її зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.display_name": {
-          "source": "Repository Slug",
+          "source": "Repository slug",
           "message": "Слаг репозиторію"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cmVwb19zbHVn.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.Z2V0UmVwb3J0c0ZvckNvbW1pdA.option.cGFnZWxlbg.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.Z2V0RGVwbG95bWVudHNGb3JSZXBvc2l0b3J5.option.cGFnZWxlbg.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX2dldA.option.cGFnZWxlbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "Заголовок пул-реквесту."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Вихідна гілка"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.c291cmNl.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Гілка, що містить зміни для злиття.\n\nBitbucket оголошує це як вкладений об'єкт; тут воно представлено лише як назва гілки та надсилається у форматі, якого очікує API.\n\nЦе значення надсилається як вкладене посилання Bitbucket на гілку, `{\"branch\": {\"name\": …}}`."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Цільова гілка"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3Bvc3Q.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Заголовок пул-реквесту."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Branch",
+          "source": "Destination branch",
           "message": "Цільова гілка"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.ZGVzdGluYXRpb24.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "pullrequest"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Вихідна гілка"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9wdXQ.option.c291cmNl.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19wb3N0.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2dldA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX3B1dA.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "Репозиторій для роботи, вказаний як його slug або як його UUID у дужках.\n\nУсе інше в межах репозиторію (коміти, гілки, пул-реквести) береться з цього репозиторію, тому його зміна призводить до їх повторного зчитування."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHVsbHJlcXVlc3RzX3B1bGxfcmVxdWVzdF9pZF9jb21tZW50c19jb21tZW50X2lkX2RlbGV0ZQ.option.cHVsbF9yZXF1ZXN0X2lk.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "Сторінка результатів пошуку для отримання"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Сторінка результатів пошуку для отримання"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "Кількість записів для повернення в одному запиті, максимум до `100` у Bitbucket.\n\n`next` у відповіді — це URL-адреса наступної сторінки; переходьте за її наявністю, а не за `size`, яку Bitbucket повертає не для всіх колекцій."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a Team's repositories",
+          "source": "Search code in a team's repositories",
           "message": "Шукати код у репозиторіях команди"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "Сторінка результатів пошуку для отримання"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Повертає список робочих просторів, доступних автентифікованому користувачу.\n\n`administrator` обмежує список лише тими, якими вони адмініструють.\n\nЦе **єдиний** список, який Bitbucket досі надає для різних робочих просторів, і саме він заповнює спадний список робочих просторів, яким обмежуються всі інші спадні списки Bitbucket. Запис обгортає свій робочий простір — `{administrator, workspace: {slug, uuid, links}}` — і не містить відображуваного імені, тому робочий простір ідентифікується за його слагом."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.display_name": {
-          "source": "Administrator Only",
+          "source": "Administrator only",
           "message": "Лише адміністратор"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.YWRtaW5pc3RyYXRvcg.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfbWVtYmVyc19nZXQ.option.cGFnZWxlbg.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "Номер сторінки результатів для повернення, починаючи з 1. Bitbucket документує це для кожної колекції, але майже ніде явно не оголошує."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.display_name": {
-          "source": "Page Length",
+          "source": "Page length",
           "message": "Довжина сторінки"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc193b3Jrc3BhY2VfcHJvamVjdHNfZ2V0.option.cGFnZWxlbg.short_desc": {

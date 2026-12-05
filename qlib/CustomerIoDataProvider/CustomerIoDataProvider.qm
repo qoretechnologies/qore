@@ -720,13 +720,13 @@ module CustomerIoDataProvider {
                     ),
                 },
                 "start": <ActionOptionInfo>{
-                    "display_name": "Start Timestamp",
+                    "display_name": "Start timestamp",
                     "short_desc": "Filter from this Unix timestamp",
                     "desc": "Filter messages sent on or after this Unix timestamp",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
                 "end": <ActionOptionInfo>{
-                    "display_name": "End Timestamp",
+                    "display_name": "End timestamp",
                     "short_desc": "Filter until this Unix timestamp",
                     "desc": "Filter messages sent on or before this Unix timestamp",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -769,7 +769,7 @@ module CustomerIoDataProvider {
             },
             "options": {
                 "type": <ActionOptionInfo>{
-                    "display_name": "Activity Type",
+                    "display_name": "Activity type",
                     "short_desc": "Filter by activity type",
                     "desc": "Filter activities by type",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -783,13 +783,13 @@ module CustomerIoDataProvider {
                     "preselected": True,
                 },
                 "start": <ActionOptionInfo>{
-                    "display_name": "Start Timestamp",
+                    "display_name": "Start timestamp",
                     "short_desc": "Filter from this Unix timestamp",
                     "desc": "Filter activities on or after this Unix timestamp",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
                 "end": <ActionOptionInfo>{
-                    "display_name": "End Timestamp",
+                    "display_name": "End timestamp",
                     "short_desc": "Filter until this Unix timestamp",
                     "desc": "Filter activities on or before this Unix timestamp",
                     "type": AbstractDataProviderTypeMap."*int",

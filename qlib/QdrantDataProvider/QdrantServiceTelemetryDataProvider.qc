@@ -117,7 +117,7 @@ public class QdrantServiceTelemetryRequestDataType inherits DataProvider::HashDa
         const Fields = {
             "details_level": {
                 "type": IntOrNothingType,
-                "display_name": "Details Level",
+                "display_name": "Details level",
                 "short_desc": "Level of detail for telemetry data",
                 "desc": "Level of detail for telemetry data (0 = minimal, higher = more detail)",
                 "example_value": 1,

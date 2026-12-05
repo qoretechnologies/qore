@@ -39,7 +39,7 @@ public class CustomerIoTrackEventRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringType,
-                "display_name": "Event Name",
+                "display_name": "Event name",
                 "short_desc": "Event name",
                 "desc": "Event name",
                 "required": True,
@@ -47,7 +47,7 @@ public class CustomerIoTrackEventRequestDataType inherits HashDataType {
             },
             "data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Event Data",
+                "display_name": "Event data",
                 "short_desc": "Event data/properties",
                 "desc": "Event data/properties",
             },

@@ -864,7 +864,7 @@
           "message": "Рахунок-фактура для повернення коштів"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.display_name": {
-          "source": "Refund Amount",
+          "source": "Refund amount",
           "message": "Сума повернення"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Кількість пропозиції"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.display_name": {
-          "source": "Duration Type",
+          "source": "Duration type",
           "message": "Тип тривалості"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Отримати детальну інформацію про конкретний промокредит Chargebee."
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.display_name": {
-          "source": "Promotional Credit ID",
+          "source": "Promotional credit ID",
           "message": "ID промокредиту"
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.short_desc": {

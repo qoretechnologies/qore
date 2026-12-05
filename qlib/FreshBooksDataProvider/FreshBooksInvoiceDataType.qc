@@ -56,43 +56,43 @@ public class FreshBooksInvoiceLineDataType inherits HashDataType {
             },
             "unit_cost": {
                 "type": AutoHashType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "The unit cost",
                 "desc": "The unit cost of the line item (hash with `amount` and `code` keys)",
             },
             "taxName1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Name 1",
+                "display_name": "Tax name 1",
                 "short_desc": "The first tax name",
                 "desc": "The name of the first tax applied to the line item",
             },
             "taxPercent1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Percent 1",
+                "display_name": "Tax percent 1",
                 "short_desc": "The first tax percentage",
                 "desc": "The percentage of the first tax applied to the line item",
             },
             "taxAmount1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Amount 1",
+                "display_name": "Tax amount 1",
                 "short_desc": "The first tax amount",
                 "desc": "The amount of the first tax applied to the line item",
             },
             "taxName2": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Name 2",
+                "display_name": "Tax name 2",
                 "short_desc": "The second tax name",
                 "desc": "The name of the second tax applied to the line item",
             },
             "taxPercent2": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Percent 2",
+                "display_name": "Tax percent 2",
                 "short_desc": "The second tax percentage",
                 "desc": "The percentage of the second tax applied to the line item",
             },
             "taxAmount2": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Amount 2",
+                "display_name": "Tax amount 2",
                 "short_desc": "The second tax amount",
                 "desc": "The amount of the second tax applied to the line item",
             },
@@ -153,7 +153,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "due_offset_days": {
                 "type": IntOrNothingType,
-                "display_name": "Due Offset Days",
+                "display_name": "Due offset days",
                 "short_desc": "Days until due",
                 "desc": "The number of days from the creation date until the invoice is due",
             },
@@ -214,7 +214,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -259,7 +259,7 @@ public class FreshBooksInvoiceCreateDataType inherits HashDataType {
             },
             "due_offset_days": {
                 "type": IntOrNothingType,
-                "display_name": "Due Offset Days",
+                "display_name": "Due offset days",
                 "short_desc": "Days until due",
                 "desc": "The number of days from the creation date until the invoice is due",
             },
@@ -348,7 +348,7 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "due_offset_days": {
                 "type": IntOrNothingType,
-                "display_name": "Due Offset Days",
+                "display_name": "Due offset days",
                 "short_desc": "Days until due",
                 "desc": "The new number of days from the creation date until the invoice is due",
             },
@@ -397,7 +397,7 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},

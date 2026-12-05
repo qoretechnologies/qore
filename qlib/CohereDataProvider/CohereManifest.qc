@@ -199,7 +199,7 @@ public class CohereManifest {
                         "desc": "Restrict sampling to the K most likely next tokens.",
                     },
                     "stop_sequences": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Stop Sequences",
+                        "display_name": "Stop sequences",
                         "short_desc": "List of stop sequences",
                         "desc": "List of stop sequences; generation halts when any is emitted.",
                     },
@@ -275,11 +275,11 @@ public class CohereManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "search_document",
-                                "display_name": "Search Document - text to be indexed",
+                                "display_name": "Search document - text to be indexed",
                             },
                             <AllowedValueInfo>{
                                 "value": "search_query",
-                                "display_name": "Search Query - user query",
+                                "display_name": "Search query - user query",
                             },
                             <AllowedValueInfo>{
                                 "value": "classification",
@@ -307,11 +307,11 @@ public class CohereManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "int8",
-                                "display_name": "Signed 8-Bit Integer",
+                                "display_name": "Signed 8-bit integer",
                             },
                             <AllowedValueInfo>{
                                 "value": "uint8",
-                                "display_name": "Unsigned 8-Bit Integer",
+                                "display_name": "Unsigned 8-bit integer",
                             },
                             <AllowedValueInfo>{
                                 "value": "binary",
@@ -319,7 +319,7 @@ public class CohereManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ubinary",
-                                "display_name": "Unsigned Binary",
+                                "display_name": "Unsigned binary",
                             },
                         ),
                     },
@@ -598,7 +598,7 @@ public class CohereManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "blocks",
-                                "display_name": "Structured Blocks",
+                                "display_name": "Structured blocks",
                             },
                             <AllowedValueInfo>{
                                 "value": "markdown",
@@ -710,51 +710,51 @@ public class CohereManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "embed-input",
-                                "display_name": "Embed Input",
+                                "display_name": "Embed input",
                             },
                             <AllowedValueInfo>{
                                 "value": "embed-result",
-                                "display_name": "Embed Result",
+                                "display_name": "Embed result",
                             },
                             <AllowedValueInfo>{
                                 "value": "cluster-result",
-                                "display_name": "Cluster Result",
+                                "display_name": "Cluster result",
                             },
                             <AllowedValueInfo>{
                                 "value": "cluster-outliers",
-                                "display_name": "Cluster Outliers",
+                                "display_name": "Cluster outliers",
                             },
                             <AllowedValueInfo>{
                                 "value": "reranker-finetune-input",
-                                "display_name": "Reranker Finetune Input",
+                                "display_name": "Reranker finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "single-label-classification-finetune-input",
-                                "display_name": "Single Label Classification Finetune Input",
+                                "display_name": "Single label classification finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "chat-finetune-input",
-                                "display_name": "Chat Finetune Input",
+                                "display_name": "Chat finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "multi-label-classification-finetune-input",
-                                "display_name": "Multi Label Classification Finetune Input",
+                                "display_name": "Multi label classification finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-chat-input",
-                                "display_name": "Batch Chat Input",
+                                "display_name": "Batch chat input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-openai-chat-input",
-                                "display_name": "Batch OpenAI Chat Input",
+                                "display_name": "Batch OpenAI chat input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-embed-v2-input",
-                                "display_name": "Batch Embed V2 Input",
+                                "display_name": "Batch embed V2 input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-chat-v2-input",
-                                "display_name": "Batch Chat V2 Input",
+                                "display_name": "Batch chat V2 input",
                             },
                         ),
                     },
@@ -776,51 +776,51 @@ public class CohereManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "embed-input",
-                                "display_name": "Embed Input",
+                                "display_name": "Embed input",
                             },
                             <AllowedValueInfo>{
                                 "value": "embed-result",
-                                "display_name": "Embed Result",
+                                "display_name": "Embed result",
                             },
                             <AllowedValueInfo>{
                                 "value": "cluster-result",
-                                "display_name": "Cluster Result",
+                                "display_name": "Cluster result",
                             },
                             <AllowedValueInfo>{
                                 "value": "cluster-outliers",
-                                "display_name": "Cluster Outliers",
+                                "display_name": "Cluster outliers",
                             },
                             <AllowedValueInfo>{
                                 "value": "reranker-finetune-input",
-                                "display_name": "Reranker Finetune Input",
+                                "display_name": "Reranker finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "single-label-classification-finetune-input",
-                                "display_name": "Single Label Classification Finetune Input",
+                                "display_name": "Single label classification finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "chat-finetune-input",
-                                "display_name": "Chat Finetune Input",
+                                "display_name": "Chat finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "multi-label-classification-finetune-input",
-                                "display_name": "Multi Label Classification Finetune Input",
+                                "display_name": "Multi label classification finetune input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-chat-input",
-                                "display_name": "Batch Chat Input",
+                                "display_name": "Batch chat input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-openai-chat-input",
-                                "display_name": "Batch OpenAI Chat Input",
+                                "display_name": "Batch OpenAI chat input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-embed-v2-input",
-                                "display_name": "Batch Embed V2 Input",
+                                "display_name": "Batch embed V2 input",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch-chat-v2-input",
-                                "display_name": "Batch Chat V2 Input",
+                                "display_name": "Batch chat V2 input",
                             },
                         ),
                     },
@@ -934,11 +934,11 @@ public class CohereManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "search_document",
-                                "display_name": "Search Document - text to be indexed",
+                                "display_name": "Search document - text to be indexed",
                             },
                             <AllowedValueInfo>{
                                 "value": "search_query",
-                                "display_name": "Search Query - user query",
+                                "display_name": "Search query - user query",
                             },
                             <AllowedValueInfo>{
                                 "value": "classification",

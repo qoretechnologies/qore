@@ -65,7 +65,7 @@ public class SegmentCreateWarehouseRequestDataType inherits HashDataType {
                 "example_value": "My BigQuery Warehouse",
             },
             "disconnectAllSources": {
-                "display_name": "Disconnect All Sources",
+                "display_name": "Disconnect all sources",
                 "short_desc": "Disconnect all sources on creation",
                 "desc": "Set to `True` to disconnect all currently-connected sources from this "
                     "warehouse on creation; defaults to `False`",

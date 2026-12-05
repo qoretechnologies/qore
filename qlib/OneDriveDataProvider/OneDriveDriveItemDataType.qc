@@ -53,13 +53,13 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time of item creation",
                 "desc": "Date and time of item creation",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the item was last modified",
                 "desc": "Date and time the item was last modified",
                 "type": DateOrNothingType,
@@ -71,7 +71,7 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "cTag": {
-                "display_name": "Content Tag",
+                "display_name": "Content tag",
                 "short_desc": "Content tag for content changes",
                 "desc": "An eTag for the content of the item; this tag is not changed if only the metadata "
                     "is changed",
@@ -90,13 +90,13 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "type": new OneDriveItemReferenceDataType(AutoHashOrNothingType),
             },
             "file": {
-                "display_name": "File Facet",
+                "display_name": "File facet",
                 "short_desc": "File metadata (present for files only)",
                 "desc": "File metadata, if the item is a file. Read-only",
                 "type": new OneDriveFileFacetDataType(AutoHashOrNothingType),
             },
             "folder": {
-                "display_name": "Folder Facet",
+                "display_name": "Folder facet",
                 "short_desc": "Folder metadata (present for folders only)",
                 "desc": "Folder metadata, if the item is a folder. Read-only",
                 "type": new OneDriveFolderFacetDataType(AutoHashOrNothingType),

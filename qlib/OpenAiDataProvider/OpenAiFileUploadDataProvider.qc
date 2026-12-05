@@ -131,7 +131,7 @@ public class OpenAiFileUploadRequestType inherits HashDataType {
                         "value": "batch",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Fine-Tune",
+                        "display_name": "Fine-tune",
                         "short_desc": "For fine tuning",
                         "desc": "For fine tuning",
                         "value": "fine-tune",
@@ -140,7 +140,7 @@ public class OpenAiFileUploadRequestType inherits HashDataType {
                 "default_value": "fine-tune",
             },
             "file": {
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "The contents of the file",
                 "desc": "The contents of the file",
                 "type": FileDataType,

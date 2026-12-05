@@ -403,7 +403,7 @@ struct QoreDbgStreamCreditStats {
     //! bytes reported as consumed after their session was gone
     std::atomic<int64_t> orphaned{0};
 };
-DLLLOCAL extern QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
+DLLLOCAL extern QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats;
 //! the bytes held by the extended-CONNECT stream buffers of all QUIC sessions (QuicSession::connect_stream_data_),
 //! for dbg_quic_connect_buffered_bytes() (issue #5821)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_connect_buffered;
@@ -459,7 +459,8 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
 DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
 
-//! one-shot: returns true if the HTTP/1 client response header read operation about to be created at \a site must fail
+//! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
+//! must fail
 //! (Http1ClientPollOperationPriv::dbgFailHeaderReadOp() then closes the socket); armed by
 //! dbg_fail_http1_header_read_op(), which names the site or none for any
 DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
@@ -645,6 +646,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an advance of the QUIC test clock parked the I/O threads and is about to check that they are quiet (the
     //! advancing thread; qore#8472)
     QuicClockParked,
+    //! an HTTP/2 or HTTP/3 server poll operation's abort() closed the operation, took its inner operations and
+    //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
+    //! thread; armed for the server operation's object; qore#8496)
+    ServerAbortInner,
     //! the number of hold points
     Count,
 };

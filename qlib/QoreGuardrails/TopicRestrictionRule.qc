@@ -78,7 +78,7 @@ public class TopicRestrictionRule inherits AbstractGuardrailRule {
         return {
             "allowed_topics": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListType),),
-                "display_name": "Allowed Topics",
+                "display_name": "Allowed topics",
                 "short_desc": "List of topic names that user messages are allowed "
                     "to discuss",
                 "desc": "The list of topic labels an LLM classifier compares each "

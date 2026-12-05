@@ -14,6 +14,7 @@
 #include "QC_DataFrame.h"
 #include "QC_DataFrameExpr.h"
 #include "QC_GroupedDataFrame.h"
+#include "df_csv.h"
 #include "df_plugin.h"
 
 static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
@@ -22,6 +23,13 @@ static void dataframe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns,
 static void dataframe_module_delete();
 
 extern QoreNamespace DFNS;
+
+#ifdef DEBUG
+namespace QoreDataFrameNS {
+DLLLOCAL QoreValue f_dbg_parquet_set_disabled_codec(const QoreListNode* params, RuntimeConfig& rc,
+    ExceptionSink* xsink);
+}
+#endif
 
 extern "C" DLLEXPORT void dataframe_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.name = "dataframe";
@@ -86,6 +94,13 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     DFNS.addSystemClass(initRowMaskClass(DFNS));
     DFNS.addSystemClass(initGroupedDataFrameClass(DFNS));
 
+#ifdef DEBUG
+    DFNS.addBuiltinVariant("dbg_parquet_set_disabled_codec", QoreDataFrameNS::f_dbg_parquet_set_disabled_codec,
+        QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1, stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "codec");
+    DFNS.addBuiltinVariant("dbg_csv_set_pass1_hook", QoreDataFrameNS::f_dbg_csv_set_pass1_hook, QCF_NO_FLAGS,
+        QDOM_DEFAULT, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cb");
+#endif
+
     registerDataFramePluginTypes(ctx, xsink);
 }
 
@@ -95,5 +110,7 @@ static void dataframe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns,
 }
 
 static void dataframe_module_delete() {
-    // nothing to clean up
+#ifdef DEBUG
+    QoreDataFrameNS::df_csv_clear_debug_hooks();
+#endif
 }

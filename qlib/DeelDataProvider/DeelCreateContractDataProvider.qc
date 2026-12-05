@@ -31,7 +31,7 @@ public class DeelCreateContractRequestDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": StringType,
-                "display_name": "Contract Type",
+                "display_name": "Contract type",
                 "short_desc": "The type of contract",
                 "desc": "The contract type (e.g., `pay_as_you_go_time_based`, `fixed`, `milestone`, "
                     "`employee`)",
@@ -55,7 +55,7 @@ public class DeelCreateContractRequestDataType inherits HashDataType {
             },
             "worker_email": {
                 "type": EmailType,
-                "display_name": "Worker Email",
+                "display_name": "Worker email",
                 "short_desc": "The worker's email address",
                 "desc": "The email address of the contractor or employee",
                 "required": True,
@@ -85,14 +85,14 @@ public class DeelCreateContractRequestDataType inherits HashDataType {
             },
             "payment_cycle": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Cycle",
+                "display_name": "Payment cycle",
                 "short_desc": "How often payments are made",
                 "desc": "The payment cycle for the contract (e.g., `monthly`, `weekly`, `biweekly`)",
                 "example_value": "monthly",
             },
             "scope_of_work": {
                 "type": StringOrNothingType,
-                "display_name": "Scope of Work",
+                "display_name": "Scope of work",
                 "short_desc": "Description of the work",
                 "desc": "A detailed description of the work to be performed under this contract",
             },

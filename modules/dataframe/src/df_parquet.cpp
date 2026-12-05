@@ -16,6 +16,7 @@
 #include <arrow/api.h>
 #include <arrow/io/api.h>
 #include <arrow/ipc/api.h>
+#include <arrow/util/compression.h>
 #include <arrow/util/decimal.h>
 #include <arrow/util/float16.h>
 #include <parquet/arrow/reader.h>
@@ -25,6 +26,7 @@
 #include <parquet/statistics.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -451,6 +453,24 @@ static bool qoreParquetCompressionFromName(const std::string& name,
     return true;
 }
 
+#ifdef DEBUG
+//! Debug hook: simulates a Parquet compression codec being unavailable in Arrow (-1 = none disabled; qore#8537)
+static std::atomic<int> g_disabled_parquet_codec{-1};
+#endif
+
+//! Returns true if the linked Arrow library supports the given Parquet compression codec (qore#8537)
+static bool qoreParquetCodecIsAvailable(parquet::Compression::type compression) {
+    if (compression == parquet::Compression::UNCOMPRESSED) {
+        return true;
+    }
+#ifdef DEBUG
+    if (static_cast<int>(compression) == g_disabled_parquet_codec.load(std::memory_order_acquire)) {
+        return false;
+    }
+#endif
+    return arrow::util::Codec::IsAvailable(compression);
+}
+
 static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWriteOptions& parsed,
         ExceptionSink* xsink) {
     if (!options) {
@@ -476,6 +496,12 @@ static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWrit
         if (!qoreParquetCompressionFromName(codec, parsed.compression)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "unsupported Parquet compression '%s'; expected one of: none, snappy, gzip, brotli, zstd, lz4, lz4_raw",
+                codec.c_str());
+            return false;
+        }
+        if (!qoreParquetCodecIsAvailable(parsed.compression)) {
+            xsink->raiseException("DATAFRAME-IO-ERROR",
+                "Parquet compression codec '%s' is not available in the linked Apache Arrow library",
                 codec.c_str());
             return false;
         }
@@ -3660,5 +3686,46 @@ QoreListNode* QoreDataFrame::getArrowMemoryBackends() {
     }
     return rv.release();
 }
+
+QoreListNode* QoreDataFrame::getParquetCompressionCodecs() {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
+    rv->push(new QoreStringNode("none"), nullptr);
+    if (qoreParquetCodecIsAvailable(parquet::Compression::SNAPPY)) {
+        rv->push(new QoreStringNode("snappy"), nullptr);
+    }
+    if (qoreParquetCodecIsAvailable(parquet::Compression::GZIP)) {
+        rv->push(new QoreStringNode("gzip"), nullptr);
+    }
+    if (qoreParquetCodecIsAvailable(parquet::Compression::BROTLI)) {
+        rv->push(new QoreStringNode("brotli"), nullptr);
+    }
+    if (qoreParquetCodecIsAvailable(parquet::Compression::ZSTD)) {
+        rv->push(new QoreStringNode("zstd"), nullptr);
+    }
+    if (qoreParquetCodecIsAvailable(parquet::Compression::LZ4)) {
+        rv->push(new QoreStringNode("lz4"), nullptr);
+        rv->push(new QoreStringNode("lz4_raw"), nullptr);
+    }
+    return rv.release();
+}
+
+#ifdef DEBUG
+QoreValue f_dbg_parquet_set_disabled_codec(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    if (v.isNullOrNothing()) {
+        g_disabled_parquet_codec.store(-1, std::memory_order_release);
+        return QoreValue();
+    }
+    std::string codec = qoreParquetStringValue(v);
+    parquet::Compression::type parsed;
+    if (!qoreParquetCompressionFromName(codec, parsed) || parsed == parquet::Compression::UNCOMPRESSED) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR",
+            "dbg_parquet_set_disabled_codec(): invalid compressible codec '%s'", codec.c_str());
+        return QoreValue();
+    }
+    g_disabled_parquet_codec.store(static_cast<int>(parsed), std::memory_order_release);
+    return QoreValue();
+}
+#endif
 
 } // namespace QoreDataFrameNS

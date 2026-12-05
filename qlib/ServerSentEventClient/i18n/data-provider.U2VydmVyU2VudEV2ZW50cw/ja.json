@@ -28,7 +28,7 @@
           "message": "Server Sent Event (SSE) メッセージを受信"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "接続タイムアウト"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "使用する接続タイムアウト（ミリ秒単位）"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "データシリアライズ"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "データプロバイダー操作に関する情報に使用するロガー"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max HTTP Redirects",
+          "source": "Max HTTP redirects",
           "message": "最大 HTTP リダイレクト数"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -152,7 +152,7 @@
           "message": "HTTP 基本認証用のパスワード。URL にユーザー名またはパスワードが設定されておらず、`username` オプションも使用されている場合にのみ使用されます"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTPプロキシ"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.short_desc": {
@@ -176,7 +176,7 @@
           "message": "接続が閉じられたか切断されたときに自動的に再接続する"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTPメソッド"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.short_desc": {
@@ -200,7 +200,7 @@
           "message": "SSE 接続リクエストと一緒に送信するリクエストボディ。シリアライズが 'json' に設定されており、ボディが文字列でない場合は自動的に JSON にシリアライズされます。GET 以外のメソッドでのみ有効です。ボディは再接続の試行ごとに再送信されます"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "AsyncAPI スキーマ"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.short_desc": {
@@ -212,7 +212,7 @@
           "message": "受信した SSE イベントデータの検証に使用される AsyncAPI スキーマ URL またはファイルパス"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "AsyncAPI チャネル"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -224,7 +224,7 @@
           "message": "`asyncapi` が設定されている場合に使用する AsyncAPI チャネル名"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "I/Oタイムアウト"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.short_desc": {
@@ -236,7 +236,7 @@
           "message": "単一の I/O 操作にかかる最大時間（ミリ秒単位）"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "認証トークン"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.short_desc": {
@@ -248,7 +248,7 @@
           "message": "接続に使用するベアラートークン。リクエストヘッダーで `Authorization: Bearer ...` として渡されます（`token_type` が `Bearer` である場合）。このオプションは、ユーザー名およびパスワードのオプションや URL 内の認証情報と併用することはできません。このオプションが設定されている場合、ログイン時の OAuth2 オプションは無視されます"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "認証トークンタイプ"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -284,7 +284,7 @@
           "message": "HTTP 基本認証用のユーザー名。URL にユーザー名またはパスワードが設定されておらず、`password` オプションも使用されている場合にのみ使用されます"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.display_name": {
-          "source": "ServerSentEvent Client",
+          "source": "ServerSentEvent client",
           "message": "ServerSentEvent クライアント"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.short_desc": {

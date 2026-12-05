@@ -52,7 +52,7 @@
           "message": "Codificación de caracteres para leer los datos YAML. Predeterminado: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Codificación de caracteres"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Número máximo de documentos para leer del flujo. Utilice `0` (predeterminado) para ilimitado. Útil para muestreo o limitación del uso de memoria."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Máximo de documentos"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Cuando es `True` (predeterminado), se omiten los documentos que se analizan como `NOTHING`. Establézcalo en `False` para incluir documentos vacíos en la iteración."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Omitir documentos vacíos"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Datos YAML proporcionados directamente como una cadena, útiles para datos incrustados o escenarios de prueba."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
+          "source": "YAML data",
           "message": "Datos YAML"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Codificación de caracteres para leer los datos YAML. Predeterminado: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Codificación de caracteres"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Número máximo de documentos para leer del flujo. Utilice `0` (predeterminado) para ilimitado. Útil para muestreo o limitación del uso de memoria."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "Máximo de documentos"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Cuando es `True` (predeterminado), se omiten los documentos que se analizan como `NOTHING`. Establézcalo en `False` para incluir documentos vacíos en la iteración."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "Omitir documentos vacíos"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Codificación de caracteres para escribir los datos YAML. Predeterminado: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Codificación de caracteres"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Estilo flow: formato compacto en línea (p. ej., {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Estilo flow"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Estilo block: formato con sangría (predeterminado)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Estilo block"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Cuando es `True`, genera YAML en estilo flow (compacto en línea). Cuando es `False` (predeterminado), genera en estilo block (con sangría)."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Estilo flow"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Codificación de caracteres para escribir los datos YAML. Predeterminado: `UTF-8`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Codificación de caracteres"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Estilo flow: formato compacto en línea (p. ej., {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Estilo flow"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Estilo block: formato con sangría (predeterminado)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "Estilo block"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Cuando es `True`, genera YAML en estilo flow (compacto en línea). Cuando es `False` (predeterminado), genera en estilo block (con sangría)."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "Estilo flow"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {

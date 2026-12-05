@@ -78,7 +78,7 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "order_promised_delivery_date": {
-                "display_name": "Promised Delivery Date",
+                "display_name": "Promised delivery date",
                 "short_desc": "Expected delivery date",
                 "desc": "Expected delivery date promised to the customer",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
@@ -90,21 +90,21 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Pickup at Store",
+                        "display_name": "Pickup at store",
                         "value": "pickup_at_store",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Door to Door",
+                        "display_name": "Door to door",
                         "value": "door_to_door",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Pickup at Courier",
+                        "display_name": "Pickup at courier",
                         "value": "pickup_at_courier",
                     },
                 ),
             },
             "slug": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Update the courier code",
                 "desc": "Update the courier code for this tracking (e.g., `fedex`, `ups`)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -140,13 +140,13 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "pickup_location": {
-                "display_name": "Pickup Location",
+                "display_name": "Pickup location",
                 "short_desc": "Pickup site details",
                 "desc": "Location details for receiver pickup",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "pickup_note": {
-                "display_name": "Pickup Note",
+                "display_name": "Pickup note",
                 "short_desc": "Pickup instructions",
                 "desc": "Instructions for package pickup",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -158,25 +158,25 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_state": {
-                "display_name": "Origin State",
+                "display_name": "Origin state",
                 "short_desc": "Origin state or province",
                 "desc": "State or province of origin",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_city": {
-                "display_name": "Origin City",
+                "display_name": "Origin city",
                 "short_desc": "Origin city",
                 "desc": "City of origin",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_postal_code": {
-                "display_name": "Origin Postal Code",
+                "display_name": "Origin postal code",
                 "short_desc": "Origin postal code",
                 "desc": "Postal code of origin",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_country_region": {
-                "display_name": "Destination Country",
+                "display_name": "Destination country",
                 "short_desc": "Destination country code (ISO Alpha-3)",
                 "desc": "ISO Alpha-3 destination country code",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -188,7 +188,7 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_city": {
-                "display_name": "Destination City",
+                "display_name": "Destination city",
                 "short_desc": "Destination city",
                 "desc": "City of destination",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -206,7 +206,7 @@ public class AftershipUpdateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shipping_method": {
-                "display_name": "Shipping Method",
+                "display_name": "Shipping method",
                 "short_desc": "Shipping service method",
                 "desc": "Shipping service method chosen at checkout",
                 "type": AbstractDataProviderTypeMap."*string",

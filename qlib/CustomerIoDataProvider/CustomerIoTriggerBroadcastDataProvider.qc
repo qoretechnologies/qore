@@ -43,13 +43,13 @@ public class CustomerIoBroadcastRecipientsDataType inherits HashDataType {
             },
             "emails": {
                 "type": AutoListOrNothingType,
-                "display_name": "Email Addresses",
+                "display_name": "Email addresses",
                 "short_desc": "List of email addresses",
                 "desc": "A list of email addresses to send the broadcast to",
             },
             "per_user_data": {
                 "type": AutoListOrNothingType,
-                "display_name": "Per-User Data",
+                "display_name": "Per-user data",
                 "short_desc": "Per-user data array",
                 "desc": "An array of per-user data hashes, each containing `id` or `email` and custom data",
             },
@@ -104,13 +104,13 @@ public class CustomerIoTriggerBroadcastRequestDataType inherits HashDataType {
             },
             "per_user_data": {
                 "type": AutoListOrNothingType,
-                "display_name": "Per-User Data",
+                "display_name": "Per-user data",
                 "short_desc": "Per-user data array",
                 "desc": "Per-user data array for the broadcast",
             },
             "id_ignore_missing": {
                 "type": BoolOrNothingType,
-                "display_name": "Ignore Missing IDs",
+                "display_name": "Ignore missing IDs",
                 "short_desc": "Ignore missing IDs",
                 "desc": "Whether to ignore missing customer IDs",
             },

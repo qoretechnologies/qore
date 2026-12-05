@@ -30,7 +30,7 @@ public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider 
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Jina AI API Key",
+                "display_name": "Jina AI API key",
                 "short_desc": "Jina AI API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Jina AI API key. Required unless `restclient` supplies authentication. "

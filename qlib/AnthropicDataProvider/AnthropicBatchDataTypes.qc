@@ -128,24 +128,24 @@ public class AnthropicBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "processing_status": {
-                "display_name": "Processing Status",
+                "display_name": "Processing status",
                 "short_desc": "The processing status of the batch",
                 "desc": "The processing status of the batch",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In Progress"},
+                    <AllowedValueInfo>{"value": "in_progress", "display_name": "In progress"},
                     <AllowedValueInfo>{"value": "canceling", "display_name": "Canceling"},
                     <AllowedValueInfo>{"value": "ended", "display_name": "Ended"},
                 ),
             },
             "request_counts": {
-                "display_name": "Request Counts",
+                "display_name": "Request counts",
                 "short_desc": "Counts of requests by status",
                 "desc": "Tallies of requests by their status within the batch",
                 "type": new AnthropicBatchRequestCountsDataType(AutoHashOrNothingType),
             },
             "ended_at": {
-                "display_name": "Ended At",
+                "display_name": "Ended at",
                 "short_desc": "When the batch ended processing",
                 "desc": "RFC 3339 datetime when the batch finished processing",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -163,7 +163,7 @@ public class AnthropicBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "cancel_initiated_at": {
-                "display_name": "Cancel Initiated At",
+                "display_name": "Cancel initiated at",
                 "short_desc": "When cancellation was initiated",
                 "desc": "RFC 3339 datetime when cancellation was initiated, if applicable",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -352,7 +352,7 @@
           "message": "Mews에서 주문 항목 정보 검색"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "마감 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "마감 날짜의 가장 이른 날짜 및 시간(예: `ClosedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "마감 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -376,7 +376,7 @@
           "message": "마감 날짜(및 시간) 범위의 상한값(예: `ClosedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "생성 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "업데이트 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "생성 날짜(및 시간) 범위의 상한값(예: `CreatedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "업데이트 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -412,7 +412,7 @@
           "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `UpdatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "업데이트 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "업데이트 날짜(및 시간) 범위의 상한값(예: `UpdatedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "청구 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -436,7 +436,7 @@
           "message": "청구 날짜의 가장 이른 날짜 및 시간(예: `ChargedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "청구 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "청구 날짜(및 시간) 범위의 상한값(예: `ChargedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
-          "source": "Consumed Date Start",
+          "source": "Consumed date start",
           "message": "소비 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "소비 날짜의 가장 이른 날짜 및 시간(예: `ConsumedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "업데이트 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "소비 날짜(및 시간) 범위의 상한값(예: `UpdatedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
-          "source": "Canceled Date Start",
+          "source": "Canceled date start",
           "message": "취소 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "취소 날짜의 가장 이른 날짜 및 시간(예: `CanceledUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.display_name": {
-          "source": "Canceled Date End",
+          "source": "Canceled date end",
           "message": "취소 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "검색할 주문 항목 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.display_name": {
-          "source": "Service Order ID",
+          "source": "Service order ID",
           "message": "서비스 주문 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "검색할 청구서 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "회계 상태"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "검색할 회계 상태: `Open`, `Closed`, `Inactive` 또는 `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.display_name": {
-          "source": "Order Item Type",
+          "source": "Order item type",
           "message": "주문 항목 유형"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "금액이 보고되어야 하는 통화 코드"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "레코드 제한"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Mews에서 결제 정보 조회"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "마감 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "마감 날짜의 가장 이른 날짜 및 시간(예: `ClosedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "마감 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -640,7 +640,7 @@
           "message": "마감 날짜(및 시간) 범위의 상한값(예: `ClosedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "생성 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "업데이트 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "생성 날짜(및 시간) 범위의 상한값(예: `CreatedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "업데이트 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -676,7 +676,7 @@
           "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `UpdatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "업데이트 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "업데이트 날짜(및 시간) 범위의 상한값(예: `UpdatedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "청구 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -700,7 +700,7 @@
           "message": "청구 날짜의 가장 이른 날짜 및 시간(예: `ChargedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "청구 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -712,7 +712,7 @@
           "message": "청구 날짜(및 시간) 범위의 상한값(예: `ChargedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.display_name": {
-          "source": "Settlement Date Start",
+          "source": "Settlement date start",
           "message": "정산 시작일"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.short_desc": {
@@ -724,7 +724,7 @@
           "message": "정산 날짜의 가장 빠른 날짜 및 시간, 즉 `SettlementUtc` >= <이 날짜>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.display_name": {
-          "source": "Settlement Date End",
+          "source": "Settlement date end",
           "message": "정산 종료일"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "검색할 청구서 ID"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "회계 상태"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "검색할 회계 상태: `Open`, `Closed`, `Inactive` 또는 `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.display_name": {
-          "source": "Payment State",
+          "source": "Payment state",
           "message": "결제 상태"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.short_desc": {
@@ -808,7 +808,7 @@
           "message": "금액이 보고되어야 하는 통화 코드"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "결제 유형"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "검색할 결제 유형"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "레코드 제한"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "지정된 체인 ID로 검색 제한"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.display_name": {
-          "source": "EMail Address",
+          "source": "EMail address",
           "message": "이메일 주소"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.short_desc": {
@@ -904,7 +904,7 @@
           "message": "지정된 성(Last Name)의 고객 검색"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.display_name": {
-          "source": "Loyalty Code",
+          "source": "Loyalty code",
           "message": "로열티 코드"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.short_desc": {
@@ -916,7 +916,7 @@
           "message": "지정된 로열티 코드의 고객 검색"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.display_name": {
-          "source": "Activity State",
+          "source": "Activity state",
           "message": "활동 상태"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.short_desc": {

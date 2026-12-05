@@ -63,13 +63,13 @@ public class ServiceNowRestDataProvider inherits ServiceNowRestDataProviderBase 
                     "`ServiceNowRestClientIo` object is created for a call",
             },
             "client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the OAuth2 client ID",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The client ID (required if `client_secret` is provided)",
             },
             "client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "Sets the OAuth2 client secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The client secret (required if `client_id` is provided)",

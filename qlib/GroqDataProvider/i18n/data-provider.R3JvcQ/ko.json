@@ -412,11 +412,11 @@
           "message": "응답을 안내하는 지침입니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "최대 출력 토큰 수"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "최대 출력 토큰 수"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.desc": {
@@ -460,11 +460,11 @@
           "message": "함수, 내장 브라우저 또는 코드 도구, 그리고 원격 MCP 서버입니다. [응답 가이드](https://console.groq.com/docs/responses-api)를 참조하세요."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "허용되는 도구"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.short_desc": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "허용되는 도구"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.desc": {
@@ -512,11 +512,11 @@
           "message": "함수를 사용해야 할 때 설명하세요."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.display_name": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "서버 헤더"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.short_desc": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "서버 헤더"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.desc": {
@@ -524,11 +524,11 @@
           "message": "Groq가 MCP 서버에 전송하는 인증 및 기타 HTTP 헤더."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "함수 이름"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "함수 이름"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.desc": {
@@ -548,11 +548,11 @@
           "message": "함수 인수를 설명하는 JSON 스키마입니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "승인 필요"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "승인 필요"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.desc": {
@@ -568,11 +568,11 @@
           "message": "항상"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "서버 설명"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "서버 설명"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.desc": {
@@ -580,11 +580,11 @@
           "message": "모델이 이 MCP 서버를 언제 호출할지 결정하는 데 도움"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "서버 레이블"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.short_desc": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "서버 레이블"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.desc": {
@@ -632,11 +632,11 @@
           "message": "함수"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "브라우저 검색"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "코드 실행"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOm1jcA.display_name": {
@@ -644,11 +644,11 @@
           "message": "원격 MCP 서버"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -668,11 +668,11 @@
           "message": "필수"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -744,11 +744,11 @@
           "message": "텍스트 또는 구조화된 JSON 출력을 구성하세요."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.desc": {
@@ -796,7 +796,7 @@
           "message": "텍스트"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {
@@ -816,11 +816,11 @@
           "message": "최대 16개의 메타데이터 쌍을 지원합니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 티어"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 티어"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.desc": {
@@ -864,7 +864,7 @@
           "message": "Groq는 현재 `False`만 지원합니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Do Not Store",
+          "source": "Do not store",
           "message": "저장하지 않음"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.display_name": {
@@ -892,7 +892,7 @@
           "message": "`name`, 원시 바이너리 또는 base64 `content`, 그리고 선택적으로 `mime_type`을 포함하는 이름이 지정된 파일."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1060,11 +1060,11 @@
           "message": "JSON, 타임스탬프가 포함된 상세한 JSON, 또는 일반 텍스트 형식으로 반환합니다."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "상세한 JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1096,11 +1096,11 @@
           "message": "ISO 639-1 입력 언어 코드; 감지하려면 생략하세요."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "타임스탬프 세부 수준"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "타임스탬프 세부 수준"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
@@ -1140,7 +1140,7 @@
           "message": "`name`, 원시 바이너리 또는 base64 `content`, 그리고 선택적 `mime_type`을 포함한 이름이 지정된 파일."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,11 +1308,11 @@
           "message": "JSON, 타임스탬프가 포함된 상세 JSON, 또는 일반 텍스트 형식으로 반환합니다."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "상세 Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1380,11 +1380,11 @@
           "message": "선택한 모델에 사용할 음성입니다. Orpheus 음성 옵션은 공개된 모델 가이드에 따라 적용됩니다."
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "오디오 형식"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "오디오 형식"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1488,7 +1488,7 @@
           "message": "`name`, 원시 바이너리 또는 base64 `content`, 선택적 `mime_type`을 포함한 이름이 지정된 파일."
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1620,11 +1620,11 @@
           "message": "JSONL 입력 파일(`batch`) 또는 사전 훈련된 LoRA 어댑터를 포함하는 `fine_tuning` ZIP 파일을 업로드합니다. **LoRA는 엔터프라이즈 접근 권한이 필요합니다.**"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmJhdGNo.display_name": {
-          "source": "Batch Input",
+          "source": "Batch input",
           "message": "배치 입력"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmVfdHVuaW5n.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 어댑터"
         },
         "app.R3JvcQ.action.bGlzdC1maWxlcw.display_name": {
@@ -1724,11 +1724,11 @@
           "message": "배치 처리를 위한 추론 요청 파일을 제출합니다.\n\n즉시 배치를 반환합니다. 나중에 `Get Batch`를 사용하여 진행 상황을 검사하고, `output_file_id`을 `Download File`로 다운로드할 수 있습니다. 추론 사용량은 Groq 기준으로 청구됩니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "입력 파일"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "입력 파일"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1748,15 +1748,15 @@
           "message": "배치 내 모든 요청에서 사용되는 추론 작업입니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "Chat Completions",
+          "source": "Chat completions",
           "message": "채팅 완성"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "Audio Transcriptions",
+          "source": "Audio transcriptions",
           "message": "오디오 번역"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "Audio Translations",
+          "source": "Audio translations",
           "message": "오디오 번역"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
@@ -1856,11 +1856,11 @@
           "message": "특화된 추론을 위한 사전 훈련된 어댑터를 등록합니다.\n\n**Enterprise 접근 필요.** `purpose`을 `fine_tuning`로 설정한 외부에서 훈련된 LoRA 어댑터를 업로드하세요. Groq는 어댑터를 호스팅하지만 모델을 훈련하지 않습니다. [LoRA 가이드](https://console.groq.com/docs/lora)를 참조하세요."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "어댑터 파일"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "어댑터 파일"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1892,11 +1892,11 @@
           "message": "외부에서 어댑터를 훈련할 때 사용한 정확한 Groq 베이스 모델 버전입니다."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.display_name": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "어댑터 유형"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.short_desc": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "어댑터 유형"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.desc": {
@@ -1932,11 +1932,11 @@
           "message": "등록된 어댑터와 모델 식별자를 검사합니다.\n\n**Enterprise 접근 필요.** `purpose`을 `fine_tuning`로 설정한 외부에서 훈련된 LoRA 어댑터를 업로드하세요. Groq는 어댑터를 호스팅하지만 모델을 훈련하지 않습니다. [LoRA 가이드](https://console.groq.com/docs/lora)를 참조하세요."
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 어댑터"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 어댑터"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -1956,11 +1956,11 @@
           "message": "조직에 등록된 어댑터를 제거합니다.\n\n**Enterprise 권한 필요.** `purpose`을 `fine_tuning`로 설정하여 외부에서 훈련된 LoRA 어댑터를 업로드하세요. Groq는 어댑터를 호스팅하지만 모델을 훈련하지 않습니다. [LoRA 가이드](https://console.groq.com/docs/lora)를 참조하세요."
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 어댑터"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "LoRA 어댑터"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -2044,7 +2044,7 @@
           "message": "도구 - 도구 호출 결과"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "도구 호출 ID"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "`role`가 `tool`인 경우 필수 — 이 메시지가 이전 보조 메시지의 `tool_calls` 중 어느 것의 결과를 반환하는지 식별합니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "도구 호출"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "보조자가 도구를 호출했을 때만 존재하는 도구 호출 목록. 보조자 메시지에서만 나타남."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "함수 호출"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "`name` (문자열)과 `arguments` (JSON 인코딩된 문자열)을 포함한 해시로, 모델이 호출하고자 하는 함수를 설명합니다."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "도구 호출 ID"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.short_desc": {
@@ -2132,11 +2132,11 @@
           "message": "출력의 무작위성을 제어합니다. 범위는 `0.0`에서 `2.0`까지입니다. 기본값은 `1.0`입니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "최대 완성 토큰 수"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "최대 완성 토큰 수"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.desc": {
@@ -2144,11 +2144,11 @@
           "message": "추론 및 표시된 출력을 포함한 최상위 토큰 제한."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "병렬 도구 호출"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -2156,11 +2156,11 @@
           "message": "단일 응답 내에서 여러 도구 호출을 허용합니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.display_name": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "도구 검증 비활성화"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.short_desc": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "도구 검증 비활성화"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.desc": {
@@ -2168,11 +2168,11 @@
           "message": "`tools`에 없는 도구 호출을 허용합니다; 외부 도구 전달에 유용합니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.display_name": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "추론 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.short_desc": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "추론 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.desc": {
@@ -2180,11 +2180,11 @@
           "message": "응답에 추론을 포함합니다; `reasoning_format`과 상호 배타적입니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
@@ -2224,11 +2224,11 @@
           "message": "최대"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.display_name": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "추론 형식"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.short_desc": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "이유 설명 형식"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.desc": {
@@ -2248,11 +2248,11 @@
           "message": "구문 분석"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 티어"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "서비스 티어"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
@@ -2264,7 +2264,7 @@
           "message": "자동"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOm9uX2RlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "요청 시"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
@@ -2276,11 +2276,11 @@
           "message": "성능"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.display_name": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "복합 구성"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.short_desc": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "복합 구성"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.desc": {
@@ -2300,11 +2300,11 @@
           "message": "답변 및 추론에 사용할 모델을 선택합니다."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.display_name": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "응답 모델"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.short_desc": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "응답 모델"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.desc": {
@@ -2312,11 +2312,11 @@
           "message": "복합 추론에서 이 역할에 대한 모델을 선택합니다."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.display_name": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "이유 분석 모델"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.short_desc": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "이유 분석 모델"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.desc": {
@@ -2336,11 +2336,11 @@
           "message": "Compound 추론에 사용 가능한 도구를 선택하세요."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.display_name": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "사용 중인 도구"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.short_desc": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "사용 중인 도구"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.desc": {
@@ -2348,15 +2348,15 @@
           "message": "Compound가 실행할 수 있는 도구 수를 제한합니다. `visit_website` 및 `wolfram_alpha`은 `latest` 버전의 Compound가 필요하며, 연결 헤더에 `Groq-Model-Version`을 설정하세요."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "웹 검색"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOnZpc2l0X3dlYnNpdGU.display_name": {
-          "source": "Visit Website",
+          "source": "Visit website",
           "message": "웹사이트 방문"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "코드 실행"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndvbGZyYW1fYWxwaGE.display_name": {
@@ -2364,11 +2364,11 @@
           "message": "Wolfram Alpha"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.display_name": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Wolfram 설정"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.short_desc": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Wolfram 설정"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.desc": {
@@ -2376,11 +2376,11 @@
           "message": "Wolfram Alpha 도구용 자격 증명"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Wolfram 인증"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.short_desc": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Wolfram 인증"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.desc": {
@@ -2436,11 +2436,11 @@
           "message": "답변을 기반으로 하는 문서 내용."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "소스 유형"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "소스 유형"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.desc": {
@@ -2464,11 +2464,11 @@
           "message": "구조화된 문서 내용."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "소스 유형"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "소스 유형"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.desc": {
@@ -2476,15 +2476,15 @@
           "message": "인라인 JSON 문서."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "Json"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.display_name": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "검색 설정"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.short_desc": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "검색 설정"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.desc": {
@@ -2504,11 +2504,11 @@
           "message": "지역화된 웹 결과에 대한 국가 코드"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "제외할 도메인"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.short_desc": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "제외할 도메인"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.desc": {
@@ -2516,11 +2516,11 @@
           "message": "웹 결과에서 제외할 도메인."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "도메인 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.short_desc": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "도메인 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.desc": {
@@ -2528,11 +2528,11 @@
           "message": "웹 결과를 이 도메인들로 제한합니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.display_name": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "이미지 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.short_desc": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "이미지 포함"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.desc": {
@@ -2540,11 +2540,11 @@
           "message": "검색 결과에 이미지 URL 포함."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.display_name": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "인용 옵션"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.short_desc": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "인용 옵션"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.desc": {
@@ -2584,7 +2584,7 @@
           "message": "Nucleus 샘플링 컷오프입니다. 범위는 `0.0`부터 `1.0`까지입니다. 일반적으로 `1.0`(으)로 둡니다."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -2632,11 +2632,11 @@
           "message": "이 함수를 사용해야 할 때 설명하세요."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "함수 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "함수 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.desc": {
@@ -2684,15 +2684,15 @@
           "message": "함수"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "브라우저 검색"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "코드 인터프리터"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "도구 선택"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2752,11 +2752,11 @@
           "message": "예상되는 구조화된 응답을 설명하세요."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.desc": {
@@ -2804,7 +2804,7 @@
           "message": "텍스트"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "JSON 객체"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {

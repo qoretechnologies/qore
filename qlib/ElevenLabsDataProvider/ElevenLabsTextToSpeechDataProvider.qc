@@ -120,7 +120,7 @@ public class ElevenLabsTextToSpeechRequestType inherits HashDataType {
                 "ref_data": "models",
             },
             "voice_settings": {
-                "display_name": "Voice Settings",
+                "display_name": "Voice settings",
                 "short_desc": "Voice settings for the synthesis",
                 "desc": "Voice settings overriding stored settings for the given voice. They are applied only on "
                     "the given request",
@@ -134,7 +134,7 @@ public class ElevenLabsTextToSpeechRequestType inherits HashDataType {
                 "allowed_values": OutputFormatAllowedValues,
             },
             "language_code": {
-                "display_name": "Language Code",
+                "display_name": "Language code",
                 "short_desc": "Language code for the speech (ISO 639-1)",
                 "desc": "Language code (ISO 639-1) used to enforce a language for the model. Currently only "
                     "supported by `eleven_turbo_v2_5`",
@@ -156,21 +156,21 @@ public class ElevenLabsTextToSpeechRequestType inherits HashDataType {
                 "example_value": 1.0,
             },
             "previous_text": {
-                "display_name": "Previous Text",
+                "display_name": "Previous text",
                 "short_desc": "Text that came before for continuity",
                 "desc": "Text that came before the current text in a multi-part generation. Improves prosody "
                     "and continuity when splitting long text across multiple requests",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "next_text": {
-                "display_name": "Next Text",
+                "display_name": "Next text",
                 "short_desc": "Text that comes after for continuity",
                 "desc": "Text that comes after the current text in a multi-part generation. Enhances "
                     "continuity when concatenating audio from multiple requests",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "apply_text_normalization": {
-                "display_name": "Text Normalization",
+                "display_name": "Text normalization",
                 "short_desc": "Controls text normalization behavior",
                 "desc": "Controls how text is normalized before synthesis",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -193,7 +193,7 @@ public class ElevenLabsTextToSpeechRequestType inherits HashDataType {
                 ),
             },
             "pronunciation_dictionary_locators": {
-                "display_name": "Pronunciation Dictionaries",
+                "display_name": "Pronunciation dictionaries",
                 "short_desc": "Pronunciation dictionaries to apply",
                 "desc": "A list of pronunciation dictionary locators to apply during synthesis. Maximum of "
                     "3 dictionaries",

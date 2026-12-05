@@ -269,7 +269,7 @@ public class LinkedInListPostsRequestDataType inherits HashDataType {
     public {
         const Fields = LinkedInOrganizationField + LinkedInPagingFields + {
             "view_context": {
-                "display_name": "View Context",
+                "display_name": "View context",
                 "short_desc": "Whether to read the posts as their author or as a reader",
                 "desc": "Whether to read the posts as their author or as a reader.  `AUTHOR` also "
                     "returns drafts and scheduled posts, which carry a `scheduled_at` value",
@@ -343,7 +343,7 @@ public class LinkedInGetOrgPostRequestDataType inherits HashDataType {
                 "example_value": "urn:li:share:1188488118",
             },
             "view_context": {
-                "display_name": "View Context",
+                "display_name": "View context",
                 "short_desc": "Whether to read the post as its author or as a reader",
                 "desc": "Whether to read the post as its author or as a reader",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -566,7 +566,7 @@ public class LinkedInListFollowersRequestDataType inherits HashDataType {
     public {
         const Fields = LinkedInOrganizationField + {
             "edge_type": {
-                "display_name": "Follower Type",
+                "display_name": "Follower type",
                 "short_desc": "Whether to list members or other pages",
                 "desc": "Whether to list members or other organizational pages as followers",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -734,7 +734,7 @@ public class LinkedInGetFollowerStatisticsRequestDataType inherits HashDataType 
     public {
         const Fields = LinkedInOrganizationField + {
             "dimension_type": {
-                "display_name": "Break Down By",
+                "display_name": "Break down by",
                 "short_desc": "The member attribute to break the followers down by",
                 "desc": "The member attribute to break the followers down by",
                 "type": AbstractDataProviderTypeMap."string",
@@ -787,7 +787,7 @@ public class LinkedInGetVisitorStatisticsRequestDataType inherits HashDataType {
     public {
         const Fields = LinkedInOrganizationField + {
             "dimension_type": {
-                "display_name": "Break Down By",
+                "display_name": "Break down by",
                 "short_desc": "The member attribute to break the visitors down by",
                 "desc": "The member attribute to break the visitors down by",
                 "type": AbstractDataProviderTypeMap."string",
@@ -808,7 +808,7 @@ public class LinkedInGetVisitorStatisticsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "source_type": {
-                "display_name": "Page Section",
+                "display_name": "Page section",
                 "short_desc": "Count visits to one section of the page only",
                 "desc": "Count visits to one section of the page only; when unset, visits to every "
                     "section are counted together",

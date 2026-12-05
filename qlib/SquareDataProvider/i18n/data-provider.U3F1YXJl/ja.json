@@ -600,7 +600,7 @@
           "message": "返す結果の最大数"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "並べ替えフィールド"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.short_desc": {
@@ -884,7 +884,7 @@
           "message": "下書きの注文"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "作成日時（以降）"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "このタイムスタンプ（RFC 3339）以降に作成された注文を返します"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "作成日時（以前）"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "作成日時の上限"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "指定日時以降に更新"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.short_desc": {
@@ -912,7 +912,7 @@
           "message": "更新日時の下限"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "指定日時以前に更新"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "完了する支払い"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.display_name": {
-          "source": "Version Token",
+          "source": "Version token",
           "message": "バージョントークン"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "支払い ID で絞り込み"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時刻"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "顧客"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "支払いタイプ"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "ロケーション"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.display_name": {
-          "source": "Start At",
+          "source": "Start at",
           "message": "開始日時"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "予約の開始日時 (RFC 3339 形式)"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "チームメンバーID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "チームメンバー"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.display_name": {
-          "source": "Service Variation ID",
+          "source": "Service variation ID",
           "message": "サービスバリエーションID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "サービスバリエーション"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.display_name": {
-          "source": "Service Version",
+          "source": "Service version",
           "message": "サービスバージョン"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "顧客"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "顧客メモ"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "ロケーションで絞り込み"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.display_name": {
-          "source": "Start At Min",
+          "source": "Start at min",
           "message": "開始日時 (下限)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "このタイムスタンプ (RFC 3339) 以降に開始する予約を返す"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.display_name": {
-          "source": "Start At Max",
+          "source": "Start at max",
           "message": "開始日時 (上限)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "このタイムスタンプ (RFC 3339) より前に開始する予約を返す"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "チームメンバーID"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "キャンセルする予約"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.display_name": {
-          "source": "Booking Version",
+          "source": "Booking version",
           "message": "予約バージョン"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Squareで在庫数を変更します（調整または実在庫数）"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.display_name": {
-          "source": "Change Type",
+          "source": "Change type",
           "message": "変更タイプ"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "絶対的な在庫数を設定"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "カタログオブジェクトID"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "文字列としての数量 (例: '5')。ADJUSTMENT の場合: 差分。PHYSICAL_COUNT の場合: 絶対数。"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.display_name": {
-          "source": "From State",
+          "source": "From state",
           "message": "変更前の状態"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "廃棄 / 破損"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.display_name": {
-          "source": "To State",
+          "source": "To state",
           "message": "変更後の状態"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Squareのカタログ品目バリエーションの在庫数を取得"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "カタログオブジェクトID"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Squareでカタログオブジェクト（アイテム、バリエーション、カテゴリなど）を検索します"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.display_name": {
-          "source": "Object Types",
+          "source": "Object types",
           "message": "オブジェクトタイプ"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "カタログオブジェクトタイプでフィルタリング（ITEM、ITEM_VARIATION、CATEGORY、DISCOUNT、TAX、MODIFIER、MODIFIER_LIST、IMAGE）"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時刻"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "任意のフィルタリングを使用してSquareの返金を一覧表示します"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時刻"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "失敗した返金"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "ソースタイプ"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Square Events API経由で新しいイベントが検出されたときにトリガーされます。イベントタイプによるフィルタリングをサポートします。28日間のイベント保持期間を持つポーリングを使用します。"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "イベントタイプ"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {

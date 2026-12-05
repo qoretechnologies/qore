@@ -364,8 +364,8 @@
           "message": "Filter results by a specific contact ID"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLWNvbnRhY3Rz.option.cXVlcnk.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLWNvbnRhY3Rz.option.cXVlcnk.short_desc": {
           "source": "Search query string",
@@ -444,8 +444,8 @@
           "message": "Last name of the contact"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.bmFtZQ.display_name": {
-          "source": "Full Name",
-          "message": "Full Name"
+          "source": "Full name",
+          "message": "Full name"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.bmFtZQ.short_desc": {
           "source": "Contact full name",
@@ -600,8 +600,8 @@
           "message": "Source of the contact (e.g. `website`, `referral`)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",
@@ -612,8 +612,8 @@
           "message": "User ID to assign the contact to"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.ZG5k.display_name": {
-          "source": "Do Not Disturb",
-          "message": "Do Not Disturb"
+          "source": "Do not disturb",
+          "message": "Do not disturb"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.ZG5k.short_desc": {
           "source": "DND status",
@@ -648,8 +648,8 @@
           "message": "The value of the custom field (can be a string, number, or other type depending on the field definition)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.short_desc": {
           "source": "The custom field ID",
@@ -704,8 +704,8 @@
           "message": "Last name of the contact"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.bmFtZQ.display_name": {
-          "source": "Full Name",
-          "message": "Full Name"
+          "source": "Full name",
+          "message": "Full name"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.bmFtZQ.short_desc": {
           "source": "Contact full name",
@@ -860,8 +860,8 @@
           "message": "Source of the contact"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",
@@ -872,8 +872,8 @@
           "message": "User ID to assign the contact to"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.ZG5k.display_name": {
-          "source": "Do Not Disturb",
-          "message": "Do Not Disturb"
+          "source": "Do not disturb",
+          "message": "Do not disturb"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.ZG5k.short_desc": {
           "source": "DND status",
@@ -908,8 +908,8 @@
           "message": "The value of the custom field (can be a string, number, or other type depending on the field definition)"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.field.aWQ.short_desc": {
           "source": "The custom field ID",
@@ -1024,8 +1024,8 @@
           "message": "The contact"
         },
         "app.R29IaWdoTGV2ZWw.action.YWRkLW5vdGU.option.Ym9keQ.display_name": {
-          "source": "Note Body",
-          "message": "Note Body"
+          "source": "Note body",
+          "message": "Note body"
         },
         "app.R29IaWdoTGV2ZWw.action.YWRkLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note content",
@@ -1072,8 +1072,8 @@
           "message": "Filter results by a specific opportunity ID"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cQ.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cQ.short_desc": {
           "source": "Search query",
@@ -1096,8 +1096,8 @@
           "message": "Filter by pipeline ID"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cGlwZWxpbmVfc3RhZ2VfaWQ.display_name": {
-          "source": "Pipeline Stage ID",
-          "message": "Pipeline Stage ID"
+          "source": "Pipeline stage ID",
+          "message": "Pipeline stage ID"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.cGlwZWxpbmVfc3RhZ2VfaWQ.short_desc": {
           "source": "Filter by pipeline stage",
@@ -1152,8 +1152,8 @@
           "message": "All"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.c2VhcmNoLW9wcG9ydHVuaXRpZXM.option.YXNzaWduZWRfdG8.short_desc": {
           "source": "Filter by assignee",
@@ -1272,8 +1272,8 @@
           "message": "The ID of the contact for this opportunity"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.display_name": {
-          "source": "Pipeline Stage ID",
-          "message": "Pipeline Stage ID"
+          "source": "Pipeline stage ID",
+          "message": "Pipeline stage ID"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.short_desc": {
           "source": "Pipeline stage",
@@ -1284,8 +1284,8 @@
           "message": "The ID of the pipeline stage"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.display_name": {
-          "source": "Monetary Value",
-          "message": "Monetary Value"
+          "source": "Monetary value",
+          "message": "Monetary value"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.short_desc": {
           "source": "Deal value",
@@ -1296,8 +1296,8 @@
           "message": "Monetary value of the opportunity"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",
@@ -1368,8 +1368,8 @@
           "message": "Abandoned"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.display_name": {
-          "source": "Pipeline Stage ID",
-          "message": "Pipeline Stage ID"
+          "source": "Pipeline stage ID",
+          "message": "Pipeline stage ID"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cGlwZWxpbmVTdGFnZUlk.short_desc": {
           "source": "Pipeline stage",
@@ -1380,8 +1380,8 @@
           "message": "The ID of the pipeline stage"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.display_name": {
-          "source": "Monetary Value",
-          "message": "Monetary Value"
+          "source": "Monetary value",
+          "message": "Monetary value"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.bW9uZXRhcnlWYWx1ZQ.short_desc": {
           "source": "Deal value",
@@ -1392,8 +1392,8 @@
           "message": "Monetary value of the opportunity"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",
@@ -1568,8 +1568,8 @@
           "message": "Due date for the task (ISO 8601 format)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",
@@ -1664,8 +1664,8 @@
           "message": "Due date for the task (ISO 8601 format)"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
           "source": "Assigned user",

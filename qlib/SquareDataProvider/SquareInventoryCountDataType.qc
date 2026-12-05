@@ -32,13 +32,13 @@ public class SquareInventoryCountDataType inherits HashDataType {
         const Fields = {
             "catalog_object_id": {
                 "type": StringType,
-                "display_name": "Catalog Object ID",
+                "display_name": "Catalog object ID",
                 "short_desc": "The catalog object ID",
                 "desc": "The ID of the catalog item variation being tracked",
             },
             "catalog_object_type": {
                 "type": StringOrNothingType,
-                "display_name": "Catalog Object Type",
+                "display_name": "Catalog object type",
                 "short_desc": "The catalog object type",
                 "desc": "The type of the catalog object (typically ITEM_VARIATION)",
             },
@@ -64,7 +64,7 @@ public class SquareInventoryCountDataType inherits HashDataType {
             },
             "calculated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Calculated At",
+                "display_name": "Calculated at",
                 "short_desc": "When the count was calculated",
                 "desc": "The timestamp when this inventory count was calculated (RFC 3339 format)",
             },

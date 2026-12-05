@@ -364,7 +364,7 @@
           "message": "Čo hľadať, prirodzeným jazykom.  Tavily hľadá podľa významu, takže sa sem hodí skôr otázka než zoznam kľúčových slov.\n\nMusí mať aspoň 2 znaky."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "Hĺbka vyhľadávania"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Koľko práce Tavily dotazu venuje, čím vyvažuje odozvu a kredity proti úplnosti.  `ultra-fast` a `fast` odpovedia výrazne pod jednu sekundu; `advanced` preusporiada a prečíta väčšiu časť každej stránky a je jedinou hĺbkou, pri ktorej má `chunks_per_source` zmysel."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOnVsdHJhLWZhc3Q.display_name": {
-          "source": "Ultra Fast",
+          "source": "Ultra fast",
           "message": "Ultrarýchle"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
@@ -416,7 +416,7 @@
           "message": "Financie"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Počet výsledkov"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Rozšírená"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
-          "source": "Full Page Text",
+          "source": "Full page text",
           "message": "Plný text stránky"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.short_desc": {
@@ -464,11 +464,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Obyčajný text"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Časti na zdroj"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -492,23 +492,23 @@
           "message": "Ako ďaleko do minulosti hľadanie siaha, vzhľadom na teraz.  Pre pevné obdobie použite namiesto toho `start_date` a `end_date`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Past Day",
+          "source": "Past day",
           "message": "Posledný deň"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Past Week",
+          "source": "Past week",
           "message": "Posledný týždeň"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Past Month",
+          "source": "Past month",
           "message": "Posledný mesiac"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Past Year",
+          "source": "Past year",
           "message": "Posledný rok"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "Publikované od"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Vracať len stránky publikované k tomuto dátumu alebo neskôr, v tvare `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "Publikované do"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Vracať len stránky publikované k tomuto dátumu alebo skôr, v tvare `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Zahrnúť domény"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Domény, z ktorých môžu výsledky pochádzať – až 300.  Či to hľadanie obmedzuje, alebo tieto domény len uprednostňuje, rozhoduje `include_domains_mode`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Vylúčiť domény"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Domény, z ktorých sa nikdy nevracajú výsledky – až 150."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.display_name": {
-          "source": "Domain Mode",
+          "source": "Domain mode",
           "message": "Režim domén"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.short_desc": {
@@ -568,11 +568,11 @@
           "message": "Či je `include_domains` tvrdé obmedzenie (`filter`), alebo preferencia, ktorú Tavily váži spolu s relevanciou (`boost`).  Tvrdé obmedzenie na krátky zoznam nemusí vrátiť vôbec nič, čo býva dôvod, prečo hľadanie obmedzené na domény skončí prázdne."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Iba tieto domény"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
-          "source": "Prefer These Domains",
+          "source": "Prefer these domains",
           "message": "Uprednostniť tieto domény"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
@@ -1264,7 +1264,7 @@
           "message": "Zvýhodniť výsledky v tomto jazyku, ako kód ISO 639-1 (`en`, `de`) alebo anglický názov jazyka.  Nastavte `filter_by_language`, ak chcete ostatné jazyky vylúčiť, a nielen ich hodnotiť nižšie."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.display_name": {
-          "source": "Only This Language",
+          "source": "Only this language",
           "message": "Iba tento jazyk"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Vylúčiť výsledky, ktoré nie sú v jazyku `language`, namiesto toho, aby boli len hodnotené nižšie.  Bez nastaveného `language` nemá vplyv."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.display_name": {
-          "source": "Exact Phrase",
+          "source": "Exact phrase",
           "message": "Presná fráza"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Vyžadovať, aby sa fráza v úvodzovkách vyskytla v dotaze doslova.\n\n**Dotaz musí obsahovať frázu v úvodzovkách** – napríklad `\"John Smith\" CEO` – inak Tavily požiadavku odmietne."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.display_name": {
-          "source": "Automatic Parameters",
+          "source": "Automatic parameters",
           "message": "Automatické parametre"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Nechať Tavily odvodiť parametre hľadania – hĺbku, tému a ďalšie – zo samotného dotazu a ohlásiť zvolené hodnoty ako `auto_parameters` v odpovedi.  Čokoľvek nastavené výslovne má stále prednosť."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.display_name": {
-          "source": "Safe Search",
+          "source": "Safe search",
           "message": "Bezpečné hľadanie"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Vracať obrázky nájdené spolu s výsledkami, ako zoznam `images`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.display_name": {
-          "source": "Image Descriptions",
+          "source": "Image descriptions",
           "message": "Popisy obrázkov"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Vracať adresu URL favikony každého výsledku na zobrazenie zoznamu zdrojov."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Spotreba kreditov"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Ponechať len časti každej stránky, ktoré sa týkajú tohto dotazu, namiesto celej stránky.  To zabráni tomu, aby dlhá stránka zaplnila kontextové okno modelu časťami, na ktoré sa nikto nepýtal."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Hĺbka extrakcie"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1444,15 +1444,15 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Obyčajný text"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOmh0bWxfdGFncw.display_name": {
-          "source": "HTML Tags",
+          "source": "HTML tags",
           "message": "Značky HTML"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Časti na zdroj"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Vracať adresu URL favikony každej stránky na zobrazenie zoznamu zdrojov."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Spotreba kreditov"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "Popísať prirodzeným jazykom, ktoré stránky sú žiadané – „referenčné stránky API“, „čokoľvek o cenách“ – a Tavily rozhodne, ktoré odkazy sledovať.  Býva to ľahšie trafiť než nižšie uvedené vzory ciest a domén a dá sa to s nimi kombinovať."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Najvyššia hĺbka"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "Koľko odkazov od východiskovej adresy URL smie prechádzanie zájsť, od 1 do 5.  Predvolená hodnota je 1, takže sa prečítajú len stránky priamo odkazované z východiskovej adresy URL."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.display_name": {
-          "source": "Page Limit",
+          "source": "Page limit",
           "message": "Limit stránok"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Koľko stránok sa celkovo prečíta.  Predvolená hodnota je 50.  Je to strop toho, koľko prechádzanie stojí, nastavte ho teda skôr než hĺbku a šírku."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Sledovať externé odkazy"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "Či prechádzanie smie sledovať odkazy vedúce mimo východiskového webu.  Predvolená hodnota je `True`, takže prechádzanie, ktoré má zostať na jednom webe, by ju malo nastaviť na `False`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Najvyššia šírka"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "Koľko odkazov sa sleduje z každej stránky, od 1 do 500.  Predvolená hodnota je 20."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Iba tieto cesty"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Regulárne výrazy, ktorým musí cesta adresy URL zodpovedať, aby sa stránka prečítala, napríklad `/docs/.*`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Vylúčiť cesty"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "Regulárne výrazy, ktoré stránku z prechádzania vylučujú podľa cesty jej adresy URL."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Iba tieto domény"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Regulárne výrazy, ktorým musí doména zodpovedať, aby sa stránka prečítala, napríklad `^docs\\.qore\\.org$`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Vylúčiť domény"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Regulárne výrazy, ktoré doménu z prechádzania vylučujú."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Hĺbka extrakcie"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1680,11 +1680,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Obyčajný text"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Page",
+          "source": "Chunks per page",
           "message": "Časti na stránku"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Vracať adresu URL favikony každej stránky na zobrazenie zoznamu zdrojov."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Spotreba kreditov"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Popísať prirodzeným jazykom, ktoré stránky sú žiadané, a Tavily rozhodne, ktoré odkazy sledovať."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Najvyššia hĺbka"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Koľko odkazov od východiskovej adresy URL smie mapovanie zájsť, od 1 do 5.  Predvolená hodnota je 1."
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.display_name": {
-          "source": "URL Limit",
+          "source": "URL limit",
           "message": "Limit adries URL"
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Koľko adries URL sa celkovo vráti.  Predvolená hodnota je 50."
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Sledovať externé odkazy"
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Či mapovanie smie sledovať odkazy vedúce mimo východiskového webu.  Predvolená hodnota je `True`, takže mapovanie, ktoré má zostať na jednom webe, by ju malo nastaviť na `False`."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Najvyššia šírka"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Koľko odkazov sa sleduje z každej stránky, od 1 do 500.  Predvolená hodnota je 20."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Iba tieto cesty"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Regulárne výrazy, ktorým musí cesta adresy URL zodpovedať, aby sa adresa URL vrátila."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Vylúčiť cesty"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Regulárne výrazy, ktoré adresu URL vylučujú podľa jej cesty."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Iba tieto domény"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Regulárne výrazy, ktorým musí doména zodpovedať, aby sa adresa URL vrátila."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Vylúčiť domény"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Ako dlho smie celé mapovanie trvať, v sekundách, od 10 do 150.  Predvolená hodnota je 150."
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Spotreba kreditov"
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Pro"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.display_name": {
-          "source": "Report Length",
+          "source": "Report length",
           "message": "Dĺžka správy"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Schéma JSON opisujúca požadovanú odpoveď, vďaka ktorej je `content` štruktúrovanými údajmi namiesto súvislého textu – rozdiel medzi správou, ktorú niekto číta, a výsledkom, s ktorým môže postup pracovať."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.display_name": {
-          "source": "Citation Format",
+          "source": "Citation format",
           "message": "Formát citácií"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Chicago"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Preferred Domains",
+          "source": "Preferred domains",
           "message": "Uprednostnené domény"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -2024,7 +2024,7 @@
           "message": "Domény, ktoré má agent uprednostniť – mäkká preferencia, nie obmedzenie – až 20."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Excluded Domains",
+          "source": "Excluded domains",
           "message": "Vylúčené domény"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "Vypíše požiadavky vykonané na účte, najnovšie prvé, každú s koncovým bodom, ktorý volala, s jej cenou a dĺžkou trvania.\n\nTu sa súhrn kreditov z akcie **Získať spotrebu kreditov** rozpadne na jednotlivé požiadavky, ktoré ho vytvorili.  Výpis zúžite pomocou `endpoints`, časového okna alebo `filter_by_api_key`, ak chcete vidieť len požiadavky tohto kľúča."
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.display_name": {
-          "source": "Entry Count",
+          "source": "Entry count",
           "message": "Počet záznamov"
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Vracať len záznamy pre tento projekt.\n\nTavily nezverejňuje koncový bod, ktorý by projekty vypisoval, takže to nemožno ponúknuť ako rozbaľovací zoznam; hodnotu vezmite z nástenky Tavily."
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.display_name": {
-          "source": "This Key Only",
+          "source": "This key only",
           "message": "Iba tento kľúč"
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.short_desc": {

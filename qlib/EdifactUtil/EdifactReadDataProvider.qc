@@ -33,7 +33,7 @@ public namespace EdifactUtil {
             #! Constructor options
             const ConstructorOptions = {
                 "path": <DataProviderOptionInfo>{
-                    "display_name": "File Location",
+                    "display_name": "File location",
                     "short_desc": "The location of the EDIFACT file to read",
                     "type": AbstractDataProviderType::get(StringType, NOTHING, {
                         DTT_FromLocation: True,
@@ -43,21 +43,21 @@ public namespace EdifactUtil {
                     "required": True,
                 },
                 "data": <DataProviderOptionInfo>{
-                    "display_name": "EDIFACT Data",
+                    "display_name": "EDIFACT data",
                     "short_desc": "EDIFACT message data as a string",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The raw EDIFACT message data as a string. Use this option instead of 'path' "
                         "when the data is already in memory.",
                 },
                 "stream": <DataProviderOptionInfo>{
-                    "display_name": "Input Stream",
+                    "display_name": "Input stream",
                     "short_desc": "Input stream containing EDIFACT data",
                     "type": AbstractDataProviderTypeMap."any",
                     "desc": "An InputStream object to read EDIFACT data from. Use this option for "
                         "streaming large files or network sources.",
                 },
                 "encoding": <DataProviderOptionInfo>{
-                    "display_name": "Character Encoding",
+                    "display_name": "Character encoding",
                     "short_desc": "Character encoding of the EDIFACT data",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The character encoding used in the EDIFACT message. Common values are "
@@ -67,7 +67,7 @@ public namespace EdifactUtil {
                 },
                 "encoding_errors": EncodingErrorsOptionInfo,
                 "skip_service_segments": <DataProviderOptionInfo>{
-                    "display_name": "Skip Service Segments",
+                    "display_name": "Skip service segments",
                     "short_desc": "Skip envelope segments during iteration",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, skip service segments (`UNA`, `UNB`, `UNZ`, `UNH`, `UNT`, `UNG`, `UNE`, `UNS`) "

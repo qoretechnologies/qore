@@ -388,7 +388,7 @@
           "message": "メールの件名"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
+          "source": "Text body",
           "message": "テキスト本文"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "メール本文のプレーンテキスト版"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
+          "source": "HTML body",
           "message": "HTML本文"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "メッセージの分類およびトラッキング用タグ"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
+          "source": "Enable tracking",
           "message": "トラッキングを有効化"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "このメッセージのトラッキングを有効化"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
+          "source": "Track clicks",
           "message": "クリックをトラッキング"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
@@ -472,7 +472,7 @@
           "message": "このメッセージのクリックトラッキングを有効化"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
+          "source": "Track opens",
           "message": "開封をトラッキング"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Mailgunのメール検証APIを使用してメールアドレスを検証します。到達可能性、リスク評価、修正候補に関する情報を返します。"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "メールアドレス"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Mailgun メーリングリストに新しいメンバーを追加します。カスタム変数および upsert モードをサポートします。"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "メーリングリスト"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -544,7 +544,7 @@
           "message": "メンバーを追加するメーリングリストを選択します"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "メンバーのメールアドレス"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "メールアドレスでMailgunメーリングリストから特定のメンバーを取得します。"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "メーリングリスト"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "メンバーを取得するメーリングリストを選択"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "メンバーのメールアドレス"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -652,7 +652,7 @@
           "message": "メールアドレスでMailgunメーリングリストからメンバーを削除します。"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "メーリングリスト"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -664,7 +664,7 @@
           "message": "メンバーを削除するメーリングリストを選択"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "メンバーのメールアドレス"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Mailgunメーリングリストのすべてのメンバーを一覧表示します。購読ステータスによるフィルタリングも可能です。"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "メーリングリスト"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {

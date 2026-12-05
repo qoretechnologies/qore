@@ -352,7 +352,7 @@
           "message": "EmpathicBuilding 인스턴스에 측정값을 게시합니다"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.display_name": {
-          "source": "Measurement Data",
+          "source": "Measurement data",
           "message": "측정 데이터"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.short_desc": {

@@ -30,7 +30,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Gemini API Key",
+                "display_name": "Gemini API key",
                 "short_desc": "The API key required to communicate with Google Gemini servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API key required to communicate with Google Gemini servers",

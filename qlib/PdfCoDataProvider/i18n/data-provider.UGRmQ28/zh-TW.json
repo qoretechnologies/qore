@@ -364,7 +364,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -632,7 +632,7 @@
           "message": "設定為 `True` 以在背景工作中執行並接收 `jobId`"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "設為 `True` 以取消表格儲存格內的換行"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.display_name": {
-          "source": "Extraction Area",
+          "source": "Extraction area",
           "message": "擷取區域"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.short_desc": {
@@ -692,7 +692,7 @@
           "message": "擷取區域座標"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.display_name": {
-          "source": "OCR Language",
+          "source": "OCR language",
           "message": "OCR 語言"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.short_desc": {
@@ -704,7 +704,7 @@
           "message": "OCR 語言代碼（預設值：`eng`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.display_name": {
-          "source": "Line Grouping",
+          "source": "Line grouping",
           "message": "行分組"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.short_desc": {
@@ -760,7 +760,7 @@
           "message": "將轉換後的輸出作為 base64 編碼內容傳回"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -772,7 +772,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -832,7 +832,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "要轉換為 PDF 的 HTML 檔案。提供時，檔案將會上傳並透過 URL 進行轉換。"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "自訂頁面邊距（例如 `5mm`，支援 `px`、`mm`、`cm`、`in`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.display_name": {
-          "source": "Paper Size",
+          "source": "Paper size",
           "message": "紙張大小"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "頁尾的自訂 HTML。\n\n支援特殊 CSS 類別：`pageNumber`（目前頁面）和 `totalPages`（總頁數）。\n\n**範例**：`<div style=\"text-align:center\"><span class=\"pageNumber\"></span> of <span class=\"totalPages\"></span></div>`"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.display_name": {
-          "source": "Print Background",
+          "source": "Print background",
           "message": "列印背景"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "設為 `True` 以包含背景色彩和影像"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.display_name": {
-          "source": "Media Type",
+          "source": "Media type",
           "message": "媒體類型"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.display_name": {
-          "source": "Do Not Wait Full Load",
+          "source": "Do not wait full load",
           "message": "不等待完全載入"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "設為 `True` 即可在不等待頁面完全載入的情況下進行轉換。適用於因長時間執行的指令碼或分析請求而永遠無法進入閒置狀態的頁面。"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.display_name": {
-          "source": "Render Timeout",
+          "source": "Render timeout",
           "message": "轉譯逾時"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "等待頁面轉譯的毫秒數上限（最高 `177000`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.display_name": {
-          "source": "Legacy Rendition",
+          "source": "Legacy rendition",
           "message": "舊版算圖"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "以 Base64 編碼內容傳回轉換後的檔案"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "影像檔案（JPEG、PNG 或 TIFF）的來源 URL"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2036,7 +2036,7 @@
           "message": "來源文件的 URL（DOC、DOCX、XLS、XLSX、PPT、PPTX、CSV、EML、MSG 或圖片）"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "要合併的 PDF 檔案來源 URL"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.display_name": {
-          "source": "Rename Matching Fields During Merge",
+          "source": "Rename matching fields during merge",
           "message": "合併時重新命名相符欄位"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "設為 `True` 以在合併期間重新命名相符的表單欄位名稱（預設值：`True`）"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.display_name": {
-          "source": "Generate Bookmarks",
+          "source": "Generate bookmarks",
           "message": "產生書籤"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "設為 `True` 以為每個合併的文件新增書籤"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.display_name": {
-          "source": "Merged Document Title",
+          "source": "Merged document title",
           "message": "合併文件標題"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "合併文件的自訂標題"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.short_desc": {
@@ -2612,7 +2612,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2684,7 +2684,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "來源 PDF 檔案的 URL"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.display_name": {
-          "source": "JPEG Quality",
+          "source": "JPEG quality",
           "message": "JPEG 品質"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "設定為 `True` 以在背景工作中執行並立即傳回 `jobId`。使用 `job-check` 動作以輪詢結果。"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "將壓縮後的檔案作為 base64 編碼內容傳回"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.display_name": {
-          "source": "Annotations String",
+          "source": "Annotations string",
           "message": "註解字串"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "以分號分隔的文字物件（`annotations` 的替代方案）。\n\n**格式**：`x;y;pages;text;size+styles;fontName;color`\n\n樣式：`bold`、`italic`、`underline`、`strikeout`（以 `+` 連接）\n\n**範例**：`100;200;0;Hello;14+bold;Arial;#FF0000`"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.display_name": {
-          "source": "Images String",
+          "source": "Images string",
           "message": "影像字串"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "要新增至 PDF 的文字與表單註解"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.display_name": {
-          "source": "Rotation Angle",
+          "source": "Rotation angle",
           "message": "旋轉角度"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "設定為 `True` 以使用斜體文字"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "字型名稱"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "頁面索引（例如 `0, 2-5`）。預設：所有頁面"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "字型大小"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "設定為 `False` 以使用不透明背景（預設：`True`）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Annotation Type",
+          "source": "Annotation type",
           "message": "標註類型"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "純文字"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "文字欄位"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -3380,7 +3380,7 @@
           "message": "單行文字輸入欄位"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "多行文字欄位"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -3396,7 +3396,7 @@
           "message": "未勾選的核取方塊"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "已勾選的核取方塊"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -3416,7 +3416,7 @@
           "message": "文字方塊寬度（點數）（啟用文字自動換行）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "從左邊邊緣起算的水平位置（以點為單位）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -3500,7 +3500,7 @@
           "message": "影像寬度（點數）（若省略則自動縮放）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "從左邊邊緣起算的水平位置（以點為單位）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -3584,7 +3584,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -3644,7 +3644,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.display_name": {
-          "source": "Form Fields",
+          "source": "Form fields",
           "message": "表單欄位"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "設定為 `True` 以使用斜體文字"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "字型名稱"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "頁面索引（例如 `0, 2-5`）。預設：所有頁面"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "字型大小"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "欄位的預設文字值"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.display_name": {
-          "source": "Title / Label",
+          "source": "Title / label",
           "message": "標題 / 標籤"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "設定為 `True` 以使用斜體文字"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "字型名稱"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "設定為 `True` 以使用底線文字"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "字型大小"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "字型大小（點）（預設：`12`）"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.display_name": {
-          "source": "Title Text",
+          "source": "Title text",
           "message": "標題文字"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "顯示於表單欄位上方的標籤文字"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 位置"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.short_desc": {
@@ -4028,7 +4028,7 @@
           "message": "自訂水平位置（點數，預設值：與欄位相同）"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 位置"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "自訂垂直位置（點數，預設值：欄位上方）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "欄位類型"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "要建立的表單欄位類型"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "文字欄位"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -4060,7 +4060,7 @@
           "message": "單行文字輸入"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "多行文字欄位"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -4076,7 +4076,7 @@
           "message": "未勾選的核取方塊"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "已勾選的核取方塊"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -4096,7 +4096,7 @@
           "message": "欄位寬度（點）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 位置"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -4108,7 +4108,7 @@
           "message": "從左邊邊緣起算的水平位置（以點為單位）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 位置"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4252,7 +4252,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "來源 PDF 表單的 URL"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.display_name": {
-          "source": "Fields String",
+          "source": "Fields string",
           "message": "欄位字串"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.short_desc": {
@@ -4468,7 +4468,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.short_desc": {
@@ -4492,7 +4492,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4504,7 +4504,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4564,7 +4564,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4720,7 +4720,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4732,7 +4732,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "來源 PDF 檔案的 URL"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.display_name": {
-          "source": "Regex Search",
+          "source": "Regex search",
           "message": "正規表示式搜尋"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "設為 `True` 將 `searchString` 解譯為正規表示式（預設值：`False`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.display_name": {
-          "source": "Word Matching Mode",
+          "source": "Word matching mode",
           "message": "字詞比對模式"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.short_desc": {
@@ -4968,7 +4968,7 @@
           "message": "完全子字串比對（預設）"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.display_name": {
-          "source": "Smart Match",
+          "source": "Smart match",
           "message": "智慧比對"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.desc": {
@@ -4976,7 +4976,7 @@
           "message": "彈性字詞邊界比對"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.display_name": {
-          "source": "Exact Match",
+          "source": "Exact match",
           "message": "完全符合"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.desc": {
@@ -5032,7 +5032,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5128,7 +5128,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "搜尋字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5284,7 +5284,7 @@
           "message": "設為 `True` 以將 `searchStrings` 中的每個項目解釋為規則運算式（預設值：`False`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "區分大小寫"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "設為 `False` 以停用區分大小寫的比對（預設值：`True`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "取代次數上限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5308,7 +5308,7 @@
           "message": "每個項目要執行的最大刪除次數。`0` 表示無限制（預設值：`0`）。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.display_name": {
-          "source": "Make Unsearchable",
+          "source": "Make unsearchable",
           "message": "設為不可搜尋"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.short_desc": {
@@ -5356,7 +5356,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.short_desc": {
@@ -5380,7 +5380,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5392,7 +5392,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5452,7 +5452,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "搜尋字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5584,7 +5584,7 @@
           "message": "要在 PDF 文件中搜尋的字串陣列。每個項目依索引對應 `replaceStrings` 中的相應項目。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.display_name": {
-          "source": "Replace Strings",
+          "source": "Replace strings",
           "message": "取代字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.short_desc": {
@@ -5620,7 +5620,7 @@
           "message": "設為 `True` 以將 `searchStrings` 中的每個項目解釋為規則運算式（預設值：`False`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "區分大小寫"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "設為 `False` 以停用區分大小寫的比對（預設值：`True`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "取代次數上限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5704,7 +5704,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5716,7 +5716,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "要搜尋的文字字串"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.display_name": {
-          "source": "Replace Image",
+          "source": "Replace image",
           "message": "取代圖片"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.short_desc": {
@@ -5944,7 +5944,7 @@
           "message": "設為 `True` 將 `searchString` 解譯為正規表示式（預設值：`False`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "區分大小寫"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": "設為 `False` 以停用區分大小寫的比對（預設值：`True`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "取代次數上限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "來源發票檔案的 URL（PDF、影像或掃描文件）"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.display_name": {
-          "source": "Line Item Structure",
+          "source": "Line item structure",
           "message": "明細項目結構"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.short_desc": {
@@ -6268,7 +6268,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6280,7 +6280,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6340,7 +6340,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6580,7 +6580,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.short_desc": {
@@ -6604,7 +6604,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6616,7 +6616,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6676,7 +6676,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6820,7 +6820,7 @@
           "message": "CSV 格式的自訂分類規則。\n\n**格式**：`className,logicType,keyword1,keyword2,...`\n\n- `className` — 比對成功時傳回的類別名稱\n- `logicType` — `OR`（比對任一關鍵字，預設）或 `AND`（全部比對）\n- 關鍵字支援規則運算式：`/pattern/flags`\n\n**範例**：\n`Invoice,OR,Invoice Number,Invoice #,Tax Invoice`\n`Purchase Order,OR,PO Number,Order Number`\n`Bank Statement,OR,/Account Statement/i,Business Checking`"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "區分大小寫"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -6880,7 +6880,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6892,7 +6892,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6940,7 +6940,7 @@
           "message": "以指定格式產生條碼影像。\n\n支援的類型：QRCode、Code128、Code39、Datamatrix、PDF417、EAN13、EAN8、UPCA、UPCE。"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "條碼類型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.short_desc": {
@@ -6952,7 +6952,7 @@
           "message": "要產生的條碼類型。PDF.co 支援多種一維、二維及郵政條碼格式。"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QR Code"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7176,7 +7176,7 @@
           "message": "GS1-128 條碼（原 UCC/EAN-128）"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar Omnidirectional"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7184,7 +7184,7 @@
           "message": "GS1 DataBar 全向條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar Stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7192,7 +7192,7 @@
           "message": "GS1 DataBar 堆疊條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar Limited"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7200,7 +7200,7 @@
           "message": "GS1 DataBar 限制條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar Expanded"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7208,7 +7208,7 @@
           "message": "GS1 DataBar 擴充條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar Expanded Stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7216,7 +7216,7 @@
           "message": "GS1 DataBar 擴充堆疊條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7232,7 +7232,7 @@
           "message": "USPS PostNet 郵遞區號條碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7240,7 +7240,7 @@
           "message": "英國皇家郵政 4 狀態條碼 (RM4SCC)"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7276,7 +7276,7 @@
           "message": "要編碼至條碼內的字串值"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.display_name": {
-          "source": "Decoration Image",
+          "source": "Decoration image",
           "message": "裝飾影像"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.short_desc": {
@@ -7300,7 +7300,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.short_desc": {
@@ -7336,7 +7336,7 @@
           "message": "設定為 `True` 以內嵌方式傳回條碼影像"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7348,7 +7348,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7408,7 +7408,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -7528,7 +7528,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "條碼類型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "要偵測的主要條碼類型。使用 `types` 同時偵測多種類型。"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QR Code"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7764,7 +7764,7 @@
           "message": "GS1-128 條碼（原 UCC/EAN-128）"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar Omnidirectional"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7772,7 +7772,7 @@
           "message": "GS1 DataBar 全向條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar Stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7780,7 +7780,7 @@
           "message": "GS1 DataBar 堆疊條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar Limited"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7788,7 +7788,7 @@
           "message": "GS1 DataBar 限制條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar Expanded"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7796,7 +7796,7 @@
           "message": "GS1 DataBar 擴充條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar Expanded Stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7804,7 +7804,7 @@
           "message": "GS1 DataBar 擴充堆疊條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7820,7 +7820,7 @@
           "message": "USPS PostNet 郵遞區號條碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7828,7 +7828,7 @@
           "message": "英國皇家郵政 4 狀態條碼 (RM4SCC)"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7864,7 +7864,7 @@
           "message": "包含條碼之來源檔案的 URL"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.display_name": {
-          "source": "Additional Barcode Types",
+          "source": "Additional barcode types",
           "message": "其他條碼類型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7912,7 +7912,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7972,7 +7972,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8092,7 +8092,7 @@
           "message": "檔案名"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.display_name": {
-          "source": "Owner Password",
+          "source": "Owner password",
           "message": "擁有者密碼"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.short_desc": {
@@ -8116,7 +8116,7 @@
           "message": "來源 PDF 檔案的 URL"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.display_name": {
-          "source": "User Password",
+          "source": "User password",
           "message": "使用者密碼"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "開啟文件所需的使用者密碼"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.display_name": {
-          "source": "Encryption Algorithm",
+          "source": "Encryption algorithm",
           "message": "加密演算法"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.short_desc": {
@@ -8172,7 +8172,7 @@
           "message": "AES 256 位元（安全性最高）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.display_name": {
-          "source": "Allow Printing",
+          "source": "Allow printing",
           "message": "允許列印"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.short_desc": {
@@ -8184,7 +8184,7 @@
           "message": "設為 `True` 以允許列印文件（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.display_name": {
-          "source": "Allow Filling Forms",
+          "source": "Allow filling forms",
           "message": "允許填寫表單"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.short_desc": {
@@ -8196,7 +8196,7 @@
           "message": "設為 `True` 以允許填寫互動式表單欄位（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.display_name": {
-          "source": "Allow Modifying Document",
+          "source": "Allow modifying document",
           "message": "允許修改文件"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.short_desc": {
@@ -8208,7 +8208,7 @@
           "message": "設為 `True` 以允許修改文件（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.display_name": {
-          "source": "Allow Content Extraction",
+          "source": "Allow content extraction",
           "message": "允許內容擷取"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.short_desc": {
@@ -8220,7 +8220,7 @@
           "message": "設為 `True` 以允許從文件中複製文字與圖形（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.display_name": {
-          "source": "Allow Modifying Annotations",
+          "source": "Allow modifying annotations",
           "message": "允許修改註解"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.short_desc": {
@@ -8232,7 +8232,7 @@
           "message": "設為 `True` 以允許操作註解與表單欄位（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.display_name": {
-          "source": "Allow Accessibility Support",
+          "source": "Allow accessibility support",
           "message": "允許無障礙輔助支援"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.short_desc": {
@@ -8244,7 +8244,7 @@
           "message": "設為 `True` 以允許無障礙輔助工具擷取內容（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.display_name": {
-          "source": "Allow Assembling Document",
+          "source": "Allow assembling document",
           "message": "允許組合文件"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.short_desc": {
@@ -8256,7 +8256,7 @@
           "message": "設為 `True` 以允許插入、旋轉或刪除頁面，以及建立書籤和縮圖（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.display_name": {
-          "source": "Print Quality",
+          "source": "Print quality",
           "message": "列印品質"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.short_desc": {
@@ -8268,7 +8268,7 @@
           "message": "允許的最大列印品質（需要 `ownerPassword`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.display_name": {
-          "source": "High Resolution",
+          "source": "High resolution",
           "message": "高解析度"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.desc": {
@@ -8276,7 +8276,7 @@
           "message": "允許高解析度列印"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.display_name": {
-          "source": "Low Resolution",
+          "source": "Low resolution",
           "message": "低解析度"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.desc": {
@@ -8296,7 +8296,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8320,7 +8320,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8332,7 +8332,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8392,7 +8392,7 @@
           "message": "要處理的檔案。請提供此檔案或來源 URL。"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "設定為 `True` 作為背景工作執行"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "輸出連結過期時間（分鐘，預設值：`60`）"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8692,7 +8692,7 @@
           "message": "SMTP 伺服器位址（例如：`smtp.gmail.com`）"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.display_name": {
-          "source": "SMTP Port",
+          "source": "SMTP port",
           "message": "SMTP 連接埠"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.short_desc": {
@@ -8704,7 +8704,7 @@
           "message": "SMTP 伺服器連接埠號碼（例如：TLS 為 `587`，SSL 為 `465`）"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.display_name": {
-          "source": "SMTP Username",
+          "source": "SMTP username",
           "message": "SMTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.short_desc": {
@@ -8716,7 +8716,7 @@
           "message": "SMTP 驗證使用者名稱。\n\n**注意：**此憑證將傳送至 PDF.co 伺服器以進行電子郵件寄送"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.display_name": {
-          "source": "SMTP Password",
+          "source": "SMTP password",
           "message": "SMTP 密碼"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.short_desc": {
@@ -8728,7 +8728,7 @@
           "message": "SMTP 驗證密碼。\n\n**注意：**此憑證將傳送至 PDF.co 伺服器以進行電子郵件寄送"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "純文字內文"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "設為 `True` 將電子郵件作為背景工作傳送"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8776,7 +8776,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8836,7 +8836,7 @@
           "message": "要上傳至 PDF.co 暫存空間的檔案。請提供此項或來源 URL。"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8968,7 +8968,7 @@
           "message": "要上傳至 PDF.co 暫存空間之檔案的 URL。請提供此項或檔案內容。"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "輸出檔案名稱"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.short_desc": {
@@ -8992,7 +8992,7 @@
           "message": "上傳檔案的過期時間（分鐘）（預設：`60`）"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 使用者名稱"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -9004,7 +9004,7 @@
           "message": "來源 `url` 需要驗證時的 HTTP 基本驗證使用者名稱"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 密碼"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -9064,7 +9064,7 @@
           "message": "非同步 API 呼叫傳回的工作識別碼"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.display_name": {
-          "source": "Force Check",
+          "source": "Force check",
           "message": "強制檢查"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.short_desc": {

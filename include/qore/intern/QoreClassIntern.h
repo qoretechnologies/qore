@@ -3714,13 +3714,22 @@ public:
     DLLLOCAL QoreListNode* findArgsImpl(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
 };
 
+//! instantiates self for the initializers of the members of an object
 struct SelfInstantiatorHelper {
     LocalVar* selfid;
-    DLLLOCAL SelfInstantiatorHelper(LocalVar* n_selfid, QoreObject* self) : selfid(n_selfid) {
-        selfid->instantiateSelf(self);
+    //! if self cannot be instantiated, MEMORY-ALLOCATION-ERROR is raised in \a xsink, and the helper is false
+    //! (qore#8470)
+    DLLLOCAL SelfInstantiatorHelper(LocalVar* n_selfid, QoreObject* self, ExceptionSink* xsink)
+            : selfid(n_selfid->instantiateSelf(self, xsink) ? nullptr : n_selfid) {
     }
     DLLLOCAL ~SelfInstantiatorHelper() {
-        selfid->uninstantiateSelf();
+        if (selfid) {
+            selfid->uninstantiateSelf();
+        }
+    }
+    //! returns false if self could not be instantiated
+    DLLLOCAL explicit operator bool() const {
+        return selfid;
     }
 };
 
@@ -3877,7 +3886,7 @@ struct alignas(64) QoreClassDataLock {
 constexpr size_t QoreClassDataLockCount = 64;
 
 //! the class data locks, which the classes share by address; leaf locks registered with the fork handlers (qore#6732)
-DLLLOCAL extern QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+DLLLOCAL extern QoreClassDataLock (&qore_class_data_locks)[QoreClassDataLockCount];
 
 //! Returns the class data lock of the private data of a class at the given address
 DLLLOCAL inline std::mutex& qore_class_data_lock(const void* p) {

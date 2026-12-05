@@ -43,7 +43,7 @@ public class LemlistBaseEventDataType inherits HashDataType {
             },
             "campaignName": {
                 "type": StringOrNothingType,
-                "display_name": "Campaign Name",
+                "display_name": "Campaign name",
                 "short_desc": "Name of the campaign",
                 "desc": "The name of the campaign where this event occurred",
             },
@@ -55,7 +55,7 @@ public class LemlistBaseEventDataType inherits HashDataType {
             },
             "leadEmail": {
                 "type": StringOrNothingType,
-                "display_name": "Lead Email",
+                "display_name": "Lead email",
                 "short_desc": "Email address of the lead",
                 "desc": "The email address of the lead involved in this event",
             },

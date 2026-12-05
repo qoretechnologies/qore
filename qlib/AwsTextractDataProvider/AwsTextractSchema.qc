@@ -54,7 +54,7 @@ public class AwsTextractSchema {
                 type.replaceField(new QoreDataField(AwsTextractAnalyzeDocumentRequestDataType::Fields.queries
                     + {"name": "queries", "type": getType("Queries").getOrNothingType()}));
                 HashDataType native = cast<HashDataType>(getType("AnalyzeDocumentRequest"));
-                type.addField(native.getField("HumanLoopConfig").getRenamedField("human_loop_config", "Human Review"));
+                type.addField(native.getField("HumanLoopConfig").getRenamedField("human_loop_config", "Human review"));
                 type.addField(native.getField("AdaptersConfig").getRenamedField("adapters_config", "Adapters"));
             }
             legacy_types{action} = type;

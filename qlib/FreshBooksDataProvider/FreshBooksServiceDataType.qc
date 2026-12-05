@@ -57,7 +57,7 @@ public class FreshBooksServiceDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -130,7 +130,7 @@ public class FreshBooksServiceUpdateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},

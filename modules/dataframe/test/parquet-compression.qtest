@@ -8,14 +8,21 @@
 %requires dataframe
 %exec-class ParquetCompressionTest
 
-#! Tests every compression value that DataFrame::writeParquet() documents (qore#6209)
+#! Tests every compression value that DataFrame::writeParquet() documents (qore#6209, qore#8537)
 class ParquetCompressionTest inherits QUnit::Test {
     public {
         #! the compression values that the documentation of ParquetWriteOptions lists
         const DocumentedCompression = ("none", "snappy", "gzip", "brotli", "zstd", "lz4", "lz4_raw");
 
-        #! the aliases that writeParquet() also accepts
-        const CompressionAliases = ("uncompressed", "gz", "br", "LZ4", "LZ4_RAW", "lz4-raw");
+        #! the aliases that writeParquet() also accepts, mapped to their canonical codec name
+        const CompressionAliasMap = {
+            "uncompressed": "none",
+            "gz": "gzip",
+            "br": "brotli",
+            "LZ4": "lz4",
+            "LZ4_RAW": "lz4_raw",
+            "lz4-raw": "lz4_raw",
+        };
 
         #! names that are not Parquet codecs: LZ4 frame format, which Parquet does not support
         const UnsupportedCompression = ("lz4_frame", "lz4-frame", "lzo", "bz2", "unknown");
@@ -23,29 +30,112 @@ class ParquetCompressionTest inherits QUnit::Test {
         const Rows = 1000;
     }
 
+    private {
+        list<string> available_codecs;
+    }
+
     constructor() : Test("ParquetCompressionTest", "1.0", \ARGV) {
-        addTestCase("documented compression round trip", \documentedTest());
-        addTestCase("compression aliases round trip", \aliasTest());
+        available_codecs = DataFrame::DataFrame::getParquetCompressionCodecs();
+        addTestCase("available Parquet codecs API", \availableCodecsTest());
+        foreach string codec in (DocumentedCompression) {
+            addTestCase(sprintf("documented compression round trip: %s", codec), \documentedCodecTest(), codec);
+        }
+        foreach string alias in (keys CompressionAliasMap) {
+            addTestCase(sprintf("compression alias round trip: %s", alias), \aliasCodecTest(), alias);
+        }
+        addTestCase("unavailable compression codec error", \unavailableCodecTest());
         addTestCase("unsupported compression", \unsupportedTest());
         addTestCase("LZ4 with Hadoop framing", \lz4HadoopTest());
         set_return_value(main());
     }
 
-    documentedTest() {
-        TmpDir tmp("parquet-compression");
+    availableCodecsTest() {
+        assertTrue(available_codecs.size() >= 1, "at least 'none' is always available");
+        assertTrue(inlist("none", available_codecs), "'none' is always available");
+        hash<string, bool> seen();
+        foreach string codec in (available_codecs) {
+            assertTrue(inlist(codec, DocumentedCompression), sprintf("%y is a documented codec", codec));
+            assertFalse(seen{codec} ?? False, sprintf("%y appears only once", codec));
+            seen{codec} = True;
+        }
+        assertEq(inlist("lz4", available_codecs), inlist("lz4_raw", available_codecs),
+            "'lz4' and 'lz4_raw' share Arrow LZ4 availability");
+    }
+
+    documentedCodecTest(string codec) {
+        if (!inlist(codec, available_codecs)) {
+            testSkip(sprintf("Parquet compression codec '%s' is not available in the linked Apache Arrow library",
+                codec));
+        }
+        TmpDir tmp("parquet-compression-" + codec);
         int uncompressed_size = roundTrip(tmp.path, "none");
-        foreach string codec in (DocumentedCompression) {
+        if (codec != "none") {
             int size = roundTrip(tmp.path, codec);
-            if (codec != "none") {
-                # the columns repeat their values, so every codec makes the file smaller
-                assertLt(uncompressed_size, size, sprintf("%y compresses the pages", codec));
-            }
+            # the columns repeat their values, so every codec makes the file smaller
+            assertLt(uncompressed_size, size, sprintf("%y compresses the pages", codec));
         }
     }
 
-    aliasTest() {
-        TmpDir tmp("parquet-compression-aliases");
-        map roundTrip(tmp.path, $1), CompressionAliases;
+    aliasCodecTest(string alias) {
+        string canonical = CompressionAliasMap{alias};
+        if (!inlist(canonical, available_codecs)) {
+            testSkip(sprintf("Parquet compression codec '%s' (alias '%s') is not available in the linked Apache Arrow library",
+                canonical, alias));
+        }
+        TmpDir tmp("parquet-compression-alias-" + alias);
+        roundTrip(tmp.path, alias);
+    }
+
+    unavailableCodecTest() {
+        TmpDir tmp("parquet-compression-unavailable");
+        DataFrame::DataFrame frame = makeFrame();
+        bool tested_any = False;
+
+        # Test every naturally unavailable codec (and its aliases) on this host
+        foreach string codec in (DocumentedCompression) {
+            if (!inlist(codec, available_codecs)) {
+                string path = tmp.path + DirSep + sprintf("unavail-%s.parquet", codec);
+                assertThrows("DATAFRAME-IO-ERROR",
+                    "^Parquet compression codec '" + codec + "' is not available in the linked Apache Arrow library$",
+                    \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": codec}),
+                    sprintf("unavailable codec %y raises DATAFRAME-IO-ERROR", codec));
+                assertFalse(is_file(path), sprintf("unavailable codec %y writes no file", codec));
+                tested_any = True;
+            }
+        }
+        foreach hash<auto> it in (CompressionAliasMap.pairIterator()) {
+            if (!inlist(it.value, available_codecs)) {
+                string path = tmp.path + DirSep + sprintf("unavail-alias-%s.parquet", it.key);
+                assertThrows("DATAFRAME-IO-ERROR",
+                    "^Parquet compression codec '" + it.key + "' is not available in the linked Apache Arrow library$",
+                    \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": it.key}),
+                    sprintf("unavailable alias %y raises DATAFRAME-IO-ERROR", it.key));
+                assertFalse(is_file(path), sprintf("unavailable alias %y writes no file", it.key));
+                tested_any = True;
+            }
+        }
+
+        # On hosts where all codecs are built (e.g. Arrow 23), exercise the same unavailable-codec error path
+        # deterministically via the debug hook
+        if (Option::HAVE_LIBRARY_DEBUGGING && inlist("brotli", available_codecs)) {
+            on_exit call_function("DataFrame::dbg_parquet_set_disabled_codec", NOTHING);
+            call_function("DataFrame::dbg_parquet_set_disabled_codec", "brotli");
+            list<string> reduced = DataFrame::DataFrame::getParquetCompressionCodecs();
+            assertFalse(inlist("brotli", reduced), "disabled codec is omitted from getParquetCompressionCodecs()");
+            foreach string name in (("brotli", "br")) {
+                string path = tmp.path + DirSep + sprintf("sim-%s.parquet", name);
+                assertThrows("DATAFRAME-IO-ERROR",
+                    "^Parquet compression codec '" + name + "' is not available in the linked Apache Arrow library$",
+                    \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": name}),
+                    sprintf("simulated unavailable codec %y raises DATAFRAME-IO-ERROR", name));
+                assertFalse(is_file(path), sprintf("simulated unavailable codec %y writes no file", name));
+            }
+            tested_any = True;
+        }
+
+        if (!tested_any) {
+            testSkip("all documented Arrow codecs are available and debug hook is unavailable in this build");
+        }
     }
 
     unsupportedTest() {
@@ -64,6 +154,9 @@ class ParquetCompressionTest inherits QUnit::Test {
 
     #! reads a file whose pages use the deprecated Parquet LZ4 codec (data/gen-lz4-hadoop-fixture.cpp)
     lz4HadoopTest() {
+        if (!inlist("lz4", available_codecs)) {
+            testSkip("Parquet compression codec 'lz4' is not available in the linked Apache Arrow library");
+        }
         DataFrame::DataFrame frame = DataFrame::DataFrame::readParquet(get_script_dir() + DirSep + "data" + DirSep
             + "lz4_hadoop.parquet");
         assertEq(("id", "name", "v"), frame.columnNames());

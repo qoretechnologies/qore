@@ -480,7 +480,7 @@
           "message": "私人"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "預設分支"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "路徑參數"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "提交訊息"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.bWVzc2FnZQ.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "路徑參數"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "提交訊息"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.bWVzc2FnZQ.short_desc": {
@@ -4164,7 +4164,7 @@
           "message": "全部"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "基礎分支"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.YmFzZQ.short_desc": {
@@ -4296,7 +4296,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "新 Pull Request 的標題。除非指定了 `issue`，否則為必填。"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.display_name": {
-          "source": "Head Branch",
+          "source": "Head branch",
           "message": "來源分支"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.aGVhZA.short_desc": {
@@ -4368,7 +4368,7 @@
           "message": "實作變更的分支名稱。對於同一網路中的跨存放庫 Pull Request，請使用使用者名稱為 `head` 建立命名空間，例如：`username:branch`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "基礎分支"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.YmFzZQ.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4532,7 +4532,7 @@
           "message": "已關閉"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.display_name": {
-          "source": "Base Branch",
+          "source": "Base branch",
           "message": "基礎分支"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.YmFzZQ.short_desc": {
@@ -4592,7 +4592,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4640,7 +4640,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "將請求的使用者 `login` 陣列。"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
+          "source": "Team reviewers",
           "message": "團隊審查者"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
-          "source": "Pull Request",
+          "source": "Pull request",
           "message": "Pull Request"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.short_desc": {
@@ -4736,7 +4736,7 @@
           "message": "將被移除的使用者 `login` 陣列。"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.display_name": {
-          "source": "Team Reviewers",
+          "source": "Team reviewers",
           "message": "團隊審查者"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.dGVhbV9yZXZpZXdlcnM.short_desc": {
@@ -4964,7 +4964,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.display_name": {
-          "source": "Branch or Commit",
+          "source": "Branch or commit",
           "message": "分支或提交"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.short_desc": {
@@ -5180,7 +5180,7 @@
           "message": "發行版本的名稱。"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.display_name": {
-          "source": "Release Notes",
+          "source": "Release notes",
           "message": "版本資訊"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.Ym9keQ.short_desc": {
@@ -5792,7 +5792,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "密碼名稱"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {
@@ -5840,7 +5840,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "密碼名稱"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "密碼的名稱。"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.display_name": {
-          "source": "Encrypted Value",
+          "source": "Encrypted value",
           "message": "加密值"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.ZW5jcnlwdGVkX3ZhbHVl.short_desc": {
@@ -5912,7 +5912,7 @@
           "message": "儲存庫本身名稱，**非** `owner/name`。\n\n對於 `qoretechnologies/qorus`，這代表 `qorus`。"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
-          "source": "Secret Name",
+          "source": "Secret name",
           "message": "密碼名稱"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.short_desc": {

@@ -472,7 +472,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.display_name": {
-          "source": "Branch Name",
+          "source": "Branch name",
           "message": "Názov vetvy"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Názov vetvy"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.display_name": {
-          "source": "Start From",
+          "source": "Start from",
           "message": "Začať od"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.display_name": {
-          "source": "Branch or Tag",
+          "source": "Branch or tag",
           "message": "Vetva alebo značka"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Názov nového deploy kľúča"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Verejný kľúč"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Kľúč nasadenia"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Kľúč nasadenia"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Kľúč nasadenia"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Kľúč nasadenia"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Cesta skupiny"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Group",
+          "source": "Parent group",
           "message": "Nadradená skupina"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Obrázok avatara pre skupinu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2884,7 +2884,7 @@
           "message": "Obrázok avatara pre skupinu"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "Pole IID issue"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Nevytvorené používateľom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -4908,7 +4908,7 @@
           "message": "Vráti problémy, ktorých autorom nie je používateľ so zadaným používateľským menom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Nepriradené používateľovi"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -5268,7 +5268,7 @@
           "message": "Vráti názvy menoviek a ďalšie podrobnosti"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.display_name": {
-          "source": "Closed By",
+          "source": "Closed by",
           "message": "Zatvorené používateľom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.short_desc": {
@@ -5552,7 +5552,7 @@
           "message": "Názov míľnika"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.display_name": {
-          "source": "Not In Milestone",
+          "source": "Not in milestone",
           "message": "Nie je v míľniku"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Pole IID issue"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Nevytvorené používateľom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "Vráti problémy, ktorých autorom nie je používateľ so zadaným používateľským menom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Nepriradené používateľovi"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -6228,7 +6228,7 @@
           "message": "Hodnota **IID** problému: číslo relatívne k projektu zobrazené vo webovom rozhraní a zapísané ako `#42`.\n\nNejde o celoinštančné `id`, podľa ktorého filtruje globálny zoznam problémov; ide o dve rôzne čísla pre ten istý problém."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Zmena stavu"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "Koľko záznamov sa má vrátiť v jednej požiadavke, maximálne do limitu GitLabu `100`.\n\nCelkový počet a nasledujúca stránka sú uvádzané v **hlavičkách odpovede** `X-Total`, `X-Page` a `X-Next-Page`, nie v tele, takže stránkovanie znamená vyžiadanie ďalšej stránky, kým sa nevráti menej ako `per_page` záznamov."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ID používateľov"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.short_desc": {
@@ -7340,7 +7340,7 @@
           "message": "Používateľské meno nového člena alebo viacero používateľských mien oddelených čiarkami."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Úroveň prístupu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7448,7 +7448,7 @@
           "message": "ID používateľa nového člena"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Úroveň prístupu"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7604,7 +7604,7 @@
           "message": "Koľko záznamov sa má vrátiť v jednej požiadavke, maximálne do limitu GitLabu `100`.\n\nCelkový počet a nasledujúca stránka sú uvádzané v **hlavičkách odpovede** `X-Total`, `X-Page` a `X-Next-Page`, nie v tele, takže stránkovanie znamená vyžiadanie ďalšej stránky, kým sa nevráti menej ako `per_page` záznamov."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ID používateľov"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "Používateľské meno nového člena alebo viacero používateľských mien oddelených čiarkami."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Úroveň prístupu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7804,7 +7804,7 @@
           "message": "ID používateľa nového člena"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Úroveň prístupu"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7968,7 +7968,7 @@
           "message": "Prehľadá merge requesty podľa ich `title` a `description`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Zdrojová vetva"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -7980,7 +7980,7 @@
           "message": "Vráti požiadavky na zlúčenie so zadanou zdrojovou vetvou"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Cieľová vetva"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8336,7 +8336,7 @@
           "message": "všetky"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.display_name": {
-          "source": "Source Project",
+          "source": "Source project",
           "message": "Zdrojový projekt"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "Vráti merge requesty, ktoré nezodpovedajú zadaným parametrom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Nevytvorené používateľom"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -8428,7 +8428,7 @@
           "message": "`<Negated>` Vráti merge requesty vytvorené zadaným `username`. Vzájomne sa vylučuje s `author_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Nepriradené používateľovi"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "`<Negated>` Vráti požiadavky na zlúčenie, na ktoré overený používateľ reagoval daným `emoji`. `None` vráti problémy bez reakcie. `Any` vráti problémy s aspoň jednou reakciou."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.display_name": {
-          "source": "Not Reviewed By",
+          "source": "Not reviewed by",
           "message": "Neposudzuje používateľ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "Vráti požiadavky na zlúčenie nasadené do daného prostredia"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.display_name": {
-          "source": "Merged By",
+          "source": "Merged by",
           "message": "Zlúčil používateľ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "Vráti požiadavky na zlúčenie, ktoré boli zlúčené používateľom so zadaným `username`. Vzájomne sa vylučuje s `merge_user_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.display_name": {
-          "source": "Approver ids",
+          "source": "Approver IDs",
           "message": "ID schvaľovateľov"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "Vrátiť požiadavky na zlúčenie, ktoré určili používateľov s danými ID ako individuálnych schvaľovateľov"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.display_name": {
-          "source": "Approved by ids",
+          "source": "Approved by IDs",
           "message": "Schválené podľa ID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.short_desc": {
@@ -8644,7 +8644,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Zdrojová vetva"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -8656,7 +8656,7 @@
           "message": "Zdrojová vetva."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Cieľová vetva"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "Zlúčiť commity (squash) do jedného commitu pri zlučovaní."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.display_name": {
-          "source": "Target Project",
+          "source": "Target project",
           "message": "Cieľový projekt"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Požiadavka na zlúčenie"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Požiadavka na zlúčenie"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9008,7 +9008,7 @@
           "message": "Hodnota **IID** požiadavky na zlúčenie: číslo relatívne k projektu zobrazené vo webovom rozhraní a zapísané ako `!7`, nie celoinštančné `id`."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Zmena stavu"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -9052,7 +9052,7 @@
           "message": "Popis požiadavky na zlúčenie. Obmedzené na 1 048 576 znakov."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Cieľová vetva"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -9296,7 +9296,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Požiadavka na zlúčenie"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9332,7 +9332,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Požiadavka na zlúčenie"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9344,7 +9344,7 @@
           "message": "Hodnota **IID** požiadavky na zlúčenie: číslo relatívne k projektu zobrazené vo webovom rozhraní a zapísané ako `!7`, nie celoinštančné `id`."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.display_name": {
-          "source": "Expected Head SHA",
+          "source": "Expected head SHA",
           "message": "Očakávané Head SHA"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.short_desc": {
@@ -9404,7 +9404,7 @@
           "message": "Projekt, s ktorým táto akcia pracuje, zadaný ako jeho číselné ID alebo ako jeho cesta (`group/project`).\n\nZadajte cestu tak, ako je uvedená; prenos ju zakóduje (escape) do jedného segmentu cesty, ktorý GitLab očakáva. Ručne zakódovaná cesta by sa zakódovala druhýkrát a nevyriešila by sa.\n\nKaždá ďalšia možnosť vymedzená projektom – vetvy, problémy, členovia, premenné – sa načítava z tohto projektu, takže jej zmena ich načíta znova."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Požiadavka na zlúčenie"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9428,7 +9428,7 @@
           "message": "Zoznam projektov.\n\nBez filtra sa vrátia všetky projekty, ktoré prihlasovacie údaje vidia, čo na GitLab.com znamená každý existujúci verejný projekt. Nastavením `membership`, `owned` alebo `min_access_level` zoznam obmedzíte na projekty, s ktorými používateľ skutočne pracuje – to je to, čo robia rozbaľovacie zoznamy projektov v tejto aplikácii.\n\n`simple` vracia oveľa menší záznam na projekt a oplatí sa ho nastaviť, keď sú potrebné iba ID a názov."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.display_name": {
-          "source": "My Projects Only",
+          "source": "My projects only",
           "message": "Iba moje projekty"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.short_desc": {
@@ -11028,7 +11028,7 @@
           "message": "Obrázok avatara pre projekt"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -11784,7 +11784,7 @@
           "message": "public"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "Predvolená vetva"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -12784,7 +12784,7 @@
           "message": "Obrázok avatara pre projekt"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -15184,7 +15184,7 @@
           "message": "Názov vetvy, do ktorej sa má commitovať.\n\nAk chcete commitovať do **novej** vetvy, uveďte jej názov sem a tiež zadajte `start_branch` alebo `start_sha`, kde má začať"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "Správa commitu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.short_desc": {
@@ -15196,7 +15196,7 @@
           "message": "Správa commitu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.display_name": {
-          "source": "File Changes",
+          "source": "File changes",
           "message": "Zmeny súborov"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.short_desc": {
@@ -15296,7 +15296,7 @@
           "message": "Plná cesta súboru, relatívna k koreňu repozitára"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.display_name": {
-          "source": "Last Commit ID",
+          "source": "Last commit ID",
           "message": "ID posledného commitu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.short_desc": {
@@ -15320,7 +15320,7 @@
           "message": "Pôvodná cesta súboru; vyžadovaná pre akciu `move` a inak ignorovaná"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.display_name": {
-          "source": "Start Branch",
+          "source": "Start branch",
           "message": "Východisková vetva"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.short_desc": {
@@ -15332,7 +15332,7 @@
           "message": "Vetva, z ktorej sa vytvorí cieľová vetva, keď `branch` ešte neexistuje"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.display_name": {
-          "source": "Start Commit",
+          "source": "Start commit",
           "message": "Počiatočný commit"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.short_desc": {
@@ -15344,7 +15344,7 @@
           "message": "Commit, z ktorého sa cieľová vetva vytvorí, keď `branch` ešte neexistuje"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.display_name": {
-          "source": "Start Project",
+          "source": "Start project",
           "message": "Počiatočný projekt"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.short_desc": {
@@ -15356,7 +15356,7 @@
           "message": "Projekt, na ktorý odkazuje `start_branch` alebo `start_sha`, ak to nie je tento; používa sa na commitovanie do forku z jeho upstreamu"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.display_name": {
-          "source": "Author Email",
+          "source": "Author email",
           "message": "E-mail autora"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.short_desc": {
@@ -15380,7 +15380,7 @@
           "message": "Meno zaznamenané ako autor commitu; predvolene overený používateľ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.display_name": {
-          "source": "Include Stats",
+          "source": "Include stats",
           "message": "Zahrnúť štatistiky"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.short_desc": {

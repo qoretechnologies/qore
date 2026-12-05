@@ -85,7 +85,7 @@ public class ChargebeeCustomersDataProvider inherits ChargebeeDataProviderBase {
                 "desc": "Filter customers by exact company name (company[is])",
             },
             "auto_collection": <DataProviderOptionInfo>{
-                "display_name": "Auto Collection",
+                "display_name": "Auto collection",
                 "short_desc": "Filter by auto-collection setting",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by auto-collection setting",

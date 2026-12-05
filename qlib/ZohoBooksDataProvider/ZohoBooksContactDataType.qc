@@ -105,13 +105,13 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "payment_terms": {
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms in days",
                 "type": SoftIntOrNothingType,
             },
             "payment_terms_label": {
-                "display_name": "Payment Terms Label",
+                "display_name": "Payment terms label",
                 "short_desc": "Payment terms description",
                 "desc": "The label for payment terms",
                 "type": SoftStringOrNothingType,
@@ -135,13 +135,13 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "outstanding_receivable_amount": {
-                "display_name": "Outstanding Receivable",
+                "display_name": "Outstanding receivable",
                 "short_desc": "Outstanding receivable amount",
                 "desc": "The outstanding receivable amount from the contact",
                 "type": SoftFloatOrNothingType,
             },
             "outstanding_payable_amount": {
-                "display_name": "Outstanding Payable",
+                "display_name": "Outstanding payable",
                 "short_desc": "Outstanding payable amount",
                 "desc": "The outstanding payable amount to the contact",
                 "type": SoftFloatOrNothingType,

@@ -184,7 +184,7 @@ public class KlaviyoManifest {
         #! The additional-fields argument, which asks for computed blocks a profile omits by default
         const AdditionalFieldsOverlay = <RestSchemaFieldOverlayInfo>{
             "name": "additionalFields",
-            "display_name": "Additional Fields",
+            "display_name": "Additional fields",
             "short_desc": "Computed blocks to include on each profile",
             "desc": "Computed blocks to include on each profile, which Klaviyo omits by default because "
                 "they are expensive to produce:\n\n"
@@ -263,7 +263,7 @@ public class KlaviyoManifest {
                     "short_desc": "The IANA time zone name",
                 },
                 "ip": <RestSchemaFieldOverlayInfo>{
-                    "display_name": "IP Address",
+                    "display_name": "IP address",
                     "short_desc": "The IP address Klaviyo should locate the profile from",
                 },
             },
@@ -312,7 +312,7 @@ public class KlaviyoManifest {
             },
             "properties": <RestSchemaFieldOverlayInfo>{
                 "name": "customProperties",
-                "display_name": "Custom Properties",
+                "display_name": "Custom properties",
                 "short_desc": "Your own properties to store on the profile",
                 "desc": "Your own properties to store on the profile, as name/value pairs.\n\nKlaviyo "
                     "reserves property names beginning with `$`.",
@@ -405,11 +405,11 @@ public class KlaviyoManifest {
                                     <AllowedValueInfo>{"value": "id", "display_name": "ID"},
                                     <AllowedValueInfo>{
                                         "value": "subscriptions.email.marketing.suppression.timestamp",
-                                        "display_name": "E-mail Suppression Timestamp",
+                                        "display_name": "E-mail suppression timestamp",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "subscriptions.email.marketing.list_suppressions.timestamp",
-                                        "display_name": "E-mail List Suppression Timestamp",
+                                        "display_name": "E-mail list suppression timestamp",
                                     },
                                 ),
                             },
@@ -514,7 +514,7 @@ public class KlaviyoManifest {
                         "supports_custom_values": True,
                     },
                     "body.data.meta": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Patch Operations",
+                        "display_name": "Patch operations",
                         "short_desc": "Append to or unset custom properties rather than replacing them",
                         "desc": "Append to or unset custom properties rather than replacing them.\n\n"
                             "`patch_properties.append` adds a value to a list-valued property, `unappend` "
@@ -556,7 +556,7 @@ public class KlaviyoManifest {
                         "value_from": "id",
                     },
                     "body.data.meta": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Patch Operations",
+                        "display_name": "Patch operations",
                         "short_desc": "Append to or unset custom properties rather than replacing them",
                         "desc": "Append to or unset custom properties rather than replacing them.\n\n"
                             "`patch_properties.append` adds a value to a list-valued property, `unappend` "
@@ -635,7 +635,7 @@ public class KlaviyoManifest {
                     },
                     "opt_in_process": <RestSchemaFieldOverlayInfo>{
                         "name": "optInProcess",
-                        "display_name": "Opt-in Process",
+                        "display_name": "Opt-in process",
                         "short_desc": "Whether a new subscriber has to confirm by e-mail",
                     },
                     "fields[list]": IgnoreOverlay,
@@ -692,7 +692,7 @@ public class KlaviyoManifest {
                     },
                     "opt_in_process": <RestSchemaFieldOverlayInfo>{
                         "name": "optInProcess",
-                        "display_name": "Opt-in Process",
+                        "display_name": "Opt-in process",
                         "short_desc": "Whether a new subscriber has to confirm by e-mail",
                     },
                     "fields[list]": IgnoreOverlay,
@@ -1114,17 +1114,17 @@ public class KlaviyoManifest {
                     },
                     "send_strategy": <RestSchemaFieldOverlayInfo>{
                         "name": "sendStrategy",
-                        "display_name": "Send Strategy",
+                        "display_name": "Send strategy",
                         "short_desc": "When the campaign is sent, if not immediately",
                     },
                     "send_options": <RestSchemaFieldOverlayInfo>{
                         "name": "sendOptions",
-                        "display_name": "Send Options",
+                        "display_name": "Send options",
                         "short_desc": "Whether to use smart sending",
                     },
                     "tracking_options": <RestSchemaFieldOverlayInfo>{
                         "name": "trackingOptions",
-                        "display_name": "Tracking Options",
+                        "display_name": "Tracking options",
                         "short_desc": "The UTM parameters and tracking flags to apply",
                     },
                     "fields[campaign]": IgnoreOverlay,
@@ -1160,17 +1160,17 @@ public class KlaviyoManifest {
                     },
                     "send_strategy": <RestSchemaFieldOverlayInfo>{
                         "name": "sendStrategy",
-                        "display_name": "Send Strategy",
+                        "display_name": "Send strategy",
                         "short_desc": "When the campaign is sent, if not immediately",
                     },
                     "send_options": <RestSchemaFieldOverlayInfo>{
                         "name": "sendOptions",
-                        "display_name": "Send Options",
+                        "display_name": "Send options",
                         "short_desc": "Whether to use smart sending",
                     },
                     "tracking_options": <RestSchemaFieldOverlayInfo>{
                         "name": "trackingOptions",
-                        "display_name": "Tracking Options",
+                        "display_name": "Tracking options",
                         "short_desc": "The UTM parameters and tracking flags to apply",
                     },
                     "fields[campaign]": IgnoreOverlay,

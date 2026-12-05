@@ -28,7 +28,7 @@
           "message": "Dateidaten mit fester Länge von einem bestimmten Dateispeicherort lesen"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "Input Location",
+          "source": "Input location",
           "message": "Eingabeort"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Der Pfad zu den Daten mit fester Länge; schließt sich mit \"stream\" gegenseitig aus; aufgelöst durch einen Aufruf von [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Datensatzbeschreibungen"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Der Hash der Datensatzspezifikation mit fester Länge"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input Stream",
+          "source": "Input stream",
           "message": "Eingabestream"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Das Standarddatumsformat zum Parsen von `date`-Feldern; siehe [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) für weitere Informationen zu dieser Option (z. B.: `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "Eingabe-Zeichencodierung"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Zeichenkodierung für die Eingabedatei (und Ausgabedaten)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Kodierungsfehler"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Was Eingabetext ergibt, der in seiner Zeichenkodierung nicht gültig ist: `raise` (der Standard) löst einen `INVALID-ENCODING`-Fehler aus, `latin1` liest den ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) als `ISO-8859-1`, und `keep` behält ihn ohne Prüfung in der Eingabekodierung"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Fehler auslösen"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -116,7 +116,7 @@
           "message": "Ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) mit seinen Bytes als `ISO-8859-1` lesen"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ohne Prüfung behalten"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -124,7 +124,7 @@
           "message": "Den Text wie gelesen ohne Prüfung in der Eingabekodierung behalten"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Zeilenumbruchzeichen"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Das oder die Zeilenumbruchzeichen; falls nicht angegeben, werden die Zeilenumbruchzeichen automatisch erkannt"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "Leere Zeilen ignorieren"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Das Standardformat für `int`-, `float`- und `number`-Felder als Zeichenkette, die das Tausendertrennzeichen gefolgt vom Dezimaltrennzeichen angibt (z. B.: `.,` für kontinentaleuropäische Zahlen)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "Zeitzonenregion"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Dateidaten mit fester Länge an einen bestimmten Dateispeicherort schreiben"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output Path",
+          "source": "Output path",
           "message": "Ausgabepfad"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Der Pfad zu den Daten mit fester Länge; schließt sich mit \"stream\" gegenseitig aus; der Ausgabespeicherort wird gehandhabt durch einen Aufruf von [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Datensatzbeschreibungen"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Der Hash der Datensatzspezifikation mit fester Länge"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "Ausgabestream"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Die Standardmaske für die Ausgabeformatierung von `date`-Werten; siehe [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) für weitere Informationen"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Zeichencodierung"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Die Ausgabezeichenkodierung für die Daten"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Zeilenumbruchzeichen"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Das/die Zeilenende-/Datensatzende-Zeichen; falls nicht vorhanden, wird der aktuelle Plattformstandard verwendet"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.display_name": {
-          "source": "File Flags",
+          "source": "File flags",
           "message": "Datei-Flags"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Zusätzliche Datei-Öffnungs-Flags für den Writer; standardmäßig wird `O_WRONLY | O_CREAT` verwendet; verwenden Sie `O_EXCL`, um sicherzustellen, dass das Ziel nicht überschrieben wird, `O_TRUNC`, um eine vorhandene Datei zu ersetzen, oder `O_APPEND`, um an eine vorhandene Datei anzuhängen"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "Ausgabe-Zahlenformat"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Das Standard-Ausgabeformat für `int`-, `float`- und `number`-Felder; es ist eine Zahlenformat-Zeichenkette mit 1 bis 3 Feldern wie folgt: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]; Bsp.: `\".,3\"` (= `.` für das Tausendertrennzeichen, `,` für das Dezimaltrennzeichen und 3 Nachkommastellen)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.display_name": {
-          "source": "Truncate Long Fields",
+          "source": "Truncate long fields",
           "message": "Lange Felder abschneiden"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Steuert, ob ein Ausgabefeldwert abgeschnitten werden soll, wenn er größer als die angegebene `length` ist; der Standardwert ist `false`"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.display_name": {
-          "source": "Convert Tabs to Spaces",
+          "source": "Convert tabs to spaces",
           "message": "Tabulatoren in Leerzeichen konvertieren"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.short_desc": {

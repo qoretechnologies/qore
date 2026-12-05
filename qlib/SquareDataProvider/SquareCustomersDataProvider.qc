@@ -59,7 +59,7 @@ public class SquareCustomersDataProvider inherits SquareDataProviderBase {
                 "desc": "Maximum number of results to return",
             },
             "sort_field": <DataProviderOptionInfo>{
-                "display_name": "Sort Field",
+                "display_name": "Sort field",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to sort by (DEFAULT, CREATED_AT)",

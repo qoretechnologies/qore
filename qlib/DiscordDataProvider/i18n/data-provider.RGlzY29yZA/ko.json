@@ -364,7 +364,7 @@
           "message": "사용자가 액세스할 수 있는 Discord 서버에 대한 정보 가져오기"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.display_name": {
-          "source": "Server Name",
+          "source": "Server name",
           "message": "서버 이름"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.short_desc": {

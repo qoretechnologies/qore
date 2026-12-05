@@ -39,14 +39,14 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for GoHighLevel data providers
         const BaseConstructorOptions = {
             "gohighlevelrestclient": <DataProviderOptionInfo>{
-                "display_name": "GoHighLevel REST Client",
+                "display_name": "GoHighLevel REST client",
                 "short_desc": "The GoHighLevelRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("GoHighLevelRestClient::GoHighLevelRestClientIo")),
                 "desc": "The `GoHighLevelRestClientIo` object to use for API calls",
             },
             "gohighlevelrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "GoHighLevel REST Client Options",
+                "display_name": "GoHighLevel REST client options",
                 "short_desc": "Options for creating a GoHighLevelRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `GoHighLevelRestClientIo` object if one is not provided "

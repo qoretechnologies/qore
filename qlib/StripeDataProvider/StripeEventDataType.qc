@@ -60,7 +60,7 @@ public class StripeEventDataTypeBase inherits HashDataType {
                     "application works with rather than the account's default.",
             },
             "livemode": {
-                "display_name": "Live Mode",
+                "display_name": "Live mode",
                 "short_desc": "Whether the event came from live data",
                 "type": SoftBoolOrNothingType,
                 "desc": "`True` when the event describes live data, `False` when it describes test data",
@@ -82,7 +82,7 @@ public class StripeEventDataTypeBase inherits HashDataType {
                     "by its own call.",
             },
             "pending_webhooks": {
-                "display_name": "Pending Webhooks",
+                "display_name": "Pending webhooks",
                 "short_desc": "How many endpoints have yet to receive this event",
                 "type": SoftIntOrNothingType,
                 "desc": "How many webhook endpoints have still to receive this event successfully",

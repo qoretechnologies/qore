@@ -212,13 +212,13 @@ public class MongoDbBulkResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "inserted_count": {
-                "display_name": "Inserted Count",
+                "display_name": "Inserted count",
                 "short_desc": "Number of documents inserted",
                 "type": IntType,
                 "desc": "The number of documents inserted",
             },
             "matched_count": {
-                "display_name": "Matched Count",
+                "display_name": "Matched count",
                 "short_desc": "Number of documents matched for update",
                 "type": IntType,
                 "desc": "The number of documents matched for update operations",
@@ -236,7 +236,7 @@ public class MongoDbBulkResponseDataType inherits HashDataType {
                 "desc": "The number of documents deleted",
             },
             "upserted_count": {
-                "display_name": "Upserted Count",
+                "display_name": "Upserted count",
                 "short_desc": "Number of documents upserted",
                 "type": IntType,
                 "desc": "The number of documents upserted (inserted via upsert)",

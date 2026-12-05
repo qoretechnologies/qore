@@ -60,19 +60,19 @@ public class Cin7CoreSupplierDataType inherits HashDataType {
             },
             "PaymentTerm": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Payment Term",
+                "display_name": "Payment term",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms for this supplier",
             },
             "AccountPayable": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Account Payable",
+                "display_name": "Account payable",
                 "short_desc": "AP account",
                 "desc": "The account payable account code",
             },
             "TaxRule": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Rule",
+                "display_name": "Tax rule",
                 "short_desc": "Tax rule",
                 "desc": "The tax rule applied to this supplier",
             },
@@ -108,7 +108,7 @@ public class Cin7CoreSupplierDataType inherits HashDataType {
             },
             "AttributeSet": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Attribute Set",
+                "display_name": "Attribute set",
                 "short_desc": "Attribute set name",
                 "desc": "The attribute set applied to this supplier",
             },
@@ -120,7 +120,7 @@ public class Cin7CoreSupplierDataType inherits HashDataType {
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification date",
                 "desc": "Timestamp when the supplier was last modified",
             },
@@ -164,19 +164,19 @@ public class Cin7CoreCreateSupplierRequestDataType inherits HashDataType {
             },
             "PaymentTerm": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Payment Term",
+                "display_name": "Payment term",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms for this supplier",
             },
             "AccountPayable": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Account Payable",
+                "display_name": "Account payable",
                 "short_desc": "AP account",
                 "desc": "The account payable account code",
             },
             "TaxRule": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Rule",
+                "display_name": "Tax rule",
                 "short_desc": "Tax rule",
                 "desc": "The tax rule to apply",
             },

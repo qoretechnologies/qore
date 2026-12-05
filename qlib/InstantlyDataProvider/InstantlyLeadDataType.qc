@@ -100,19 +100,19 @@ public class InstantlyLeadDataType inherits HashDataType {
                 "desc": "The UUID of the lead list this lead belongs to",
             },
             "email_open_count": {
-                "display_name": "Email Open Count",
+                "display_name": "Email open count",
                 "short_desc": "Open count",
                 "type": IntOrNothingType,
                 "desc": "The number of times emails to this lead have been opened (read-only)",
             },
             "email_reply_count": {
-                "display_name": "Email Reply Count",
+                "display_name": "Email reply count",
                 "short_desc": "Reply count",
                 "type": IntOrNothingType,
                 "desc": "The number of email replies from this lead (read-only)",
             },
             "email_click_count": {
-                "display_name": "Email Click Count",
+                "display_name": "Email click count",
                 "short_desc": "Click count",
                 "type": IntOrNothingType,
                 "desc": "The number of email link clicks from this lead (read-only)",

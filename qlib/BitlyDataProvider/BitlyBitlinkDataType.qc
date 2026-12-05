@@ -38,7 +38,7 @@ public class BitlyBitlinkDataType inherits HashDataType {
             },
             "link": {
                 "type": UriType,
-                "display_name": "Short Link",
+                "display_name": "Short link",
                 "short_desc": "The shortened URL",
                 "desc": "The shortened Bitly URL",
             },
@@ -86,7 +86,7 @@ public class BitlyBitlinkDataType inherits HashDataType {
             },
             "custom_bitlinks": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Custom Bitlinks",
+                "display_name": "Custom bitlinks",
                 "short_desc": "Custom back-halves",
                 "desc": "A list of custom back-half URLs associated with this bitlink",
             },

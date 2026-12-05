@@ -40,7 +40,7 @@
           "message": "Poštová schránka na prehľadanie; schránka sa vyberie pred spustením vyhľadávania"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kritériá vyhľadávania"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Voliteľná znaková sada pre kritériá vyhľadávania; potrebná iba vtedy, keď kritériá obsahujú text mimo ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Iba na čítanie?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "UID správy na získanie, ako ho vrátilo vyhľadávanie"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Označiť ako prečítané?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "UID správy obsahujúcej túto časť"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Časť MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Referenčný názov; zvyčajne sa ponecháva prázdny"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Iba odoberané?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Presunúť alebo skopírovať správy do inej poštovej schránky.\n\nPresunutie spracovanej pošty do archívnej schránky udržuje pracovnú schránku malú a jasne určuje, čo už bolo spracované. Servery bez podpory `MOVE` sa obsluhujú ekvivalentnou sekvenciou kopírovania a vymazania"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Zdrojová poštová schránka"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "UID správ na presunutie"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Cieľová poštová schránka"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Poštová schránka, do ktorej sa majú správy presunúť; musí už existovať"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Iba kopírovať?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Poštová schránka, v ktorej sa majú sledovať nové správy"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kritériá vyhľadávania"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Ako často kontrolovať nové správy, v sekundách.\n\nNa serveroch, ktoré podporujú `IDLE`, toto určuje iba maximálny čas čakania pripojenia pred ďalšou kontrolou; nová pošta sa stále hlási hneď, ako ju server odošle"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Označiť ako prečítané?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Nastaviť príznak `\\Seen` na každej nahlásenej správe.\n\nUžitočné s kritériom `UNSEEN`, aby sa správa po spracovaní znova nebrala do úvahy"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Vymazať správy?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Poštová schránka, v ktorej sa majú sledovať nové správy"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Kritériá vyhľadávania"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Ako často kontrolovať nové správy, v sekundách.\n\nNa serveroch, ktoré podporujú `IDLE`, toto určuje iba maximálny čas čakania pripojenia pred ďalšou kontrolou; nová pošta sa stále hlási hneď, ako ju server odošle"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Označiť ako prečítané?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Nastaviť príznak `\\Seen` na každej nahlásenej správe.\n\nUžitočné s kritériom `UNSEEN`, aby sa správa po spracovaní znova nebrala do úvahy"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Vymazať správy?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Označiť každú nahlásenú správu príznakom `\\Deleted` a natrvalo ju odstrániť (expunge) po vyvolaní jej udalosti.\n\n**Týmto sa pošta zo servera natrvalo odstráni**; radšej použite `mark_seen` alebo presun do inej poštovej schránky, pokiaľ schránka nie je front, ktorý sa má vyprázdňovať.\n\nSpráva sa natrvalo odstráni hneď po **vyvolaní** jej udalosti, čo nie je to isté, ako keď ju konzument **spracoval**. Ak vyvolanie udalosti vyvolá výnimku, správa zostane na mieste pre ďalší prechod, ale konzument, ktorý udalosť prijme a potom zlyhá, vyprší mu časový limit alebo sa reštartuje počas spracovania, už stratil jedinú kópiu. Pri úlohách, kde sa zdrojová správa nesmie stratiť, nechajte túto možnosť nenastavenú a konajte z konzumenta až po úspešnom spracovaní: každá udalosť nesie svoje `uid` a akcie `set-flags` a `move-messages` ho prijímajú"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Vzor súboru prílohy"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Voliteľný vzor názvu súboru (glob) na porovnanie príloh.\n\nAk nie je nastavený, nahlási sa každá príloha; ak je nastavený, nahlásia sa iba prílohy, ktorých názov súboru vyhovuje, takže poštovú schránku so zmiešaným obsahom možno zúžiť iba na požadované súbory (napr.: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Ignorovať veľkosť písmen vo vzore?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Priradiť vzor názvu súboru bez ohľadu na veľkosť písmen; ignoruje sa, keď nie je nastavené `attachment_glob`"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Načítať údaje prílohy?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

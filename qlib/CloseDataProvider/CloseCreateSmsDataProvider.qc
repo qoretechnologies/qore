@@ -39,14 +39,14 @@ public class CloseCreateSmsRequestDataType inherits HashDataType {
             },
             "local_phone": {
                 "type": StringType,
-                "display_name": "Local Phone",
+                "display_name": "Local phone",
                 "short_desc": "Local phone number",
                 "desc": "The local phone number to send the SMS from",
                 "required": True,
             },
             "remote_phone": {
                 "type": StringOrNothingType,
-                "display_name": "Remote Phone",
+                "display_name": "Remote phone",
                 "short_desc": "Remote phone number",
                 "desc": "The remote phone number to send the SMS to",
             },

@@ -35,14 +35,14 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
 
         const ConstructorOptions = {
             "url": <DataProviderOptionInfo>{
-                "display_name": "Resource Endpoint",
+                "display_name": "Resource endpoint",
                 "short_desc": "Azure OpenAI resource endpoint",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Azure OpenAI resource endpoint, e.g. "
                     "`https://my-resource.openai.azure.com`",
             },
             "azure_api_version": <DataProviderOptionInfo>{
-                "display_name": "Legacy API Version",
+                "display_name": "Legacy API version",
                 "short_desc": "Azure OpenAI REST API version",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Dated version for legacy deployment routes. Generated actions use their own v1 API version.",
@@ -60,9 +60,9 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                     <AllowedValueInfo>{"value": "api_key",
                         "display_name": "API Key"},
                     <AllowedValueInfo>{"value": "entra_client_credentials",
-                        "display_name": "Entra Client Credentials"},
+                        "display_name": "Entra client credentials"},
                     <AllowedValueInfo>{"value": "entra_managed_identity",
-                        "display_name": "Entra Managed Identity"},
+                        "display_name": "Entra managed identity"},
                 ),
             },
             "api_key": <DataProviderOptionInfo>{
@@ -74,27 +74,27 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 "sensitive": True,
             },
             "azure_tenant_id": <DataProviderOptionInfo>{
-                "display_name": "Entra Tenant ID",
+                "display_name": "Entra tenant ID",
                 "short_desc": "Entra tenant ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Entra tenant ID (GUID or domain). Required for "
                     "`entra_client_credentials`",
             },
             "azure_client_id": <DataProviderOptionInfo>{
-                "display_name": "Entra Client ID",
+                "display_name": "Entra client ID",
                 "short_desc": "Entra app client ID / managed-identity client ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Entra app client ID for client_credentials, or "
                     "optional user-assigned managed-identity client ID",
             },
             "azure_managed_identity_client_id": <DataProviderOptionInfo>{
-                "display_name": "Managed Identity Client ID",
+                "display_name": "Managed identity client ID",
                 "short_desc": "Optional user-assigned managed identity",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Client ID of a user-assigned managed identity. Omit it to use the system-assigned identity.",
             },
             "azure_client_secret": <DataProviderOptionInfo>{
-                "display_name": "Entra Client Secret",
+                "display_name": "Entra client secret",
                 "short_desc": "Entra app client secret",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Entra app client secret. Required for "
@@ -102,7 +102,7 @@ public class AzureOpenAiDataProviderCommon inherits DataProvider::AbstractDataPr
                 "sensitive": True,
             },
             "azure_entra_scope": <DataProviderOptionInfo>{
-                "display_name": "Entra Scope",
+                "display_name": "Entra scope",
                 "short_desc": "OAuth2 scope",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Leave empty to select the token scope for this endpoint automatically. "

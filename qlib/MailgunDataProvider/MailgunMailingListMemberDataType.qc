@@ -32,7 +32,7 @@ public class MailgunMailingListDataType inherits HashDataType {
         const Fields = {
             "address": {
                 "type": StringType,
-                "display_name": "List Address",
+                "display_name": "List address",
                 "short_desc": "The mailing list email address",
                 "desc": "The email address of the mailing list",
                 "example_value": "developers@lists.example.com",
@@ -53,21 +53,21 @@ public class MailgunMailingListDataType inherits HashDataType {
             },
             "access_level": {
                 "type": StringOrNothingType,
-                "display_name": "Access Level",
+                "display_name": "Access level",
                 "short_desc": "Who can post to the list",
                 "desc": "The access level for posting (`readonly`, `members`, `everyone`)",
                 "example_value": "members",
             },
             "reply_preference": {
                 "type": StringOrNothingType,
-                "display_name": "Reply Preference",
+                "display_name": "Reply preference",
                 "short_desc": "Reply-to behavior",
                 "desc": "How replies are handled (`list` or `sender`)",
                 "example_value": "list",
             },
             "members_count": {
                 "type": IntOrNothingType,
-                "display_name": "Members Count",
+                "display_name": "Members count",
                 "short_desc": "Number of members",
                 "desc": "The total number of members in the list",
                 "example_value": 150,
@@ -95,7 +95,7 @@ public class MailgunMailingListMemberDataType inherits HashDataType {
         const Fields = {
             "address": {
                 "type": StringType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Member's email address",
                 "desc": "The email address of the member",
                 "example_value": "user@example.com",

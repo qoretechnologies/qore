@@ -62,7 +62,7 @@ public class TableauProjectDataType inherits HashDataType {
             },
             "contentPermissions": {
                 "type": StringOrNothingType,
-                "display_name": "Content Permissions",
+                "display_name": "Content permissions",
                 "short_desc": "The content permissions mode",
                 "desc": "The content permissions mode",
             },
@@ -74,7 +74,7 @@ public class TableauProjectDataType inherits HashDataType {
             },
             "topLevelProject": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Top Level Project",
+                "display_name": "Top level project",
                 "short_desc": "Whether this is a top-level project",
                 "desc": "Whether this is a top-level project",
             },

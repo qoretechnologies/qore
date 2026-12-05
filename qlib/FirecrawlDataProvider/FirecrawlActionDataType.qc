@@ -44,7 +44,7 @@ public class FirecrawlActionDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Action Type",
+                "display_name": "Action type",
                 "short_desc": "The type of browser action to perform",
                 "desc": "The type of browser action to perform.\n\n"
                     "**Available actions**:\n"
@@ -64,7 +64,7 @@ public class FirecrawlActionDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "wait", "display_name": "Wait"},
                     <AllowedValueInfo>{"value": "click", "display_name": "Click"},
                     <AllowedValueInfo>{"value": "write", "display_name": "Write"},
-                    <AllowedValueInfo>{"value": "press", "display_name": "Press Key"},
+                    <AllowedValueInfo>{"value": "press", "display_name": "Press key"},
                     <AllowedValueInfo>{"value": "scroll", "display_name": "Scroll"},
                     <AllowedValueInfo>{"value": "screenshot", "display_name": "Screenshot"},
                     <AllowedValueInfo>{"value": "scrape", "display_name": "Scrape"},
@@ -122,7 +122,7 @@ public class FirecrawlActionDataType inherits HashDataType {
                 ),
             },
             "fullPage": {
-                "display_name": "Full Page",
+                "display_name": "Full page",
                 "short_desc": "Capture the full page",
                 "desc": "If `True`, captures the full scrollable page. Used by the "
                     "`screenshot` action. Defaults to `False`",
@@ -145,7 +145,7 @@ public class FirecrawlActionDataType inherits HashDataType {
                 "example_value": {"width": 1280, "height": 720},
             },
             "all": {
-                "display_name": "All Matches",
+                "display_name": "All matches",
                 "short_desc": "Click all matching elements",
                 "desc": "If `True`, all elements matching the `selector` are clicked instead "
                     "of just the first match. Used by the `click` action. Defaults to `False`",

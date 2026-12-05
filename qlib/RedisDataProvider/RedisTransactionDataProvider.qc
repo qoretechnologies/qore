@@ -155,7 +155,7 @@ public class RedisTransactionRequestDataType inherits DataProvider::HashDataType
                 "example_value": ("key1", "key2"),
             },
             "watch_keys": {
-                "display_name": "Watch Keys",
+                "display_name": "Watch keys",
                 "short_desc": "Keys to watch",
                 "desc": "Keys to watch before execute_transaction",
                 "type": SoftListOrNothingType,

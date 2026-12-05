@@ -46,7 +46,7 @@ public class QoreSelectFieldsProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field List",
+                "display_name": "Field list",
                 "short_desc": "Field specs to select",
                 "desc": "A list of field specifications; use `name` to keep a field as-is, "
                     "or `new_name=old_name` to rename a field (e.g. `name`, `email`, "

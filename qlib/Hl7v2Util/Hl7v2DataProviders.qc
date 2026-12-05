@@ -37,7 +37,7 @@ public namespace Hl7v2Util {
                     "desc": "Path to a file containing one HL7 v2 message.",
                 },
                 "data": <DataProviderOptionInfo>{
-                    "display_name": "HL7 v2 Data",
+                    "display_name": "HL7 v2 data",
                     "short_desc": "HL7 v2 message data as a string",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Inline HL7 v2 message data. Use this option when the message is already in memory.",

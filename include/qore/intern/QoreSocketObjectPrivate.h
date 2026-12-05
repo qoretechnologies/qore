@@ -644,6 +644,10 @@ public:
     //! Debug-only: the next SSL write fails with SSL_ERROR_SSL while errno holds EPIPE
     DLLLOCAL void dbgForceSslErrorSslAtNextWrite();
 
+    //! Debug-only: the next SSL read fails with SSL_ERROR_SSL and an empty error queue, as OpenSSL 4.0 refuses an
+    //! operation on a connection that an earlier fatal error ended
+    DLLLOCAL void dbgForceSslReadRefused();
+
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection
     DLLLOCAL void dbgForceStagedWriteFailure();

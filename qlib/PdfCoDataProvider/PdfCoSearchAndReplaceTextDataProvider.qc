@@ -46,7 +46,7 @@ public class PdfCoSearchAndReplaceTextRequestDataType inherits HashDataType {
             },
             "searchStrings": {
                 "type": new ListDataType("SearchStrings", SoftStringType, False),
-                "display_name": "Search Strings",
+                "display_name": "Search strings",
                 "short_desc": "Strings to search for in the PDF",
                 "desc": "Array of strings to search for in the PDF document. Each entry "
                     "matches a corresponding entry in `replaceStrings` by index.",
@@ -55,7 +55,7 @@ public class PdfCoSearchAndReplaceTextRequestDataType inherits HashDataType {
             },
             "replaceStrings": {
                 "type": new ListDataType("ReplaceStrings", SoftStringType, False),
-                "display_name": "Replace Strings",
+                "display_name": "Replace strings",
                 "short_desc": "Replacement strings paired with searchStrings by index",
                 "desc": "Array of replacement strings paired with `searchStrings` by index. "
                     "Must have the same number of entries as `searchStrings`.",
@@ -71,13 +71,13 @@ public class PdfCoSearchAndReplaceTextRequestDataType inherits HashDataType {
             },
             "caseSensitive": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Case Sensitive",
+                "display_name": "Case sensitive",
                 "short_desc": "Use case-sensitive matching",
                 "desc": "Set to `False` to disable case-sensitive matching (default: `True`)",
             },
             "replacementLimit": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Replacement Limit",
+                "display_name": "Replacement limit",
                 "short_desc": "Maximum number of replacements per search string",
                 "desc": "Maximum number of replacements to perform for each entry. `0` means "
                     "unlimited (default: `0`).",
@@ -103,7 +103,7 @@ public class PdfCoSearchAndReplaceTextRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

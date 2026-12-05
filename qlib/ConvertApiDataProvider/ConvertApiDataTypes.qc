@@ -41,7 +41,7 @@ public class ConvertApiFileResultDataType inherits HashDataType {
             },
             "FileExt": {
                 "type": StringOrNothingType,
-                "display_name": "File Extension",
+                "display_name": "File extension",
                 "short_desc": "The extension of the output file",
                 "desc": "The extension of the output file, for example `pdf`",
             },
@@ -67,7 +67,7 @@ public class ConvertApiFileResultDataType inherits HashDataType {
             },
             "FileData": {
                 "type": BinaryOrNothingType,
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "The content of the output file",
                 "desc": "The content of the output file as binary data; only set when `store_file` is `False` "
                     "(the default)",
@@ -91,7 +91,7 @@ public class ConvertApiConversionResponseDataType inherits HashDataType {
         const Fields = {
             "ConversionCost": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Conversion Cost",
+                "display_name": "Conversion cost",
                 "short_desc": "The number of conversions charged for the request",
                 "desc": "The number of conversions charged to the ConvertAPI account for this request",
             },
@@ -208,7 +208,7 @@ public class ConvertApiConverterInfoResponseDataType inherits HashDataType {
             },
             "ConverterGroup": {
                 "type": StringOrNothingType,
-                "display_name": "Converter Group",
+                "display_name": "Converter group",
                 "short_desc": "The converter group",
                 "desc": "The converter group, for example `Microsoft Office` or `PDF Tools`",
             },
@@ -220,19 +220,19 @@ public class ConvertApiConverterInfoResponseDataType inherits HashDataType {
             },
             "SourceFileFormats": {
                 "type": ConvertApiStringListType,
-                "display_name": "Source File Formats",
+                "display_name": "Source file formats",
                 "short_desc": "The source formats of the converter",
                 "desc": "The source formats of the converter",
             },
             "SourceExtensions": {
                 "type": ConvertApiStringListType,
-                "display_name": "Source Extensions",
+                "display_name": "Source extensions",
                 "short_desc": "The file extensions accepted by the converter",
                 "desc": "The file name extensions accepted by the converter, for example `doc` and `docx`",
             },
             "DestinationFileFormats": {
                 "type": ConvertApiStringListType,
-                "display_name": "Destination File Formats",
+                "display_name": "Destination file formats",
                 "short_desc": "The destination formats of the converter",
                 "desc": "The destination formats of the converter",
             },

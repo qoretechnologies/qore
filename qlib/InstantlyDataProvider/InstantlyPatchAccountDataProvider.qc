@@ -39,13 +39,13 @@ public class InstantlyPatchAccountRequestDataType inherits HashDataType {
             },
             "daily_limit": {
                 "type": IntOrNothingType,
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Email sending limit per day",
                 "desc": "The maximum number of emails that can be sent per day from this account",
             },
             "tracking_domain": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Domain",
+                "display_name": "Tracking domain",
                 "short_desc": "Custom tracking domain",
                 "desc": "The custom tracking domain to configure for this account",
             },

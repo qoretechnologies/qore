@@ -35,14 +35,14 @@ public const SearchTopLevelFields = {
     },
     "size": {
         "type": IntOrNothingType,
-        "display_name": "Result Size",
+        "display_name": "Result size",
         "short_desc": "Number of hits to return",
         "desc": "The number of search hits to return",
         "example_value": 10,
     },
     "_source": {
         "type": AutoType,
-        "display_name": "Source Fields",
+        "display_name": "Source fields",
         "short_desc": "Source field selection",
         "desc": "Optional `_source` selection for returned documents; accepts OpenSearch-compatible boolean, "
             "string, list, or hash values",
@@ -50,14 +50,14 @@ public const SearchTopLevelFields = {
     },
     "track_total_hits": {
         "type": AutoType,
-        "display_name": "Track Total Hits",
+        "display_name": "Track total hits",
         "short_desc": "Total hit tracking",
         "desc": "Optional total-hit tracking control; accepts OpenSearch-compatible boolean or integer values",
         "example_value": True,
     },
     "search_pipeline": {
         "type": StringOrNothingType,
-        "display_name": "Search Pipeline",
+        "display_name": "Search pipeline",
         "short_desc": "Search pipeline name",
         "desc": "Optional search pipeline to use when executing the search",
         "example_value": "semantic-search-pipeline",

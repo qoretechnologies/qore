@@ -56,7 +56,7 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "mobile_number": {
                 "type": StringOrNothingType,
-                "display_name": "Mobile Number",
+                "display_name": "Mobile number",
                 "short_desc": "Mobile phone number",
                 "desc": "The mobile phone number of the contact",
             },
@@ -92,7 +92,7 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "zipcode": {
                 "type": StringOrNothingType,
-                "display_name": "Zip Code",
+                "display_name": "Zip code",
                 "short_desc": "Postal code",
                 "desc": "The postal or zip code of the contact",
             },
@@ -128,7 +128,7 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "lead_source_id": {
                 "type": IntOrNothingType,
-                "display_name": "Lead Source ID",
+                "display_name": "Lead source ID",
                 "short_desc": "Lead source identifier",
                 "desc": "The ID of the lead source for this contact",
             },
@@ -152,7 +152,7 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "lifecycle_stage_id": {
                 "type": IntOrNothingType,
-                "display_name": "Lifecycle Stage ID",
+                "display_name": "Lifecycle stage ID",
                 "short_desc": "Lifecycle stage identifier",
                 "desc": "The ID of the contact's lifecycle stage",
             },
@@ -215,7 +215,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "mobile_number": {
                 "type": StringOrNothingType,
-                "display_name": "Mobile Number",
+                "display_name": "Mobile number",
                 "short_desc": "Mobile phone number",
                 "desc": "The mobile phone number of the contact",
                 "preselected": True,
@@ -253,7 +253,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "zipcode": {
                 "type": StringOrNothingType,
-                "display_name": "Zip Code",
+                "display_name": "Zip code",
                 "short_desc": "Postal code",
                 "desc": "The postal or zip code of the contact",
             },
@@ -296,7 +296,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "lead_source_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Lead Source ID",
+                "display_name": "Lead source ID",
                 "short_desc": "Lead source identifier",
                 "desc": "The ID of the lead source",
                 "ref_data": "lead_sources",
@@ -324,7 +324,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "lifecycle_stage_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Lifecycle Stage ID",
+                "display_name": "Lifecycle stage ID",
                 "short_desc": "Lifecycle stage identifier",
                 "desc": "The ID of the contact's lifecycle stage",
                 "ref_data": "lifecycle_stages",

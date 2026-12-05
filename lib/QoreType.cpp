@@ -49,14 +49,6 @@ QoreString EmptyListString("<EMPTY LIST>", nullptr);
 
 static qore_type_t lastid = QORE_NUM_TYPES;
 
-class QoreTypeManager {
-public:
-   DLLLOCAL QoreTypeManager() {}
-   DLLLOCAL ~QoreTypeManager() {}
-};
-
-static QoreTypeManager QTM;
-
 // default value nodes for builtin types
 QoreNothingNode Nothing;
 QoreNullNode Null;

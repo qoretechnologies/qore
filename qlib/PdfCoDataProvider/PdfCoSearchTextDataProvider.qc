@@ -54,14 +54,14 @@ public class PdfCoSearchTextRequestDataType inherits HashDataType {
             },
             "regexSearch": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Regex Search",
+                "display_name": "Regex search",
                 "short_desc": "Treat searchString as a regular expression",
                 "desc": "Set to `True` to interpret `searchString` as a regular expression "
                     "(default: `False`)",
             },
             "wordMatchingMode": {
                 "type": StringOrNothingType,
-                "display_name": "Word Matching Mode",
+                "display_name": "Word matching mode",
                 "short_desc": "Word boundary matching mode",
                 "desc": "Word boundary matching mode for the search",
                 "allowed_values": (
@@ -70,11 +70,11 @@ public class PdfCoSearchTextRequestDataType inherits HashDataType {
                         "desc": "Exact substring match (default)",
                     },
                     <AllowedValueInfo>{
-                        "value": "SmartMatch", "display_name": "Smart Match",
+                        "value": "SmartMatch", "display_name": "Smart match",
                         "desc": "Flexible word boundary match",
                     },
                     <AllowedValueInfo>{
-                        "value": "ExactMatch", "display_name": "Exact Match",
+                        "value": "ExactMatch", "display_name": "Exact match",
                         "desc": "Strict whole-word match",
                     },
                 ),
@@ -107,7 +107,7 @@ public class PdfCoSearchTextRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

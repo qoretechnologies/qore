@@ -74,7 +74,7 @@ public class MailgunBaseEventDataType inherits HashDataType {
             },
             "user-variables": {
                 "type": AutoHashOrNothingType,
-                "display_name": "User Variables",
+                "display_name": "User variables",
                 "short_desc": "Custom variables",
                 "desc": "Custom variables attached to the message",
             },
@@ -100,13 +100,13 @@ public class MailgunClickedEventDataType inherits MailgunBaseEventDataType {
             },
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "Clicker's IP",
                 "desc": "The IP address of the clicker",
             },
             "client-info": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Client Info",
+                "display_name": "Client info",
                 "short_desc": "Client information",
                 "desc": "Information about the client (browser, OS, device)",
             },
@@ -132,7 +132,7 @@ public class MailgunDeliveredEventDataType inherits MailgunBaseEventDataType {
         const DeliveryFields = {
             "delivery-status": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Delivery Status",
+                "display_name": "Delivery status",
                 "short_desc": "Delivery status details",
                 "desc": "Details about the delivery status including SMTP response",
             },
@@ -158,13 +158,13 @@ public class MailgunOpenedEventDataType inherits MailgunBaseEventDataType {
         const OpenFields = {
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "Opener's IP",
                 "desc": "The IP address of the opener",
             },
             "client-info": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Client Info",
+                "display_name": "Client info",
                 "short_desc": "Client information",
                 "desc": "Information about the client (browser, OS, device)",
             },
@@ -203,7 +203,7 @@ public class MailgunPermanentFailEventDataType inherits MailgunBaseEventDataType
             },
             "delivery-status": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Delivery Status",
+                "display_name": "Delivery status",
                 "short_desc": "Delivery status details",
                 "desc": "Details about the delivery failure including SMTP response",
             },
@@ -244,13 +244,13 @@ public class MailgunUnsubscribedEventDataType inherits MailgunBaseEventDataType 
         const UnsubscribeFields = {
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "User's IP",
                 "desc": "The IP address of the user who unsubscribed",
             },
             "client-info": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Client Info",
+                "display_name": "Client info",
                 "short_desc": "Client information",
                 "desc": "Information about the client (browser, OS, device)",
             },

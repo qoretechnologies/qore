@@ -140,14 +140,14 @@ public class OpenSearchDocumentDeleteRequestDataType inherits DataProvider::Hash
             },
             "if_seq_no": {
                 "type": IntOrNothingType,
-                "display_name": "If Seq No",
+                "display_name": "If seq no",
                 "short_desc": "Required sequence number",
                 "desc": "Only perform the operation if the document has this sequence number",
                 "example_value": 1,
             },
             "if_primary_term": {
                 "type": IntOrNothingType,
-                "display_name": "If Primary Term",
+                "display_name": "If primary term",
                 "short_desc": "Required primary term",
                 "desc": "Only perform the operation if the document has this primary term",
                 "example_value": 1,
@@ -194,7 +194,7 @@ public class OpenSearchDocumentDeleteRequestDataType inherits DataProvider::Hash
             },
             "wait_for_active_shards": {
                 "type": StringOrNothingType,
-                "display_name": "Wait For Active Shards",
+                "display_name": "Wait for active shards",
                 "short_desc": "Required active shards",
                 "desc": "The number of shard copies that must be active before proceeding with the operation "
                     "(default `1`). Set to `all` or any positive integer up to the total number of shards in the "
@@ -259,7 +259,7 @@ public class OpenSearchDocumentDeleteResponseDataType inherits DataProvider::Has
             },
             "_primary_term": {
                 "type": IntType,
-                "display_name": "Primary Term",
+                "display_name": "Primary term",
                 "short_desc": "Primary term",
                 "desc": "The primary term assigned to the document for the indexing operation",
                 "example_value": 1,

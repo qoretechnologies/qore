@@ -61,7 +61,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "ref_data": "orders",
             },
             "date_confirmed_from": <DataProviderOptionInfo>{
-                "display_name": "Date Confirmed From",
+                "display_name": "Date confirmed from",
                 "short_desc": "Filter by confirmation date/time",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return orders confirmed at or after this date/time. The date is "
@@ -82,7 +82,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                     "equal to this value.",
             },
             "get_unconfirmed_orders": <DataProviderOptionInfo>{
-                "display_name": "Include Unconfirmed Orders",
+                "display_name": "Include unconfirmed orders",
                 "short_desc": "Return unconfirmed orders too",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, unconfirmed orders are included in the result set. "
@@ -90,7 +90,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "preselected": True,
             },
             "include_custom_extra_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Custom Extra Fields",
+                "display_name": "Include custom extra fields",
                 "short_desc": "Include custom extra fields",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, custom extra fields are included in the response.",
@@ -109,7 +109,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "desc": "Return orders whose customer email matches the given value.",
             },
             "filter_order_source": <DataProviderOptionInfo>{
-                "display_name": "Filter Order Source",
+                "display_name": "Filter order source",
                 "short_desc": "Filter by source channel",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Return orders originating from a specific source channel.",
@@ -128,7 +128,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "desc": "Return orders from a specific source instance ID.",
             },
             "filter_shop_order_id": <DataProviderOptionInfo>{
-                "display_name": "Filter Shop Order ID",
+                "display_name": "Filter shop order ID",
                 "short_desc": "Filter by shop order identifier",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Return the order(s) whose shop-side identifier matches this value.",
@@ -141,13 +141,13 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                     "matches this value.",
             },
             "include_commission_data": <DataProviderOptionInfo>{
-                "display_name": "Include Commission Data",
+                "display_name": "Include commission data",
                 "short_desc": "Include marketplace commission information",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, commission data is included in the response.",
             },
             "include_connect_data": <DataProviderOptionInfo>{
-                "display_name": "Include Connect Data",
+                "display_name": "Include Connect data",
                 "short_desc": "Include Base Connect / contractor data",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, Base Connect and contractor data is included in the "

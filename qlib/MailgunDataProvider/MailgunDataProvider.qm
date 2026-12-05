@@ -148,7 +148,7 @@ module MailgunDataProvider {
             "output_type": new MailgunMailingListMemberDataType(),
             "options": {
                 "list_address": <ActionOptionInfo>{
-                    "display_name": "Mailing List",
+                    "display_name": "Mailing list",
                     "short_desc": "The mailing list to add the member to",
                     "desc": "Select the mailing list to add the member to",
                     "type": AbstractDataProviderTypeMap."string",
@@ -181,7 +181,7 @@ module MailgunDataProvider {
             "output_type": new MailgunMailingListMemberDataType(),
             "options": {
                 "list_address": <ActionOptionInfo>{
-                    "display_name": "Mailing List",
+                    "display_name": "Mailing list",
                     "short_desc": "The mailing list to get the member from",
                     "desc": "Select the mailing list to get the member from",
                     "type": AbstractDataProviderTypeMap."string",
@@ -211,7 +211,7 @@ module MailgunDataProvider {
             "output_type": new MailgunDeleteMailingListMemberResponseDataType(),
             "options": {
                 "list_address": <ActionOptionInfo>{
-                    "display_name": "Mailing List",
+                    "display_name": "Mailing list",
                     "short_desc": "The mailing list to remove the member from",
                     "desc": "Select the mailing list to remove the member from",
                     "type": AbstractDataProviderTypeMap."string",
@@ -243,7 +243,7 @@ module MailgunDataProvider {
             },
             "options": {
                 "list_address": <ActionOptionInfo>{
-                    "display_name": "Mailing List",
+                    "display_name": "Mailing list",
                     "short_desc": "The mailing list to list members from",
                     "desc": "Select the mailing list to list members from",
                     "type": AbstractDataProviderTypeMap."string",

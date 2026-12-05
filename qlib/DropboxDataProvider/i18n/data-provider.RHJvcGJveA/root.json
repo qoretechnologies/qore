@@ -352,8 +352,8 @@
           "message": "Lists the files and folders in a folder.\n\nResults are paginated; when `has_more` is returned, pass the returned `cursor` back in `cursor` to retrieve the following page.  A cursor already carries the folder and the recursion flag, so the other options are ignored when one is supplied."
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
-          "message": "Folder Path"
+          "source": "Folder path",
+          "message": "Folder path"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
           "source": "The folder to list",
@@ -424,8 +424,8 @@
           "message": "The text to search for, in file names and, for supported file types, in content"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
-          "message": "Folder Path"
+          "source": "Folder path",
+          "message": "Folder path"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
           "source": "Search only within this folder",
@@ -436,8 +436,8 @@
           "message": "Search only within this folder and its subfolders; the empty string searches the whole account"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
-          "message": "Maximum Results"
+          "source": "Maximum results",
+          "message": "Maximum results"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
           "source": "The maximum number of matches to return",
@@ -472,8 +472,8 @@
           "message": "Best matches first"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
-          "message": "Last Modified"
+          "source": "Last modified",
+          "message": "Last modified"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
           "source": "Most recently modified first",
@@ -532,8 +532,8 @@
           "message": "The `cursor` value returned by a previous search, used to retrieve the following page.\n\nA cursor already carries the query and every option it was created with, so when it is set the other options are ignored"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
-          "message": "File Name Only"
+          "source": "File name only",
+          "message": "File name only"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
           "source": "Match on the file name only, not on content",
@@ -544,8 +544,8 @@
           "message": "Match on the file name only, rather than also searching inside file content"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
-          "message": "File Extensions"
+          "source": "File extensions",
+          "message": "File extensions"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
           "source": "Match only files with these extensions",
@@ -628,8 +628,8 @@
           "message": "The file to upload, including its name and content"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -748,8 +748,8 @@
           "message": "The filename"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
-          "message": "Destination Path"
+          "source": "Destination path",
+          "message": "Destination path"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
           "source": "The path to store the file at",
@@ -760,8 +760,8 @@
           "message": "The full path to store the file at, including the file name; if not set, the file's own name is used and the file is stored in the account root"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
-          "message": "Write Mode"
+          "source": "Write mode",
+          "message": "Write mode"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
           "source": "What to do when a file already exists at the path",
@@ -796,8 +796,8 @@
           "message": "Replace any existing file at the path; **the previous content is only recoverable through the file's revision history**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -808,8 +808,8 @@
           "message": "Choose a name that does not conflict rather than failing when a file already exists at the destination"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
-          "message": "Mute Notification"
+          "source": "Mute notification",
+          "message": "Mute notification"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
           "source": "Do not notify the user about this change",
@@ -832,8 +832,8 @@
           "message": "Creates a file directly from text content, without needing a file.\n\nUseful for writing generated reports, manifests, and notes."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
-          "message": "Destination Path"
+          "source": "Destination path",
+          "message": "Destination path"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
           "source": "The path to create the file at",
@@ -856,8 +856,8 @@
           "message": "The text content for the new file"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
-          "message": "Write Mode"
+          "source": "Write mode",
+          "message": "Write mode"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
           "source": "What to do when a file already exists at the path",
@@ -892,8 +892,8 @@
           "message": "Replace any existing file at the path; **the previous content is only recoverable through the file's revision history**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -904,8 +904,8 @@
           "message": "Choose a name that does not conflict rather than failing when a file already exists at the destination"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
-          "message": "Mute Notification"
+          "source": "Mute notification",
+          "message": "Mute notification"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
           "source": "Do not notify the user about this change",
@@ -952,8 +952,8 @@
           "message": "Creates a folder, creating any parent folders that do not yet exist."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
-          "message": "Folder Path"
+          "source": "Folder path",
+          "message": "Folder path"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
           "source": "The path of the folder to create",
@@ -964,8 +964,8 @@
           "message": "The full path of the folder to create; parent folders are created as needed"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -1012,8 +1012,8 @@
           "message": "Copies a file or folder to a new path; copying a folder copies everything in it."
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
-          "message": "Source Path"
+          "source": "Source path",
+          "message": "Source path"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
           "source": "The path of the file or folder to copy",
@@ -1024,8 +1024,8 @@
           "message": "The path of the file or folder to copy"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
-          "message": "Destination Path"
+          "source": "Destination path",
+          "message": "Destination path"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
           "source": "The path to copy to",
@@ -1036,8 +1036,8 @@
           "message": "The full path to copy to, including the new name"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -1060,8 +1060,8 @@
           "message": "Relocates an existing Dropbox file or folder from its source path to a destination path without uploading new file content. A destination with a different name in the same folder renames the existing item."
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
-          "message": "Source Path"
+          "source": "Source path",
+          "message": "Source path"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
           "source": "The path of the file or folder to move",
@@ -1072,8 +1072,8 @@
           "message": "The path of the file or folder to move"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
-          "message": "Destination Path"
+          "source": "Destination path",
+          "message": "Destination path"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
           "source": "The path to move to",
@@ -1084,8 +1084,8 @@
           "message": "The full path to move to, including the new name; a move to a different name in the same folder renames the file"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -1132,8 +1132,8 @@
           "message": "How the file is identified: by whatever is now at the path, or by the file itself"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
-          "message": "By Path"
+          "source": "By path",
+          "message": "By path"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
           "source": "Return revisions of whatever file is now at the path",
@@ -1144,8 +1144,8 @@
           "message": "Return revisions of whatever file is now at the path; if the file was deleted and another was created with the same name, the revisions of the new file are returned"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
-          "message": "By File ID"
+          "source": "By file ID",
+          "message": "By file ID"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
           "source": "Return revisions of the file itself, wherever it now lives",
@@ -1252,8 +1252,8 @@
           "message": "Anyone with the link can view the file, without signing in; **this makes the file publicly reachable**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
-          "message": "Team Only"
+          "source": "Team only",
+          "message": "Team only"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
           "source": "Only members of the same Dropbox team can view the file",
@@ -1264,8 +1264,8 @@
           "message": "Only members of the same Dropbox team can view the file; requires a Dropbox Business account"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
-          "message": "Password Protected"
+          "source": "Password protected",
+          "message": "Password protected"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
           "source": "Anyone with the link and the password can view the file",
@@ -1276,8 +1276,8 @@
           "message": "Anyone with the link and the password can view the file; requires a paid Dropbox account, and the password must be set in `link_password`"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
-          "message": "Link Password"
+          "source": "Link password",
+          "message": "Link password"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
           "source": "The password required to use the link",
@@ -1324,8 +1324,8 @@
           "message": "List only links to this file or folder; if not set, all of the account's links are listed"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
-          "message": "Direct Links Only"
+          "source": "Direct links only",
+          "message": "Direct links only"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
           "source": "Exclude links inherited from a parent folder",
@@ -1468,8 +1468,8 @@
           "message": "A file being fetched from a URL by `save-url`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
-          "message": "Batch Delete"
+          "source": "Batch delete",
+          "message": "Batch delete"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
           "source": "A batch delete",
@@ -1480,8 +1480,8 @@
           "message": "A batch delete started by `delete-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
-          "message": "Batch Move"
+          "source": "Batch move",
+          "message": "Batch move"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
           "source": "A batch move",
@@ -1492,8 +1492,8 @@
           "message": "A batch move started by `move-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
-          "message": "Batch Copy"
+          "source": "Batch copy",
+          "message": "Batch copy"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
           "source": "A batch copy",
@@ -1552,8 +1552,8 @@
           "message": "The operations to perform, as a list of hashes each carrying `from_path` and `to_path`.\n\n**Example**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -1588,8 +1588,8 @@
           "message": "The operations to perform, as a list of hashes each carrying `from_path` and `to_path`.\n\n**Example**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
-          "message": "Auto-Rename"
+          "source": "Auto-rename",
+          "message": "Auto-rename"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
           "source": "Rename rather than fail when the destination is taken",
@@ -1852,8 +1852,8 @@
           "message": "The file to share, as a Dropbox file ID (`id:...`) or a path"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
-          "message": "Email Addresses"
+          "source": "Email addresses",
+          "message": "Email addresses"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
           "source": "The people to grant access to",
@@ -1864,8 +1864,8 @@
           "message": "The email addresses of the people to grant access to"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
-          "message": "Access Level"
+          "source": "Access level",
+          "message": "Access level"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
           "source": "The level of access to grant",
@@ -2092,8 +2092,8 @@
           "message": "Only files that have been deleted and are still recoverable"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
-          "message": "Filename Only"
+          "source": "Filename only",
+          "message": "Filename only"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
           "source": "Match names only, not content",
@@ -2128,8 +2128,8 @@
           "message": "Best matches first"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
-          "message": "Last Modified"
+          "source": "Last modified",
+          "message": "Last modified"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
           "source": "Most recently modified first",
@@ -2140,8 +2140,8 @@
           "message": "Most recently modified first"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
-          "message": "File Extensions"
+          "source": "File extensions",
+          "message": "File extensions"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
           "source": "Match only these file extensions",
@@ -2212,8 +2212,8 @@
           "message": "Watch the contents of subfolders as well as of the folder itself.\n\nThis widens both what is reported and the index the watch keeps to tell a new file from a modified one, so leave it clear when only one folder matters"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
-          "message": "Maximum Tracked Entries"
+          "source": "Maximum tracked entries",
+          "message": "Maximum tracked entries"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
           "source": "How many entry identities the watch remembers",
@@ -2272,8 +2272,8 @@
           "message": "Watch the contents of subfolders as well as of the folder itself.\n\nThis widens both what is reported and the index the watch keeps to tell a new file from a modified one, so leave it clear when only one folder matters"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
-          "message": "Maximum Tracked Entries"
+          "source": "Maximum tracked entries",
+          "message": "Maximum tracked entries"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
           "source": "How many entry identities the watch remembers",
@@ -2332,8 +2332,8 @@
           "message": "Watch the contents of subfolders as well as of the folder itself.\n\nThis widens both what is reported and the index the watch keeps to tell a new file from a modified one, so leave it clear when only one folder matters"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
-          "message": "Maximum Tracked Entries"
+          "source": "Maximum tracked entries",
+          "message": "Maximum tracked entries"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
           "source": "How many entry identities the watch remembers",

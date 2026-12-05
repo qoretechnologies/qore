@@ -250,7 +250,23 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       scope; @ref Qore::DataBreakpointInfo::last_value "DataBreakpointInfo::last_value" gives the value that the data
       breakpoint saw last, which the debuggers show when they are told that the data breakpoint ended.
     - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
-    - \c thread_local variables cannot be watched.
+    - A \c thread_local variable, which has a value of its own in each thread, is watched in every thread of the
+      program: each thread compares its own value with a snapshot of its own at its debugger events, and a thread
+      that changes its value stops, with the old value of its own and the new one (the debugger gets the thread in
+      the event, as for any stop).  Only the thread changes its value, so no change of it is reported as one of a
+      writer that cannot be stopped: a change that the thread made in the code of another program that imports the
+      variable, or in code that the debugger does not debug, stops the thread at its next debugger event of the
+      program.  A data breakpoint added in a thread of the program, as in a callback of a stopped thread, takes the
+      snapshot of the value of that thread then, and a path through an object in that value watches the member of
+      the object (see above); added in another thread, as the thread of a debug server, it reads no value, and each
+      thread takes its first snapshot at its next debugger event of the program; a change that a thread makes before
+      then (while it is blocked, or runs the code of another program or code that the debugger does not debug) is
+      not seen.  A thread's snapshot ends with the thread: the
+      release of its values when it ends does not stop, and the release of its values between the tasks of a pool
+      worker that clears them is reported as a change at its next debugger event.
+      @ref Qore::DataBreakpointInfo::threads "DataBreakpointInfo::threads" gives the number of threads with a
+      snapshot, and @ref Qore::DataBreakpointInfo::last_value "last_value" the last snapshot, of the thread
+      @ref Qore::DataBreakpointInfo::tid "tid".
     - @ref Qore::DebugProgram::checkDataBreakpoint() "DebugProgram::checkDataBreakpoint()" makes all checks of a data
       breakpoint without adding it, and gives what it would watch.
     - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
@@ -276,7 +292,8 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       \c max_elements, whose stops give the old and new values (see @ref debugging_mcp)
 
     A data breakpoint of a local variable is set while its thread is paused, in a frame of the pause; one of a global
-    variable at any time.  When the frame of a local variable, the object of a member or the last closure of a
+    or \c thread_local variable at any time (with a paused thread, a \c thread_local variable starts with the value of
+    that thread).  When the frame of a local variable, the object of a member or the last closure of a
     closure-bound variable ends, or the value grows beyond its maximum, its data breakpoint is removed, and the
     debuggers are told why, with its last value.  Data breakpoints are not kept in saved sessions, as they refer to
     the variables of a run.
@@ -547,8 +564,7 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and cannot watch
-      \c thread_local variables.
+    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads.
     - Jumping to a line and restarting a frame
       (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled

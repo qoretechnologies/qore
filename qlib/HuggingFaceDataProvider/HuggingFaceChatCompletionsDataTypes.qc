@@ -36,7 +36,7 @@ public class HuggingFaceChatResponseFormatDataType inherits HashDataType {
                 "default_value": "text",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "text", "display_name": "Text"},
-                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON Object"},
+                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON object"},
                 ),
                 "example_value": "json_object",
             },
@@ -134,7 +134,7 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "frequency_penalty": {
-                "display_name": "Frequency Penalty",
+                "display_name": "Frequency penalty",
                 "short_desc": "Penalize tokens by frequency",
                 "desc": "Penalizes new tokens based on their existing frequency in the text so far. "
                     "Values between `-2.0` and `2.0`; positive values decrease the likelihood of "
@@ -142,7 +142,7 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "presence_penalty": {
-                "display_name": "Presence Penalty",
+                "display_name": "Presence penalty",
                 "short_desc": "Penalize tokens by presence",
                 "desc": "Penalizes new tokens based on whether they appear in the text so far. "
                     "Values between `-2.0` and `2.0`; positive values increase the likelihood of "
@@ -157,7 +157,7 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Stop sequences",
                 "desc": "Up to 4 sequences where the model will stop generating further tokens",
                 "type": new ListDataType("StopSequences", SoftStringType, True),
@@ -170,14 +170,14 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "type": new HuggingFaceChatResponseFormatDataType(AutoHashOrNothingType),
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "short_desc": "Return log probabilities of output tokens",
                 "desc": "Whether to return log probabilities of the output tokens. If `True`, returns "
                     "the log probabilities of each output token in the `choices` response",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "top_logprobs": {
-                "display_name": "Top Log Probabilities",
+                "display_name": "Top log probabilities",
                 "short_desc": "Number of most likely tokens to return",
                 "desc": "An integer between `0` and `5` specifying the number of most likely tokens "
                     "to return at each token position, each with an associated log probability. "
@@ -314,7 +314,7 @@ public class HuggingFaceChatCompletionsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "system_fingerprint": {
-                "display_name": "System Fingerprint",
+                "display_name": "System fingerprint",
                 "short_desc": "Server-side fingerprint",
                 "desc": "A fingerprint representing the backend configuration the model runs with",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -333,7 +333,7 @@ public class HuggingFaceChatCompletionsResponseDataType inherits HashDataType {
                 "type": HuggingFaceChatUsageDataType,
             },
             "output_text": {
-                "display_name": "Output Text",
+                "display_name": "Output text",
                 "short_desc": "Extracted text from first choice",
                 "desc": "Convenience field: extracted text content from the first choice's message",
                 "type": AbstractDataProviderTypeMap."*string",

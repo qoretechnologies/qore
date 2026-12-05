@@ -364,7 +364,7 @@
           "message": "名前がこの文字列で始まるバケットのみを一覧表示"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果数"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -460,7 +460,7 @@
           "message": "`prefix`以降にこの文字列を含む名前のオブジェクトは`objects`から除外され、代わりに`prefixes`に集約されます。これを`prefix`とともに`/`に設定すると、実際には存在しないフォルダーがあるかのように、バケットを1階層ずつ参照できるようになります"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.display_name": {
-          "source": "Include Trailing Delimiter",
+          "source": "Include trailing delimiter",
           "message": "末尾の区切り文字を含める"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.short_desc": {
@@ -496,7 +496,7 @@
           "message": "名前がこの値よりも辞書順で小さいオブジェクトのみを一覧表示"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.display_name": {
-          "source": "Include Versions",
+          "source": "Include versions",
           "message": "複数バージョンを含める"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.short_desc": {
@@ -508,7 +508,7 @@
           "message": "バージョニングが有効なバケットにのみ存在する、オブジェクトの最新でない世代を含めます。各世代は個別のエントリとして返されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果数"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "オブジェクトを保持しているバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -604,7 +604,7 @@
           "message": "オブジェクトを保持しているバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
@@ -628,7 +628,7 @@
           "message": "オブジェクトのコンテンツとともに配信されるMIMEタイプ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "カスタムメタデータ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.short_desc": {
@@ -640,7 +640,7 @@
           "message": "キー/値ペアとしてのユーザー定義メタデータ。`PATCH`はこれらを既存のメタデータとマージします。キーを削除するには`null`に設定します"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache-Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "オブジェクトのコンテンツとともに配信される`Cache-Control`ヘッダー"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content-Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "オブジェクトのコンテンツとともに配信される`Content-Disposition`ヘッダー"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content-Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "オブジェクトのコンテンツとともに配信される`Content-Encoding`ヘッダー（例: `gzip`）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content-Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "アップロードするコンテンツ（ファイル名、コンテンツ、MIME タイプを含む）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "ファイル名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -892,7 +892,7 @@
           "message": "オブジェクトを保存するMIMEタイプ。省略した場合はファイルのMIMEタイプが使用されます。未設定または`auto`の場合はオブジェクト名から導出され、フォールバックとして`application/octet-stream`が使用されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
+          "source": "Cache control",
           "message": "Cache-Control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "オブジェクトのコンテンツ配信時に使用する `Cache-Control` ヘッダー"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
+          "source": "Content disposition",
           "message": "Content-Disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "オブジェクトのコンテンツ配信時に使用する `Content-Disposition` ヘッダー"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
+          "source": "Content encoding",
           "message": "Content-Encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "オブジェクトのコンテンツ配信時に使用する `Content-Encoding` ヘッダー（例: `gzip`）。これはアップロードされるバイトデータがどのようにエンコード済みであるかを宣言するものであり、圧縮を行うわけではありません"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
+          "source": "Content language",
           "message": "Content-Language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "オブジェクトのコンテンツ配信時に使用する `Content-Language` ヘッダー"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "ストレージクラス"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -952,7 +952,7 @@
           "message": "新しいオブジェクトのストレージクラス: `STANDARD`、`NEARLINE`、`COLDLINE`、または `ARCHIVE`。省略時はバケットのデフォルトが使用されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "カスタムメタデータ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.short_desc": {
@@ -976,7 +976,7 @@
           "message": "ライフサイクルルールで使用可能な、オブジェクトのユーザー指定の日時"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.display_name": {
-          "source": "If Generation Match",
+          "source": "If generation match",
           "message": "世代が一致する場合 (If Generation Match)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "オブジェクトを保持しているバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "オブジェクトを保持しているバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "呼び出し元を経由してコンテンツを転送することなく、Google Cloud Storage内で完全にオブジェクトを別の名前またはバケットにコピーします。\n\n任意のサイズのオブジェクトおよび異なるロケーション、ストレージクラス、または暗号化キー間のコピーを処理します。新しい`destination_storage_class`を使用してオブジェクトを自身にコピーすることで、オブジェクトのストレージクラスが変更されます。"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "ソースバケット"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "コピーするオブジェクトを保持しているバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.display_name": {
-          "source": "Source Object Name",
+          "source": "Source object name",
           "message": "ソースオブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "コピーするオブジェクトの名前（そのまま使用されます）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.display_name": {
-          "source": "Destination Bucket",
+          "source": "Destination bucket",
           "message": "宛先バケット"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "オブジェクトのコピー先となるバケットの名前。ソースバケットと同じでもかまいません"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "宛先オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "コピーに設定する名前（そのまま使用されます）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.display_name": {
-          "source": "Source Generation",
+          "source": "Source generation",
           "message": "ソース世代"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "コピーするソースのコンテンツ世代。省略時はライブバージョンがコピーされます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Destination Storage Class",
+          "source": "Destination storage class",
           "message": "宛先ストレージクラス"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "コピーに設定するMIMEタイプ。省略時はソースのものが保持されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "カスタムメタデータ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "バケットの名前。すべてのソースと宛先は同じバケット内にある必要があります（これは compose に対する Google Cloud Storage の制約です）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
+          "source": "Destination object name",
           "message": "宛先オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "ソースの連結先となるオブジェクトの名前（逐語的に使用されます）。ソースのいずれかを指定することも可能で、その場合はコンテンツが追記されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.display_name": {
-          "source": "Source Object Names",
+          "source": "Source object names",
           "message": "ソースオブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "合成されたオブジェクトが持つべき MIME タイプ。Google Cloud Storage はソースから推測しないため、明示的に設定する必要があります"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
+          "source": "Custom metadata",
           "message": "カスタムメタデータ"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "署名付きURLが宛先とするバケットの名前"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
+          "source": "Object name",
           "message": "オブジェクト名"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "署名付きURLが宛先とするオブジェクトの名前（そのまま使用されます）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTPメソッド"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "オブジェクトの削除を許可"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
-          "source": "Expires In (Seconds)",
+          "source": "Expires in (seconds)",
           "message": "有効期限（秒）"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "署名付きURLの有効期間（秒単位）。Google Cloud StorageではV4署名に対して最大604800（7日間）が許可されます"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.display_name": {
-          "source": "Signer Email",
+          "source": "Signer email",
           "message": "署名者のメールアドレス"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.short_desc": {

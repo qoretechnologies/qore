@@ -53,7 +53,7 @@ public class ClickFunnelsEnrollmentsDataProvider inherits ClickFunnelsDataProvid
                 "desc": "Filter by enrollment ID for single record lookup",
             },
             "after": <DataProviderOptionInfo>{
-                "display_name": "After Cursor",
+                "display_name": "After cursor",
                 "short_desc": "Pagination cursor",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The cursor value for fetching the next page of results",
@@ -114,7 +114,7 @@ public class ClickFunnelsCreateEnrollmentRequestDataType inherits HashDataType {
             "course_id": { "type": StringType, "display_name": "Course ID", "short_desc": "The course to enroll in", "desc": "The ID of the course", "required": True, "ref_data": "courses", "example_value": "12345" },
             "contact_id": { "type": StringType, "display_name": "Contact ID", "short_desc": "The contact to enroll", "desc": "The ID of the contact to enroll", "required": True, "ref_data": "contacts", "example_value": "67890" },
             "suspended": { "type": SoftBoolOrNothingType, "display_name": "Suspended", "short_desc": "Whether enrollment is suspended", "desc": "Whether the enrollment should be suspended" },
-            "suspension_reason": { "type": StringOrNothingType, "display_name": "Suspension Reason", "short_desc": "Reason for suspension", "desc": "The reason for suspending the enrollment", "example_value": "Awaiting payment confirmation" },
+            "suspension_reason": { "type": StringOrNothingType, "display_name": "Suspension reason", "short_desc": "Reason for suspension", "desc": "The reason for suspending the enrollment", "example_value": "Awaiting payment confirmation" },
         };
     }
     constructor() { addQoreFields(Fields); }

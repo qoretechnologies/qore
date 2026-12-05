@@ -37,7 +37,7 @@ const BucketField = {
 
 #! Common field describing an S3 object key
 const ObjectKeyField = {
-    "display_name": "Object Key",
+    "display_name": "Object key",
     "short_desc": "The S3 object key",
     "desc": "The full key of the object within the bucket, including any prefix; S3 keys are flat strings, so "
         "`/` characters are part of the key rather than directory separators",
@@ -112,7 +112,7 @@ public class AwsS3CreateBucketRequestDataType inherits HashDataType {
                 "default_value": "private",
             },
             "object_lock_enabled": {
-                "display_name": "Object Lock Enabled",
+                "display_name": "Object lock enabled",
                 "short_desc": "Enable object lock on the new bucket",
                 "desc": "Enable object lock on the new bucket; object lock cannot be enabled after creation and "
                     "requires versioning, which is enabled automatically when this is set",
@@ -172,7 +172,7 @@ public class AwsS3ListObjectsRequestDataType inherits HashDataType {
                 "example_value": "/",
             },
             "max_keys": {
-                "display_name": "Maximum Keys",
+                "display_name": "Maximum keys",
                 "short_desc": "The maximum number of keys to return per page",
                 "desc": "The maximum number of keys to return per page; Amazon S3 caps this at `1000`",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -185,7 +185,7 @@ public class AwsS3ListObjectsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "continuation_token": {
-                "display_name": "Continuation Token",
+                "display_name": "Continuation token",
                 "short_desc": "The token returned by a previous truncated listing",
                 "desc": "The `next_continuation_token` value returned by a previous truncated listing; used to "
                     "retrieve the following page",
@@ -210,7 +210,7 @@ public class AwsS3ListObjectsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."list",
             },
             "prefixes": {
-                "display_name": "Common Prefixes",
+                "display_name": "Common prefixes",
                 "short_desc": "Key prefixes grouped by the delimiter",
                 "desc": "Key prefixes grouped by the delimiter; these correspond to subdirectories when the "
                     "delimiter is `/`",
@@ -224,7 +224,7 @@ public class AwsS3ListObjectsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."bool",
             },
             "next_continuation_token": {
-                "display_name": "Next Continuation Token",
+                "display_name": "Next continuation token",
                 "short_desc": "The token to pass to retrieve the next page",
                 "desc": "The token to pass in `continuation_token` to retrieve the next page of results",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -249,7 +249,7 @@ public class AwsS3GetObjectRequestDataType inherits HashDataType {
             "bucket": BucketField,
             "object_key": ObjectKeyField,
             "include_content": {
-                "display_name": "Include Content",
+                "display_name": "Include content",
                 "short_desc": "Return the object content as well as its metadata",
                 "desc": "Return the object content in the `content` field as well as its metadata; when `False` "
                     "only the metadata is retrieved, which is much cheaper for large objects",
@@ -301,7 +301,7 @@ public class AwsS3GetObjectResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the object was last modified",
                 "desc": "When the object was last modified",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -337,7 +337,7 @@ public class AwsS3UploadFileRequestDataType inherits HashDataType {
                 "required": True,
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class for the new object",
                 "desc": "The storage class for the new object, which determines its cost and retrieval "
                     "characteristics",
@@ -352,7 +352,7 @@ public class AwsS3UploadFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "server_side_encryption": {
-                "display_name": "Server-Side Encryption",
+                "display_name": "Server-side encryption",
                 "short_desc": "Encrypt the object at rest",
                 "desc": "Encrypt the object at rest with the chosen scheme.\n\n"
                     "If not set, whatever the bucket's default encryption configuration specifies applies; "
@@ -361,7 +361,7 @@ public class AwsS3UploadFileRequestDataType inherits HashDataType {
                 "allowed_values": ServerSideEncryptionValues,
             },
             "kms_key_id": {
-                "display_name": "KMS Key ID",
+                "display_name": "KMS key ID",
                 "short_desc": "The AWS KMS key to encrypt with",
                 "desc": "The AWS KMS key to encrypt the object with, as a key ID, alias, or ARN.\n\n"
                     "Only used when `server_side_encryption` selects a KMS scheme; if it is left unset the "
@@ -397,7 +397,7 @@ public class AwsS3CreateTextFileRequestDataType inherits HashDataType {
                 "default_value": "text/plain",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class for the new object",
                 "desc": "The storage class for the new object",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -410,7 +410,7 @@ public class AwsS3CreateTextFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "server_side_encryption": {
-                "display_name": "Server-Side Encryption",
+                "display_name": "Server-side encryption",
                 "short_desc": "Encrypt the object at rest",
                 "desc": "Encrypt the object at rest with the chosen scheme.\n\n"
                     "If not set, whatever the bucket's default encryption configuration specifies applies; "
@@ -419,7 +419,7 @@ public class AwsS3CreateTextFileRequestDataType inherits HashDataType {
                 "allowed_values": ServerSideEncryptionValues,
             },
             "kms_key_id": {
-                "display_name": "KMS Key ID",
+                "display_name": "KMS key ID",
                 "short_desc": "The AWS KMS key to encrypt with",
                 "desc": "The AWS KMS key to encrypt the object with, as a key ID, alias, or ARN.\n\n"
                     "Only used when `server_side_encryption` selects a KMS scheme; if it is left unset the "
@@ -488,27 +488,27 @@ public class AwsS3CopyObjectRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "source_bucket": BucketField + {
-                "display_name": "Source Bucket",
+                "display_name": "Source bucket",
                 "short_desc": "The bucket holding the object to copy",
                 "desc": "The bucket holding the object to copy",
             },
             "source_key": ObjectKeyField + {
-                "display_name": "Source Key",
+                "display_name": "Source key",
                 "short_desc": "The key of the object to copy",
                 "desc": "The key of the object to copy",
             },
             "bucket": BucketField + {
-                "display_name": "Target Bucket",
+                "display_name": "Target bucket",
                 "short_desc": "The bucket to copy the object into",
                 "desc": "The bucket to copy the object into",
             },
             "object_key": ObjectKeyField + {
-                "display_name": "Target Key",
+                "display_name": "Target key",
                 "short_desc": "The key to copy the object to",
                 "desc": "The key to copy the object to",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class for the copy",
                 "desc": "The storage class for the copy; if not set, the source object's class is used",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -546,13 +546,13 @@ public class AwsS3NewBucketEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "name": {
-                "display_name": "Bucket Name",
+                "display_name": "Bucket name",
                 "short_desc": "The name of the bucket created",
                 "desc": "The name of the bucket that was created",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "creation_date": {
-                "display_name": "Creation Date",
+                "display_name": "Creation date",
                 "short_desc": "When the bucket was created",
                 "desc": "When the bucket was created",
                 "type": AbstractDataProviderTypeMap."date",
@@ -593,7 +593,7 @@ public class AwsS3ObjectEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "key": {
-                "display_name": "Object Key",
+                "display_name": "Object key",
                 "short_desc": "The key of the object created or updated",
                 "desc": "The key of the object that was created or updated",
                 "type": AbstractDataProviderTypeMap."string",
@@ -605,7 +605,7 @@ public class AwsS3ObjectEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the object was last modified",
                 "desc": "When the object was last modified",
                 "type": AbstractDataProviderTypeMap."date",
@@ -619,7 +619,7 @@ public class AwsS3ObjectEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class of the object",
                 "desc": "The storage class the object is stored under",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -649,7 +649,7 @@ public class AwsS3PresignedUrlRequestDataType inherits HashDataType {
                 "default_value": "GET",
             },
             "expiration_seconds": {
-                "display_name": "Valid For (seconds)",
+                "display_name": "Valid for (seconds)",
                 "short_desc": "How long the URL remains usable, in seconds",
                 "desc": "How long the URL remains usable, in seconds (default `" + DefaultPresignedUrlLifetime
                     + "`, maximum `604800`, which is 7 days).\n\n"
@@ -669,7 +669,7 @@ public class AwsS3PresignedUrlRequestDataType inherits HashDataType {
                 "example_value": "application/pdf",
             },
             "response_content_disposition": {
-                "display_name": "Response Content Disposition",
+                "display_name": "Response content disposition",
                 "short_desc": "The Content-Disposition the download should be served with",
                 "desc": "The `Content-Disposition` Amazon S3 should serve the download with; use this to make "
                     "a browser save the object under a chosen name rather than display it",
@@ -732,7 +732,7 @@ public class AwsS3DeleteObjectsRequestDataType inherits HashDataType {
         const Fields = {
             "bucket": BucketField,
             "object_keys": {
-                "display_name": "Object Keys",
+                "display_name": "Object keys",
                 "short_desc": "The keys to delete",
                 "desc": "The keys to delete; at most `1000` per call.\n\n"
                     "Amazon S3 charges per request, so removing many objects this way costs a fraction of one "
@@ -750,7 +750,7 @@ public class AwsS3DeleteObjectsRequestDataType inherits HashDataType {
                 "default_value": False,
             },
             "bypass_governance_retention": {
-                "display_name": "Bypass Governance Retention",
+                "display_name": "Bypass governance retention",
                 "short_desc": "Remove objects under a governance-mode retention lock",
                 "desc": "Remove objects that are under a governance-mode object-lock retention.\n\n"
                     "The credentials must be allowed `s3:BypassGovernanceRetention`; objects under a "
@@ -821,27 +821,27 @@ public class AwsS3MoveObjectRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "source_bucket": BucketField + {
-                "display_name": "Source Bucket",
+                "display_name": "Source bucket",
                 "short_desc": "The bucket holding the object to move",
                 "desc": "The bucket holding the object to move",
             },
             "source_key": ObjectKeyField + {
-                "display_name": "Source Key",
+                "display_name": "Source key",
                 "short_desc": "The key of the object to move",
                 "desc": "The key of the object to move",
             },
             "bucket": BucketField + {
-                "display_name": "Target Bucket",
+                "display_name": "Target bucket",
                 "short_desc": "The bucket to move the object into",
                 "desc": "The bucket to move the object into; it may be the same as the source bucket",
             },
             "object_key": ObjectKeyField + {
-                "display_name": "Target Key",
+                "display_name": "Target key",
                 "short_desc": "The key to move the object to",
                 "desc": "The key to move the object to",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class for the moved object",
                 "desc": "The storage class to store the moved object under",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -940,20 +940,20 @@ public class AwsS3ListObjectVersionsRequestDataType inherits HashDataType {
                 "example_value": "invoices/",
             },
             "max_keys": {
-                "display_name": "Maximum Versions",
+                "display_name": "Maximum versions",
                 "short_desc": "The maximum number of versions to return per page",
                 "desc": "The maximum number of versions to return per page; Amazon S3 caps this at `1000`",
                 "type": AbstractDataProviderTypeMap."*int",
                 "default_value": DefaultMaxKeys,
             },
             "key_marker": {
-                "display_name": "Key Marker",
+                "display_name": "Key marker",
                 "short_desc": "The key to continue a truncated listing from",
                 "desc": "The `next_key_marker` value returned by a previous truncated listing",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "version_id_marker": {
-                "display_name": "Version ID Marker",
+                "display_name": "Version ID marker",
                 "short_desc": "The version to continue a truncated listing from",
                 "desc": "The `next_version_id_marker` value returned by a previous truncated listing; it is "
                     "used together with `key_marker`",
@@ -978,7 +978,7 @@ public class AwsS3ListObjectVersionsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."list",
             },
             "delete_markers": {
-                "display_name": "Delete Markers",
+                "display_name": "Delete markers",
                 "short_desc": "The delete markers found",
                 "desc": "The delete markers found.\n\n"
                     "Deleting an object on a version-enabled bucket does not remove the data: it adds a "
@@ -992,13 +992,13 @@ public class AwsS3ListObjectVersionsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."bool",
             },
             "next_key_marker": {
-                "display_name": "Next Key Marker",
+                "display_name": "Next key marker",
                 "short_desc": "The key marker for the next page",
                 "desc": "The value to pass in `key_marker` to retrieve the next page",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "next_version_id_marker": {
-                "display_name": "Next Version ID Marker",
+                "display_name": "Next version ID marker",
                 "short_desc": "The version marker for the next page",
                 "desc": "The value to pass in `version_id_marker` to retrieve the next page",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1015,7 +1015,7 @@ public class AwsS3ObjectRecordDataType inherits HashDataType {
     private {
         const Fields = {
             "key": {
-                "display_name": "Object Key",
+                "display_name": "Object key",
                 "short_desc": "The full key of the object",
                 "desc": "The full key of the object within the bucket",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1027,7 +1027,7 @@ public class AwsS3ObjectRecordDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the object was last modified",
                 "desc": "When the object was last modified",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -1039,7 +1039,7 @@ public class AwsS3ObjectRecordDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class of the object",
                 "desc": "The storage class the object is stored under",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -396,7 +396,7 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The content type for the input item",
                 "desc": "The content type for the input item",
                 "type": AbstractDataProviderTypeMap."string",
@@ -439,7 +439,7 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "detail": {
-                "display_name": "Image Detail",
+                "display_name": "Image detail",
                 "short_desc": "Detail level for image input",
                 "desc": "Detail level for image input",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -460,13 +460,13 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
                 "default_value": "auto",
             },
             "audio": {
-                "display_name": "Audio Data",
+                "display_name": "Audio data",
                 "short_desc": "Base64-encoded audio data",
                 "desc": "Base64-encoded audio data",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "format": {
-                "display_name": "Audio Format",
+                "display_name": "Audio format",
                 "short_desc": "Audio format for input audio",
                 "desc": "Audio format for input audio",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -483,7 +483,7 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
                 "allowed_values_creatable": True,
             },
             "file_data": {
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "Data URL or base64 content for file input",
                 "desc": "Data URL or base64 content for file input",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -495,7 +495,7 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "file": {
-                "display_name": "File Input",
+                "display_name": "File input",
                 "short_desc": "File input to the model, used to generate a response",
                 "desc": "File input to the model, used to generate a response",
                 "type": new FileOrNothingDataType({"accept": MimeTypePdf}),
@@ -662,7 +662,7 @@ public class OpenAiModelFunctionCallOutputDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "The name of the tool that produced the output",
                 "desc": "The name of the tool that produced the output",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -674,7 +674,7 @@ public class OpenAiModelFunctionCallOutputDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "short_desc": "The output is still being produced",
                         "desc": "The output is still being produced",
                         "value": "in_progress",
@@ -716,7 +716,7 @@ public class OpenAiModelInputDataType inherits HashDataType {
 
         const Fields = {
             "input_item": {
-                "display_name": "Input Item",
+                "display_name": "Input item",
                 "short_desc": "The input item to the model",
                 "desc": "The input item to the model",
                 # this key is one of three mutually-exclusive alternatives, so it must be optional; an input
@@ -724,7 +724,7 @@ public class OpenAiModelInputDataType inherits HashDataType {
                 "type": OpenAiModelInputItemDataType.getOrNothingType(),
             },
             FunctionCallOutputKey: {
-                "display_name": "Function Call Output",
+                "display_name": "Function call output",
                 "short_desc": "The output of a function tool call requested by a previous response",
                 "desc": "The output of a function tool call requested by a previous response.\n\n"
                     "Use this to return function results to the model on a follow-up request that sets "
@@ -736,7 +736,7 @@ public class OpenAiModelInputDataType inherits HashDataType {
                 },
             },
             "text": {
-                "display_name": "Text Input",
+                "display_name": "Text input",
                 "short_desc": "Text input to the model, used to generate a response",
                 "desc": "Text input to the model, used to generate a response",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -859,7 +859,7 @@ public class OpenAiModelRepsonseTextFormatDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Format Type",
+                "display_name": "Format type",
                 "short_desc": "The format that the model must output",
                 "desc": "The format that the model must output",
                 "type": AbstractDataProviderTypeMap."string",
@@ -876,7 +876,7 @@ public class OpenAiModelRepsonseTextFormatDataType inherits HashDataType {
                         "value": "json_schema",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "JSON Object",
+                        "display_name": "JSON object",
                         "desc": "Enables the older JSON mode, which ensures the message the model generates is valid "
                             "JSON. Using `json_schema` is preferred for models that support it",
                         "value": "json_object",
@@ -891,7 +891,7 @@ public class OpenAiModelRepsonseTextFormatDataType inherits HashDataType {
                 "type": new HashDataType("ResponseJsonSchema", (
                     map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                         "name": {
-                            "display_name": "Schema Name",
+                            "display_name": "Schema name",
                             "type": AbstractDataProviderTypeMap."string",
                             "desc": "A descriptive name for the JSON schema",
                         },
@@ -924,7 +924,7 @@ public class OpenAiModelResponseTextDataType inherits HashDataType {
     public {
         const Fields = {
             "format": {
-                "display_name": "Model Output Format Type",
+                "display_name": "Model output format type",
                 "short_desc": "The format that the model must output",
                 "desc": "The format that the model must output",
                 "type": OpenAiModelRepsonseTextFormatDataType,
@@ -961,23 +961,23 @@ public class OpenAiModelFileSearchToolComparisonFilterDataType inherits HashData
                         "value": "eq",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Not Equals",
+                        "display_name": "Not equals",
                         "value": "ne",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Greater Than",
+                        "display_name": "Greater than",
                         "value": "gt",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Greater Than or Equals",
+                        "display_name": "Greater than or equals",
                         "value": "gte",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Less Than",
+                        "display_name": "Less than",
                         "value": "lt",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Less Than or Equals",
+                        "display_name": "Less than or equals",
                         "value": "lte",
                     },
                 ),
@@ -1043,14 +1043,14 @@ public class OpenAiModelFileSearchToolFilterDataType inherits HashDataType {
     public {
         const Fields = {
             "comparison": {
-                "display_name": "Comparison Filter",
+                "display_name": "Comparison filter",
                 "short_desc": "A comparison filter to apply to the search",
                 "desc": "A comparison filter to apply to the search",
                 "type": OpenAiModelFileSearchToolComparisonFilterDataType.getOrNothingType(),
                 "exclusive_with": ("compound",),
             },
             "compound": {
-                "display_name": "Compound Filter",
+                "display_name": "Compound filter",
                 "short_desc": "A compound filter to apply to the search",
                 "desc": "A compound filter to apply to the search",
                 "type": OpenAiModelFileSearchToolCompoundFilterDataType.getOrNothingType(),
@@ -1079,7 +1079,7 @@ public class OpenAiModelFileSearchToolRankingOptionsDataType inherits HashDataTy
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "score_threshold": {
-                "display_name": "Score Threshold",
+                "display_name": "Score threshold",
                 "short_desc": "The score threshold for the file search, between 0 and 1",
                 "desc": "The score threshold for the file search, a number between 0 and 1. Numbers closer to 1 will "
                     "attempt to return only the most relevant results, but may return fewer results",
@@ -1108,7 +1108,7 @@ public class OpenAiModelFileSearchToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "File Search",
+                        "display_name": "File search",
                         "desc": "A file search tool",
                         "value": "file_search",
                     },
@@ -1116,7 +1116,7 @@ public class OpenAiModelFileSearchToolDataType inherits HashDataType {
                 "default_value": "file_search",
             },
             "vector_store_ids": {
-                "display_name": "Vector Store IDs",
+                "display_name": "Vector store IDs",
                 "short_desc": "The IDs of the vector stores to search",
                 "desc": "The IDs of the vector stores to search",
                 "type": new ListDataType("VectorStoreIdList", AbstractDataProviderTypeMap."string"),
@@ -1128,13 +1128,13 @@ public class OpenAiModelFileSearchToolDataType inherits HashDataType {
                 "type": OpenAiModelFileSearchToolFilterOrNothingDataType,
             },
             "max_num_results": {
-                "display_name": "Max Number of Results",
+                "display_name": "Max number of results",
                 "short_desc": "The maximum number of results to return from the search",
                 "desc": "The maximum number of results to return. This number should be between 1 and 50 inclusive",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "ranking_options": {
-                "display_name": "Ranking Options",
+                "display_name": "Ranking options",
                 "short_desc": "The ranking options to use for the search",
                 "desc": "The ranking options to use for the search",
                 "type": OpenAiModelFileSearchToolRankingOptionsOrNothingDataType,
@@ -1154,13 +1154,13 @@ public class OpenAiModelFunctionToolDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "Function Name",
+                "display_name": "Function name",
                 "short_desc": "The name of the function to call",
                 "desc": "The name of the function to call",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "parameters": {
-                "display_name": "Function Parameters",
+                "display_name": "Function parameters",
                 "short_desc": "A JSON schema object describing the parameters of the function",
                 "desc": "A JSON schema object describing the parameters of the function",
                 "type": AbstractDataProviderTypeMap."hash",
@@ -1187,7 +1187,7 @@ public class OpenAiModelFunctionToolDataType inherits HashDataType {
                 "default_value": "function",
             },
             "description": {
-                "display_name": "Function Description",
+                "display_name": "Function description",
                 "short_desc": "A description of the function used by the model to determine whether or not to call "
                     "it",
                 "desc": "A description of the function used by the model to determine whether or not to call it",
@@ -1214,7 +1214,7 @@ public class OpenAiModelUserLocationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "User Location",
+                        "display_name": "User location",
                         "value": "approximate",
                     },
                 ),
@@ -1269,18 +1269,18 @@ public class OpenAiModelWebSearchToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Web Search Preview",
+                        "display_name": "Web search preview",
                         "value": "web_search_preview",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Web Search Preview 2025-03-11",
+                        "display_name": "Web search preview 2025-03-11",
                         "value": "web_search_preview_2025_03_11",
                     },
                 ),
                 "default_value": "web_search_preview_2025_03_11",
             },
             "search_context_size": {
-                "display_name": "Search Context Size",
+                "display_name": "Search context size",
                 "short_desc": "High level guidance for the amount of context window space to use for the search",
                 "desc": "High level guidance for the amount of context window space to use for the search",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1301,7 +1301,7 @@ public class OpenAiModelWebSearchToolDataType inherits HashDataType {
                 "default_value": "medium",
             },
             "user_location": {
-                "display_name": "User Location",
+                "display_name": "User location",
                 "short_desc": "The location of the user making the request",
                 "desc": "The location of the user making the request",
                 "type": OpenAiModelUserLocationOrNothingDataType,
@@ -1345,7 +1345,7 @@ public class OpenAiModelComputerUseToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Computer Use Preview",
+                        "display_name": "Computer use preview",
                         "value": "computer_use_preview",
                     },
                 ),
@@ -1366,41 +1366,41 @@ public class OpenAiModelToolDataType inherits HashDataType {
     public {
         const Fields = {
             "file_search": {
-                "display_name": "File Search Tool",
+                "display_name": "File search tool",
                 "short_desc": "A tool that searches for relevant content from uploaded files",
                 "desc": "A tool that searches for relevant content from uploaded files",
                 "type": OpenAiModelFileSearchToolDataType.getOrNothingType(),
                 "exclusive_with": ("function", "web_search", "computer_use", "mcp"),
             },
             "function": {
-                "display_name": "Function Tool",
+                "display_name": "Function tool",
                 "short_desc": "Defines a function in your own code the model can choose to call",
                 "desc": "Defines a function in your own code the model can choose to call",
                 "type": OpenAiModelFunctionToolDataType.getOrNothingType(),
                 "exclusive_with": ("file_search", "web_search", "computer_use", "mcp"),
             },
             "web_search": {
-                "display_name": "Web Search Tool",
+                "display_name": "Web search tool",
                 "short_desc": "This tool searches the web for relevant results to use in a response",
                 "desc": "This tool searches the web for relevant results to use in a response",
                 "type": OpenAiModelWebSearchToolDataType.getOrNothingType(),
                 "exclusive_with": ("file_search", "function", "computer_use", "mcp"),
             },
             "computer_use": {
-                "display_name": "Computer Use Tool",
+                "display_name": "Computer use tool",
                 "short_desc": "A tool that controls a virtual computer",
                 "desc": "A tool that controls a virtual computer",
                 "type": OpenAiModelComputerUseToolDataType.getOrNothingType(),
                 "exclusive_with": ("file_search", "function", "web_search", "mcp"),
             },
             "mcp": {
-                "display_name": "MCP Tool",
+                "display_name": "MCP tool",
                 "short_desc": "Gives the model access to additional tools through the Model Context Protocol",
                 "desc": "Gives the model access to additional tools through the Model Context Protocol",
                 "type": new HashDataType(AutoHashOrNothingType, "McpTool", (
                     map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                         "server_label": {
-                            "display_name": "Server Label",
+                            "display_name": "Server label",
                             "type": AbstractDataProviderTypeMap."string",
                             "desc": "A label for this MCP server, used to identify it in tool calls",
                         },
@@ -1417,12 +1417,12 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "default_value": "mcp",
                         },
                         "allowed_tools": {
-                            "display_name": "Allowed Tools",
+                            "display_name": "Allowed tools",
                             "type": AbstractDataProviderTypeMap."any",
                             "desc": "List of allowed tool names or a filter object",
                         },
                         "authorization": {
-                            "display_name": "Authorization Token",
+                            "display_name": "Authorization token",
                             "type": AbstractDataProviderTypeMap."*string",
                             "desc": "The authorization token to use when connecting to the MCP server",
                         },
@@ -1477,7 +1477,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                                 "other purposes",
                         },
                         "require_approval": {
-                            "display_name": "Require Approval?",
+                            "display_name": "Require approval?",
                             "type": AbstractDataProviderTypeMap."any",
                             "desc": "Specify which of the MCP server's tools require approval",
                             "allowed_values": (
@@ -1496,7 +1496,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "allowed_values_creatable": True,
                         },
                         "server_description": {
-                            "display_name": "Server Description",
+                            "display_name": "Server description",
                             "type": AbstractDataProviderTypeMap."*string",
                             "desc": "Optional description of the MCP server, used to provide more context",
                         },
@@ -1513,13 +1513,13 @@ public class OpenAiModelToolDataType inherits HashDataType {
                 "exclusive_with": ("file_search", "function", "web_search", "computer_use"),
             },
             "code_interpreter": {
-                "display_name": "Code Interpreter Tool",
+                "display_name": "Code interpreter tool",
                 "short_desc": "A tool that runs Python code to help generate a response to a prompt",
                 "desc": "A tool that runs Python code to help generate a response to a prompt",
                 "type": new HashDataType(AutoHashOrNothingType, "CodeInterpreterTool", (
                     map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                         "container": {
-                            "display_name": "Server Label",
+                            "display_name": "Server label",
                             "type": AbstractDataProviderTypeMap."any",
                             "desc": "The code interpreter container. Can be a container ID or an object that "
                                 "specifies uploaded file IDs to make available to your code",
@@ -1530,7 +1530,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "desc": "The type of the code interpreter tool",
                             "allowed_values": (
                                 <AllowedValueInfo>{
-                                    "display_name": "Code Interpreter",
+                                    "display_name": "Code interpreter",
                                     "value": "code_interpreter",
                                 },
                             ),
@@ -1541,7 +1541,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                 "exclusive_with": ("file_search", "function", "web_search", "computer_use"),
             },
             "image_generation": {
-                "display_name": "Image Generation Tool",
+                "display_name": "Image generation tool",
                 "short_desc": "A tool that generates images using a model like 'gpt-image-1'",
                 "desc": "A tool that generates images using a model like `gpt-image-1`",
                 "type": new HashDataType(AutoHashOrNothingType, "ImageGenerationTool", (
@@ -1552,7 +1552,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "desc": "The type of the image generation tool",
                             "allowed_values": (
                                 <AllowedValueInfo>{
-                                    "display_name": "Image Generation",
+                                    "display_name": "Image generation",
                                     "value": "image_generation",
                                 },
                             ),
@@ -1579,7 +1579,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             ),
                         },
                         "input_fidelity": {
-                            "display_name": "Input Fidelity",
+                            "display_name": "Input fidelity",
                             "type": AbstractDataProviderTypeMap."string",
                             "desc": "Control how much effort the model will exert to match the style and features, "
                                 "especially facial features, of input images. This parameter is only supported for "
@@ -1597,7 +1597,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             ),
                         },
                         "input_image_mask": {
-                            "display_name": "Input Image Mask",
+                            "display_name": "Input image mask",
                             "type": new HashDataType(AutoHashOrNothingType, "ImageGenerationTool", (
                                 map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                                     "file_id": {
@@ -1634,7 +1634,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "default_value": "auto",
                         },
                         "output_compression": {
-                            "display_name": "Output Compression",
+                            "display_name": "Output compression",
                             "type": AbstractDataProviderTypeMap."int",
                             "desc": "Compression level for the generated image",
                             "default_value": 100,
@@ -1660,7 +1660,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             ),
                         },
                         "partial_images": {
-                            "display_name": "Partial Images",
+                            "display_name": "Partial images",
                             "type": AbstractDataProviderTypeMap."int",
                             "desc": "Number of partial images to generate in streaming mode, from `0` (default) to "
                                 "`3`",
@@ -1691,7 +1691,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             ),
                         },
                         "size": {
-                            "display_name": "Image Size",
+                            "display_name": "Image size",
                             "short_desc": "The size of the generated image(s)",
                             "desc": "The size of the generated image(s)",
                             "type": AbstractDataProviderTypeMap."string",
@@ -1724,7 +1724,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                 "exclusive_with": ("file_search", "function", "web_search", "computer_use"),
             },
             "local_shell": {
-                "display_name": "Local Shell Tool",
+                "display_name": "Local shell tool",
                 "short_desc": "A tool that allows the model to execute shell commands in a local environment",
                 "desc": "A tool that allows the model to execute shell commands in a local environment",
                 "type": new HashDataType(AutoHashOrNothingType, "LocalShellTool", (
@@ -1735,7 +1735,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "desc": "The type of the local shell tool",
                             "allowed_values": (
                                 <AllowedValueInfo>{
-                                    "display_name": "Local Shell",
+                                    "display_name": "Local shell",
                                     "value": "local_shell",
                                 },
                             ),
@@ -1746,18 +1746,18 @@ public class OpenAiModelToolDataType inherits HashDataType {
                 "exclusive_with": ("file_search", "function", "web_search", "computer_use"),
             },
             "custom_tool": {
-                "display_name": "Custom Tool",
+                "display_name": "Custom tool",
                 "short_desc": "A custom tool defined by the user",
                 "desc": "A custom tool defined by the user",
                 "type": new HashDataType(AutoHashOrNothingType, "CustomTool", (
                     map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                         "name": {
-                            "display_name": "Tool Name",
+                            "display_name": "Tool name",
                             "type": AbstractDataProviderTypeMap."string",
                             "desc": "The name of the custom tool",
                         },
                         "description": {
-                            "display_name": "Tool Description",
+                            "display_name": "Tool description",
                             "type": AbstractDataProviderTypeMap."*string",
                             "desc": "A description of the custom tool used by the model to determine whether or not "
                                 "to call it",
@@ -1775,7 +1775,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "default_value": "custom",
                         },
                         "format": {
-                            "display_name": "Tool Parameters",
+                            "display_name": "Tool parameters",
                             "type": AbstractDataProviderTypeMap."*hash",
                             "desc": "The input format for the custom tool. Default is unconstrained text",
                         },
@@ -1817,14 +1817,14 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "example_value": "conv_123",
             },
             "conversation_context": {
-                "display_name": "Conversation Context",
+                "display_name": "Conversation context",
                 "short_desc": "Optional context used to continue a conversation",
                 "desc": "Optional context used to continue a conversation. This field is not sent to the OpenAI "
                     "API; it is used to populate `previous_response_id`",
                 "type": OpenAiConversationContextOrNothingDataType,
             },
             "conversation_key": {
-                "display_name": "Conversation Key",
+                "display_name": "Conversation key",
                 "short_desc": "Key used for loading and saving conversation context",
                 "desc": "Key used for loading and saving conversation context via a configured conversation context "
                     "store. This field is not sent to the OpenAI API",
@@ -1840,7 +1840,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "max_output_tokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "The maximum number of tokens to generate in the completion",
                 "desc": "An upper bound for the number of tokens that can be generated for a response, including "
                     "visible output tokens and reasoning tokens",
@@ -1848,7 +1848,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
             },
             "metadata": OpenAiRunDataType::Fields.metadata,
             "parallel_tool_calls": {
-                "display_name": "Parallel Tool Calls?",
+                "display_name": "Parallel tool calls?",
                 "short_desc": "Whether to allow the model to run tool calls in parallel",
                 "desc": "Whether to allow the model to run tool calls in parallel",
                 "type": AbstractDataProviderTypeMap."bool",
@@ -1888,7 +1888,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 )),
             },
             "prompt_cache_key": {
-                "display_name": "Prompt Cache Key",
+                "display_name": "Prompt cache key",
                 "short_desc": "A key that can be used to cache prompts for the model",
                 "desc": "Used by OpenAI to cache responses for similar requests to optimize your cache hit rates",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1900,7 +1900,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "type": ReasoningOrNothingDataType,
             },
             "safety_identifier": {
-                "display_name": "Safety Identifier",
+                "display_name": "Safety identifier",
                 "short_desc": "An optional unique identifier that enables additional safety checks",
                 "desc": "A stable identifier used to help detect users of your application that may be violating "
                     "OpenAI's usage policies. The IDs should be a string that uniquely identifies each user. OpenAI "
@@ -1909,7 +1909,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "service_tier": {
-                "display_name": "Service Tier",
+                "display_name": "Service tier",
                 "short_desc": "Specifies the latency tier to use for processing the request",
                 "desc": "Specifies the latency tier to use for processing the request",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1949,13 +1949,13 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
             },
             "stream": OpenAiChatCompletionRequestType::Fields.stream,
             "stream_options": {
-                "display_name": "Stream Options",
+                "display_name": "Stream options",
                 "short_desc": "Options for controlling the stream output",
                 "desc": "Options for controlling the stream output",
                 "type": new HashDataType(AutoHashOrNothingType, "StreamOptions", (
                     map {$1.key: new QoreDataField({"name": $1.key} + $1.value)}, {
                         "include_obfuscation": {
-                            "display_name": "Include Obfuscation?",
+                            "display_name": "Include obfuscation?",
                             "type": AbstractDataProviderTypeMap."bool",
                             "desc": "When true, stream obfuscation will be enabled. Stream obfuscation adds random "
                                 "characters to an `obfuscation` field on streaming delta events to normalize payload "
@@ -1969,7 +1969,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
             },
             "temperature": OpenAiChatCompletionRequestType::Fields.temperature,
             "text": {
-                "display_name": "Response Text Format",
+                "display_name": "Response text format",
                 "short_desc": "Configuration options for a text response from the model",
                 "desc": "Configuration options for a text response from the model",
                 "type": OpenAiModelResponseTextOrNothingDataType,
@@ -1982,7 +1982,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                 "type": new SoftListDataType("*ModelToolList", OpenAiModelToolDataType, True),
             },
             "top_logprobs": {
-                "display_name": "Top Log Probabilities",
+                "display_name": "Top log probabilities",
                 "short_desc": "The number of most likely tokens to return at each token position",
                 "desc": "An integer between `0` and `20` specifying the number of most likely tokens to return at "
                     "each token position, each with an associated log probability",
@@ -2033,13 +2033,13 @@ public class OpenAiModelCreateErrorDataType inherits HashDataType {
     public {
         const Fields = {
             "code": {
-                "display_name": "Error Code",
+                "display_name": "Error code",
                 "short_desc": "The error code for the response",
                 "desc": "The error code for the response",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "message": {
-                "display_name": "Error Message",
+                "display_name": "Error message",
                 "short_desc": "A human-readable description of the error",
                 "desc": "A human-readable description of the error",
                 "type": AbstractDataProviderTypeMap."string",
@@ -2082,7 +2082,7 @@ public class OpenAiModelUsageInputTokensDetailsDataType inherits HashDataType {
     public {
         const Fields = {
             "cached_tokens": {
-                "display_name": "Cached Tokens",
+                "display_name": "Cached tokens",
                 "short_desc": "The number of tokens that were retrieved from the cache",
                 "desc": "The number of tokens that were retrieved from the cache",
                 "type": AbstractDataProviderTypeMap."int",
@@ -2102,7 +2102,7 @@ public class OpenAiModelUsageOutputTokensDetailsDataType inherits HashDataType {
     public {
         const Fields = {
             "reasoning_tokens": {
-                "display_name": "Reasoning Tokens",
+                "display_name": "Reasoning tokens",
                 "short_desc": "The number of reasoning tokens",
                 "desc": "The number of reasoning tokens",
                 "type": AbstractDataProviderTypeMap."int",
@@ -2122,25 +2122,25 @@ public class OpenAiModelUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "input_tokens": {
-                "display_name": "Input Tokens",
+                "display_name": "Input tokens",
                 "short_desc": "The number of tokens in the input",
                 "desc": "The number of tokens in the input",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "input_tokens_details": {
-                "display_name": "Input Tokens Details",
+                "display_name": "Input tokens details",
                 "short_desc": "Details about the input tokens used in the request",
                 "desc": "Details about the input tokens used in the request",
                 "type": OpenAiModelUsageInputTokensDetailsDataType,
             },
             "output_tokens": {
-                "display_name": "Output Tokens",
+                "display_name": "Output tokens",
                 "short_desc": "The number of tokens in the output",
                 "desc": "The number of tokens in the output",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "output_tokens_details": {
-                "display_name": "Output Tokens Details",
+                "display_name": "Output tokens details",
                 "short_desc": "Details about the output tokens used in the request",
                 "desc": "Details about the output tokens used in the request",
                 "type": OpenAiModelUsageOutputTokensDetailsDataType,
@@ -2166,21 +2166,21 @@ public class OpenAiResponseOutputContentDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The output content type",
                 "desc": "The output content type",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Output Text",
+                        "display_name": "Output text",
                         "value": "output_text",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Output Image",
+                        "display_name": "Output image",
                         "value": "output_image",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Output Audio",
+                        "display_name": "Output audio",
                         "value": "output_audio",
                     },
                 ),
@@ -2199,13 +2199,13 @@ public class OpenAiResponseOutputContentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "audio": {
-                "display_name": "Audio Data",
+                "display_name": "Audio data",
                 "short_desc": "Base64-encoded audio output",
                 "desc": "Base64-encoded audio output",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "format": {
-                "display_name": "Audio Format",
+                "display_name": "Audio format",
                 "short_desc": "Audio format for output audio",
                 "desc": "Audio format for output audio",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -2238,7 +2238,7 @@ public class OpenAiResponseOutputItemDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Output Type",
+                "display_name": "Output type",
                 "short_desc": "The type of output item",
                 "desc": "The type of output item",
                 "type": AbstractDataProviderTypeMap."string",
@@ -2248,23 +2248,23 @@ public class OpenAiResponseOutputItemDataType inherits HashDataType {
                         "value": "message",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Tool Call",
+                        "display_name": "Tool call",
                         "value": "tool_call",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Tool Result",
+                        "display_name": "Tool result",
                         "value": "tool_result",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Output Text",
+                        "display_name": "Output text",
                         "value": "output_text",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Output Image",
+                        "display_name": "Output image",
                         "value": "output_image",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Output Audio",
+                        "display_name": "Output audio",
                         "value": "output_audio",
                     },
                 ),
@@ -2295,13 +2295,13 @@ public class OpenAiResponseOutputItemDataType inherits HashDataType {
                 "type": new ListDataType("*ResponseOutputContent", OpenAiResponseOutputContentDataType, True),
             },
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "Tool name for tool call outputs",
                 "desc": "Tool name for tool call outputs",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "arguments": {
-                "display_name": "Tool Arguments",
+                "display_name": "Tool arguments",
                 "short_desc": "Tool call arguments",
                 "desc": "Tool call arguments",
                 "type": AbstractDataProviderTypeMap."any",
@@ -2313,13 +2313,13 @@ public class OpenAiResponseOutputItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "Tool call ID",
                 "desc": "Tool call ID",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "output": {
-                "display_name": "Tool Output",
+                "display_name": "Tool output",
                 "short_desc": "Output from a tool call",
                 "desc": "Output from a tool call",
                 "type": AbstractDataProviderTypeMap."any",
@@ -2363,7 +2363,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 )),
             },
             "conversation_context": {
-                "display_name": "Conversation Context",
+                "display_name": "Conversation context",
                 "short_desc": "Conversation context for persisting state across requests",
                 "desc": "Conversation context for persisting state across requests",
                 "type": OpenAiConversationContextOrNothingDataType,
@@ -2387,7 +2387,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "incomplete_details": {
-                "display_name": "Incomplete Details",
+                "display_name": "Incomplete details",
                 "short_desc": "Details about why the response is incomplete",
                 "desc": "Details about why the response is incomplete",
                 "type": OpenAiModelCreateIncompleteDetailsOrNothingDataType,
@@ -2399,7 +2399,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "max_output_tokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "The maximum number of tokens that can be generated for the response",
                 "desc": "An upper bound for the number of tokens that can be generated for a response, including "
                     "visible output tokens and reasoning tokens",
@@ -2426,26 +2426,26 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "type": new ListDataType("*ModelOutputList", OpenAiResponseOutputItemDataType, True),
             },
             "output_text": {
-                "display_name": "Output Text",
+                "display_name": "Output text",
                 "short_desc": "The text generated by the model",
                 "desc": "SDK-only convenience property that contains the aggregated text output from all "
                     "`output_text` items in the output array, if any",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool call output items",
                 "desc": "SDK-only convenience property with output items of type `tool_call`",
                 "type": new ListDataType("*ModelOutputToolCalls", OpenAiResponseOutputItemDataType, True),
             },
             "tool_results": {
-                "display_name": "Tool Results",
+                "display_name": "Tool results",
                 "short_desc": "Tool result output items",
                 "desc": "SDK-only convenience property with output items of type `tool_result`",
                 "type": new ListDataType("*ModelOutputToolResults", OpenAiResponseOutputItemDataType, True),
             },
             "parallel_tool_calls": {
-                "display_name": "Parallel Tool Calls?",
+                "display_name": "Parallel tool calls?",
                 "short_desc": "Whether the model was allowed to run tool calls in parallel",
                 "desc": "Whether the model was allowed to run tool calls in parallel",
                 "type": AbstractDataProviderTypeMap."bool",
@@ -2478,7 +2478,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                         "value": "failed",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "value": "in_progress",
                     },
                 ),

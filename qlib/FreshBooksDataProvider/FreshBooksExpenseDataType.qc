@@ -86,7 +86,7 @@ public class FreshBooksExpenseDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -103,7 +103,7 @@ public class FreshBooksExpenseDataType inherits HashDataType {
             },
             "taxPercent1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Percent",
+                "display_name": "Tax percent",
                 "short_desc": "The tax percentage",
                 "desc": "The percentage of the tax applied to the expense",
             },
@@ -115,7 +115,7 @@ public class FreshBooksExpenseDataType inherits HashDataType {
             },
             "taxAmount1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Amount",
+                "display_name": "Tax amount",
                 "short_desc": "The tax amount",
                 "desc": "The amount of the tax applied to the expense",
             },
@@ -179,7 +179,7 @@ public class FreshBooksExpenseCreateDataType inherits HashDataType {
             },
             "taxPercent1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Percent",
+                "display_name": "Tax percent",
                 "short_desc": "The tax percentage",
                 "desc": "The percentage of the tax to apply to the expense",
             },
@@ -242,7 +242,7 @@ public class FreshBooksExpenseUpdateDataType inherits HashDataType {
             },
             "taxPercent1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Percent",
+                "display_name": "Tax percent",
                 "short_desc": "The tax percentage",
                 "desc": "The new tax percentage for the expense",
             },
@@ -254,7 +254,7 @@ public class FreshBooksExpenseUpdateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},

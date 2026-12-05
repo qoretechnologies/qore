@@ -47,7 +47,7 @@ public const LinkedInPostCommonFields = {
         "allowed_values": PostVisibilityValues,
     },
     "feed_distribution": {
-        "display_name": "Feed Distribution",
+        "display_name": "Feed distribution",
         "short_desc": "Where the post is distributed",
         "desc": "Where the post is distributed.  `NONE` creates a post that is reachable only by "
             "its URN and does not appear in any feed",
@@ -56,7 +56,7 @@ public const LinkedInPostCommonFields = {
         "allowed_values": FeedDistributionValues,
     },
     "disable_resharing": {
-        "display_name": "Disable Resharing",
+        "display_name": "Disable resharing",
         "short_desc": "Prevent others from resharing the post",
         "desc": "Prevent others from resharing the post",
         "type": AbstractDataProviderTypeMap."*bool",
@@ -163,7 +163,7 @@ public class LinkedInCreateArticlePostRequestDataType inherits HashDataType {
                 "example_value": "https://qoretechnologies.com/blog/example",
             },
             "article_title": {
-                "display_name": "Article Title",
+                "display_name": "Article title",
                 "short_desc": "The title shown on the article card",
                 "desc": "The title shown on the article card.\n\n"
                     "LinkedIn does **not** scrape the URL for a title, so an article posted without "
@@ -172,14 +172,14 @@ public class LinkedInCreateArticlePostRequestDataType inherits HashDataType {
                 "example_value": "How we cut our integration build times in half",
             },
             "article_description": {
-                "display_name": "Article Description",
+                "display_name": "Article description",
                 "short_desc": "The description shown on the article card",
                 "desc": "The description shown on the article card; LinkedIn does not scrape the "
                     "URL for one",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "article_thumbnail": {
-                "display_name": "Thumbnail Image URN",
+                "display_name": "Thumbnail image URN",
                 "short_desc": "An uploaded image URN to show as the article's thumbnail",
                 "desc": "An uploaded image URN (`urn:li:image:...`) to show as the article's "
                     "thumbnail; upload one with the **Upload Image** action first.  LinkedIn does "
@@ -263,7 +263,7 @@ public class LinkedInCreateImagePostRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "title": {
-                "display_name": "Image Title",
+                "display_name": "Image title",
                 "short_desc": "The title shown with the image",
                 "desc": "The title shown with the image",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -337,7 +337,7 @@ public class LinkedInCreateVideoPostRequestDataType inherits HashDataType {
                 "required": True,
             },
             "title": {
-                "display_name": "Video Title",
+                "display_name": "Video title",
                 "short_desc": "The title shown with the video",
                 "desc": "The title shown with the video",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -408,7 +408,7 @@ public class LinkedInCreateMultiImagePostRequestDataType inherits HashDataType {
                 "required": True,
             },
             "alt_texts": {
-                "display_name": "Alt Texts",
+                "display_name": "Alt texts",
                 "short_desc": "Alternative text for each image, matched by position",
                 "desc": "Alternative text describing each image, used by screen readers and matched "
                     "to `images` **by position**; a shorter list leaves the remaining images "
@@ -701,7 +701,7 @@ public class LinkedInGetPostRequestDataType inherits HashDataType {
                 "example_value": "urn:li:share:6844785523593134080",
             },
             "view_context": {
-                "display_name": "View Context",
+                "display_name": "View context",
                 "short_desc": "Whether to read the post as its author or as a reader",
                 "desc": "Whether to read the post as its author or as a reader.  `AUTHOR` returns "
                     "the latest version, which may still be a draft or processing; `READER` returns "

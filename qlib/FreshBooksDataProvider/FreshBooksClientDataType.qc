@@ -66,13 +66,13 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "phone": {
                 "type": PhoneOrNothingType,
-                "display_name": "Business Phone",
+                "display_name": "Business phone",
                 "short_desc": "The business phone number",
                 "desc": "The business phone number of the client",
             },
             "home_phone": {
                 "type": PhoneOrNothingType,
-                "display_name": "Home Phone",
+                "display_name": "Home phone",
                 "short_desc": "The home phone number",
                 "desc": "The home phone number of the client",
             },
@@ -96,7 +96,7 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "p_street": {
                 "type": StringOrNothingType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "The street address",
                 "desc": "The street address of the client",
             },
@@ -108,13 +108,13 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "p_province": {
                 "type": StringOrNothingType,
-                "display_name": "Province/State",
+                "display_name": "Province/state",
                 "short_desc": "The province or state",
                 "desc": "The province or state of the client",
             },
             "p_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal/Zip Code",
+                "display_name": "Postal/zip code",
                 "short_desc": "The postal or zip code",
                 "desc": "The postal or zip code of the client",
             },
@@ -126,7 +126,7 @@ public class FreshBooksClientDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -182,13 +182,13 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "phone": {
                 "type": StringOrNothingType,
-                "display_name": "Business Phone",
+                "display_name": "Business phone",
                 "short_desc": "The business phone number",
                 "desc": "The business phone number of the client",
             },
             "home_phone": {
                 "type": StringOrNothingType,
-                "display_name": "Home Phone",
+                "display_name": "Home phone",
                 "short_desc": "The home phone number",
                 "desc": "The home phone number of the client",
             },
@@ -212,7 +212,7 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "p_street": {
                 "type": StringOrNothingType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "The street address",
                 "desc": "The street address of the client",
             },
@@ -224,13 +224,13 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "p_province": {
                 "type": StringOrNothingType,
-                "display_name": "Province/State",
+                "display_name": "Province/state",
                 "short_desc": "The province or state",
                 "desc": "The province or state of the client",
             },
             "p_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal/Zip Code",
+                "display_name": "Postal/zip code",
                 "short_desc": "The postal or zip code",
                 "desc": "The postal or zip code of the client",
             },
@@ -242,7 +242,7 @@ public class FreshBooksClientCreateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -302,13 +302,13 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "phone": {
                 "type": StringOrNothingType,
-                "display_name": "Business Phone",
+                "display_name": "Business phone",
                 "short_desc": "The business phone number",
                 "desc": "The new business phone number of the client",
             },
             "home_phone": {
                 "type": StringOrNothingType,
-                "display_name": "Home Phone",
+                "display_name": "Home phone",
                 "short_desc": "The home phone number",
                 "desc": "The new home phone number of the client",
             },
@@ -332,7 +332,7 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "p_street": {
                 "type": StringOrNothingType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "The street address",
                 "desc": "The new street address of the client",
             },
@@ -344,13 +344,13 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "p_province": {
                 "type": StringOrNothingType,
-                "display_name": "Province/State",
+                "display_name": "Province/state",
                 "short_desc": "The province or state",
                 "desc": "The new province or state of the client",
             },
             "p_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal/Zip Code",
+                "display_name": "Postal/zip code",
                 "short_desc": "The postal or zip code",
                 "desc": "The new postal or zip code of the client",
             },
@@ -362,7 +362,7 @@ public class FreshBooksClientUpdateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},

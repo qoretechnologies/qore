@@ -68,13 +68,13 @@ public class CircleMemberDataType inherits HashDataType {
             },
             "posts_count": {
                 "type": IntOrNothingType,
-                "display_name": "Posts Count",
+                "display_name": "Posts count",
                 "short_desc": "Number of posts",
                 "desc": "The total number of posts by this member",
             },
             "comments_count": {
                 "type": IntOrNothingType,
-                "display_name": "Comments Count",
+                "display_name": "Comments count",
                 "short_desc": "Number of comments",
                 "desc": "The total number of comments by this member",
             },
@@ -134,7 +134,7 @@ public class CircleInviteMemberRequestDataType inherits HashDataType {
             },
             "skip_invitation": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Skip Invitation",
+                "display_name": "Skip invitation",
                 "short_desc": "Skip sending the invitation email",
                 "desc": "If `True`, the member will be added without sending an invitation email",
             },

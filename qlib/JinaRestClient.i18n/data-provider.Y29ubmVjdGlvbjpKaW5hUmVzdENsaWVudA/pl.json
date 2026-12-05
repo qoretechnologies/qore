@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [Jina AI](https://jina.ai) do embeddings, reranking, klasyfikacji, wyodrębniania treści i przetwarzania partiami.\n\nWymaga klucza API do uwierzytelniania Bearer. Uzyskaj swój klucz API z [panelu Jina AI](https://jina.ai/?sui=apikey).\n\nModele używane podczas wyboru tej konfiguracji do embeddings i reranking są ustawiane niezależnie za pomocą opcji `embedding-model` i `rerank-model`. Sprawdzanie połączenia wykorzystuje małą listę partii konta bez generowania embeddings."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Połączenie REST Jina AI"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

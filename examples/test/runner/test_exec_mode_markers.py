@@ -290,6 +290,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   checks are of the code that a static Program runs while the process ends
         # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
         #   The in-process reflection case runs separately in each selected execution mode.
+        # - regex-no-jit (#8508): its checks run in a child process of the qore interpreter started without an execution
+        #   mode and without PCRE2 JIT, which a process can turn off only from its start
         # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
         #   modules loaded from source and compiled with qcc
         # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
@@ -348,6 +350,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/ValgrindSuppressions-4.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-5.qtest",
                                  "examples/test/qore/misc/aot-dependency-domains/aot-dependency-domains.qtest",
+                                 "examples/test/qore/operators/regex-no-jit/regex-no-jit.qtest",
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",

@@ -38,7 +38,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     },
                 ),
                 "desc": "FHIR resource type discriminator",
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "example_value": "Bundle",
                 "fixed_value": "Bundle",
                 "max": "1",
@@ -55,7 +55,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The logical id of the resource, as used in the URL for the resource. Once assigned, this value never changes.",
-                "display_name": "Id",
+                "display_name": "ID",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -91,7 +91,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "A reference to a set of rules that were followed when the resource was constructed, and which must be understood when processing the content. Often, this is a reference to an implementation guide that defines the special rules along with other profiles etc.",
-                "display_name": "Implicit Rules",
+                "display_name": "Implicit rules",
                 "is_modifier": True,
                 "is_summary": True,
                 "max": "1",
@@ -282,7 +282,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     },
                 ),
                 "desc": "FHIR resource type discriminator",
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "example_value": "Observation",
                 "fixed_value": "Observation",
                 "max": "1",
@@ -299,7 +299,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The logical id of the resource, as used in the URL for the resource. Once assigned, this value never changes.",
-                "display_name": "Id",
+                "display_name": "ID",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -335,7 +335,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "A reference to a set of rules that were followed when the resource was constructed, and which must be understood when processing the content. Often, this is a reference to an implementation guide that defines the special rules along with other profiles etc.",
-                "display_name": "Implicit Rules",
+                "display_name": "Implicit rules",
                 "is_modifier": True,
                 "is_summary": True,
                 "max": "1",
@@ -430,7 +430,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself).",
-                "display_name": "Modifier Extension",
+                "display_name": "Modifier extension",
                 "is_modifier": True,
                 "is_summary": False,
                 "max": "*",
@@ -466,7 +466,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "A plan, proposal or order that is fulfilled in whole or in part by this event.  For example, a MedicationRequest may require a patient to have laboratory test performed before  it is dispensed.",
-                "display_name": "Based On",
+                "display_name": "Based on",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "*",
@@ -484,7 +484,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "A larger event of which this particular Observation is a component or step.  For example,  an observation as part of a procedure.",
-                "display_name": "Part Of",
+                "display_name": "Part of",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "*",
@@ -625,7 +625,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself.",
-                "display_name": "Effective Date Time",
+                "display_name": "Effective date time",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -643,7 +643,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself.",
-                "display_name": "Effective Period",
+                "display_name": "Effective period",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -661,7 +661,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself.",
-                "display_name": "Effective Timing",
+                "display_name": "Effective timing",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -679,7 +679,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The time or time-period the observed value is asserted as being true. For biological subjects - e.g. human patients - this is usually called the \"physiologically relevant time\". This is usually either the time of the procedure or of specimen collection, but very often the source of the date/time is not known, only the date/time itself.",
-                "display_name": "Effective Instant",
+                "display_name": "Effective instant",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -733,7 +733,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Quantity",
+                "display_name": "Value quantity",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -751,7 +751,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Codeable Concept",
+                "display_name": "Value codeable concept",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -769,7 +769,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value String",
+                "display_name": "Value string",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -787,7 +787,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Boolean",
+                "display_name": "Value boolean",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -805,7 +805,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Integer",
+                "display_name": "Value integer",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -823,7 +823,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Range",
+                "display_name": "Value range",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -841,7 +841,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Ratio",
+                "display_name": "Value ratio",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -859,7 +859,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Sampled Data",
+                "display_name": "Value sampled data",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -877,7 +877,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Time",
+                "display_name": "Value time",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -895,7 +895,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Date Time",
+                "display_name": "Value date time",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -913,7 +913,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The information determined as a result of making the observation, if the information has a simple value.",
-                "display_name": "Value Period",
+                "display_name": "Value period",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -936,7 +936,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     "valueSet": "http://hl7.org/fhir/ValueSet/data-absent-reason",
                 },
                 "desc": "Provides a reason why the expected value in the element Observation.value[x] is missing.",
-                "display_name": "Data Absent Reason",
+                "display_name": "Data absent reason",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "1",
@@ -1000,7 +1000,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     "valueSet": "http://hl7.org/fhir/ValueSet/body-site",
                 },
                 "desc": "Indicates the site on the subject's body where the observation was made (i.e. the target site).",
-                "display_name": "Body Site",
+                "display_name": "Body site",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "1",
@@ -1077,7 +1077,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Guidance on how to interpret the value by comparison to a normal or recommended range.  Multiple reference ranges are interpreted as an \"OR\".   In other words, to represent two distinct target populations, two `referenceRange` elements would be used.",
-                "display_name": "Reference Range",
+                "display_name": "Reference range",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "*",
@@ -1095,7 +1095,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "This observation is a group observation (e.g. a battery, a panel of tests, a set of vital sign measurements) that includes the target as a member of the group.",
-                "display_name": "Has Member",
+                "display_name": "Has member",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "*",
@@ -1113,7 +1113,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The target resource that represents a measurement from which this observation value is derived. For example, a calculated anion gap or a fetal measurement based on an ultrasound image.",
-                "display_name": "Derived From",
+                "display_name": "Derived from",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "*",
@@ -1168,7 +1168,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     },
                 ),
                 "desc": "FHIR resource type discriminator",
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "example_value": "Patient",
                 "fixed_value": "Patient",
                 "max": "1",
@@ -1185,7 +1185,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The logical id of the resource, as used in the URL for the resource. Once assigned, this value never changes.",
-                "display_name": "Id",
+                "display_name": "ID",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -1221,7 +1221,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "A reference to a set of rules that were followed when the resource was constructed, and which must be understood when processing the content. Often, this is a reference to an implementation guide that defines the special rules along with other profiles etc.",
-                "display_name": "Implicit Rules",
+                "display_name": "Implicit rules",
                 "is_modifier": True,
                 "is_summary": True,
                 "max": "1",
@@ -1316,7 +1316,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "May be used to represent additional information that is not part of the basic definition of the resource and that modifies the understanding of the element that contains it and/or the understanding of the containing element's descendants. Usually modifier elements provide negation or qualification. To make the use of extensions safe and manageable, there is a strict set of governance applied to the definition and use of extensions. Though any implementer is allowed to define an extension, there is a set of requirements that SHALL be met as part of the definition of the extension. Applications processing a resource are required to check for modifier extensions.\n\nModifier extensions SHALL NOT change the meaning of any elements on Resource or DomainResource (including cannot change the meaning of modifierExtension itself).",
-                "display_name": "Modifier Extension",
+                "display_name": "Modifier extension",
                 "is_modifier": True,
                 "is_summary": False,
                 "max": "*",
@@ -1429,7 +1429,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "The date of birth for the individual.",
-                "display_name": "Birth Date",
+                "display_name": "Birth date",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",
@@ -1447,7 +1447,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Indicates if the individual is deceased or not.",
-                "display_name": "Deceased Boolean",
+                "display_name": "Deceased boolean",
                 "is_modifier": True,
                 "is_summary": True,
                 "max": "1",
@@ -1465,7 +1465,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Indicates if the individual is deceased or not.",
-                "display_name": "Deceased Date Time",
+                "display_name": "Deceased date time",
                 "is_modifier": True,
                 "is_summary": True,
                 "max": "1",
@@ -1506,7 +1506,7 @@ public const FhirR4GeneratedResourceMetadata = {
                     "valueSet": "http://hl7.org/fhir/ValueSet/marital-status",
                 },
                 "desc": "This field contains a patient's most recent marital (civil) status.",
-                "display_name": "Marital Status",
+                "display_name": "Marital status",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "1",
@@ -1524,7 +1524,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer).",
-                "display_name": "Multiple Birth Boolean",
+                "display_name": "Multiple birth boolean",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "1",
@@ -1542,7 +1542,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Indicates whether the patient is part of a multiple (boolean) or indicates the actual birth order (integer).",
-                "display_name": "Multiple Birth Integer",
+                "display_name": "Multiple birth integer",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "1",
@@ -1614,7 +1614,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Patient's nominated care provider.",
-                "display_name": "General Practitioner",
+                "display_name": "General practitioner",
                 "is_modifier": False,
                 "is_summary": False,
                 "max": "*",
@@ -1632,7 +1632,7 @@ public const FhirR4GeneratedResourceMetadata = {
             },
             {
                 "desc": "Organization that is the custodian of the patient record.",
-                "display_name": "Managing Organization",
+                "display_name": "Managing organization",
                 "is_modifier": False,
                 "is_summary": True,
                 "max": "1",

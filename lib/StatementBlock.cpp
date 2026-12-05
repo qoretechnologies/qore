@@ -328,7 +328,7 @@ int StatementBlock::execImpl(QoreValue& return_value, ExceptionSink* xsink) {
 int StatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink) {
     //QORE_TRACE("StatementBlock::execImpl()");
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     return execIntern(rc, return_value, xsink);
 }

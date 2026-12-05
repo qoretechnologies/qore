@@ -89,7 +89,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
         return {
             "sources_key": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
-                "display_name": "Sources Key",
+                "display_name": "Sources key",
                 "short_desc": "Context hash key containing source snippets",
                 "desc": "Name of the `evaluate()` context key containing "
                     "authorized source snippets or source-reference hashes.",
@@ -98,7 +98,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
             },
             "require_sources": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(BoolType),),
-                "display_name": "Require Sources",
+                "display_name": "Require sources",
                 "short_desc": "Fail when no authorized sources are supplied",
                 "desc": "When enabled, the rule blocks output if the caller "
                     "does not supply any sources under `sources_key`.",
@@ -108,7 +108,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
             },
             "require_citations": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(BoolType),),
-                "display_name": "Require Citations",
+                "display_name": "Require citations",
                 "short_desc": "Require answer citations to supplied source ids",
                 "desc": "When enabled, the answer must cite at least one "
                     "supplied source id with a supported citation marker.",
@@ -117,7 +117,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
             },
             "min_grounding_score": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "Minimum Grounding Score",
+                "display_name": "Minimum grounding score",
                 "short_desc": "Minimum verifier grounding score required to pass",
                 "desc": "The LLM verifier returns a score from 0.0 to 1.0. "
                     "Responses below this threshold are blocked.",
@@ -127,7 +127,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
             },
             "min_citation_coverage": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "Minimum Citation Coverage",
+                "display_name": "Minimum citation coverage",
                 "short_desc": "Minimum deterministic citation coverage required",
                 "desc": "Coverage is 1.0 when the configured citation "
                     "requirement is satisfied and 0.0 when it is not. "

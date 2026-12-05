@@ -70,7 +70,7 @@ public class GitHubDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "A GitHub personal access token or OAuth2 access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A GitHub personal access token or OAuth2 access token, sent as a bearer token",

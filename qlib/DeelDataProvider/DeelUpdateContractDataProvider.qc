@@ -53,7 +53,7 @@ public class DeelUpdateContractRequestDataType inherits HashDataType {
             },
             "scope_of_work": {
                 "type": StringOrNothingType,
-                "display_name": "Scope of Work",
+                "display_name": "Scope of work",
                 "short_desc": "Updated scope of work",
                 "desc": "Updated description of the work to be performed under this contract",
             },

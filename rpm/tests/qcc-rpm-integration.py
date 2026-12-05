@@ -5,6 +5,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.util.spec_from_file_location("aot", ROOT / "preserve-aot-metadata.py")
 aot = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(aot)
+identity_loader = importlib.util.spec_from_file_location("qore_aot_identity", ROOT / "qore_aot_identity.py")
+identity = importlib.util.module_from_spec(identity_loader)
+identity_loader.loader.exec_module(identity)
 
 
 class QccRpmTest(unittest.TestCase):
@@ -32,8 +36,13 @@ class QccRpmTest(unittest.TestCase):
         (top / "SOURCES/Probe.qm").write_text(source)
         recipe = top / "SPECS/probe.spec"
         recipe.write_text(f'''%{{load:{ROOT}/macros.qore}}
+%{{load:{ROOT}/qoreaot.attr}}
+%global _local_file_attrs %{{?_local_file_attrs:%{{_local_file_attrs}}:}}qoreaot
+%define __qoreaot_provides /usr/bin/python3 {ROOT}/qore_aot_identity.py provides "%{{?_isa}}"
+%define __qoreaot_requires /usr/bin/python3 {ROOT}/qore_aot_identity.py requires "%{{?_isa}}"
 %global qore_rpm_helper {ROOT}/preserve-aot-metadata.py
 %global qore_aot_sources_helper {ROOT}/install-aot-sources.py
+%global qore_aot_identity_helper {ROOT}/qore_aot_identity.py
 %global _find_debuginfo_dwz_opts %{{nil}}
 %qore_enable_aot_post
 Name: qore-qcc-fixture
@@ -72,6 +81,15 @@ install -Dm755 Probe.qmod %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod
         extracted.mkdir()
         packages = list((top / "RPMS").rglob("*.rpm"))
         self.assertTrue(any("-debuginfo-" in p.name for p in packages))
+        compiler_version = subprocess.check_output([os.environ["QORE_TEST_QCC"], "--version"], text=True)
+        digests = re.findall(r"^AOT runtime identity: ([0-9a-f]{64})$", compiler_version, re.M)
+        self.assertEqual(1, len(digests), compiler_version)
+        isa = subprocess.check_output(["rpm", "--eval", "%{?_isa}"], text=True).strip()
+        expected = identity.capability(digests[0], isa)
+        runtimes = [p for p in packages if p.name.startswith("qore-qcc-fixture-1.")]
+        self.assertEqual(1, len(runtimes), packages)
+        requires = subprocess.check_output(["rpm", "-qp", "--requires", str(runtimes[0])], text=True).splitlines()
+        self.assertEqual([expected], [line for line in requires if line.startswith("qore-aot-runtime(")])
         for package in packages:
             payload = subprocess.check_output(["rpm2cpio", str(package)])
             subprocess.run(["cpio", "-idm", "--quiet"], input=payload, cwd=extracted,
@@ -80,6 +98,8 @@ install -Dm755 Probe.qmod %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod
         self.assertEqual(1, len(sources))
         self.assertEqual(source, sources[0].read_text())
         module = next(extracted.rglob("Probe.qmod"))
+        self.assertEqual([expected], identity.dependencies(built, "requires", isa))
+        self.assertEqual([expected], identity.dependencies(module, "requires", isa))
         self.assertEqual(record, aot.read_module_info(module))
         sections = subprocess.check_output(["readelf", "-S", str(module)], text=True)
         self.assertIn(".gnu_debuglink", sections)

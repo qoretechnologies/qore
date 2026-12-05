@@ -38,7 +38,7 @@ public class InstantlyMoveLeadsRequestDataType inherits HashDataType {
             },
             "to_campaign_id": {
                 "type": StringOrNothingType,
-                "display_name": "To Campaign ID",
+                "display_name": "To campaign ID",
                 "short_desc": "Target campaign UUID",
                 "desc": "The UUID of the campaign to move leads to",
                 "ref_data": "campaigns",

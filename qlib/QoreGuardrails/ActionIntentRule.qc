@@ -125,7 +125,7 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
         return {
             "block_intents": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(new Type("list<string>")),),
-                "display_name": "Blocking Intents",
+                "display_name": "Blocking intents",
                 "short_desc": "Classified intents that fail this rule",
                 "desc": "The LLM classifier assigns each user turn to "
                     "one of three intents: `read-only` (question or "
@@ -150,12 +150,12 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
                     },
                     <AllowedValueInfo>{
                         "value": ar,
-                        "display_name": "Action Requested",
+                        "display_name": "Action requested",
                         "desc": "Explicit imperative to change state",
                     },
                     <AllowedValueInfo>{
                         "value": cr,
-                        "display_name": "Confirmation Required",
+                        "display_name": "Confirmation required",
                         "desc": "Ambiguous phrasing — classifier could "
                             "not decide",
                     },

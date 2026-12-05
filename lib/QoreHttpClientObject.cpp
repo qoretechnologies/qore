@@ -35,6 +35,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreURL.h>
 #include <qore/QoreHttpClientObject.h>
 #include <qore/HttpClientConnectionManager.h>
@@ -110,8 +111,12 @@
 // issue #3564: set the I/O timeout for reading an incoming HTTP header after an aborted outbound chunked transfer
 static const int ABORTED_TIMEOUT_MS = 5000;
 
-method_map_t method_map;
-strcase_set_t header_ignore;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<method_map_t> method_map_storage;
+method_map_t& method_map = method_map_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<strcase_set_t> header_ignore_storage;
+strcase_set_t& header_ignore = header_ignore_storage.value;
 
 static const QoreStringNode* get_string_header_node(ExceptionSink* xsink, QoreHashNode& h, const char* header,
         bool allow_multiple = false) {
@@ -11223,7 +11228,9 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
 
 #ifdef DEBUG
 //! the connection whose stream dbg_http_client_stream_hold() holds (referenced), and the lock that protects it
-static std::mutex dbg_stream_hold_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_stream_hold_m_storage;
+static std::mutex& dbg_stream_hold_m = dbg_stream_hold_m_storage.value;
 static HttpClientConnectionBase* dbg_stream_hold_conn = nullptr;
 
 int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink) {

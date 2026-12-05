@@ -11,7 +11,7 @@ public class BaseLinkerGetLabelRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "courier_code": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Courier issuing the label",
                 "type": SoftStringType,
                 "required": True,

@@ -604,7 +604,7 @@
           "message": "Die Beschreibung der Umsatzsteuer"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.dGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "Steuernummer"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.dGF4TnVtYmVy.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Die Steuernummer"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNDb21wb3VuZA.display_name": {
-          "source": "Is Compound",
+          "source": "Is compound",
           "message": "Ist zusammengesetzt"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNDb21wb3VuZA.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Gibt an, ob die Steuer eine zusammengesetzte Steuer ist (auf andere Steuern aufgeschlagen berechnet wird)"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNSZWNvdmVyYWJsZQ.display_name": {
-          "source": "Is Recoverable",
+          "source": "Is recoverable",
           "message": "Ist erstattungsfähig"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXNhbGVzLXRheA.option.aXNSZWNvdmVyYWJsZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Die Unterüberschrift der Rechnung"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.cG9OdW1iZXI.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "PO-Nummer"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.cG9OdW1iZXI.short_desc": {

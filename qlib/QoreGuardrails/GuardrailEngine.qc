@@ -149,7 +149,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
         return {
             "pii": <RuleTypeInfo>{
                 "type": "pii",
-                "display_name": "PII Detection",
+                "display_name": "PII detection",
                 "short_desc": "Detects personal data (email, phone, SSN, "
                     "credit card, IBAN, and custom patterns) in user "
                     "messages",
@@ -167,7 +167,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "prompt_injection": <RuleTypeInfo>{
                 "type": "prompt_injection",
-                "display_name": "Prompt Injection Detection",
+                "display_name": "Prompt injection detection",
                 "short_desc": "Detects attempts to override the system "
                     "prompt, jailbreak the assistant, or smuggle "
                     "instructions via user input",
@@ -182,7 +182,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "topic_restriction": <RuleTypeInfo>{
                 "type": "topic_restriction",
-                "display_name": "Topic Restriction",
+                "display_name": "Topic restriction",
                 "short_desc": "Blocks user messages that don't match one "
                     "of the endpoint's allowed topics",
                 "desc": "Uses an LLM classifier to decide whether each "
@@ -198,7 +198,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "output_format": <RuleTypeInfo>{
                 "type": "output_format",
-                "display_name": "Output Format Enforcement",
+                "display_name": "Output format enforcement",
                 "short_desc": "Validates LLM responses against length "
                     "limits and regex patterns",
                 "desc": "Checks the LLM response against pattern-based "
@@ -213,7 +213,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "toxicity": <RuleTypeInfo>{
                 "type": "toxicity",
-                "display_name": "Toxicity Detection",
+                "display_name": "Toxicity detection",
                 "short_desc": "Detects toxic, harmful, or abusive language "
                     "in user messages or LLM responses",
                 "desc": "Classifies text toxicity using a local ONNX model, "
@@ -227,7 +227,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "hallucination": <RuleTypeInfo>{
                 "type": "hallucination",
-                "display_name": "Hallucination Detection",
+                "display_name": "Hallucination detection",
                 "short_desc": "Validates LLM responses against the source "
                     "texts retrieved by the RAG pipeline",
                 "desc": "For RAG endpoints, asks a grounding LLM to rate "
@@ -242,7 +242,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "action_intent": <RuleTypeInfo>{
                 "type": "action_intent",
-                "display_name": "Action-Intent Classification",
+                "display_name": "Action-intent classification",
                 "short_desc": "Classifies the user turn as read-only, "
                     "action-requested, or confirmation-required; fails "
                     "the rule when the classified intent is in the "
@@ -264,7 +264,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "task_policy": <RuleTypeInfo>{
                 "type": "task_policy",
-                "display_name": "Semantic Task Policy",
+                "display_name": "Semantic task policy",
                 "short_desc": "Blocks user messages outside an application-defined "
                     "semantic domain or task policy",
                 "desc": "Uses a language-independent LLM classifier to compare "
@@ -279,7 +279,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             },
             "grounding": <RuleTypeInfo>{
                 "type": "grounding",
-                "display_name": "Grounded Answer Verification",
+                "display_name": "Grounded answer verification",
                 "short_desc": "Verifies AI responses against supplied source "
                     "snippets and optional citation requirements",
                 "desc": "Uses a grounding verifier to check whether factual "

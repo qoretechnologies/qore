@@ -144,7 +144,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "p_province": <ActionOptionInfo>{
-                    "display_name": "Province/State",
+                    "display_name": "Province/state",
                     "short_desc": "Province or state",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -230,7 +230,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "p_province": <ActionOptionInfo>{
-                    "display_name": "Province/State",
+                    "display_name": "Province/state",
                     "short_desc": "Province or state",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -592,7 +592,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "po_number": <ActionOptionInfo>{
-                    "display_name": "PO Number",
+                    "display_name": "PO number",
                     "short_desc": "Purchase order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -734,7 +734,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "po_number": <ActionOptionInfo>{
-                    "display_name": "PO Number",
+                    "display_name": "PO number",
                     "short_desc": "Purchase order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -795,7 +795,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "staffid": <ActionOptionInfo>{
-                    "display_name": "Staff Member",
+                    "display_name": "Staff member",
                     "short_desc": "Staff member for this expense",
                     "type": AbstractDataProviderTypeMap."int",
                     "required": True,
@@ -841,7 +841,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "taxPercent1": <ActionOptionInfo>{
-                    "display_name": "Tax Percent",
+                    "display_name": "Tax percent",
                     "short_desc": "Tax percentage",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -877,7 +877,7 @@ module FreshBooksDataProvider {
                     "ref_data": "expenses",
                 },
                 "staffid": <ActionOptionInfo>{
-                    "display_name": "Staff Member",
+                    "display_name": "Staff member",
                     "short_desc": "Staff member for this expense",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The ID of the staff member associated with this expense",
@@ -916,7 +916,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "taxPercent1": <ActionOptionInfo>{
-                    "display_name": "Tax Percent",
+                    "display_name": "Tax percent",
                     "short_desc": "Tax percentage",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1070,7 +1070,7 @@ module FreshBooksDataProvider {
                     "desc": "Invoice date in YYYY-MM-DD format",
                 },
                 "due_offset_days": <ActionOptionInfo>{
-                    "display_name": "Due in Days",
+                    "display_name": "Due in days",
                     "short_desc": "Days until due",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Number of days from creation until the invoice is due",
@@ -1106,7 +1106,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "po_number": <ActionOptionInfo>{
-                    "display_name": "PO Number",
+                    "display_name": "PO number",
                     "short_desc": "Purchase order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1159,7 +1159,7 @@ module FreshBooksDataProvider {
                     "desc": "Invoice date in YYYY-MM-DD format",
                 },
                 "due_offset_days": <ActionOptionInfo>{
-                    "display_name": "Due in Days",
+                    "display_name": "Due in days",
                     "short_desc": "Days until due",
                     "type": AbstractDataProviderTypeMap."*int",
                 },
@@ -1191,7 +1191,7 @@ module FreshBooksDataProvider {
                     "example_value": "USD",
                 },
                 "po_number": <ActionOptionInfo>{
-                    "display_name": "PO Number",
+                    "display_name": "PO number",
                     "short_desc": "Purchase order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1343,7 +1343,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "unit_cost": <ActionOptionInfo>{
-                    "display_name": "Unit Cost",
+                    "display_name": "Unit cost",
                     "short_desc": "Cost per unit",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Unit cost object with `amount` (string) and `code` (currency) fields",
@@ -1415,7 +1415,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "unit_cost": <ActionOptionInfo>{
-                    "display_name": "Unit Cost",
+                    "display_name": "Unit cost",
                     "short_desc": "Cost per unit",
                     "type": AbstractDataProviderTypeMap."*hash",
                     "desc": "Unit cost object with `amount` (string) and `code` (currency) fields",

@@ -31,7 +31,7 @@ public class MailgunAddMailingListMemberRequestDataType inherits HashDataType {
         const Fields = {
             "list_address": {
                 "type": StringType,
-                "display_name": "Mailing List",
+                "display_name": "Mailing list",
                 "short_desc": "The mailing list address",
                 "desc": "The email address of the mailing list to add the member to",
                 "example_value": "developers@lists.example.com",
@@ -39,7 +39,7 @@ public class MailgunAddMailingListMemberRequestDataType inherits HashDataType {
             },
             "address": {
                 "type": StringType,
-                "display_name": "Member Email",
+                "display_name": "Member email",
                 "short_desc": "Email address to add",
                 "desc": "The email address of the member to add",
                 "example_value": "user@example.com",

@@ -436,7 +436,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "要列出項目的資料夾 ID。若省略，則列出庫根目錄中的項目"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "搜尋查詢"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -556,7 +556,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "要擷取之項目的唯一識別碼。請提供 `id` 或 `path`"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "項目路徑"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -616,7 +616,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "要定位的文件庫。使用 `list-drives` 動作來列出網站中的文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "資料夾名稱"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "資料夾的選填說明"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "上層資料夾 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -664,7 +664,7 @@
           "message": "父資料夾的識別碼。如果省略，資料夾將建立在磁碟機根目錄中"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "衝突行為"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -724,7 +724,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "要上傳至 OneDrive 的檔案，包括檔案名稱、內容與 MIME 類型。對於大於 4 MB 的檔案，請改用 `create-upload-session` 動作"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "檔案名"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "上層資料夾 ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -904,7 +904,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "要上傳的檔案名稱（例如 `large-file.zip`）"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "上層資料夾 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "上層資料夾的 ID。如果省略，檔案將上傳至雲端硬碟根目錄"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "衝突行為"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "要更新之項目的唯一識別碼"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新名稱"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "提供使用者可見的項目描述"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "新上層資料夾 ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "要複製的檔案或資料夾的唯一識別碼"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "新名稱"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "複製項目的新名稱。如未提供，將使用與原始項目相同的名稱"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "目的地資料夾識別碼"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "目的地資料夾的識別碼。如果省略，項目將複製到磁碟機根目錄"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "目的地磁碟機識別碼"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "目的地磁碟機的唯一識別碼。複製到不同磁碟機時為必填"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "衝突行為"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "要建立共用連結的項目唯一識別碼"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "連結類型"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "可嵌入連結"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "連結範圍"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
+          "source": "Include system lists",
           "message": "包含系統清單"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "包含 SharePoint 為自身內部記錄所維護的清單"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
+          "source": "Include document libraries",
           "message": "包含文件庫"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "要定位的 SharePoint 網站。使用 `list-sites` 動作來探索可用的網站；一律會提供租用戶的根網站"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
+          "source": "List name",
           "message": "清單名稱"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "清單所基於的 SharePoint 範本；`genericList` 是一般記錄清單，而 `documentLibrary` 存放檔案"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
+          "source": "Generic list",
           "message": "一般清單"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
@@ -1564,7 +1564,7 @@
           "message": "一般記錄清單"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "文件庫"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
@@ -1672,7 +1672,7 @@
           "message": "要定位的清單。使用 `list-lists` 動作來列出網站中的清單"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
+          "source": "Writable only",
           "message": "僅限可寫入"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "要定位的清單。使用 `list-lists` 動作來列出網站中的清單"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "資料行值"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "要處理的清單項目"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "資料行值"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {

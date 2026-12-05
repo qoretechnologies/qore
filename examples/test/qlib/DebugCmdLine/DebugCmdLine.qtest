@@ -1052,10 +1052,14 @@ public class DebugCmdLineTest inherits QUnit::Test {
                 "active": True, "elements": 0, "condition": "x > 1", "hitCondition": "%2", "hits": 3},
             {"id": 6, "programId": 1, "description": "cv", "kind": "closure", "local": True, "tid": 5,
                 "enabled": True, "active": True, "elements": 1},
+            {"id": 7, "programId": 1, "description": "tl", "kind": "thread_local", "local": False, "threads": 2,
+                "lastTid": 5, "enabled": True, "active": True, "elements": 0},
         )};
         assertTrue(dcl.processCmdLine("watch list"));
         assertEq(("5: o.x (member of an object, program 1; enabled; 0 elements; condition: x > 1; hitcondition: %2; "
-            "hits: 3)\n", "6: cv (closure variable of thread 5; enabled; 1 element)\n"), dcl.outputLines);
+            "hits: 3)\n", "6: cv (closure variable of thread 5; enabled; 1 element)\n",
+            "7: tl (thread_local variable of program 1, the value of each thread; enabled; 0 elements)\n"),
+            dcl.outputLines);
 
         # negative: not a number, no variable, an invalid path
         dcl.outputLines = ();

@@ -78,7 +78,7 @@ public class FreshsalesTaskDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringOrNothingType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "short_desc": "Associated record type",
                 "desc": "The type of record associated with this task (e.g., `Contact`, "
                     "`SalesAccount`, `Deal`)",
@@ -91,7 +91,7 @@ public class FreshsalesTaskDataType inherits HashDataType {
             },
             "task_type_id": {
                 "type": IntOrNothingType,
-                "display_name": "Task Type ID",
+                "display_name": "Task type ID",
                 "short_desc": "Task type",
                 "desc": "The ID of the task type",
             },
@@ -168,7 +168,7 @@ public class FreshsalesCreateTaskRequestDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringOrNothingType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "short_desc": "Associated record type",
                 "desc": "The type of record to associate: `Contact`, `SalesAccount`, or `Deal`",
                 "has_dependents": True,
@@ -196,7 +196,7 @@ public class FreshsalesCreateTaskRequestDataType inherits HashDataType {
             },
             "task_type_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Task Type ID",
+                "display_name": "Task type ID",
                 "short_desc": "Task type",
                 "desc": "The ID of the task type",
                 "ref_data": "sales_activity_types",

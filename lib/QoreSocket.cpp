@@ -7226,9 +7226,13 @@ void qore_network_init_once() {
 std::atomic<int> qore_dbg_cares_lost_query_count{0};
 
 //! guards @ref qore_dbg_cares_servers
-static std::mutex qore_dbg_cares_servers_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_servers_lock_storage;
+static std::mutex& qore_dbg_cares_servers_lock = qore_dbg_cares_servers_lock_storage.value;
 //! the DNS servers of the c-ares channels made from now on; empty for the system's servers
-static std::string qore_dbg_cares_servers;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_servers_storage;
+static std::string& qore_dbg_cares_servers = qore_dbg_cares_servers_storage.value;
 
 std::string qore_dbg_cares_set_servers(const std::string& servers) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7239,7 +7243,9 @@ std::string qore_dbg_cares_set_servers(const std::string& servers) {
 
 //! the query options of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers();
 //! under qore_dbg_cares_servers_lock
-static QoreDbgCaresQueryOptions qore_dbg_cares_query_options;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresQueryOptions> qore_dbg_cares_query_options_storage;
+static QoreDbgCaresQueryOptions& qore_dbg_cares_query_options = qore_dbg_cares_query_options_storage.value;
 
 QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQueryOptions& opts) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7250,7 +7256,9 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 
 //! the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers(); under
 //! qore_dbg_cares_servers_lock
-static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresLocalTransport> qore_dbg_cares_local_transport_storage;
+static QoreDbgCaresLocalTransport& qore_dbg_cares_local_transport = qore_dbg_cares_local_transport_storage.value;
 
 //! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
 static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
@@ -7267,9 +7275,13 @@ QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCares
 }
 
 //! guards @ref qore_dbg_cares_hosts_file
-static std::mutex qore_dbg_cares_hosts_file_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_hosts_file_lock_storage;
+static std::mutex& qore_dbg_cares_hosts_file_lock = qore_dbg_cares_hosts_file_lock_storage.value;
 //! the hosts file of the name lookups started from now on; empty for the system's hosts file
-static std::string qore_dbg_cares_hosts_file;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_hosts_file_storage;
+static std::string& qore_dbg_cares_hosts_file = qore_dbg_cares_hosts_file_storage.value;
 
 std::string qore_dbg_cares_set_hosts_file(const std::string& path) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_hosts_file_lock);
@@ -7525,8 +7537,12 @@ QoreSharedDescriptor::~QoreSharedDescriptor() {
 
 namespace {
 //! The owned descriptors that holds can be taken of, by number; see qore_owned_descriptor_create()
-std::mutex qore_owned_fd_lock;
-std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>> qore_owned_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_owned_fd_lock_storage;
+std::mutex& qore_owned_fd_lock = qore_owned_fd_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
+std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;
 }
 
 std::shared_ptr<QoreSharedDescriptor> qore_owned_descriptor_create(int fd) {
@@ -13228,10 +13244,19 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
             }
             // the same error as a failed write of the transport without staging (SSL_ERROR_SYSCALL in
             // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
-            // or reset the connection can be read
+            // or reset the connection can be read, unless OpenSSL refuses that after a failed write that it made
+            // itself (QORE_TLS_READ_AFTER_WRITE_FAILURE): the socket is then closed here too, so that a failed write
+            // has the same result whether its ciphertext was staged or not (qore#8477)
             write_failed.store(true, std::memory_order_release);
+            int sockerr = sock_get_error();
             ERR_clear_error();
-            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "could not send a buffered TLS record");
+            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sockerr, "could not send a buffered TLS record");
+#if !QORE_TLS_READ_AFTER_WRITE_FAILURE
+            if (!qs.h2_session) {
+                SSLSocketReferenceHelper ssrh(this);
+                qore_socket_close_private_from_controller(&qs);
+            }
+#endif
             return -1;
         }
         int consumed = BIO_nread(staged->network, &data, sent);
@@ -13306,6 +13331,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    bool dbg_forced_read_refused = false;
     // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
     // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
     // qore#8065)
@@ -13327,6 +13353,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         ERR_clear_error();
         switch (action) {
             case READ:
+#ifdef DEBUG
+                // test hook: the read fails as OpenSSL 4.0 refuses an operation on a connection that an earlier fatal
+                // error ended: SSL_ERROR_SSL without a queued reason (dbg_force_ssl_read_refused(); qore#8477)
+                if (qs.dbg_force_ssl_read_refused.exchange(false)) {
+                    rc = 0;
+                    dbg_forced_read_refused = true;
+                    break;
+                }
+#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
                 break;
             case WRITE:
@@ -13413,6 +13448,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             dbg_forced_want_write = false;
             err = SSL_ERROR_WANT_WRITE;
         }
+        if (dbg_forced_read_refused) {
+            err = SSL_ERROR_SSL;
+            ERR_clear_error();
+        }
         if (dbg_forced_error_ssl) {
             // a real TLS protocol error, as SSL_write_ex() queues it for a bad record, so the error path for a
             // queued TLS-library error runs; errno holds a stale peer-close error, which must not be taken for the
@@ -13469,10 +13508,13 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         } else if (err == SSL_ERROR_SYSCALL) {
             // A write that fails because the peer closed or reset the connection leaves the socket open, as a plain
             // socket's does: what the peer sent before it closed - an early HTTP response, say - is still in the
-            // receive buffer and can be read.  OpenSSL puts no TLS alert on the connection for a failed write of the
-            // transport, so its read side stays usable.
-            bool keep_open = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
-            if (keep_open) {
+            // receive buffer and can be read.  OpenSSL 3 puts no TLS alert on the connection for a failed write of
+            // the transport and lets it be read; OpenSSL 4.0 refuses every operation on the connection after it, so
+            // the socket is closed then, as after any other fatal error (QORE_TLS_READ_AFTER_WRITE_FAILURE,
+            // qore#8477).
+            bool peer_close = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
+            bool keep_open = QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close;
+            if (peer_close) {
                 // the connection had a fatal error: no close_notify alert is sent when it is closed (see
                 // sendCloseNotify())
                 write_failed.store(true, std::memory_order_release);
@@ -13505,9 +13547,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // transport is SSL_ERROR_SYSCALL, above)
             // must call sslError() before closing; close_internal() derefs ssl, which would
             // bring refs down to 1, violating sslError()'s assert(refs > 1) invariant
-            if (!sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport)) {
-                xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "error in Socket::%s(): the " \
-                    "openssl library reported a fatal I/O error while calling %s()", mname, get_action_method(action));
+            sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport);
+            // the failure is always raised: an error code is never returned without an exception.  sslError() raises
+            // nothing for a read with an empty error queue, which it takes for the end of the connection; OpenSSL 4.0
+            // reports an operation on a connection that an earlier fatal error ended as SSL_ERROR_SSL without
+            // queueing a reason (qore#8477)
+            if (!*xsink) {
+                xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): %s() failed with a protocol error "
+                    "for which the openssl library gave no reason; the TLS connection cannot be used", mname,
+                    get_action_method(action));
             }
             // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
             if (!qs.h2_session) {
@@ -24233,13 +24281,13 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
             }
         }
     }
-    // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread; so does one that is done, which a wrapping operation can abort later from another
-    // thread (qore#7280)
-    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && !need_reassign) {
+    // a failed operation releases the stream at once, in the thread that holds it; so does one that is done, which a
+    // wrapping operation can abort later from another thread (qore#7280); an abort or a release in another thread
+    // releases the stream for the thread that holds it (qore#8496)
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && claim_tid >= 0) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        input_stream->unassignThreadOf(claim_tid, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -24394,6 +24442,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
         if (input_stream) {
             input_stream->reassignThread(xsink);
             if (*xsink) return nullptr;
+            claim_tid = q_gettid();
         }
     }
 

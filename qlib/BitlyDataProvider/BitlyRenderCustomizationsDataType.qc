@@ -32,7 +32,7 @@ public class BitlyRenderCustomizationsDataType inherits HashDataType {
         const Fields = {
             "background_color": {
                 "type": StringOrNothingType,
-                "display_name": "Background Color",
+                "display_name": "Background color",
                 "short_desc": "QR code background color",
                 "desc": "The background color as a hex string with alpha channel "
                     "(e.g., `\"#FFFFFFFF\"`)",
@@ -40,7 +40,7 @@ public class BitlyRenderCustomizationsDataType inherits HashDataType {
             },
             "dot_pattern_color": {
                 "type": StringOrNothingType,
-                "display_name": "Dot Pattern Color",
+                "display_name": "Dot pattern color",
                 "short_desc": "QR code dot pattern color",
                 "desc": "The color of the QR code dot pattern as a hex string "
                     "(e.g., `\"#000000FF\"`)",
@@ -48,7 +48,7 @@ public class BitlyRenderCustomizationsDataType inherits HashDataType {
             },
             "dot_pattern_type": {
                 "type": StringOrNothingType,
-                "display_name": "Dot Pattern Type",
+                "display_name": "Dot pattern type",
                 "short_desc": "QR code dot shape/pattern",
                 "desc": "The shape of the dots in the QR code pattern",
                 "allowed_values": (

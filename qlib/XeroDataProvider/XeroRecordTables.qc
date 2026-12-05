@@ -186,7 +186,7 @@ public class XeroRecordTables {
         #! The bank transactions table
         const BankTransactionsTable = <RestSchemaRecordTableInfo>{
             "name": "bank-transactions",
-            "display_name": "Bank Transactions",
+            "display_name": "Bank transactions",
             "short_desc": "Xero bank transactions as records",
             "desc": "Xero bank transactions as records; Xero evaluates a search over them itself",
             "list_action": "getBankTransactions",
@@ -272,7 +272,7 @@ public class XeroRecordTables {
         */
         const InvoiceHistoryTable = <RestSchemaRecordTableInfo>{
             "name": "invoice-history",
-            "display_name": "Invoice History",
+            "display_name": "Invoice history",
             "short_desc": "the history and notes on one invoice",
             "desc": "The history and notes on one invoice, as records; a record is appended and is never "
                 "changed or removed",
@@ -328,7 +328,7 @@ public class XeroRecordTables {
         */
         const TaxRatesTable = <RestSchemaRecordTableInfo>{
             "name": "tax-rates",
-            "display_name": "Tax Rates",
+            "display_name": "Tax rates",
             "short_desc": "the tax rates the organisation can apply",
             "desc": "The tax rates the organisation can apply, as records; Xero evaluates a search over "
                 "them itself, and returns them all in one response rather than paging them.  Tax rates are "
@@ -365,7 +365,7 @@ public class XeroRecordTables {
         */
         const PurchaseOrdersTable = <RestSchemaRecordTableInfo>{
             "name": "purchase-orders",
-            "display_name": "Purchase Orders",
+            "display_name": "Purchase orders",
             "short_desc": "Xero purchase orders as records",
             "desc": "Xero purchase orders as records; a search narrows them by status and by date range, "
                 "and the rest of a search is evaluated as the records arrive.  Purchase orders are read "
@@ -416,7 +416,7 @@ public class XeroRecordTables {
         #! The project tasks table
         const TasksTable = <RestSchemaRecordTableInfo>{
             "name": "project-tasks",
-            "display_name": "Project Tasks",
+            "display_name": "Project tasks",
             "short_desc": "the tasks on one Xero project",
             "desc": "The tasks on one Xero project, as records",
             "list_action": "getTasks",

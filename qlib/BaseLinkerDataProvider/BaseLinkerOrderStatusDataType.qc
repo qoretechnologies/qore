@@ -19,7 +19,7 @@ public class BaseLinkerOrderStatusDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "name_for_customer": {
-                "display_name": "Customer-Facing Name",
+                "display_name": "Customer-facing name",
                 "short_desc": "Status name shown to customers",
                 "type": SoftStringOrNothingType,
             },

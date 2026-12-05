@@ -1,0 +1,478 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvTypeInferenceTest
+
+#! DataFrame::readCSV() infers column types across all rows without silently dropping data (qore#8522)
+class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
+    public {
+        #! longer than the old 100-row sample window
+        const NullPrefix = 120;
+    }
+
+    private {
+        TmpDir tmp("qore-dataframe-csv-type-inference-");
+        int n;
+    }
+
+    constructor() : QUnit::Test("DataFrame readCSV() full-file type inference", "1.0") {
+        addTestCase("long null prefix before each type", \longNullPrefixTest());
+        addTestCase("late mismatch widens int64", \lateIntMismatchTest());
+        addTestCase("int64 precision beyond 2^53 widens to string", \intPrecisionWideningTest());
+        addTestCase("late mismatch widens float64", \lateFloatMismatchTest());
+        addTestCase("late mismatch widens bool", \lateBoolMismatchTest());
+        addTestCase("late mismatch widens date and duration", \lateDateDurationMismatchTest());
+        addTestCase("multi-column widening and null prefixes", \multiColumnTest());
+        addTestCase("options: max_rows, skip_rows, header=False, empty", \optionsTest());
+        addTestCase("FIFO/pipe non-seekable input", \fifoPipeInputTest());
+        addTestCase("whole RFC 4180 records with bool inference and quoted newlines", \wholeRecordBoolTest());
+        addTestCase("pass 2 bounded by pass 1 rows on concurrent append", \pass2BoundedTest());
+        set_return_value(main());
+    }
+
+    private string writeFile(string body) {
+        string path = join_paths(tmp.path, sprintf("f%d.csv", ++n));
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    private string writePrefixedColumn(int nulls, list<string> tail, string null_token = '""') {
+        string body = "d\n";
+        for (int i = 0; i < nulls; ++i) {
+            body += null_token + "\n";
+        }
+        foreach string v in (tail) {
+            body += v + "\n";
+        }
+        return writeFile(body);
+    }
+
+    longNullPrefixTest() {
+        # int64 after 120 nulls
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("42", "-7", "9223372036854775807")));
+            assertEq(("int64",), df.dtypes(), "int64 after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 3, col.size());
+            assertEq(NOTHING, col[0]);
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq((42, -7, 9223372036854775807), col[NullPrefix..]);
+        }
+
+        # float64 after 120 nulls
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("3.25", "-0.5", "5e-324")));
+            assertEq(("float64",), df.dtypes(), "float64 after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 3, col.size());
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq((3.25, -0.5, 5e-324), col[NullPrefix..]);
+        }
+
+        # bool after 120 nulls (exact lowercase true/false per #8506)
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("true", "false", "NA", "true"), "NA"));
+            assertEq(("bool",), df.dtypes(), "bool after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 4, col.size());
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq((True, False, NOTHING, True), col[NullPrefix..]);
+        }
+
+        # date after 120 nulls
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("2026-12-04T15:30:00Z", "1970-01-01T00:00:00.250000Z")));
+            assertEq(("date",), df.dtypes(), "date after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 2, col.size());
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq((1796398200000000, 250000),
+                map $1.getEpochMicroseconds(), col[NullPrefix..]);
+        }
+
+        # duration after 120 nulls
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("PT90S", "-PT1.5S")));
+            assertEq(("date",), df.dtypes(), "duration after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 2, col.size());
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq((90000000, -1500000),
+                map $1.durationMicroseconds(), col[NullPrefix..]);
+            assertEq((True, True), map $1.relative(), col[NullPrefix..]);
+        }
+
+        # string after 120 nulls
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("hello", "world")));
+            assertEq(("string",), df.dtypes(), "string after long null prefix");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 2, col.size());
+            assertEq(NOTHING, col[NullPrefix - 1]);
+            assertEq(("hello", "world"), col[NullPrefix..]);
+        }
+
+        # custom null_string prefix before bool
+        {
+            hash<DataFrame::CsvOptions> opts = <DataFrame::CsvOptions>{"null_string": "-"};
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("false", "-", "true"), "-"), opts);
+            assertEq(("bool",), df.dtypes(), "bool after custom null_string prefix");
+            assertEq((False, NOTHING, True), df.getColumn("d")[NullPrefix..]);
+        }
+
+        # all-null column still defaults to float64
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, (), "NA"));
+            assertEq(("float64",), df.dtypes(), "all-null column stays float64");
+            assertEq(NullPrefix, df.numRows());
+            assertEq(NOTHING, df.getColumn("d")[0]);
+            assertEq(NOTHING, df.getColumn("d")[NullPrefix - 1]);
+        }
+    }
+
+    lateIntMismatchTest() {
+        # int64 -> float64 widening after 120 integer rows
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("1.5", "1e3", "7"), "1"));
+            assertEq(("float64",), df.dtypes(), "int64 widens to float64 on late float");
+            list<auto> col = df.getColumn("d");
+            assertEq(NullPrefix + 3, col.size());
+            assertEq(1.0, col[0]);
+            assertEq("float", col[0].type());
+            assertEq((1.5, 1000.0, 7.0), col[NullPrefix..]);
+        }
+
+        # int64 -> float64 on int64 overflow after 120 integer rows
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("9223372036854775808",), "1"));
+            assertEq(("float64",), df.dtypes(), "int64 widens to float64 on int64 overflow");
+            list<auto> col = df.getColumn("d");
+            assertEq(1.0, col[0]);
+            assertTrue(col[NullPrefix] > 9e18);
+        }
+
+        # int64 -> string widening preserves exact original text (leading zeros & >2^53 ints)
+        {
+            string body = "d\n007\n9007199254740993\n";
+            for (int i = 0; i < NullPrefix; ++i) {
+                body += "1\n";
+            }
+            body += "1.5\nabc\nNA\n";
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+            assertEq(("string",), df.dtypes(), "int64 widens to string on late text");
+            list<auto> col = df.getColumn("d");
+            assertEq("007", col[0]);
+            assertEq("9007199254740993", col[1]);
+            assertEq(("1.5", "abc", NOTHING), col[(NullPrefix + 2)..]);
+        }
+    }
+
+    intPrecisionWideningTest() {
+        # integer > 2^53 mixed with float widens to string instead of losing precision in float64 (qore#8522)
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("1.5",), "9007199254740993"));
+            assertEq(("string",), df.dtypes(), "int64 > 2^53 + float widens to string");
+            list<auto> col = df.getColumn("d");
+            assertEq("9007199254740993", col[0]);
+            assertEq("1.5", col[NullPrefix]);
+        }
+
+        # negative integer < -2^53 mixed with float widens to string
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writeFile("d\n-9007199254740993\n1.5\n"));
+            assertEq(("string",), df.dtypes(), "int64 < -2^53 + float widens to string");
+            assertEq(("-9007199254740993", "1.5"), df.getColumn("d"));
+        }
+
+        # float first, then integer > 2^53 also widens to string
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writeFile("d\n1.5\n9007199254740993\n"));
+            assertEq(("string",), df.dtypes(), "float + int64 > 2^53 widens to string");
+            assertEq(("1.5", "9007199254740993"), df.getColumn("d"));
+        }
+
+        # integers at the exact +/-2^53 boundary still widen to float64 without precision loss
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writeFile("d\n9007199254740992\n-9007199254740992\n1.5\n"));
+            assertEq(("float64",), df.dtypes(), "int64 at +/-2^53 + float widens to float64");
+            assertEq((9007199254740992.0, -9007199254740992.0, 1.5), df.getColumn("d"));
+        }
+
+        # all-int column with values > 2^53 stays int64 with full precision
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writeFile("d\n9007199254740993\n9223372036854775807\n-9223372036854775808\n"));
+            assertEq(("int64",), df.dtypes(), "pure int64 > 2^53 stays int64");
+            assertEq((9007199254740993, 9223372036854775807, -9223372036854775807 - 1), df.getColumn("d"));
+        }
+    }
+
+    lateFloatMismatchTest() {
+        # float64 -> string on late text or out-of-range float; preserves original text
+        string body = "d\n1.500\n";
+        for (int i = 0; i < NullPrefix; ++i) {
+            body += "2.5\n";
+        }
+        body += "abc\n1e999\n1.5x\nNA\n";
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+        assertEq(("string",), df.dtypes(), "float64 widens to string on late mismatch");
+        list<auto> col = df.getColumn("d");
+        assertEq("1.500", col[0]);
+        assertEq(("abc", "1e999", "1.5x", NOTHING), col[(NullPrefix + 1)..]);
+    }
+
+    lateBoolMismatchTest() {
+        # bool -> string on late non-bool (True, TRUE, 1, maybe) per #8506 rule
+        foreach string bad in (("True", "TRUE", "1", "0", "maybe", " true")) {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, (bad, "false", "NA"), "true"));
+            assertEq(("string",), df.dtypes(), sprintf("bool widens to string on late %y", bad));
+            list<auto> col = df.getColumn("d");
+            assertEq("true", col[0]);
+            assertEq((bad, "false", NOTHING), col[NullPrefix..]);
+        }
+    }
+
+    lateDateDurationMismatchTest() {
+        # date -> string preserves original offset timestamp text
+        {
+            string body = "d\n2026-12-04T16:30:00+01:00\n";
+            for (int i = 0; i < NullPrefix; ++i) {
+                body += "1970-01-01T00:00:00Z\n";
+            }
+            body += "2026-12-04\nPT1S\nabc\nNA\n";
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+            assertEq(("string",), df.dtypes(), "date widens to string on late mismatch");
+            list<auto> col = df.getColumn("d");
+            assertEq("2026-12-04T16:30:00+01:00", col[0]);
+            assertEq(("2026-12-04", "PT1S", "abc", NOTHING), col[(NullPrefix + 1)..]);
+        }
+
+        # duration -> string on late non-duration
+        {
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, ("PT1M", "1970-01-01T00:00:00Z", "abc"), "PT1S"));
+            assertEq(("string",), df.dtypes(), "duration widens to string on late mismatch");
+            list<auto> col = df.getColumn("d");
+            assertEq("PT1S", col[0]);
+            assertEq(("PT1M", "1970-01-01T00:00:00Z", "abc"), col[NullPrefix..]);
+        }
+    }
+
+    multiColumnTest() {
+        string body = "i_stay,i_to_f,b_after_null,b_to_s,d_after_null,all_null\n";
+        for (int i = 0; i < NullPrefix; ++i) {
+            body += sprintf("%d,%d,,true,,\n", i, i);
+        }
+        body += "999,1.5,false,maybe,2026-12-04T15:30:00Z,\n";
+        body += "1000,2,true,false,2026-12-05T00:00:00Z,\n";
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+        assertEq(("int64", "float64", "bool", "string", "date", "float64"), df.dtypes());
+        assertEq(NullPrefix + 2, df.numRows());
+        assertEq((999, 1000), df.getColumn("i_stay")[NullPrefix..]);
+        assertEq((0.0, 1.5, 2.0), (df.getColumn("i_to_f")[0], df.getColumn("i_to_f")[NullPrefix],
+            df.getColumn("i_to_f")[NullPrefix + 1]));
+        assertEq((NOTHING, False, True), (df.getColumn("b_after_null")[0],
+            df.getColumn("b_after_null")[NullPrefix], df.getColumn("b_after_null")[NullPrefix + 1]));
+        assertEq(("true", "maybe", "false"), (df.getColumn("b_to_s")[0],
+            df.getColumn("b_to_s")[NullPrefix], df.getColumn("b_to_s")[NullPrefix + 1]));
+        assertEq(NOTHING, df.getColumn("d_after_null")[0]);
+        assertEq(1796398200000000, df.getColumn("d_after_null")[NullPrefix].getEpochMicroseconds());
+        assertEq(NOTHING, df.getColumn("all_null")[NullPrefix + 1]);
+    }
+
+    optionsTest() {
+        # max_rows excludes rows beyond the limit from type inference
+        {
+            string body = "d\n";
+            for (int i = 0; i < 10; ++i) {
+                body += sprintf("%d\n", i);
+            }
+            body += "not_an_int\n";
+            hash<DataFrame::CsvOptions> opts = <DataFrame::CsvOptions>{"max_rows": 10};
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body), opts);
+            assertEq(("int64",), df.dtypes(), "max_rows excludes later mismatch from inference");
+            assertEq(10, df.numRows());
+            assertEq(9, df.getColumn("d")[9]);
+        }
+
+        # skip_rows + header=False with long null prefix
+        {
+            string body = "# comment 1\n# comment 2\n";
+            for (int i = 0; i < NullPrefix; ++i) {
+                body += ",\n";
+            }
+            body += "true,42\nfalse,43\n";
+            hash<DataFrame::CsvOptions> opts = <DataFrame::CsvOptions>{
+                "skip_rows": 2,
+                "header": False,
+            };
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body), opts);
+            assertEq(("col_0", "col_1"), df.columnNames());
+            assertEq(("bool", "int64"), df.dtypes());
+            assertEq(NullPrefix + 2, df.numRows());
+            assertEq((True, False), df.getColumn("col_0")[NullPrefix..]);
+            assertEq((42, 43), df.getColumn("col_1")[NullPrefix..]);
+        }
+
+        # all-string early-exit path still reads all rows
+        {
+            string body = "a,b\nx,y\n";
+            for (int i = 0; i < 200; ++i) {
+                body += sprintf("a%d,b%d\n", i, i);
+            }
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+            assertEq(("string", "string"), df.dtypes());
+            assertEq(201, df.numRows());
+            assertEq("a199", df.getColumn("a")[200]);
+            assertEq("b199", df.getColumn("b")[200]);
+        }
+
+        # header-only and max_rows=0 return empty DataFrame
+        {
+            DataFrame::DataFrame df1 = DataFrame::DataFrame::readCSV(writeFile("a,b\n"));
+            assertEq(0, df1.numRows());
+            DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(
+                writeFile("a,b\n1,2\n"), <DataFrame::CsvOptions>{"max_rows": 0});
+            assertEq(0, df2.numRows());
+        }
+    }
+
+    private DataFrame::DataFrame readFromFifo(string body, *hash<DataFrame::CsvOptions> opts) {
+        string fifo = join_paths(tmp.path, sprintf("pipe%d.fifo", ++n));
+        mkfifo(fifo, 0600);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                File f();
+                f.open2(fifo, O_WRONLY);
+                f.write(body);
+                f.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # EPIPE is expected when max_rows causes the reader to close early
+            }
+        }();
+        on_exit done.waitForZero(10s);
+        return DataFrame::DataFrame::readCSV(fifo, opts);
+    }
+
+    fifoPipeInputTest() {
+        # Case 1: FIFO with 120-row null prefix + late widening
+        {
+            string body = "i_to_f,b_after_null,s_after_int\n";
+            for (int i = 0; i < NullPrefix; ++i) {
+                body += sprintf("%d,,%d\n", i, i);
+            }
+            body += "1.5,true,oops\n";
+            body += "2,false,42\n";
+            DataFrame::DataFrame df = readFromFifo(body);
+            assertEq(("float64", "bool", "string"), df.dtypes(), "FIFO null prefix + late widening");
+            assertEq(NullPrefix + 2, df.numRows());
+            assertEq((0.0, 1.5, 2.0), (df.getColumn("i_to_f")[0], df.getColumn("i_to_f")[NullPrefix],
+                df.getColumn("i_to_f")[NullPrefix + 1]));
+            assertEq((NOTHING, True, False), (df.getColumn("b_after_null")[0],
+                df.getColumn("b_after_null")[NullPrefix], df.getColumn("b_after_null")[NullPrefix + 1]));
+            assertEq(("0", "oops", "42"), (df.getColumn("s_after_int")[0],
+                df.getColumn("s_after_int")[NullPrefix], df.getColumn("s_after_int")[NullPrefix + 1]));
+        }
+
+        # Case 2: FIFO with header=False and CRLF line endings
+        {
+            string body = "";
+            for (int i = 0; i < NullPrefix; ++i) {
+                body += ",\r\n";
+            }
+            body += "true,42\r\nfalse,43\r\n";
+            DataFrame::DataFrame df = readFromFifo(body, <DataFrame::CsvOptions>{"header": False});
+            assertEq(("col_0", "col_1"), df.columnNames(), "FIFO header=False column names");
+            assertEq(("bool", "int64"), df.dtypes(), "FIFO header=False CRLF dtypes");
+            assertEq(NullPrefix + 2, df.numRows());
+            assertEq((True, False), df.getColumn("col_0")[NullPrefix..]);
+            assertEq((42, 43), df.getColumn("col_1")[NullPrefix..]);
+        }
+
+        # Case 3: FIFO with max_rows stopping early before a late mismatch
+        {
+            string body = "d\n";
+            for (int i = 0; i < 10; ++i) {
+                body += sprintf("%d\n", i);
+            }
+            # write enough trailing data to test early close / EPIPE handling
+            for (int i = 0; i < 500; ++i) {
+                body += "not_an_int_trailing_padding_line\n";
+            }
+            DataFrame::DataFrame df = readFromFifo(body, <DataFrame::CsvOptions>{"max_rows": 10});
+            assertEq(("int64",), df.dtypes(), "FIFO max_rows excludes trailing mismatch");
+            assertEq(10, df.numRows());
+            assertEq(9, df.getColumn("d")[9]);
+        }
+    }
+
+    wholeRecordBoolTest() {
+        # Whole RFC 4180 records with embedded newlines + #8506 bool inference + #8522 null prefix (file & FIFO)
+        string body = "flag,note\n";
+        for (int i = 0; i < NullPrefix; ++i) {
+            body += sprintf(",\"line1\nline2 %d\"\n", i);
+        }
+        body += "\"true\",\"multi\nline\ntext\"\n";
+        body += "false,\"another\r\nrecord\"\n";
+        foreach DataFrame::DataFrame df in ((DataFrame::DataFrame::readCSV(writeFile(body)), readFromFifo(body))) {
+            assertEq(("bool", "string"), df.dtypes(), "bool inference on whole RFC 4180 records");
+            assertEq(NullPrefix + 2, df.numRows());
+            assertEq((NOTHING, True, False), (df.getColumn("flag")[0], df.getColumn("flag")[NullPrefix],
+                df.getColumn("flag")[NullPrefix + 1]));
+            assertEq("multi\nline\ntext", df.getColumn("note")[NullPrefix]);
+            assertEq("another\r\nrecord", df.getColumn("note")[NullPrefix + 1]);
+        }
+    }
+
+    pass2BoundedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for DataFrame::dbg_csv_set_pass1_hook()");
+        }
+        string body = "d\n";
+        for (int i = 0; i < 10; ++i) {
+            body += sprintf("%d\n", i);
+        }
+        string path = writeFile(body);
+        on_exit call_function("DataFrame::dbg_csv_set_pass1_hook", NOTHING);
+        call_function("DataFrame::dbg_csv_set_pass1_hook", sub () {
+            File f();
+            f.open2(path, O_WRONLY | O_APPEND);
+            f.write("not_an_int\n");
+            f.close();
+        });
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("int64",), df.dtypes(), "pass 2 stays int64");
+        assertEq(10, df.numRows(), "pass 2 stops at pass 1 row count without reading appended mismatch");
+        assertEq(9, df.getColumn("d")[9]);
+    }
+}

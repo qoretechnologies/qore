@@ -46,7 +46,7 @@ public class GenericApiCallResponseDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "status": {
-                "display_name": "HTTP Status Code",
+                "display_name": "HTTP status code",
                 "type": IntType,
                 "short_desc": "The HTTP response status code",
                 "desc": "The HTTP response status code (e.g. 200, 404, 500). When the request raises "
@@ -70,7 +70,7 @@ public class GenericApiCallResponseDataType inherits HashDataType {
                     "unknown content types.",
             },
             "debug": {
-                "display_name": "Debug Info",
+                "display_name": "Debug info",
                 "type": AutoHashOrNothingType,
                 "short_desc": "Optional request/timing debug info — set include_debug=True to populate",
                 "desc": "Populated only when the request was made with `include_debug = True`. "

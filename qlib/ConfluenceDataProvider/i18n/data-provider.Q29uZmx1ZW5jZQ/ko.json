@@ -640,7 +640,7 @@
           "message": "위키"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "상위 페이지"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "포함된 스페이스의 ID입니다.\n\n현재 **페이지를 다른 스페이스로 이동하는 것은 지원되지 않습니다**."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "상위 페이지"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "페이지네이션 커서: 이전 응답의 `_links.next` URL에서 `cursor` 쿼리 인수를 가져와 여기에 전달합니다.\n\n불투명한 값이며 직접 생성해서는 안 됩니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
+          "source": "Blog posts",
           "message": "블로그 게시물"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "블로그 게시물을 검색합니다. 페이지와 마찬가지로 본문 및 `include-*` 추가 정보는 요청된 경우에만 반환됩니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "블로그 게시물"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "블로그 게시물을 업데이트합니다.\n\n페이지와 마찬가지로 이는 읽기-수정-쓰기(read-modify-write) 방식입니다: `version.number`은(는) 현재 버전보다 1 커야 하며, `title`, `body`, `status`은(는) 변경되지 않은 경우에도 필수입니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "블로그 게시물"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "블로그 게시물을 삭제합니다. 페이지와 마찬가지로 `purge`이(가) 설정되어 있지 않으면 휴지통으로 이동합니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "블로그 게시물"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "페이지네이션 커서: 이전 응답의 `_links.next` URL에서 `cursor` 쿼리 인수를 가져와 여기에 전달합니다.\n\n불투명한 값이며 직접 생성해서는 안 됩니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
+          "source": "IDs",
           "message": "ID"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {

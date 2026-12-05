@@ -29,7 +29,7 @@ public class GoogleCloudStorageBucketDataType inherits HashDataType {
     private {
         const Fields = {
             "name": {
-                "display_name": "Bucket Name",
+                "display_name": "Bucket name",
                 "short_desc": "The name of the bucket",
                 "desc": "The name of the bucket, which is globally unique across Google Cloud Storage",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -63,28 +63,28 @@ public class GoogleCloudStorageBucketDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The bucket's default storage class",
                 "desc": "The default storage class for objects created in the bucket: `STANDARD`, "
                     "`NEARLINE`, `COLDLINE`, `ARCHIVE` or `AUTOCLASS`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "versioning_enabled": {
-                "display_name": "Versioning Enabled",
+                "display_name": "Versioning enabled",
                 "short_desc": "If object versioning is enabled",
                 "desc": "If object versioning is enabled on the bucket, so that overwritten and "
                     "deleted objects are retained as noncurrent generations",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "uniform_bucket_level_access": {
-                "display_name": "Uniform Bucket-Level Access",
+                "display_name": "Uniform bucket-level access",
                 "short_desc": "If uniform bucket-level access is enabled",
                 "desc": "If uniform bucket-level access is enabled, in which case per-object ACLs are "
                     "disabled and access is governed entirely by IAM",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "requester_pays": {
-                "display_name": "Requester Pays",
+                "display_name": "Requester pays",
                 "short_desc": "If the requester is billed for access",
                 "desc": "If requester pays is enabled, in which case a billing project must be "
                     "supplied with every request (see the `gcp_quota_project_id` option)",
@@ -115,7 +115,7 @@ public class GoogleCloudStorageBucketDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "self_link": {
-                "display_name": "Self Link",
+                "display_name": "Self link",
                 "short_desc": "The URI of the bucket resource",
                 "desc": "The URI of the bucket in the Google Cloud Storage JSON API",
                 "type": AbstractDataProviderTypeMap."*uri",
@@ -132,7 +132,7 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
     private {
         const Fields = {
             "name": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object.  Google Cloud Storage object names are a flat key "
                     "space in which `/` is an ordinary character and not a path separator, so the "
@@ -181,14 +181,14 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The object's storage class",
                 "desc": "The storage class of the object: `STANDARD`, `NEARLINE`, `COLDLINE` or "
                     "`ARCHIVE`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "md5_hash": {
-                "display_name": "MD5 Hash",
+                "display_name": "MD5 hash",
                 "short_desc": "Base64-encoded MD5 digest of the content",
                 "desc": "The base64-encoded MD5 digest of the object's content, as Google Cloud "
                     "Storage reports it (not hex).  Not present for composed objects, which have no "
@@ -210,31 +210,31 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "cache_control": {
-                "display_name": "Cache Control",
+                "display_name": "Cache control",
                 "short_desc": "The object's Cache-Control header value",
                 "desc": "The `Cache-Control` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "content_disposition": {
-                "display_name": "Content Disposition",
+                "display_name": "Content disposition",
                 "short_desc": "The object's Content-Disposition header value",
                 "desc": "The `Content-Disposition` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "content_encoding": {
-                "display_name": "Content Encoding",
+                "display_name": "Content encoding",
                 "short_desc": "The object's Content-Encoding header value",
                 "desc": "The `Content-Encoding` header served with the object's content (e.g. `gzip`)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "content_language": {
-                "display_name": "Content Language",
+                "display_name": "Content language",
                 "short_desc": "The object's Content-Language header value",
                 "desc": "The `Content-Language` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "metadata": {
-                "display_name": "Custom Metadata",
+                "display_name": "Custom metadata",
                 "short_desc": "User-defined metadata on the object",
                 "desc": "User-defined metadata on the object as key/value pairs; values are always "
                     "strings",
@@ -247,7 +247,7 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": DateOrNothingType,
             },
             "kms_key_name": {
-                "display_name": "KMS Key Name",
+                "display_name": "KMS key name",
                 "short_desc": "The Cloud KMS key protecting the object",
                 "desc": "The resource name of the Cloud KMS key used to encrypt the object, if it is "
                     "protected by a customer-managed encryption key",
@@ -273,14 +273,14 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": DateOrNothingType,
             },
             "media_link": {
-                "display_name": "Media Link",
+                "display_name": "Media link",
                 "short_desc": "The URI of the object's content",
                 "desc": "The URI the object's content can be downloaded from; the request must be "
                     "authenticated, so this is not a public link",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "self_link": {
-                "display_name": "Self Link",
+                "display_name": "Self link",
                 "short_desc": "The URI of the object resource",
                 "desc": "The URI of the object's metadata in the Google Cloud Storage JSON API",
                 "type": AbstractDataProviderTypeMap."*uri",
@@ -301,7 +301,7 @@ public class GoogleCloudStorageDownloadResultDataType inherits HashDataType {
     private {
         const Fields = {
             "name": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object that was downloaded, verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -337,7 +337,7 @@ public class GoogleCloudStorageDownloadResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "md5_hash": {
-                "display_name": "MD5 Hash",
+                "display_name": "MD5 hash",
                 "short_desc": "Base64-encoded MD5 digest of the content",
                 "desc": "The base64-encoded MD5 digest Google Cloud Storage reported for the content, "
                     "if any; absent for composed objects",
@@ -375,7 +375,7 @@ public class GoogleCloudStorageSignedUrlDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."uri",
             },
             "method": {
-                "display_name": "HTTP Method",
+                "display_name": "HTTP method",
                 "short_desc": "The HTTP method the URL is signed for",
                 "desc": "The HTTP method the URL is valid for; a URL signed for `GET` cannot be used "
                     "to `PUT`",
@@ -388,13 +388,13 @@ public class GoogleCloudStorageSignedUrlDataType inherits HashDataType {
                 "type": DateType,
             },
             "expires_in_seconds": {
-                "display_name": "Expires In (Seconds)",
+                "display_name": "Expires in (seconds)",
                 "short_desc": "The URL's lifetime in seconds",
                 "desc": "The lifetime of the signed URL in seconds from the time it was signed",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "signer_email": {
-                "display_name": "Signer Email",
+                "display_name": "Signer email",
                 "short_desc": "The service account that signed the URL",
                 "desc": "The email address of the service account whose key signed the URL",
                 "type": AbstractDataProviderTypeMap."email",
@@ -406,7 +406,7 @@ public class GoogleCloudStorageSignedUrlDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object the URL addresses",
                 "desc": "The name of the object the signed URL addresses, verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -429,7 +429,7 @@ public class GoogleCloudStorageDeleteResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object that was deleted",
                 "desc": "The name of the object that was deleted, verbatim",
                 "type": AbstractDataProviderTypeMap."string",

@@ -38,7 +38,7 @@ public class VoyageDataProviderCommon inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Voyage AI API Key",
+                "display_name": "Voyage AI API key",
                 "short_desc": "The API key required to communicate with Voyage AI servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Voyage AI API key used for authentication; sent as the "

@@ -28,7 +28,7 @@
           "message": "對上傳至 FTP 伺服器的檔案做出反應；動作設定決定該事件是包含檔案資料本身，還是包含本機檔案系統上的檔案位置連結。無論如何，此事件表示檔案資料已經下載完成且可在本機使用。 將 remote_file_disposition 設為 DELETE 或 MOVE，即可在處理後從遠端目錄移除檔案。若設為 NONE，則適用下列規則。 處理常式必須移動、重新命名或刪除檔案，否則下次輪詢時會再次傳送該檔案。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Glob 遮罩"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "用於比對要輪詢之檔案的 glob 遮罩；如果 `regex` 為 `true`，則會視為正則圖式"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "原子檔案傳輸"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "搭配 `local_dir` 使用不可分割傳輸機制，遠端檔案會先移至暫存位置（由 `tempfile_template` 指定），並在完全傳輸完成後移至最終位置。\n\n這可確保檔案在完全傳輸之前絕不會被讀取"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "本機目錄"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "用於擷取檔案的本機目錄"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "最小輪詢時間"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "輪詢檔案的時間間隔（秒）"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "錯誤重試延遲"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "發生 FTP 錯誤及檔案遭拒絕後重新輪詢前要等待的秒數；錯誤會以 error 等級記錄，並在此延遲後繼續輪詢。\n\n像網路中斷或伺服器重新啟動等暫態問題在 FTP 中很常見；較小的值可以快速從此類問題中復原，而較大的值則可減輕持續發生故障的伺服器負載。\n\n**注意**：此延遲生效期間不會輪詢檔案"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "正則運算式比對"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "若為 `true`，則 `mask` 將被視為正則運算式而非 glob 模式"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "遠端檔案處置"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "處理後保持檔案原封不動；檔案必須在後續處理期間手動移動或刪除，否則該檔案也會出現在後續的輪詢中"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "遠端檔案移動目標"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "處理後遠端檔案的目標範本；使用 `%s` 代表原始檔案名稱。此選項僅在 `remote_file_disposition` 為 `MOVE` 時使用，否則會被忽略"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "正則運算式選項"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "正則運算式選項的位元欄 (`1` = 忽略大小寫，`2` = 將 EOL 視為一般字元)；若 `regex` 不為 `true` 則會被忽略"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "降冪排序"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "用於排序資料的 `name` 或 `date`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "暫存檔案名稱範本"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

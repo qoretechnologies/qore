@@ -31,7 +31,7 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
         const Fields = {
             "channelName": {
                 "type": StringType,
-                "display_name": "Channel Name",
+                "display_name": "Channel name",
                 "short_desc": "Third-party channel name (max 30 chars)",
                 "desc": "Third-party channel name (max 30 chars)",
                 "required": True,
@@ -45,14 +45,14 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
             },
             "createdOn": {
                 "type": SoftDateType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "When the order was placed",
                 "desc": "When the order was placed",
                 "required": True,
             },
             "priceTaxInterpretation": {
                 "type": StringType,
-                "display_name": "Price Tax Interpretation",
+                "display_name": "Price tax interpretation",
                 "short_desc": "EXCLUSIVE or INCLUSIVE",
                 "desc": "`EXCLUSIVE` or `INCLUSIVE`",
                 "required": True,
@@ -63,7 +63,7 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
             },
             "grandTotal": {
                 "type": new SquarespaceMoneyDataType(),
-                "display_name": "Grand Total",
+                "display_name": "Grand total",
                 "short_desc": "Order grand total",
                 "desc": "Order grand total with `currency` and `value`",
                 "required": True,
@@ -96,7 +96,7 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
             },
             "fulfillmentStatus": {
                 "type": StringOrNothingType,
-                "display_name": "Fulfillment Status",
+                "display_name": "Fulfillment status",
                 "short_desc": "PENDING or FULFILLED",
                 "desc": "`PENDING` or `FULFILLED`",
                 "allowed_values": (
@@ -106,7 +106,7 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
             },
             "inventoryBehavior": {
                 "type": StringOrNothingType,
-                "display_name": "Inventory Behavior",
+                "display_name": "Inventory behavior",
                 "short_desc": "DEDUCT or SKIP (default: SKIP)",
                 "desc": "`DEDUCT` or `SKIP` (default: `SKIP`)",
                 "allowed_values": (

@@ -31,8 +31,8 @@ public class DeepSeekChatFunctionDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "The function to invoke in your application.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -64,8 +64,8 @@ public class DeepSeekChatToolCallDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "id": {
-                "display_name": "Tool Call ID",
-                "short_desc": "Tool Call ID",
+                "display_name": "Tool call ID",
+                "short_desc": "Tool call ID",
                 "desc": "Pair this identifier with the corresponding `tool_call_id`.",
                 "type": AbstractDataProviderTypeMap."string",
                 "example_value": "call_123",
@@ -80,8 +80,8 @@ public class DeepSeekChatToolCallDataType inherits HashDataType {
                 ),
             },
             "function": {
-                "display_name": "Function Call",
-                "short_desc": "Function Call",
+                "display_name": "Function call",
+                "short_desc": "Function call",
                 "desc": "Function Call.",
                 "type": new DeepSeekChatFunctionDataType(),
             },
@@ -112,8 +112,8 @@ public class DeepSeekImageUrlDataType inherits HashDataType {
                 "example_value": "https://example.com/product.png",
             },
             "detail": {
-                "display_name": "Image Detail",
-                "short_desc": "Image Detail",
+                "display_name": "Image detail",
+                "short_desc": "Image detail",
                 "desc": "Choose image processing quality.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
@@ -142,8 +142,8 @@ public class DeepSeekChatContentDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Content Type",
-                "short_desc": "Content Type",
+                "display_name": "Content type",
+                "short_desc": "Content type",
                 "desc": "Content Type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -175,8 +175,8 @@ public class DeepSeekChatContentDataType inherits HashDataType {
                 "allowed_values_creatable": True,
             },
             "file_data": {
-                "display_name": "File Data",
-                "short_desc": "File Data",
+                "display_name": "File data",
+                "short_desc": "File data",
                 "desc": "Base64 image data URL; mutually exclusive with `file_id`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -234,27 +234,27 @@ public class DeepSeekChatMessageDataType inherits HashDataType {
                 "example_value": "customer",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
-                "short_desc": "Tool Call ID",
+                "display_name": "Tool call ID",
+                "short_desc": "Tool call ID",
                 "desc": "Required for a `tool` message; copy the preceding assistant tool call ID.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "call_123",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
-                "short_desc": "Tool Calls",
+                "display_name": "Tool calls",
+                "short_desc": "Tool calls",
                 "desc": "Tool calls from a previous assistant turn.",
                 "type": new ListDataType("DeepSeekChatToolCallDataTypeList", new DeepSeekChatToolCallDataType(), True),
             },
             "prefix": {
-                "display_name": "Prefix Completion",
-                "short_desc": "Prefix Completion",
+                "display_name": "Prefix completion",
+                "short_desc": "Prefix completion",
                 "desc": "Continue the final assistant message. Routes this request to `/beta/chat/completions`.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "reasoning_content": {
-                "display_name": "Reasoning Content",
-                "short_desc": "Reasoning Content",
+                "display_name": "Reasoning content",
+                "short_desc": "Reasoning content",
                 "desc": "Preserve reasoning from a previous assistant tool call or supply reasoning for a beta prefix.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -277,8 +277,8 @@ public class DeepSeekFunctionDefinitionDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "Function identifier, at most 64 characters: letters, digits, underscores, or dashes.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -307,8 +307,8 @@ public class DeepSeekFunctionDefinitionDataType inherits HashDataType {
                 },
             },
             "strict": {
-                "display_name": "Strict Arguments",
-                "short_desc": "Strict Arguments",
+                "display_name": "Strict arguments",
+                "short_desc": "Strict arguments",
                 "desc": "Require arguments to match the schema. Routes this request to the beta API.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
@@ -366,8 +366,8 @@ public class DeepSeekThinkingDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Thinking Mode",
-                "short_desc": "Thinking Mode",
+                "display_name": "Thinking mode",
+                "short_desc": "Thinking mode",
                 "desc": "Enable reasoning or generate an immediate answer.",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
@@ -400,7 +400,7 @@ public class DeepSeekResponseFormatDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "text", "display_name": "Text"},
-                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON Object"},
+                    <AllowedValueInfo>{"value": "json_object", "display_name": "JSON object"},
                 ),
             },
         };
@@ -463,8 +463,8 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 "type": new DeepSeekThinkingDataType(True),
             },
             "reasoning_effort": {
-                "display_name": "Reasoning Effort",
-                "short_desc": "Reasoning Effort",
+                "display_name": "Reasoning effort",
+                "short_desc": "Reasoning effort",
                 "desc": "Amount of reasoning to apply when thinking is enabled.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
@@ -480,8 +480,8 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
-                "short_desc": "Stop Sequences",
+                "display_name": "Stop sequences",
+                "short_desc": "Stop sequences",
                 "desc": "Up to 16 strings that stop generation before the matching sequence.",
                 "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", new ListDataType("DeepSeekStopList", StringType),)),
                 "example_value": ("END",),
@@ -493,8 +493,8 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 "type": new ListDataType("DeepSeekToolDefinitionDataTypeList", new DeepSeekToolDefinitionDataType(), True),
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
-                "short_desc": "Tool Choice",
+                "display_name": "Tool choice",
+                "short_desc": "Tool choice",
                 "desc": "Choose a tool policy or provide a named function object to force a specific tool.",
                 "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", AbstractDataProviderTypeMap."hash",)),
                 "allowed_values": (
@@ -515,14 +515,14 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 },
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
-                "short_desc": "Log Probabilities",
+                "display_name": "Log probabilities",
+                "short_desc": "Log probabilities",
                 "desc": "Include token log probabilities in the response.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "top_logprobs": {
-                "display_name": "Top Log Probabilities",
-                "short_desc": "Top Log Probabilities",
+                "display_name": "Top log probabilities",
+                "short_desc": "Top log probabilities",
                 "desc": "Number of token alternatives from `0` to `20`; requires `logprobs` set to `True`.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
@@ -539,7 +539,7 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 "desc": "Completed-response actions accept `False`. Use `DeepSeekLlmProvider` for streaming chat.",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": False, "display_name": "Complete Response"},
+                    <AllowedValueInfo>{"value": False, "display_name": "Complete response"},
                 ),
             },
         };

@@ -184,7 +184,7 @@ public class JinaChatPartDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Choose text or an image for this part.",
                 "allowed_values": (<AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "image_url", "display_name": "Image URL"}),
@@ -225,63 +225,63 @@ public class JinaContentOptionsDataType inherits HashDataType {
     public {
         const Fields = {
             "region": {
-                "display_name": "Processing Region",
+                "display_name": "Processing region",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Select `global` or `eu` infrastructure for Reader and Search.",
                 "allowed_values": (<AllowedValueInfo>{"value": "global", "display_name": "Global"}, <AllowedValueInfo>{"value": "eu", "display_name": "European Union"}),
                 "default_value": "global",
             },
             "return_format": {
-                "display_name": "Content Format",
+                "display_name": "Content format",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose the returned content format. Screenshots return image URLs.",
-                "allowed_values": (<AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"}, <AllowedValueInfo>{"value": "html", "display_name": "HTML"}, <AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "screenshot", "display_name": "Screenshot"}, <AllowedValueInfo>{"value": "pageshot", "display_name": "Full Page Screenshot"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"}, <AllowedValueInfo>{"value": "html", "display_name": "HTML"}, <AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "screenshot", "display_name": "Screenshot"}, <AllowedValueInfo>{"value": "pageshot", "display_name": "Full page screenshot"}),
                 "attr": {
                     "preselected": True,
                 },
             },
             "engine": {
-                "display_name": "Browser Engine",
+                "display_name": "Browser engine",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose `browser` for rendered pages, `direct` for speed, or the experimental Cloudflare renderer.",
                 "allowed_values": (<AllowedValueInfo>{"value": "browser", "display_name": "Browser"}, <AllowedValueInfo>{"value": "direct", "display_name": "Direct"}, <AllowedValueInfo>{"value": "cf-browser-rendering", "display_name": "Cloudflare Browser Rendering"}),
             },
             "with_links_summary": {
-                "display_name": "Links Summary",
+                "display_name": "Links summary",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Include unique links or all links in the output.",
                 "allowed_values": (<AllowedValueInfo>{"value": "true", "display_name": "True"}, <AllowedValueInfo>{"value": "all", "display_name": "All"}),
             },
             "with_images_summary": {
-                "display_name": "Images Summary",
+                "display_name": "Images summary",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Include unique images or all images in the output.",
                 "allowed_values": (<AllowedValueInfo>{"value": "true", "display_name": "True"}, <AllowedValueInfo>{"value": "all", "display_name": "All"}),
             },
             "no_cache": {
-                "display_name": "Bypass Cache",
+                "display_name": "Bypass cache",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Use `True` to fetch current content instead of a cached response.",
             },
             "with_generated_alt": {
-                "display_name": "Generate Image Captions",
+                "display_name": "Generate image captions",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Use `True` to describe images that lack alternative text.",
             },
             "retain_images": {
-                "display_name": "Retain Images",
+                "display_name": "Retain images",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Control whether image URLs or alternative text remain in the content.",
-                "allowed_values": (<AllowedValueInfo>{"value": "none", "display_name": "None"}, <AllowedValueInfo>{"value": "all", "display_name": "All"}, <AllowedValueInfo>{"value": "alt", "display_name": "Alternative Text Only"}, <AllowedValueInfo>{"value": "all_p", "display_name": "Images with Generated Captions"}, <AllowedValueInfo>{"value": "alt_p", "display_name": "Generated Captions Only"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "none", "display_name": "None"}, <AllowedValueInfo>{"value": "all", "display_name": "All"}, <AllowedValueInfo>{"value": "alt", "display_name": "Alternative text only"}, <AllowedValueInfo>{"value": "all_p", "display_name": "Images with generated captions"}, <AllowedValueInfo>{"value": "alt_p", "display_name": "Generated captions only"}),
             },
             "locale": {
-                "display_name": "Browser Locale",
+                "display_name": "Browser locale",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Browser locale for localized pages, such as `en-US`.",
                 "example_value": "en-US",
             },
             "set_cookie": {
-                "display_name": "Forward Cookies",
+                "display_name": "Forward cookies",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Cookies to send when fetching a page that requires an authenticated session.",
                 "attr": {
@@ -297,12 +297,12 @@ public class JinaContentOptionsDataType inherits HashDataType {
                 },
             },
             "timeout": {
-                "display_name": "Page Timeout",
+                "display_name": "Page timeout",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum seconds to load a page.",
             },
             "token_budget": {
-                "display_name": "Token Budget",
+                "display_name": "Token budget",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum tokens this content request may consume.",
             },
@@ -332,7 +332,7 @@ public class JinaReaderRequestDataType inherits HashDataType {
                 },
             },
             "html": {
-                "display_name": "HTML Content",
+                "display_name": "HTML content",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Convert HTML directly, optionally using `url` as its base.",
                 "example_value": "<h1>Delivery update</h1><p>Your order has shipped.</p>",
@@ -342,7 +342,7 @@ public class JinaReaderRequestDataType inherits HashDataType {
                 },
             },
             "file": {
-                "display_name": "Document File",
+                "display_name": "Document file",
                 "type": FileDataType.getOrNothingType(),
                 "desc": "A PDF or Office document to convert. Supply its `name`, `mime_type`, and binary or base64 `content`.",
                 "attr": {
@@ -352,86 +352,86 @@ public class JinaReaderRequestDataType inherits HashDataType {
             },
         } + JinaContentOptionsDataType::Fields + {
             "page": {
-                "display_name": "Document Page",
+                "display_name": "Document page",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Read one page of an uploaded document, starting at 1.",
             },
             "viewport": {
-                "display_name": "Browser Viewport",
+                "display_name": "Browser viewport",
                 "type": JinaViewportDataType.getOrNothingType(),
                 "desc": "Browser dimensions as `width` and `height` in pixels.",
                 "example_value": {"width": 1280, "height": 720},
             },
             "injectPageScript": {
-                "display_name": "Page Preparation Script",
+                "display_name": "Page preparation script",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "JavaScript source or a script URL to run before extracting content.",
                 "example_value": "document.querySelector('nav')?.remove();",
             },
             "preset": {
-                "display_name": "Extraction Preset",
+                "display_name": "Extraction preset",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Apply a group of extraction settings for reading, indexing, research, agents, or crawling.",
                 "allowed_values": (<AllowedValueInfo>{"value": "reader", "display_name": "Reader"}, <AllowedValueInfo>{"value": "index", "display_name": "Index"}, <AllowedValueInfo>{"value": "research", "display_name": "Research"}, <AllowedValueInfo>{"value": "agent", "display_name": "Agent"}, <AllowedValueInfo>{"value": "spider", "display_name": "Spider"}),
             },
             "respond_with": {
-                "display_name": "Reader Model",
+                "display_name": "Reader model",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Use `readerlm-v2` for model-assisted HTML conversion, or `vlm` for visual understanding.",
                 "allowed_values": (<AllowedValueInfo>{"value": "readerlm-v2", "display_name": "Readerlm V2"}, <AllowedValueInfo>{"value": "vlm", "display_name": "Vlm"}),
             },
             "retain_links": {
-                "display_name": "Retain Links",
+                "display_name": "Retain links",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Keep links, keep anchor text only, omit links, or use model citation formatting.",
                 "allowed_values": (<AllowedValueInfo>{"value": "none", "display_name": "None"}, <AllowedValueInfo>{"value": "all", "display_name": "All"}, <AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "gpt-oss", "display_name": "Gpt Oss"}),
             },
             "retain_media": {
-                "display_name": "Retain Media",
+                "display_name": "Retain media",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Control how embedded audio and video appear in the returned content.",
                 "allowed_values": (<AllowedValueInfo>{"value": "none", "display_name": "None"}, <AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "link", "display_name": "Link"}, <AllowedValueInfo>{"value": "image", "display_name": "Image"}, <AllowedValueInfo>{"value": "html", "display_name": "HTML"}),
             },
             "respond_timing": {
-                "display_name": "Page Ready Event",
+                "display_name": "Page ready event",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose when rendering is complete enough to extract the page.",
-                "allowed_values": (<AllowedValueInfo>{"value": "html", "display_name": "HTML"}, <AllowedValueInfo>{"value": "visible-content", "display_name": "Visible Content"}, <AllowedValueInfo>{"value": "mutation-idle", "display_name": "Mutation Idle"}, <AllowedValueInfo>{"value": "resource-idle", "display_name": "Resource Idle"}, <AllowedValueInfo>{"value": "media-idle", "display_name": "Media Idle"}, <AllowedValueInfo>{"value": "network-idle", "display_name": "Network Idle"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "html", "display_name": "HTML"}, <AllowedValueInfo>{"value": "visible-content", "display_name": "Visible content"}, <AllowedValueInfo>{"value": "mutation-idle", "display_name": "Mutation idle"}, <AllowedValueInfo>{"value": "resource-idle", "display_name": "Resource idle"}, <AllowedValueInfo>{"value": "media-idle", "display_name": "Media idle"}, <AllowedValueInfo>{"value": "network-idle", "display_name": "Network idle"}),
             },
             "base": {
-                "display_name": "Link Base",
+                "display_name": "Link base",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Resolve relative links using the initial or final URL after redirects.",
                 "allowed_values": (<AllowedValueInfo>{"value": "initial", "display_name": "Initial"}, <AllowedValueInfo>{"value": "final", "display_name": "Final"}),
             },
             "markdown_chunking": {
-                "display_name": "Markdown Chunking",
+                "display_name": "Markdown chunking",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Split Markdown by heading level or by structural depth.",
                 "allowed_values": (<AllowedValueInfo>{"value": "true", "display_name": "True"}, <AllowedValueInfo>{"value": "h1", "display_name": "H1"}, <AllowedValueInfo>{"value": "h2", "display_name": "H2"}, <AllowedValueInfo>{"value": "h3", "display_name": "H3"}, <AllowedValueInfo>{"value": "h4", "display_name": "H4"}, <AllowedValueInfo>{"value": "h5", "display_name": "H5"}, <AllowedValueInfo>{"value": "structured", "display_name": "Structured"}, <AllowedValueInfo>{"value": "s1", "display_name": "S1"}, <AllowedValueInfo>{"value": "s2", "display_name": "S2"}, <AllowedValueInfo>{"value": "s3", "display_name": "S3"}, <AllowedValueInfo>{"value": "s4", "display_name": "S4"}, <AllowedValueInfo>{"value": "s5", "display_name": "S5"}),
             },
             "target_selector": {
-                "display_name": "Include CSS Selectors",
+                "display_name": "Include CSS selectors",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Extract only elements matching these CSS selectors.",
             },
             "wait_for_selector": {
-                "display_name": "Wait for CSS Selector",
+                "display_name": "Wait for CSS selector",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Extract after the selected page element appears.",
             },
             "remove_selector": {
-                "display_name": "Exclude CSS Selectors",
+                "display_name": "Exclude CSS selectors",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Remove navigation, banners, or other selected elements.",
             },
             "proxy": {
-                "display_name": "Proxy Country",
+                "display_name": "Proxy country",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "A country code, `auto`, or `none` for the fetching proxy.",
             },
             "user_agent": {
-                "display_name": "User Agent",
+                "display_name": "User agent",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Override the browser identification sent to the page.",
             },
@@ -441,88 +441,88 @@ public class JinaReaderRequestDataType inherits HashDataType {
                 "desc": "Referer URL to send when fetching the page.",
             },
             "robots_txt": {
-                "display_name": "Robots User Agent",
+                "display_name": "Robots user agent",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Check robots.txt using this bot name.",
             },
             "md_hr": {
-                "display_name": "Markdown Horizontal Rule",
+                "display_name": "Markdown horizontal rule",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Markdown text to use for horizontal rules.",
             },
             "with_iframe": {
-                "display_name": "Include Iframes",
+                "display_name": "Include iframes",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Extract content from embedded frames.",
             },
             "with_shadow_dom": {
-                "display_name": "Include Shadow DOM",
+                "display_name": "Include shadow DOM",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Extract content from shadow DOM elements.",
             },
             "keep_img_data_url": {
-                "display_name": "Keep Inline Images",
+                "display_name": "Keep inline images",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Retain inline base64 image URLs.",
             },
             "do_not_track": {
-                "display_name": "Do Not Cache or Track",
+                "display_name": "Do not cache or track",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Prevent caching and tracking of this request by Jina.",
             },
             "remove_overlay": {
-                "display_name": "Remove Overlays",
+                "display_name": "Remove overlays",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Remove page overlays before extraction.",
             },
             "detach_invisibles": {
-                "display_name": "Remove Invisible Elements",
+                "display_name": "Remove invisible elements",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Remove invisible elements before extraction.",
             },
             "cache_tolerance": {
-                "display_name": "Cache Tolerance",
+                "display_name": "Cache tolerance",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Accept cached content no older than this many seconds; zero requests fresh content.",
             },
             "no_gfm": {
-                "display_name": "GitHub Markdown Features",
+                "display_name": "GitHub Markdown features",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
                 "allowed_values": (<AllowedValueInfo>{"value": "true", "display_name": "True"}, <AllowedValueInfo>{"value": "false", "display_name": "False"}, <AllowedValueInfo>{"value": "table", "display_name": "Table"}),
             },
             "md_heading_style": {
-                "display_name": "Markdown Heading Style",
+                "display_name": "Markdown heading style",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
-                "allowed_values": (<AllowedValueInfo>{"value": "atx", "display_name": "Hash Headings (ATX)"}, <AllowedValueInfo>{"value": "setext", "display_name": "Underlined Headings (Setext)"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "atx", "display_name": "Hash headings (ATX)"}, <AllowedValueInfo>{"value": "setext", "display_name": "Underlined headings (Setext)"}),
             },
             "md_bullet_list_marker": {
-                "display_name": "Markdown Bullet Marker",
+                "display_name": "Markdown bullet marker",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
                 "allowed_values": (<AllowedValueInfo>{"value": "*", "display_name": "Asterisk (*)"}, <AllowedValueInfo>{"value": "-", "display_name": "Hyphen (-)"}, <AllowedValueInfo>{"value": "+", "display_name": "Plus (+)"}),
             },
             "md_em_delimiter": {
-                "display_name": "Markdown Emphasis Marker",
+                "display_name": "Markdown emphasis marker",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
                 "allowed_values": (<AllowedValueInfo>{"value": "_", "display_name": "Underscore (_)"}, <AllowedValueInfo>{"value": "*", "display_name": "Asterisk (*)"}),
             },
             "md_strong_delimiter": {
-                "display_name": "Markdown Strong Marker",
+                "display_name": "Markdown strong marker",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
-                "allowed_values": (<AllowedValueInfo>{"value": "**", "display_name": "Double Asterisk (**)"}, <AllowedValueInfo>{"value": "__", "display_name": "Double Underscore (__)"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "**", "display_name": "Double asterisk (**)"}, <AllowedValueInfo>{"value": "__", "display_name": "Double underscore (__)"}),
             },
             "md_link_style": {
-                "display_name": "Markdown Link Style",
+                "display_name": "Markdown link style",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
                 "allowed_values": (<AllowedValueInfo>{"value": "inlined", "display_name": "Inlined"}, <AllowedValueInfo>{"value": "referenced", "display_name": "Referenced"}, <AllowedValueInfo>{"value": "discarded", "display_name": "Discarded"}),
             },
             "md_link_reference_style": {
-                "display_name": "Markdown Reference Style",
+                "display_name": "Markdown reference style",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose how this Markdown feature is represented.",
                 "allowed_values": (<AllowedValueInfo>{"value": "full", "display_name": "Full"}, <AllowedValueInfo>{"value": "collapsed", "display_name": "Collapsed"}, <AllowedValueInfo>{"value": "shortcut", "display_name": "Shortcut"}),
@@ -543,7 +543,7 @@ public class JinaSearchRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "q": {
-                "display_name": "Search Query",
+                "display_name": "Search query",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "What to find on the web. Standard search operators are supported.",
                 "example_value": "Qore programming language",
@@ -553,31 +553,31 @@ public class JinaSearchRequestDataType inherits HashDataType {
             },
         } + JinaContentOptionsDataType::Fields + {
             "site": {
-                "display_name": "Website Filter",
+                "display_name": "Website filter",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Restrict results to this website.",
                 "example_value": "qore.org",
             },
             "gl": {
-                "display_name": "Search Country",
+                "display_name": "Search country",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Two-letter country code for search results.",
                 "example_value": "us",
             },
             "hl": {
-                "display_name": "Search Language",
+                "display_name": "Search language",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Language code for search results.",
                 "example_value": "en",
             },
             "location": {
-                "display_name": "Search Location",
+                "display_name": "Search location",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "City or region from which the search should originate.",
                 "example_value": "Prague, Czech Republic",
             },
             "num": {
-                "display_name": "Result Count",
+                "display_name": "Result count",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum number of search results.",
                 "attr": {
@@ -585,21 +585,21 @@ public class JinaSearchRequestDataType inherits HashDataType {
                 },
             },
             "page": {
-                "display_name": "Result Offset",
+                "display_name": "Result offset",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Skip this many results for pagination.",
             },
             "respond_with": {
-                "display_name": "Result Content",
+                "display_name": "Result content",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose `no-content` to return search metadata without reading the result pages.",
-                "allowed_values": (<AllowedValueInfo>{"value": "no-content", "display_name": "No Content"},),
+                "allowed_values": (<AllowedValueInfo>{"value": "no-content", "display_name": "No content"},),
                 "attr": {
                     "preselected": True,
                 },
             },
             "with_favicons": {
-                "display_name": "Include Favicons",
+                "display_name": "Include favicons",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Include site icons with the results.",
             },
@@ -649,7 +649,7 @@ public class JinaPageDataType inherits HashDataType {
                 "desc": "Discovered images keyed by label.",
             },
             "usage": {
-                "display_name": "Token Usage",
+                "display_name": "Token usage",
                 "type": JinaTokenUsageDataType.getOrNothingType(),
                 "desc": "Tokens consumed while reading this item.",
             },
@@ -659,7 +659,7 @@ public class JinaPageDataType inherits HashDataType {
                 "desc": "URL of a rendered page screenshot.",
             },
             "pageshotUrl": {
-                "display_name": "Full Page Screenshot URL",
+                "display_name": "Full page screenshot URL",
                 "type": AbstractDataProviderTypeMap."*uri",
                 "desc": "URL of a full-page screenshot.",
             },
@@ -685,17 +685,17 @@ public class JinaReaderResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "code": {
-                "display_name": "HTTP Code",
+                "display_name": "HTTP code",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Jina response code.",
             },
             "status": {
-                "display_name": "Service Status",
+                "display_name": "Service status",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Jina service status code.",
             },
             "meta": {
-                "display_name": "Response Metadata",
+                "display_name": "Response metadata",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Request usage and additional metadata.",
             },
@@ -721,17 +721,17 @@ public class JinaSearchResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "code": {
-                "display_name": "HTTP Code",
+                "display_name": "HTTP code",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Jina response code.",
             },
             "status": {
-                "display_name": "Service Status",
+                "display_name": "Service status",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Jina service status code.",
             },
             "meta": {
-                "display_name": "Response Metadata",
+                "display_name": "Response metadata",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Request usage and additional metadata.",
             },
@@ -757,7 +757,7 @@ public class JinaSegmentRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "content": {
-                "display_name": "Text Content",
+                "display_name": "Text content",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Text to count or split into chunks.",
                 "example_value": "Delivery update. Your order has shipped.",
@@ -769,16 +769,16 @@ public class JinaSegmentRequestDataType inherits HashDataType {
                 "display_name": "Tokenizer",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Tokenizer used to count the input.",
-                "allowed_values": (<AllowedValueInfo>{"value": "cl100k_base", "display_name": "Cl100K Base"}, <AllowedValueInfo>{"value": "o200k_base", "display_name": "O200K Base"}, <AllowedValueInfo>{"value": "p50k_base", "display_name": "P50K Base"}, <AllowedValueInfo>{"value": "r50k_base", "display_name": "R50K Base"}, <AllowedValueInfo>{"value": "p50k_edit", "display_name": "P50K Edit"}, <AllowedValueInfo>{"value": "gpt2", "display_name": "Gpt2"}),
+                "allowed_values": (<AllowedValueInfo>{"value": "cl100k_base", "display_name": "Cl100K base"}, <AllowedValueInfo>{"value": "o200k_base", "display_name": "O200K base"}, <AllowedValueInfo>{"value": "p50k_base", "display_name": "P50K base"}, <AllowedValueInfo>{"value": "r50k_base", "display_name": "R50K base"}, <AllowedValueInfo>{"value": "p50k_edit", "display_name": "P50K edit"}, <AllowedValueInfo>{"value": "gpt2", "display_name": "Gpt2"}),
                 "default_value": "cl100k_base",
             },
             "return_tokens": {
-                "display_name": "Return Tokens",
+                "display_name": "Return tokens",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Include tokens and their numeric IDs.",
             },
             "return_chunks": {
-                "display_name": "Return Chunks",
+                "display_name": "Return chunks",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Include semantically grouped text chunks.",
                 "default_value": True,
@@ -787,7 +787,7 @@ public class JinaSegmentRequestDataType inherits HashDataType {
                 },
             },
             "max_chunk_length": {
-                "display_name": "Maximum Chunk Length",
+                "display_name": "Maximum chunk length",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum characters per chunk.",
                 "attr": {
@@ -795,7 +795,7 @@ public class JinaSegmentRequestDataType inherits HashDataType {
                 },
             },
             "head": {
-                "display_name": "First Tokens",
+                "display_name": "First tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Return only this many leading tokens.",
                 "attr": {
@@ -803,7 +803,7 @@ public class JinaSegmentRequestDataType inherits HashDataType {
                 },
             },
             "tail": {
-                "display_name": "Last Tokens",
+                "display_name": "Last tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Return only this many trailing tokens.",
                 "attr": {
@@ -826,7 +826,7 @@ public class JinaSegmentResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "num_tokens": {
-                "display_name": "Token Count",
+                "display_name": "Token count",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Number of tokens in the selected text.",
             },
@@ -836,7 +836,7 @@ public class JinaSegmentResponseDataType inherits HashDataType {
                 "desc": "Tokenizer used for this response.",
             },
             "num_chunks": {
-                "display_name": "Chunk Count",
+                "display_name": "Chunk count",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Number of returned chunks.",
             },
@@ -851,7 +851,7 @@ public class JinaSegmentResponseDataType inherits HashDataType {
                 "desc": "Token text and ID groups, organized by chunk.",
             },
             "chunk_positions": {
-                "display_name": "Chunk Positions",
+                "display_name": "Chunk positions",
                 "type": AbstractDataProviderType::get("*list<list<int>>"),
                 "desc": "Start and end character offsets for each chunk.",
             },
@@ -927,7 +927,7 @@ public class JinaChatRequestDataType inherits HashDataType {
                 "default_value": "jina-ocr-v1",
             },
             "max_tokens": {
-                "display_name": "Maximum Output Tokens",
+                "display_name": "Maximum output tokens",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum length of the generated response.",
                 "attr": {
@@ -1019,7 +1019,7 @@ public class JinaDeepSearchRequestDataType inherits HashDataType {
                 "allowed_values": (<AllowedValueInfo>{"value": "jina-deepsearch-v1", "display_name": "Jina Deepsearch V1"},),
             },
             "reasoning_effort": {
-                "display_name": "Research Effort",
+                "display_name": "Research effort",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Choose a preset balance between response quality, time, and token usage.",
                 "allowed_values": (<AllowedValueInfo>{"value": "low", "display_name": "Low"}, <AllowedValueInfo>{"value": "medium", "display_name": "Medium"}, <AllowedValueInfo>{"value": "high", "display_name": "High"}),
@@ -1029,7 +1029,7 @@ public class JinaDeepSearchRequestDataType inherits HashDataType {
                 },
             },
             "budget_tokens": {
-                "display_name": "Token Budget",
+                "display_name": "Token budget",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum tokens for the complete research process.",
                 "attr": {
@@ -1037,63 +1037,63 @@ public class JinaDeepSearchRequestDataType inherits HashDataType {
                 },
             },
             "max_attempts": {
-                "display_name": "Maximum Attempts",
+                "display_name": "Maximum attempts",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum attempts to refine an answer.",
             },
             "team_size": {
-                "display_name": "Research Team Size",
+                "display_name": "Research team size",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Number of research workers sharing the token budget.",
             },
             "no_direct_answer": {
-                "display_name": "Always Search",
+                "display_name": "Always search",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Force a web search before answering.",
             },
             "search_provider": {
-                "display_name": "Search Provider",
+                "display_name": "Search provider",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Restrict research to arXiv when selected.",
                 "allowed_values": (<AllowedValueInfo>{"value": "arxiv", "display_name": "arXiv"},),
             },
             "response_format": {
-                "display_name": "Structured Output",
+                "display_name": "Structured output",
                 "type": JinaResponseFormatDataType.getOrNothingType(),
                 "desc": "JSON Schema response format for structured answers and fact-checking.",
                 "example_value": {"type": "json_schema", "json_schema": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ("answer",)}},
             },
             "search_language_code": {
-                "display_name": "Search Language",
+                "display_name": "Search language",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Language code for search queries.",
                 "example_value": "en",
             },
             "language_code": {
-                "display_name": "Answer Language",
+                "display_name": "Answer language",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Language code for the answer and reasoning.",
                 "example_value": "en",
             },
             "max_returned_urls": {
-                "display_name": "Maximum Source URLs",
+                "display_name": "Maximum source URLs",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Maximum source URLs to include with the answer.",
             },
             "boost_hostnames": {
-                "display_name": "Preferred Domains",
+                "display_name": "Preferred domains",
                 "type": AbstractDataProviderType::get("*list<string>"),
                 "desc": "Prefer these domains when reading sources.",
                 "example_value": ("qore.org",),
             },
             "bad_hostnames": {
-                "display_name": "Excluded Domains",
+                "display_name": "Excluded domains",
                 "type": AbstractDataProviderType::get("*list<string>"),
                 "desc": "Exclude these domains from source reading.",
                 "example_value": ("qore.org",),
             },
             "only_hostnames": {
-                "display_name": "Allowed Domains",
+                "display_name": "Allowed domains",
                 "type": AbstractDataProviderType::get("*list<string>"),
                 "desc": "Read sources only from these domains.",
                 "example_value": ("qore.org",),
@@ -1114,7 +1114,7 @@ public class JinaChatChoiceDataType inherits HashDataType {
     private {
         const Fields = {
             "index": {
-                "display_name": "Choice Index",
+                "display_name": "Choice index",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Position of this generated choice.",
             },
@@ -1170,7 +1170,7 @@ public class JinaChatResponseDataType inherits HashDataType {
                 "desc": "Completed answers and finish reasons.",
             },
             "usage": {
-                "display_name": "Token Usage",
+                "display_name": "Token usage",
                 "type": JinaTokenUsageDataType.getOrNothingType(),
                 "desc": "Prompt, completion, and total token counts.",
             },
@@ -1185,7 +1185,7 @@ public class JinaChatResponseDataType inherits HashDataType {
                 "desc": "Sources read during DeepSearch.",
             },
             "numURLs": {
-                "display_name": "Source Count",
+                "display_name": "Source count",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Number of discovered sources.",
             },
@@ -1241,7 +1241,7 @@ public class JinaBatchRecordResponseDataType inherits HashDataType {
     private static hash<auto> fieldInfo() {
         return {
             "status_code": {
-                "display_name": "HTTP Status",
+                "display_name": "HTTP status",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "HTTP status of this individual embedding request.",
             },

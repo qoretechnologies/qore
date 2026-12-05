@@ -91,7 +91,7 @@ public class Cin7CoreFindProductAvailabilityDataProvider inherits Cin7CoreDataPr
                 "desc": "Filter availability by batch number",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return records modified after this date/time",

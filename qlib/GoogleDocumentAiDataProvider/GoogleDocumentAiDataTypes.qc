@@ -37,7 +37,7 @@ public class GoogleDocumentAiProcessDocumentRequestDataType inherits HashDataTyp
                 "example_value": "a1b2c3d4e5f6abcd",
             },
             "document_bytes": {
-                "display_name": "Document Bytes",
+                "display_name": "Document bytes",
                 "short_desc": "Raw document bytes (PDF / TIFF / image)",
                 "type": AbstractDataProviderTypeMap."*binary",
                 "sensitive": True,
@@ -82,7 +82,7 @@ public class GoogleDocumentAiProcessDocumentRequestDataType inherits HashDataTyp
                 "sensitive": True,
             },
             "process_options": {
-                "display_name": "Process Options",
+                "display_name": "Process options",
                 "short_desc": "Optional per-processor process options",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Optional per-processor `processOptions` hash forwarded "
@@ -95,12 +95,12 @@ public class GoogleDocumentAiProcessDocumentRequestDataType inherits HashDataTyp
         addQoreFields(Fields);
         RestSchemaActionOperation op = GoogleDocumentAiSchema::getActionSets()[0].getOperationEx("_process-version");
         hash<string, AbstractDataField> native = op.getRequestFields();
-        addField(native.processOptions.getRenamedField("process_options", "Process Options"));
-        AbstractDataField inline_document = native.inlineDocument.getRenamedField("inline_document", "Inline Document");
+        addField(native.processOptions.getRenamedField("process_options", "Process options"));
+        AbstractDataField inline_document = native.inlineDocument.getRenamedField("inline_document", "Inline document");
         inline_document.setAttributes((inline_document.getAttributes() ?? {}) + {"sensitive": True});
         addField(inline_document);
-        addField(native.fieldMask.getRenamedField("field_mask", "Output Field Mask"));
-        addField(native.imagelessMode.getRenamedField("imageless_mode", "Omit Document Images"));
+        addField(native.fieldMask.getRenamedField("field_mask", "Output field mask"));
+        addField(native.imagelessMode.getRenamedField("imageless_mode", "Omit document images"));
         addField(native.labels);
         addField(native.processor_version_id.getOrNothingType());
     }
@@ -142,20 +142,20 @@ public class GoogleDocumentAiDocumentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "entityRelations": {
-                "display_name": "Entity Relations",
+                "display_name": "Entity relations",
                 "desc": "Relationships between extracted entities (parent/"
                     "child IDs plus a `relation` string).",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "textChanges": {
-                "display_name": "Text Changes",
+                "display_name": "Text changes",
                 "desc": "Edits applied to the OCR text by post-processing "
                     "(e.g. translation, redaction) — list of "
                     "`{textAnchor, changedText, provenance}` objects.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "textStyles": {
-                "display_name": "Text Styles",
+                "display_name": "Text styles",
                 "desc": "Font + colour styling info per text span.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
@@ -184,7 +184,7 @@ public class GoogleDocumentAiProcessDocumentResponseDataType inherits HashDataTy
                 "type": AbstractDataProviderTypeMap."hash",
             },
             "humanReviewStatus": {
-                "display_name": "Human Review Status",
+                "display_name": "Human review status",
                 "desc": "Status of any configured Human-in-the-Loop review.",
                 "type": AbstractDataProviderTypeMap."*hash",
             },

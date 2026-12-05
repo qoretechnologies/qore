@@ -181,7 +181,7 @@ public class ShippoBillingDataType inherits HashDataType {
             },
             "participation_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Participation Code",
+                "display_name": "Participation code",
                 "short_desc": "DHL participation code",
                 "desc": "2-digit code used to override your default participation code associated with your "
                     "DHL Germany account",
@@ -221,7 +221,7 @@ public class ShippoDryIceDataType inherits HashDataType {
         const Fields = {
             "contains_dry_ice": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Contains Dry Ice",
+                "display_name": "Contains dry ice",
                 "short_desc": "Package contains dry ice",
                 "desc": "Specifies that the package contains dry ice (FedEx, Veho, and UPS only)",
             },
@@ -252,7 +252,7 @@ public class ShippoAlcoholDataType inherits HashDataType {
         const Fields = {
             "contains_alcohol": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Contains Alcohol",
+                "display_name": "Contains alcohol",
                 "short_desc": "Package contains alcohol",
                 "desc": "Specifies that the package contains alcohol (FedEx and UPS only)",
             },
@@ -294,7 +294,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "signature_confirmation": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Signature Confirmation",
+                "display_name": "Signature confirmation",
                 "short_desc": "Signature required on delivery",
                 "desc": "Request standard or adult signature confirmation on delivery",
                 "allowed_values": (
@@ -308,7 +308,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "authority_to_leave": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Authority to Leave",
+                "display_name": "Authority to leave",
                 "short_desc": "Allow leaving parcel if absent",
                 "desc": "Set to `True` to give the carrier permission to leave the parcel in a safe place "
                     "if no one answers the door. When `False`, the parcel will not be left if no one is "
@@ -340,7 +340,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "dry_ice": {
                 "type": new ShippoDryIceDataType(AutoHashOrNothingType),
-                "display_name": "Dry Ice",
+                "display_name": "Dry ice",
                 "short_desc": "Dry ice declaration",
                 "desc": "Dry ice details (FedEx, Veho, and UPS only)",
             },
@@ -352,7 +352,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "dangerous_goods_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Dangerous Goods Code",
+                "display_name": "Dangerous goods code",
                 "short_desc": "DHL dangerous goods code",
                 "desc": "Dangerous goods code (DHL eCommerce only)",
                 "allowed_values": (
@@ -369,19 +369,19 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "bypass_address_validation": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Bypass Address Validation",
+                "display_name": "Bypass address validation",
                 "short_desc": "Skip address validation",
                 "desc": "Bypasses address validation (USPS, UPS, and LaserShip only)",
             },
             "carbon_neutral": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Carbon Neutral",
+                "display_name": "Carbon neutral",
                 "short_desc": "Request carbon offsets",
                 "desc": "Request carbon offsets (UPS only)",
             },
             "request_retail_rates": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Request Retail Rates",
+                "display_name": "Request retail rates",
                 "short_desc": "Return retail rates",
                 "desc": "Returns retail rates instead of account-based rates (UPS and FedEx only)",
             },
@@ -414,7 +414,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "dept_number": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "Department Number",
+                "display_name": "Department number",
                 "short_desc": "Department number field",
                 "desc": "Department number field on the label (FedEx and UPS only). Contains "
                     "`prefix`, `value`, and `ref_sort` keys",
@@ -435,20 +435,20 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "rma_number": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "RMA Number",
+                "display_name": "RMA number",
                 "short_desc": "Return authorization number",
                 "desc": "Return merchandise authorization number on the label (FedEx and UPS only). "
                     "Contains `prefix`, `value`, and `ref_sort` keys",
             },
             "delivery_instructions": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Instructions",
+                "display_name": "Delivery instructions",
                 "short_desc": "Delivery instructions",
                 "desc": "Delivery instructions (up to 500 characters, FedEx and OnTrac only)",
             },
             "qr_code_requested": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "QR Code Requested",
+                "display_name": "QR code requested",
                 "short_desc": "Request QR code for label",
                 "desc": "Request a QR code for the shipping label (USPS domestic and Evri UK only)",
             },

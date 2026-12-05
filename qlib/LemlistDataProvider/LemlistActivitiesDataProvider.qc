@@ -46,7 +46,7 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
         #! Search options
         const SearchOptions = {
             "type": <DataProviderOptionInfo>{
-                "display_name": "Activity Type",
+                "display_name": "Activity type",
                 "short_desc": "Filter by activity type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter activities by type",
@@ -76,7 +76,7 @@ public class LemlistActivitiesDataProvider inherits LemlistDataProviderBase {
                 "ref_data": "leads",
             },
             "isFirst": <DataProviderOptionInfo>{
-                "display_name": "First Occurrence Only",
+                "display_name": "First occurrence only",
                 "short_desc": "Only return first occurrences",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, only returns the first occurrence of each activity type per lead per campaign",

@@ -31,14 +31,14 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options for SmartSheet data providers
         const BaseConstructorOptions = {
             "smartsheetrestclient": <DataProviderOptionInfo>{
-                "display_name": "Smartsheet REST Client",
+                "display_name": "Smartsheet REST client",
                 "short_desc": "The SmartSheetRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "smartsheetrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Smartsheet REST Client Options",
+                "display_name": "Smartsheet REST client options",
                 "short_desc": "Options for creating a SmartSheetRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a SmartSheetRestClientIo object if one is not "

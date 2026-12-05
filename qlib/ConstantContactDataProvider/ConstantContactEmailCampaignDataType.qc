@@ -67,13 +67,13 @@ public class ConstantContactEmailCampaignDataType inherits HashDataType {
                 "desc": "The format type of the campaign",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "CUSTOM_CODE_EMAIL",
-                        "display_name": "Custom Code Email",
+                        "display_name": "Custom code email",
                         "desc": "An email created with custom HTML code"},
                     <AllowedValueInfo>{"value": "NEWSLETTER",
                         "display_name": "Newsletter",
                         "desc": "A newsletter campaign"},
                     <AllowedValueInfo>{"value": "PRODUCT_UPDATE",
-                        "display_name": "Product Update",
+                        "display_name": "Product update",
                         "desc": "A product update campaign"},
                     <AllowedValueInfo>{"value": "ANNOUNCEMENT",
                         "display_name": "Announcement",
@@ -107,7 +107,7 @@ public class ConstantContactEmailCampaignDataType inherits HashDataType {
             "campaign_activities": {
                 "type": new ListDataType("CampaignActivityRefList",
                     new ConstantContactCampaignActivityRefDataType(), True),
-                "display_name": "Campaign Activities",
+                "display_name": "Campaign activities",
                 "short_desc": "Associated campaign activities",
                 "desc": "A list of campaign activity objects associated with this campaign, "
                     "each containing `campaign_activity_id`, `role`, and `contact_list_ids`",
@@ -134,7 +134,7 @@ public class ConstantContactCreateEmailCampaignRequestDataType inherits HashData
             "email_campaign_activities": {
                 "type": new ListDataType("EmailCampaignActivityList",
                     new ConstantContactEmailCampaignActivityDataType(), True),
-                "display_name": "Campaign Activities",
+                "display_name": "Campaign activities",
                 "short_desc": "Campaign activity configurations",
                 "desc": "A list of email campaign activity objects. Each activity includes "
                     "`format_type`, `from_email`, `from_name`, `reply_to_email`, `subject`, "
@@ -154,13 +154,13 @@ public class ConstantContactScheduleEmailCampaignRequestDataType inherits HashDa
         const Fields = {
             "campaign_activity_id": {
                 "type": StringType,
-                "display_name": "Campaign Activity ID",
+                "display_name": "Campaign activity ID",
                 "short_desc": "The campaign activity to schedule",
                 "desc": "The unique identifier of the campaign activity to schedule",
             },
             "scheduled_date": {
                 "type": StringType,
-                "display_name": "Scheduled Date",
+                "display_name": "Scheduled date",
                 "short_desc": "When to send the campaign",
                 "desc": "The date and time to send the campaign in ISO-8601 format "
                     "(e.g., `2026-04-01T09:00:00.000Z`)",

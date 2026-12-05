@@ -408,7 +408,7 @@
           "message": "Código de divisa ISO de tres letras"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Condición de pago"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Las condiciones de pago para este cliente"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "Cuenta por cobrar"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -432,7 +432,7 @@
           "message": "El código de cuenta de cuentas por cobrar"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "Cuenta de ingresos"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -444,7 +444,7 @@
           "message": "El código de cuenta de ingresos"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -812,7 +812,7 @@
           "message": "Código de divisa ISO de tres letras"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Condición de pago"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -824,7 +824,7 @@
           "message": "Las condiciones de pago para este cliente"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "Cuenta por cobrar"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -836,7 +836,7 @@
           "message": "El código de cuenta de cuentas por cobrar"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "Cuenta de ingresos"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "El código de cuenta de ingresos"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Código de divisa ISO de tres letras"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Condición de pago"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Las condiciones de pago para este proveedor"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "Cuenta por pagar"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "El código de cuenta de cuentas por pagar"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "El código de moneda predeterminado para este proveedor (p. ej., USD, EUR)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Condición de pago"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Las condiciones de pago para este proveedor"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "Cuenta por pagar"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "La cuenta de cuentas por pagar para este proveedor"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Fecha límite en la que debe entregarse el pedido"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "Enviar antes de"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Código de divisa ISO de tres letras"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Regla fiscal que aplicar"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
-          "source": "Tax Inclusive",
+          "source": "Tax inclusive",
           "message": "Impuestos incluidos"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "El nombre del cliente para esta venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Sale Order Date",
+          "source": "Sale order date",
           "message": "Fecha del pedido de venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "La fecha en la que se creó el pedido de venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "Enviar antes de"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "El tipo de cambio de la moneda"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Regla fiscal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "La regla fiscal a aplicar"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.display_name": {
-          "source": "Tax Calculation",
+          "source": "Tax calculation",
           "message": "Cálculo de impuestos"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "Condiciones de pago para esta venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.display_name": {
-          "source": "Price Tier",
+          "source": "Price tier",
           "message": "Nivel de precios"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "El código postal"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Estado/Región"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2728,7 +2728,7 @@
           "message": "El estado, provincia o región"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "Notas de envío"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Comentarios externos para esta venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.display_name": {
-          "source": "Internal Comments",
+          "source": "Internal comments",
           "message": "Comentarios internos"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "El transportista de envío para esta venta"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.display_name": {
-          "source": "Sales Representative",
+          "source": "Sales representative",
           "message": "Representante de ventas"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "Total de esta línea"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.display_name": {
-          "source": "Additional Charges",
+          "source": "Additional charges",
           "message": "Cargos adicionales"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "El importe del pago (obligatorio)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "Fecha de pago"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "El importe del pago"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "Fecha de pago"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Notas o memorando para la operación de empaquetado"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
-          "source": "Pick Date",
+          "source": "Pick date",
           "message": "Fecha de preparación"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.short_desc": {
@@ -3724,7 +3724,7 @@
           "message": "URL para rastrear el envío"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "Notas de envío"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Notas sobre el envío"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "Requerido para"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "El SKU del producto"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Costo unitario"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "El SKU del producto"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Costo unitario"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {

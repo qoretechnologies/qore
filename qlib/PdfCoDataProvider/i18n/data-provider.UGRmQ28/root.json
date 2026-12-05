@@ -364,8 +364,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -632,8 +632,8 @@
           "message": "Set to `True` to run as a background job and receive a `jobId`"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -680,8 +680,8 @@
           "message": "Set to `True` to unwrap lines inside table cells"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.display_name": {
-          "source": "Extraction Area",
-          "message": "Extraction Area"
+          "source": "Extraction area",
+          "message": "Extraction area"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.short_desc": {
           "source": "Extraction area coordinates",
@@ -692,8 +692,8 @@
           "message": "Extraction area coordinates"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.display_name": {
-          "source": "OCR Language",
-          "message": "OCR Language"
+          "source": "OCR language",
+          "message": "OCR language"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.short_desc": {
           "source": "OCR language code",
@@ -704,8 +704,8 @@
           "message": "OCR language code (default: `eng`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.display_name": {
-          "source": "Line Grouping",
-          "message": "Line Grouping"
+          "source": "Line grouping",
+          "message": "Line grouping"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.short_desc": {
           "source": "Line grouping mode",
@@ -760,8 +760,8 @@
           "message": "Return the converted output as base64-encoded content"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -772,8 +772,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -832,8 +832,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1028,8 +1028,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -1052,8 +1052,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -1064,8 +1064,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -1124,8 +1124,8 @@
           "message": "HTML file to convert to PDF. When provided, the file is uploaded and converted via URL."
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1308,8 +1308,8 @@
           "message": "Custom page margins (e.g., `5mm`, supports `px`, `mm`, `cm`, `in`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.display_name": {
-          "source": "Paper Size",
-          "message": "Paper Size"
+          "source": "Paper size",
+          "message": "Paper size"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.short_desc": {
           "source": "Page size",
@@ -1452,8 +1452,8 @@
           "message": "Custom HTML for page footers.\n\nSupports special CSS classes: `pageNumber` (current page) and `totalPages` (total pages).\n\n**Example**: `<div style=\"text-align:center\"><span class=\"pageNumber\"></span> of <span class=\"totalPages\"></span></div>`"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.display_name": {
-          "source": "Print Background",
-          "message": "Print Background"
+          "source": "Print background",
+          "message": "Print background"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.short_desc": {
           "source": "Include background colors and images",
@@ -1464,8 +1464,8 @@
           "message": "Set to `True` to include background colors and images"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.display_name": {
-          "source": "Media Type",
-          "message": "Media Type"
+          "source": "Media type",
+          "message": "Media type"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.short_desc": {
           "source": "CSS media type",
@@ -1512,8 +1512,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -1536,8 +1536,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.display_name": {
-          "source": "Do Not Wait Full Load",
-          "message": "Do Not Wait Full Load"
+          "source": "Do not wait full load",
+          "message": "Do not wait full load"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.short_desc": {
           "source": "Convert without waiting for the page to fully load",
@@ -1548,8 +1548,8 @@
           "message": "Set to `True` to convert the page without waiting for it to fully load. Useful for pages that never reach an idle state because of long-running scripts or analytics requests."
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.display_name": {
-          "source": "Render Timeout",
-          "message": "Render Timeout"
+          "source": "Render timeout",
+          "message": "Render timeout"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.short_desc": {
           "source": "Maximum milliseconds to wait for page rendering",
@@ -1560,8 +1560,8 @@
           "message": "Maximum number of milliseconds to wait for page rendering (up to `177000`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.display_name": {
-          "source": "Legacy Rendition",
-          "message": "Legacy Rendition"
+          "source": "Legacy rendition",
+          "message": "Legacy rendition"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.short_desc": {
           "source": "Force rendering with an older Chromium version",
@@ -1592,8 +1592,8 @@
           "message": "Return the converted file as base64-encoded content"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -1604,8 +1604,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -1664,8 +1664,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1796,8 +1796,8 @@
           "message": "Source URLs of image files (JPEG, PNG, or TIFF)"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -1832,8 +1832,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -1844,8 +1844,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -1904,8 +1904,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2036,8 +2036,8 @@
           "message": "URL to the source document (DOC, DOCX, XLS, XLSX, PPT, PPTX, CSV, EML, MSG, or image)"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -2072,8 +2072,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -2084,8 +2084,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -2144,8 +2144,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2276,8 +2276,8 @@
           "message": "Source URLs of PDF files to merge"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -2312,8 +2312,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.display_name": {
-          "source": "Rename Matching Fields During Merge",
-          "message": "Rename Matching Fields During Merge"
+          "source": "Rename matching fields during merge",
+          "message": "Rename matching fields during merge"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.short_desc": {
           "source": "Rename matching form field names during merge",
@@ -2324,8 +2324,8 @@
           "message": "Set to `True` to rename matching form field names during merge (default: `True`)"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.display_name": {
-          "source": "Generate Bookmarks",
-          "message": "Generate Bookmarks"
+          "source": "Generate bookmarks",
+          "message": "Generate bookmarks"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.short_desc": {
           "source": "Add bookmarks for each merged document",
@@ -2336,8 +2336,8 @@
           "message": "Set to `True` to add bookmarks for each merged document"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.display_name": {
-          "source": "Merged Document Title",
-          "message": "Merged Document Title"
+          "source": "Merged document title",
+          "message": "Merged document title"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.short_desc": {
           "source": "Custom title for the merged document",
@@ -2348,8 +2348,8 @@
           "message": "Custom title for the merged document"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -2360,8 +2360,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -2420,8 +2420,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2588,8 +2588,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -2612,8 +2612,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -2624,8 +2624,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -2684,8 +2684,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2816,8 +2816,8 @@
           "message": "URL to the source PDF file"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.display_name": {
-          "source": "JPEG Quality",
-          "message": "JPEG Quality"
+          "source": "JPEG quality",
+          "message": "JPEG quality"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.short_desc": {
           "source": "JPEG quality for image compression",
@@ -2876,8 +2876,8 @@
           "message": "Set to `True` to run as a background job and return a `jobId` immediately. Use the `job-check` action to poll for results."
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -2920,8 +2920,8 @@
           "message": "Return the compressed file as base64-encoded content"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -2932,8 +2932,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -2992,8 +2992,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -3112,8 +3112,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.display_name": {
-          "source": "Annotations String",
-          "message": "Annotations String"
+          "source": "Annotations string",
+          "message": "Annotations string"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.short_desc": {
           "source": "Semicolon-delimited text objects",
@@ -3124,8 +3124,8 @@
           "message": "Semicolon-delimited text objects (alternative to `annotations`).\n\n**Format**: `x;y;pages;text;size+styles;fontName;color`\n\nStyles: `bold`, `italic`, `underline`, `strikeout` (joined with `+`)\n\n**Example**: `100;200;0;Hello;14+bold;Arial;#FF0000`"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.display_name": {
-          "source": "Images String",
-          "message": "Images String"
+          "source": "Images string",
+          "message": "Images string"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.short_desc": {
           "source": "Pipe-delimited image objects",
@@ -3160,8 +3160,8 @@
           "message": "Text and form annotations to add to the PDF"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.display_name": {
-          "source": "Rotation Angle",
-          "message": "Rotation Angle"
+          "source": "Rotation angle",
+          "message": "Rotation angle"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.short_desc": {
           "source": "Rotation in degrees",
@@ -3244,8 +3244,8 @@
           "message": "Set to `True` for italic text"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
-          "message": "Font Name"
+          "source": "Font name",
+          "message": "Font name"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
           "source": "Font name",
@@ -3316,8 +3316,8 @@
           "message": "Page indices (e.g., `0, 2-5`). Default: all pages"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
-          "message": "Font Size"
+          "source": "Font size",
+          "message": "Font size"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
           "source": "Font size in points",
@@ -3352,8 +3352,8 @@
           "message": "Set to `False` for an opaque background (default: `True`)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Annotation Type",
-          "message": "Annotation Type"
+          "source": "Annotation type",
+          "message": "Annotation type"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
           "source": "Type of annotation",
@@ -3372,16 +3372,16 @@
           "message": "Plain text"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
-          "message": "Text Field"
+          "source": "Text field",
+          "message": "Text field"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
           "source": "Single-line text input field",
           "message": "Single-line text input field"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
-          "message": "Multi-line Text Field"
+          "source": "Multi-line text field",
+          "message": "Multi-line text field"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
           "source": "Multi-line text input field",
@@ -3396,8 +3396,8 @@
           "message": "Unchecked checkbox"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
-          "message": "Checked Checkbox"
+          "source": "Checked checkbox",
+          "message": "Checked checkbox"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
           "source": "Pre-checked checkbox",
@@ -3416,8 +3416,8 @@
           "message": "Text box width in points (enables text wrapping)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
-          "message": "X Position"
+          "source": "X position",
+          "message": "X position"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
           "source": "Horizontal position in points",
@@ -3428,8 +3428,8 @@
           "message": "Horizontal position in points from the left edge"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
-          "message": "Y Position"
+          "source": "Y position",
+          "message": "Y position"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
           "source": "Vertical position in points",
@@ -3500,8 +3500,8 @@
           "message": "Image width in points (auto-scaled if omitted)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.display_name": {
-          "source": "X Position",
-          "message": "X Position"
+          "source": "X position",
+          "message": "X position"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.short_desc": {
           "source": "Horizontal position in points",
@@ -3512,8 +3512,8 @@
           "message": "Horizontal position in points from the left edge"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.display_name": {
-          "source": "Y Position",
-          "message": "Y Position"
+          "source": "Y position",
+          "message": "Y position"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.short_desc": {
           "source": "Vertical position in points",
@@ -3548,8 +3548,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -3572,8 +3572,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -3584,8 +3584,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -3644,8 +3644,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -3764,8 +3764,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.display_name": {
-          "source": "Form Fields",
-          "message": "Form Fields"
+          "source": "Form fields",
+          "message": "Form fields"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.short_desc": {
           "source": "Form field definitions to add",
@@ -3812,8 +3812,8 @@
           "message": "Set to `True` for italic text"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
-          "message": "Font Name"
+          "source": "Font name",
+          "message": "Font name"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
           "source": "Font name",
@@ -3884,8 +3884,8 @@
           "message": "Page indices (e.g., `0, 2-5`). Default: all pages"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
-          "message": "Font Size"
+          "source": "Font size",
+          "message": "Font size"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
           "source": "Font size in points",
@@ -3908,8 +3908,8 @@
           "message": "Default text value for the field"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.display_name": {
-          "source": "Title / Label",
-          "message": "Title / Label"
+          "source": "Title / label",
+          "message": "Title / label"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.short_desc": {
           "source": "Optional text label for the field",
@@ -3956,8 +3956,8 @@
           "message": "Set to `True` for italic text"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
-          "message": "Font Name"
+          "source": "Font name",
+          "message": "Font name"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.short_desc": {
           "source": "Font name",
@@ -3992,8 +3992,8 @@
           "message": "Set to `True` for underlined text"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
-          "message": "Font Size"
+          "source": "Font size",
+          "message": "Font size"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.short_desc": {
           "source": "Font size in points",
@@ -4004,8 +4004,8 @@
           "message": "Font size in points (default: `12`)"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.display_name": {
-          "source": "Title Text",
-          "message": "Title Text"
+          "source": "Title text",
+          "message": "Title text"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.short_desc": {
           "source": "Label text to display",
@@ -4016,8 +4016,8 @@
           "message": "Label text to display above the form field"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.display_name": {
-          "source": "X Position",
-          "message": "X Position"
+          "source": "X position",
+          "message": "X position"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.short_desc": {
           "source": "Custom horizontal position",
@@ -4028,8 +4028,8 @@
           "message": "Custom horizontal position in points (default: same as the field)"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.display_name": {
-          "source": "Y Position",
-          "message": "Y Position"
+          "source": "Y position",
+          "message": "Y position"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.short_desc": {
           "source": "Custom vertical position",
@@ -4040,8 +4040,8 @@
           "message": "Custom vertical position in points (default: above the field)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Field Type",
-          "message": "Field Type"
+          "source": "Field type",
+          "message": "Field type"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
           "source": "Type of form field",
@@ -4052,16 +4052,16 @@
           "message": "Type of form field to create"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
-          "message": "Text Field"
+          "source": "Text field",
+          "message": "Text field"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
           "source": "Single-line text input",
           "message": "Single-line text input"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
-          "message": "Multi-line Text Field"
+          "source": "Multi-line text field",
+          "message": "Multi-line text field"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
           "source": "Multi-line text input",
@@ -4076,8 +4076,8 @@
           "message": "Unchecked checkbox"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
-          "message": "Checked Checkbox"
+          "source": "Checked checkbox",
+          "message": "Checked checkbox"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
           "source": "Pre-checked checkbox",
@@ -4096,8 +4096,8 @@
           "message": "Field width in points"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
-          "message": "X Position"
+          "source": "X position",
+          "message": "X position"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
           "source": "Horizontal position in points",
@@ -4108,8 +4108,8 @@
           "message": "Horizontal position in points from the left edge"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
-          "message": "Y Position"
+          "source": "Y position",
+          "message": "Y position"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
           "source": "Vertical position in points",
@@ -4156,8 +4156,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -4180,8 +4180,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -4192,8 +4192,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -4252,8 +4252,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -4432,8 +4432,8 @@
           "message": "URL to the source PDF form"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.display_name": {
-          "source": "Fields String",
-          "message": "Fields String"
+          "source": "Fields string",
+          "message": "Fields string"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.short_desc": {
           "source": "Pipe-delimited field name/value pairs",
@@ -4468,8 +4468,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -4492,8 +4492,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -4504,8 +4504,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -4564,8 +4564,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -4720,8 +4720,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -4732,8 +4732,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -4792,8 +4792,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -4936,8 +4936,8 @@
           "message": "URL to the source PDF file"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.display_name": {
-          "source": "Regex Search",
-          "message": "Regex Search"
+          "source": "Regex search",
+          "message": "Regex search"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.short_desc": {
           "source": "Treat searchString as a regular expression",
@@ -4948,8 +4948,8 @@
           "message": "Set to `True` to interpret `searchString` as a regular expression (default: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.display_name": {
-          "source": "Word Matching Mode",
-          "message": "Word Matching Mode"
+          "source": "Word matching mode",
+          "message": "Word matching mode"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.short_desc": {
           "source": "Word boundary matching mode",
@@ -4968,16 +4968,16 @@
           "message": "Exact substring match (default)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.display_name": {
-          "source": "Smart Match",
-          "message": "Smart Match"
+          "source": "Smart match",
+          "message": "Smart match"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.desc": {
           "source": "Flexible word boundary match",
           "message": "Flexible word boundary match"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.display_name": {
-          "source": "Exact Match",
-          "message": "Exact Match"
+          "source": "Exact match",
+          "message": "Exact match"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.desc": {
           "source": "Strict whole-word match",
@@ -5032,8 +5032,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -5056,8 +5056,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -5068,8 +5068,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -5128,8 +5128,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5248,8 +5248,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
-          "message": "Search Strings"
+          "source": "Search strings",
+          "message": "Search strings"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.short_desc": {
           "source": "Strings to find and delete from the PDF",
@@ -5284,8 +5284,8 @@
           "message": "Set to `True` to interpret each entry in `searchStrings` as a regular expression (default: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
-          "message": "Case Sensitive"
+          "source": "Case sensitive",
+          "message": "Case sensitive"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
           "source": "Use case-sensitive matching",
@@ -5296,8 +5296,8 @@
           "message": "Set to `False` to disable case-sensitive matching (default: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
-          "message": "Replacement Limit"
+          "source": "Replacement limit",
+          "message": "Replacement limit"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
           "source": "Maximum number of deletions per search string",
@@ -5308,8 +5308,8 @@
           "message": "Maximum number of deletions to perform for each entry. `0` means unlimited (default: `0`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.display_name": {
-          "source": "Make Unsearchable",
-          "message": "Make Unsearchable"
+          "source": "Make unsearchable",
+          "message": "Make unsearchable"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.short_desc": {
           "source": "Replace pages with images so deleted text cannot be recovered",
@@ -5356,8 +5356,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -5380,8 +5380,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -5392,8 +5392,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -5452,8 +5452,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5572,8 +5572,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
-          "message": "Search Strings"
+          "source": "Search strings",
+          "message": "Search strings"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.short_desc": {
           "source": "Strings to search for in the PDF",
@@ -5584,8 +5584,8 @@
           "message": "Array of strings to search for in the PDF document. Each entry matches a corresponding entry in `replaceStrings` by index."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.display_name": {
-          "source": "Replace Strings",
-          "message": "Replace Strings"
+          "source": "Replace strings",
+          "message": "Replace strings"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.short_desc": {
           "source": "Replacement strings paired with searchStrings by index",
@@ -5620,8 +5620,8 @@
           "message": "Set to `True` to interpret each entry in `searchStrings` as a regular expression (default: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
-          "message": "Case Sensitive"
+          "source": "Case sensitive",
+          "message": "Case sensitive"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
           "source": "Use case-sensitive matching",
@@ -5632,8 +5632,8 @@
           "message": "Set to `False` to disable case-sensitive matching (default: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
-          "message": "Replacement Limit"
+          "source": "Replacement limit",
+          "message": "Replacement limit"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
           "source": "Maximum number of replacements per search string",
@@ -5680,8 +5680,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -5704,8 +5704,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -5716,8 +5716,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -5776,8 +5776,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5908,8 +5908,8 @@
           "message": "The text string to search for"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.display_name": {
-          "source": "Replace Image",
-          "message": "Replace Image"
+          "source": "Replace image",
+          "message": "Replace image"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.short_desc": {
           "source": "URL to the replacement image",
@@ -5944,8 +5944,8 @@
           "message": "Set to `True` to interpret `searchString` as a regular expression (default: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
-          "message": "Case Sensitive"
+          "source": "Case sensitive",
+          "message": "Case sensitive"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
           "source": "Use case-sensitive matching",
@@ -5956,8 +5956,8 @@
           "message": "Set to `False` to disable case-sensitive matching (default: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
-          "message": "Replacement Limit"
+          "source": "Replacement limit",
+          "message": "Replacement limit"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
           "source": "Maximum number of replacements",
@@ -6004,8 +6004,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -6028,8 +6028,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -6040,8 +6040,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -6100,8 +6100,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -6232,8 +6232,8 @@
           "message": "URL to the source invoice file (PDF, image, or scanned document)"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.display_name": {
-          "source": "Line Item Structure",
-          "message": "Line Item Structure"
+          "source": "Line item structure",
+          "message": "Line item structure"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.short_desc": {
           "source": "JSON object defining the custom line-item schema",
@@ -6268,8 +6268,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -6280,8 +6280,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -6340,8 +6340,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -6580,8 +6580,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -6604,8 +6604,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -6616,8 +6616,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -6676,8 +6676,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -6820,8 +6820,8 @@
           "message": "Custom classification rules in CSV format.\n\n**Format**: `className,logicType,keyword1,keyword2,...`\n\n- `className` — the class name returned on match\n- `logicType` — `OR` (match any keyword, default) or `AND` (match all)\n- Keywords support regex: `/pattern/flags`\n\n**Example**:\n`Invoice,OR,Invoice Number,Invoice #,Tax Invoice`\n`Purchase Order,OR,PO Number,Order Number`\n`Bank Statement,OR,/Account Statement/i,Business Checking`"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
-          "message": "Case Sensitive"
+          "source": "Case sensitive",
+          "message": "Case sensitive"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
           "source": "Case-sensitive keyword matching",
@@ -6880,8 +6880,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -6892,8 +6892,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -6940,8 +6940,8 @@
           "message": "Generates a barcode image in the specified format.\n\nSupported types: QRCode, Code128, Code39, Datamatrix, PDF417, EAN13, EAN8, UPCA, UPCE."
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
-          "message": "Barcode Type"
+          "source": "Barcode type",
+          "message": "Barcode type"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.short_desc": {
           "source": "Barcode type to generate",
@@ -6952,8 +6952,8 @@
           "message": "Barcode type to generate. PDF.co supports a wide range of linear, two-dimensional, and postal barcode formats."
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
-          "message": "QR Code"
+          "source": "QR code",
+          "message": "QR code"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
           "source": "Two-dimensional QR code",
@@ -7176,48 +7176,48 @@
           "message": "GS1-128 barcode (formerly UCC/EAN-128)"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
-          "message": "GS1 DataBar Omnidirectional"
+          "source": "GS1 DataBar omnidirectional",
+          "message": "GS1 DataBar omnidirectional"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
           "source": "GS1 DataBar omnidirectional barcode",
           "message": "GS1 DataBar omnidirectional barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
-          "message": "GS1 DataBar Stacked"
+          "source": "GS1 DataBar stacked",
+          "message": "GS1 DataBar stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
           "source": "GS1 DataBar stacked barcode",
           "message": "GS1 DataBar stacked barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
-          "message": "GS1 DataBar Limited"
+          "source": "GS1 DataBar limited",
+          "message": "GS1 DataBar limited"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
           "source": "GS1 DataBar limited barcode",
           "message": "GS1 DataBar limited barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
-          "message": "GS1 DataBar Expanded"
+          "source": "GS1 DataBar expanded",
+          "message": "GS1 DataBar expanded"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
           "source": "GS1 DataBar expanded barcode",
           "message": "GS1 DataBar expanded barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
-          "message": "GS1 DataBar Expanded Stacked"
+          "source": "GS1 DataBar expanded stacked",
+          "message": "GS1 DataBar expanded stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
           "source": "GS1 DataBar expanded stacked barcode",
           "message": "GS1 DataBar expanded stacked barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
-          "message": "Intelligent Mail"
+          "source": "Intelligent mail",
+          "message": "Intelligent mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
           "source": "USPS Intelligent Mail barcode (IMb)",
@@ -7232,16 +7232,16 @@
           "message": "USPS PostNet ZIP-code barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
-          "message": "Royal Mail"
+          "source": "Royal mail",
+          "message": "Royal mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
           "source": "Royal Mail 4-state barcode (RM4SCC)",
           "message": "Royal Mail 4-state barcode (RM4SCC)"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
-          "message": "Royal Mail KIX"
+          "source": "Royal mail KIX",
+          "message": "Royal mail KIX"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
           "source": "Royal Mail Klant Index barcode",
@@ -7276,8 +7276,8 @@
           "message": "String value to encode inside the barcode"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.display_name": {
-          "source": "Decoration Image",
-          "message": "Decoration Image"
+          "source": "Decoration image",
+          "message": "Decoration image"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.short_desc": {
           "source": "Logo image URL for QR code center",
@@ -7300,8 +7300,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -7336,8 +7336,8 @@
           "message": "Set to `True` to return the barcode image inline"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -7348,8 +7348,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -7408,8 +7408,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -7528,8 +7528,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
-          "message": "Barcode Type"
+          "source": "Barcode type",
+          "message": "Barcode type"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.short_desc": {
           "source": "Primary barcode type to detect",
@@ -7540,8 +7540,8 @@
           "message": "Primary barcode type to detect. Use `types` to detect more than one type at once."
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
-          "message": "QR Code"
+          "source": "QR code",
+          "message": "QR code"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
           "source": "Two-dimensional QR code",
@@ -7764,48 +7764,48 @@
           "message": "GS1-128 barcode (formerly UCC/EAN-128)"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
-          "message": "GS1 DataBar Omnidirectional"
+          "source": "GS1 DataBar omnidirectional",
+          "message": "GS1 DataBar omnidirectional"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
           "source": "GS1 DataBar omnidirectional barcode",
           "message": "GS1 DataBar omnidirectional barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
-          "message": "GS1 DataBar Stacked"
+          "source": "GS1 DataBar stacked",
+          "message": "GS1 DataBar stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
           "source": "GS1 DataBar stacked barcode",
           "message": "GS1 DataBar stacked barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
-          "message": "GS1 DataBar Limited"
+          "source": "GS1 DataBar limited",
+          "message": "GS1 DataBar limited"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
           "source": "GS1 DataBar limited barcode",
           "message": "GS1 DataBar limited barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
-          "message": "GS1 DataBar Expanded"
+          "source": "GS1 DataBar expanded",
+          "message": "GS1 DataBar expanded"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
           "source": "GS1 DataBar expanded barcode",
           "message": "GS1 DataBar expanded barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
-          "message": "GS1 DataBar Expanded Stacked"
+          "source": "GS1 DataBar expanded stacked",
+          "message": "GS1 DataBar expanded stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
           "source": "GS1 DataBar expanded stacked barcode",
           "message": "GS1 DataBar expanded stacked barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
-          "message": "Intelligent Mail"
+          "source": "Intelligent mail",
+          "message": "Intelligent mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
           "source": "USPS Intelligent Mail barcode (IMb)",
@@ -7820,16 +7820,16 @@
           "message": "USPS PostNet ZIP-code barcode"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
-          "message": "Royal Mail"
+          "source": "Royal mail",
+          "message": "Royal mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
           "source": "Royal Mail 4-state barcode (RM4SCC)",
           "message": "Royal Mail 4-state barcode (RM4SCC)"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
-          "message": "Royal Mail KIX"
+          "source": "Royal mail KIX",
+          "message": "Royal mail KIX"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
           "source": "Royal Mail Klant Index barcode",
@@ -7864,8 +7864,8 @@
           "message": "URL to the source file containing barcodes"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.display_name": {
-          "source": "Additional Barcode Types",
-          "message": "Additional Barcode Types"
+          "source": "Additional barcode types",
+          "message": "Additional barcode types"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.short_desc": {
           "source": "Additional barcode types to detect alongside the primary type",
@@ -7900,8 +7900,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -7912,8 +7912,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -7972,8 +7972,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -8092,8 +8092,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.display_name": {
-          "source": "Owner Password",
-          "message": "Owner Password"
+          "source": "Owner password",
+          "message": "Owner password"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.short_desc": {
           "source": "Owner password for full document control",
@@ -8116,8 +8116,8 @@
           "message": "URL to the source PDF file"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.display_name": {
-          "source": "User Password",
-          "message": "User Password"
+          "source": "User password",
+          "message": "User password"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.short_desc": {
           "source": "User password required to open the document",
@@ -8128,8 +8128,8 @@
           "message": "User password required to open the document"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.display_name": {
-          "source": "Encryption Algorithm",
-          "message": "Encryption Algorithm"
+          "source": "Encryption algorithm",
+          "message": "Encryption algorithm"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.short_desc": {
           "source": "Encryption algorithm to use",
@@ -8172,8 +8172,8 @@
           "message": "AES 256-bit (strongest)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.display_name": {
-          "source": "Allow Printing",
-          "message": "Allow Printing"
+          "source": "Allow printing",
+          "message": "Allow printing"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.short_desc": {
           "source": "Allow printing the document",
@@ -8184,8 +8184,8 @@
           "message": "Set to `True` to allow printing the document (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.display_name": {
-          "source": "Allow Filling Forms",
-          "message": "Allow Filling Forms"
+          "source": "Allow filling forms",
+          "message": "Allow filling forms"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.short_desc": {
           "source": "Allow filling interactive form fields",
@@ -8196,8 +8196,8 @@
           "message": "Set to `True` to allow filling interactive form fields (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.display_name": {
-          "source": "Allow Modifying Document",
-          "message": "Allow Modifying Document"
+          "source": "Allow modifying document",
+          "message": "Allow modifying document"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.short_desc": {
           "source": "Allow modifying the document",
@@ -8208,8 +8208,8 @@
           "message": "Set to `True` to allow modifying the document (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.display_name": {
-          "source": "Allow Content Extraction",
-          "message": "Allow Content Extraction"
+          "source": "Allow content extraction",
+          "message": "Allow content extraction"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.short_desc": {
           "source": "Allow copying content from the document",
@@ -8220,8 +8220,8 @@
           "message": "Set to `True` to allow copying text and graphics from the document (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.display_name": {
-          "source": "Allow Modifying Annotations",
-          "message": "Allow Modifying Annotations"
+          "source": "Allow modifying annotations",
+          "message": "Allow modifying annotations"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.short_desc": {
           "source": "Allow modifying annotations and forms",
@@ -8232,8 +8232,8 @@
           "message": "Set to `True` to allow interacting with annotations and form fields (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.display_name": {
-          "source": "Allow Accessibility Support",
-          "message": "Allow Accessibility Support"
+          "source": "Allow accessibility support",
+          "message": "Allow accessibility support"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.short_desc": {
           "source": "Allow content extraction for accessibility",
@@ -8244,8 +8244,8 @@
           "message": "Set to `True` to allow content extraction for accessibility tools (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.display_name": {
-          "source": "Allow Assembling Document",
-          "message": "Allow Assembling Document"
+          "source": "Allow assembling document",
+          "message": "Allow assembling document"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.short_desc": {
           "source": "Allow assembling the document",
@@ -8256,8 +8256,8 @@
           "message": "Set to `True` to allow inserting, rotating, or deleting pages and creating bookmarks and thumbnails (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.display_name": {
-          "source": "Print Quality",
-          "message": "Print Quality"
+          "source": "Print quality",
+          "message": "Print quality"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.short_desc": {
           "source": "Maximum allowed print quality",
@@ -8268,16 +8268,16 @@
           "message": "Maximum allowed print quality (requires `ownerPassword`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.display_name": {
-          "source": "High Resolution",
-          "message": "High Resolution"
+          "source": "High resolution",
+          "message": "High resolution"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.desc": {
           "source": "High-resolution printing allowed",
           "message": "High-resolution printing allowed"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.display_name": {
-          "source": "Low Resolution",
-          "message": "Low Resolution"
+          "source": "Low resolution",
+          "message": "Low resolution"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.desc": {
           "source": "Low-resolution printing only",
@@ -8296,8 +8296,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -8320,8 +8320,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -8332,8 +8332,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -8392,8 +8392,8 @@
           "message": "File to process. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -8548,8 +8548,8 @@
           "message": "Set to `True` to run as a background job"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -8572,8 +8572,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -8584,8 +8584,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -8692,8 +8692,8 @@
           "message": "SMTP server address (e.g., `smtp.gmail.com`)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.display_name": {
-          "source": "SMTP Port",
-          "message": "SMTP Port"
+          "source": "SMTP port",
+          "message": "SMTP port"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.short_desc": {
           "source": "SMTP server port number",
@@ -8704,8 +8704,8 @@
           "message": "SMTP server port number (e.g., `587` for TLS, `465` for SSL)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.display_name": {
-          "source": "SMTP Username",
-          "message": "SMTP Username"
+          "source": "SMTP username",
+          "message": "SMTP username"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.short_desc": {
           "source": "SMTP authentication username",
@@ -8716,8 +8716,8 @@
           "message": "SMTP authentication username.\n\n**Note:** This credential is sent to PDF.co servers for email delivery"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.display_name": {
-          "source": "SMTP Password",
-          "message": "SMTP Password"
+          "source": "SMTP password",
+          "message": "SMTP password"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.short_desc": {
           "source": "SMTP authentication password",
@@ -8728,8 +8728,8 @@
           "message": "SMTP authentication password.\n\n**Note:** This credential is sent to PDF.co servers for email delivery"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.short_desc": {
           "source": "Plain text email body",
@@ -8764,8 +8764,8 @@
           "message": "Set to `True` to send the email as a background job"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -8776,8 +8776,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -8836,8 +8836,8 @@
           "message": "File to upload to PDF.co temporary storage. Provide either this or a source URL."
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -8968,8 +8968,8 @@
           "message": "URL of the file to upload to PDF.co temporary storage. Provide either this or file content."
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
-          "message": "Output Filename"
+          "source": "Output filename",
+          "message": "Output filename"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.short_desc": {
           "source": "Output filename",
@@ -8992,8 +8992,8 @@
           "message": "Uploaded file expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
-          "message": "HTTP Username"
+          "source": "HTTP username",
+          "message": "HTTP username"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.short_desc": {
           "source": "HTTP basic-auth username for the source URL",
@@ -9004,8 +9004,8 @@
           "message": "HTTP basic-auth username if the source `url` requires authentication"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
-          "message": "HTTP Password"
+          "source": "HTTP password",
+          "message": "HTTP password"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.short_desc": {
           "source": "HTTP basic-auth password for the source URL",
@@ -9064,8 +9064,8 @@
           "message": "The job identifier returned by an async API call"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.display_name": {
-          "source": "Force Check",
-          "message": "Force Check"
+          "source": "Force check",
+          "message": "Force check"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.short_desc": {
           "source": "Forcibly check job status for long-running jobs",

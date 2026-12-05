@@ -31,13 +31,13 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Unleashed data providers
         const BaseConstructorOptions = {
             "unleashedrestclient": <DataProviderOptionInfo>{
-                "display_name": "Unleashed REST Client",
+                "display_name": "Unleashed REST client",
                 "short_desc": "The UnleashedRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("UnleashedRestClient::UnleashedRestClientIo")),
                 "desc": "The `UnleashedRestClientIo` object to use for API calls",
             },
             "unleashedrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Unleashed REST Client Options",
+                "display_name": "Unleashed REST client options",
                 "short_desc": "Options for creating an UnleashedRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an `UnleashedRestClientIo` object if one is not provided directly",

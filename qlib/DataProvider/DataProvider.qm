@@ -112,7 +112,7 @@ module DataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 {
                     "where_cond": <DataProviderOptionInfo>{
-                        "display_name": "Filter Expression",
+                        "display_name": "Filter expression",
                         "short_desc": "A boolean filter expression",
                         "desc": "A boolean expression to filter records; matching records pass "
                             "through, non-matching records are dropped",
@@ -120,7 +120,7 @@ module DataProvider {
                         "server_expression_handling": True,
                     },
                     "dpql_where": <DataProviderOptionInfo>{
-                        "display_name": "DPQL Filter",
+                        "display_name": "DPQL filter",
                         "short_desc": "A filter condition written in DPQL",
                         "desc": "A DPQL string expression to filter records; use this option when writing the "
                             "predicate directly as text instead of using the expression builder",
@@ -1871,6 +1871,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
+      request and actual outcome of one invocation with sensitive fields redacted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8526">issue 8526</a>)
     - code that a trusted (governed) sandbox governs registers factories, types, apps, actions, file APIs, listeners
       and callbacks in the process-wide catalog and registries when the values record no sandbox provenance (created
       in Qore::SandboxManager::callDetached()); restricted code is still refused

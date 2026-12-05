@@ -366,6 +366,13 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     This applies to HTTP and HTTPS and to request bodies sent in one piece as well as streamed bodies, such as with
     @ref sendWithSendCallback() or @ref sendChunked().
 
+    @note With OpenSSL 4, nothing can be read from an HTTPS connection after a write to it failed
+    (@ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "HAVE_TLS_READ_AFTER_WRITE_FAILURE" is @ref False): a
+    response that the client read while it was sending the request is returned, but a response that arrived only as
+    the write failed, such as one to a request whose header block is larger than the socket buffers, is not: the
+    request then fails as in the table above when no response arrives, or, if the client had started to read the
+    response, as when the response is cut short by the closed connection.
+
     @since %Qore 3.0
 
     @section httpclient_redirects HTTP Redirects

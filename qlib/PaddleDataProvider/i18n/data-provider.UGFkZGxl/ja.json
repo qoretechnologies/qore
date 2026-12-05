@@ -436,7 +436,7 @@
           "message": "指定されたフィールドと順序（`[ASC]` または `[DESC]`）で返されるエンティティを並べ替えます。例: `?order_by=id[ASC]`。\n\n並べ替えに有効なフィールド: `id`。"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "指定したフィールドと方向 (`[ASC]` または `[DESC]`) で返されるエンティティを並べ替えます。 例: `?order_by=id[ASC]`。\n\n並べ替えに使用できるフィールド: `created_at`, `custom_data`, `description`, `id`, `image_url`, `name`, `status`, `tax_category`, 、 `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "価格の請求サイクルの頻度がこの値と一致するエンティティを返します。"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "指定されたフィールドと順序（`[ASC]` または `[DESC]`）で返されるエンティティを並べ替えます。例: `?order_by=id[ASC]`。\n\n並べ替えに有効なフィールド: `id`。"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "指定したフィールドと方向 (`[ASC]` または `[DESC]`) で返されるエンティティを並べ替えます。 例: `?order_by=id[ASC]`。\n\n並べ替えに使用できるフィールド: `billed_at`, `created_at`, `id`, 、 `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "指定されたフィールドと順序（`[ASC]` または `[DESC]`）で返されるエンティティを並べ替えます。例: `?order_by=id[ASC]`。\n\n並べ替えに有効なフィールド: `id`。"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "カウントをスキップ"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.short_desc": {

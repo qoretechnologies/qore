@@ -222,7 +222,7 @@ public class JotformRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("JotformRestClient",
             "JotformRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "JotForm REST Connection",
+            "display_name": "JotForm REST connection",
             "short_desc": "A connection to the JotForm REST API",
             "desc": "A connection to the JotForm REST API for form and submission management.\n\n"
                 "**To obtain your API key:**\n"
@@ -272,7 +272,7 @@ public class JotformRestConnection inherits RestClient::RestConnection {
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "api.jotform.com",
-                            "display_name": "Standard (Global)",
+                            "display_name": "Standard (global)",
                             "short_desc": "Standard JotForm API",
                             "desc": "Standard JotForm API for global users - api.jotform.com",
                         },
@@ -284,7 +284,7 @@ public class JotformRestConnection inherits RestClient::RestConnection {
                         },
                         <AllowedValueInfo>{
                             "value": "hipaa-api.jotform.com",
-                            "display_name": "HIPAA Compliant",
+                            "display_name": "HIPAA compliant",
                             "short_desc": "HIPAA-compliant API",
                             "desc": "HIPAA-compliant API for healthcare data - hipaa-api.jotform.com",
                         },

@@ -47,7 +47,7 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric field names (at least 2)",
                 "desc": "A list of numeric field names to compute correlations "
                     "between; at least 2 fields are required; "

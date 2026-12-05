@@ -15,7 +15,7 @@ public class BaseLinkerCourierLabelDataType inherits HashDataType {
         const Fields = {
             "label": {
                 "type": DataProvider::FileDataType.getOrNothingType(),
-                "display_name": "Label File",
+                "display_name": "Label file",
                 "short_desc": "Decoded label file (base64 content with MIME type)",
                 "desc": "Label file with `content` (base64-encoded), `name`, and `mime_type` "
                     "derived from the BaseLinker `extension` field.",
