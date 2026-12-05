@@ -4594,51 +4594,88 @@ void delete_qore_types() {
     emptyList->deref(nullptr);
     emptyHash->deref(nullptr);
 
-    // delete stored type information
+    // delete stored type information; each cache is emptied, so that a type looked up after the cleanup (by code that
+    // runs at exit, such as an atexit() handler of a host or a module) is made again instead of being returned freed
+    //
+    // a key of cr_map keeps its reference type in its own cache, which qore_get_complex_reference_type() returns
+    // without a lookup, and a key can outlive the type (a builtin type such as bigIntTypeInfo, or the type of a
+    // declaration that is still referenced): each cache is cleared before the loops below delete the types and the
+    // derived keys
+    //
+    // only a live key is written: the declarations freed above purged their types from the caches, but a mortal
+    // derived type stays in its entry, whose key is then the freed type of the declaration; such a purge removes the
+    // dead types from derived_type_keys, which has every live key of the caches (issue #6419)
+    for (auto& i : cr_map) {
+        if (i.first && derived_type_keys.count(i.first)) {
+            i.first->setComplexReferenceTypeCache(nullptr);
+        }
+    }
     for (auto& i : ch_map)
         delete i.second;
+    ch_map.clear();
     for (auto& i : chon_map)
         delete i.second;
+    chon_map.clear();
     for (auto& i : cl_map)
         delete i.second;
+    cl_map.clear();
     for (auto& i : clon_map)
         delete i.second;
+    clon_map.clear();
     for (auto& i : chr_map)
         delete i.second;
+    chr_map.clear();
     for (auto& i : cr_map)
         delete i.second;
+    cr_map.clear();
     for (auto& i : cron_map)
         delete i.second;
+    cron_map.clear();
     for (auto& i : csl_map)
         delete i.second;
+    csl_map.clear();
     for (auto& i : cslon_map)
         delete i.second;
+    cslon_map.clear();
     for (auto& i : cb_map)
         delete i.second;
+    cb_map.clear();
     for (auto& i : cbon_map)
         delete i.second;
+    cbon_map.clear();
     // Clean up union type cache
     for (auto& i : union_map)
         delete i.second;
+    union_map.clear();
     for (auto& i : union_on_map)
         delete i.second;
+    union_on_map.clear();
     // Clean up typed callable type cache
     for (auto& i : complex_code_map)
         delete i.second;
+    complex_code_map.clear();
     // Clean up parameterized class type cache
     for (auto& i : parameterized_class_map)
         delete i.second;
+    parameterized_class_map.clear();
     // Clean up symbolic class type parameter cache
     for (auto& i : type_parameter_map)
         delete i.second;
+    type_parameter_map.clear();
     // Clean up wildcard type argument cache
     for (auto& i : wildcard_type_map)
         delete i.second;
+    wildcard_type_map.clear();
     // derived types removed from the caches when a type they were built on was destroyed
     for (QoreTypeInfo* i : retired_derived_types)
         delete i;
     retired_derived_types.clear();
     retired_derived_type_epochs.clear();
+    // the types that keyed the derived types of the emptied caches, and the type parameter cache
+    derived_type_keys.clear();
+    type_param_owner_keys.clear();
+    // the derived types named by declarations, which the loops above deleted
+    retired_derived_naming.clear();
 }
 
 void add_to_type_map(qore_type_t t, const QoreTypeInfo* typeInfo) {

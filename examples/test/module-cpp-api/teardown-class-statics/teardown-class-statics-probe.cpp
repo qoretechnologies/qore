@@ -26,9 +26,9 @@ static const QoreEncoding* g_init_utf8 = nullptr;
 static const QoreEncoding* g_init_latin1 = nullptr;
 
 static constexpr int kMinSection = 1;
-static constexpr int kMaxSection = 4;
+static constexpr int kMaxSection = 5;
 
-// Returns 0 on success (only_section == 0 means all sections enabled, 1..4 means only that section),
+// Returns 0 on success (only_section == 0 means all sections enabled, 1..5 means only that section),
 // or a non-zero error code if QORE_TEARDOWN_ONLY_SECTION is set to an invalid value.
 static int parse_only_section(const char* phase, int& only_section) {
     only_section = 0;
@@ -166,6 +166,27 @@ static int check_all(const char* phase, bool after_cleanup) {
             return 19;
         }
         bkpt->deref(&xsink);
+    }
+
+    // 5. the reference type cached in a builtin type, which outlives the reference types that the cleanup deletes
+    // (qore_get_complex_reference_type() returns it without a lookup)
+    if (!only_section || only_section == 5) {
+        const struct {
+            const QoreTypeInfo* value_type;
+            const char* name;
+        } refs[] = {
+            {bigIntTypeInfo, "reference<int>"},
+            {stringTypeInfo, "reference<string>"},
+        };
+        for (const auto& r : refs) {
+            const QoreTypeInfo* ti = qore_get_complex_reference_type(r.value_type);
+            const char* name = ti ? typeInfoGetName(ti) : nullptr;
+            if (!name || strcmp(name, r.name) != 0) {
+                fprintf(stderr, "[%s] FAIL: qore_get_complex_reference_type() returned %s, expected %s\n", phase,
+                    name ? name : "(null)", r.name);
+                return 21;
+            }
+        }
     }
 
     return 0;
