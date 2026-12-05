@@ -7613,21 +7613,16 @@ int q_pinned_faccessat(int dirfd, const char* leaf, int amode) {
 // Pinned paths of the module API (qore#8548)
 //------------------------------------------------------------------------------
 
-//! the identifier of the calling thread for the pinned paths: unique for the life of the process, unlike a Qore
-//! thread ID, which a new thread can get again once the thread that had it ended
-static uint64_t q_pinned_path_thread_id() {
-    static std::atomic<uint64_t> next{0};
-    thread_local uint64_t id = 0;
-    if (!id) {
-        id = next.fetch_add(1, std::memory_order_relaxed) + 1;
-    }
-    return id;
-}
-
-//! the position of the last separator of the directories of a path, or std::string::npos; '\\' is one on Windows
+//! the position of the last separator of the directories of a path, or std::string::npos; '\\' is one on Windows,
+//! and so is the ':' of a drive-relative path ("C:x.csv", a file in the current directory of drive C)
 static size_t q_pinned_path_last_sep(const std::string& path) {
 #ifdef _Q_WINDOWS
-    return path.find_last_of("/\\");
+    size_t sep = path.find_last_of("/\\");
+    if (sep == std::string::npos && path.size() >= 2 && path[1] == ':'
+            && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+        return 1;
+    }
+    return sep;
 #else
     return path.rfind('/');
 #endif
@@ -7648,9 +7643,10 @@ struct QorePinnedPath {
     //! the policy that the path was checked with, which checks the other files of the directory, or nullptr (a
     //! reference is held)
     QoreSandboxManager* sm = nullptr;
-    //! the thread that pinned the path, which the policy checks of the other files of the directory are made on (see
-    //! q_pinned_path_thread_id())
-    uint64_t thread_id = 0;
+    //! the generation of the work that pinned the path (runtime_get_thread_generation(): unique in the process for a
+    //! thread and for each work item that a pooled or reused thread runs for other code), which the policy checks of
+    //! the other files of the directory are made in; 0 on a thread that Qore does not know
+    uint64_t work_gen = 0;
     //! true if the file of the path was a link when it was pinned (without QORE_PIN_RESOLVE_LEAF_LINK)
     bool leaf_link = false;
     //! true if the path is not pinned and the operations use it by its name: always on Windows; on POSIX, without a
@@ -7725,9 +7721,10 @@ struct QorePinnedPath {
         if (!name || !sm) {
             return 0;
         }
-        // the other files of the directory are checked with the policy of the code that pinned the path, on its
-        // thread, as the messages and the decisions of the policy depend on the code of the thread
-        if (q_pinned_path_thread_id() != thread_id) {
+        // the other files of the directory are checked with the policy of the code that pinned the path, in its
+        // work, as the messages and the decisions of the policy depend on the code that the thread runs: a pooled
+        // thread that runs a work item of other code does not pass, nor does a thread that Qore does not know
+        if (!work_gen || runtime_get_thread_generation() != work_gen) {
             return deny(name, EACCES, "another file of a pinned path is checked on the thread that pinned the path",
                 xsink);
         }
@@ -7811,7 +7808,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     std::unique_ptr<QorePinnedPath> rv(new QorePinnedPath);
     rv->given = path;
     rv->mode = mode;
-    rv->thread_id = q_pinned_path_thread_id();
+    rv->work_gen = runtime_get_thread_generation();
     {
         size_t sep = q_pinned_path_last_sep(rv->given);
         if (sep != std::string::npos) {
@@ -7855,21 +7852,9 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                     pin.alias = opin.alias;
                     pin.dir_required = opin.dir_required;
                 }
-            } else if (descp) {
-                // a link that reaches a descriptor without a path is used by its name; any other link is not
-                // followed; an error resolving it is that of the operations on it
-                QoreSandboxPinnedPath opin;
-                ExceptionSink probe_xsink;
-                int err = errno;
-                if (q_pin_path_intern(nullptr, path, mode, false, opin, &probe_xsink, false, true, false, descp)
-                        == -3) {
-                    rc = -3;
-                } else {
-                    rv->leaf_link = true;
-                }
-                probe_xsink.clear();
-                errno = err;
             } else {
+                // a link at the path is not followed, whatever it reaches (also a descriptor without a path, which
+                // is used by its name only with QORE_PIN_RESOLVE_LEAF_LINK)
                 rv->leaf_link = true;
             }
         }
@@ -8039,10 +8024,9 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
     int fd;
 #ifndef _Q_WINDOWS
     QorePinnedAtName at(pin, name);
-    // a path used by its name follows links, as the name does without the module API
-    if (pin->by_name) {
-        flags &= ~O_NOFOLLOW;
-    } else {
+    // a path used by its name follows links, as the name does without the module API, unless the caller passed
+    // O_NOFOLLOW
+    if (!pin->by_name) {
         flags |= O_NOFOLLOW;
     }
     do {

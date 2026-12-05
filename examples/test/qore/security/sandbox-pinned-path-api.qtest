@@ -65,6 +65,53 @@ hash<auto> sub op_thread(int id, string op, *hash<auto> args) {
 bool sub free(int id) {
     return call_function("dbg_pinned_path_free", id);
 }
+hash<auto> sub try_op(int id, string op, *hash<auto> args) {
+    try {
+        return call_function("dbg_pinned_path_op", id, op, args);
+    } catch (hash<ExceptionInfo> ex) {
+        return {"err": ex.err, "desc": ex.desc};
+    }
+}
+# runs the code in a task of the pool, submitted by the calling thread, and returns its result
+auto sub pool_run(ThreadPool tp, code c) {
+    Queue q();
+    tp.submit(sub () {
+        try {
+            q.push(c());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err, "desc": ex.desc});
+        }
+    });
+    return q.get(60s);
+}
+# pins the path in a task of a pool of one thread, then checks another file of the directory in tasks that the same
+# pool thread runs: one submitted by another thread (the work of other code) and one submitted by the pinning code
+hash<auto> sub pool_check(string path) {
+    ThreadPool tp(1, 1, 1, 60000);
+    on_exit tp.stopWait();
+    hash<auto> pinned = pool_run(tp, hash<auto> sub () {
+        hash<auto> h = call_function("dbg_pin_path", path, ("write", "create"), False, 0);
+        h.tid = gettid();
+        h.check = try_op(h.id, "access", {"name": "other"});
+        return h;
+    });
+    int id = pinned.id;
+    on_exit free(id);
+    code check = hash<auto> sub () {
+        return {"tid": gettid(), "check": try_op(id, "access", {"name": "other"})};
+    };
+    Queue bq();
+    background sub () {
+        bq.push(pool_run(tp, check));
+    }();
+    hash<auto> other = bq.get(60s);
+    return {
+        "pinned": pinned,
+        "other": other,
+        "own": pool_run(tp, check),
+        "direct": try_op(id, "access", {"name": "other"}),
+    };
+}
 ';
 
     constructor() : QUnit::Test("module API for pinned paths", "1.0", \ARGV) {
@@ -82,9 +129,11 @@ bool sub free(int id) {
         addTestCase("a policy that allows a single file", \exactFileTest());
         addTestCase("a rename and a removal need delete access", \renameTest());
         addTestCase("the other files are checked on the thread that pinned the path", \threadTest());
+        addTestCase("the other files are checked in the work that pinned the path", \poolThreadTest());
         addTestCase("a path is pinned without a sandbox", \noSandboxTest());
         addTestCase("errors name the path as given", \messageTest());
         addTestCase("a path that reaches a pipe without a sandbox", \stdoutPipeTest());
+        addTestCase("a link at the path that reaches a file without a sandbox", \stdoutFileTest());
         addTestCase("a FIFO at the path", \fifoTest());
         addTestCase("a file that gets the new name of a rename after the check", \renameRaceTest());
         set_return_value(main());
@@ -455,6 +504,26 @@ bool sub free(int id) {
         assertEq(("out.csv",), getEntries(allowed));
     }
 
+    #! a pooled thread that runs a task of other code does not pass the check of the work that pinned the path,
+    #! although it is the thread that pinned it; a task of the pinning code does
+    poolThreadTest() {
+        hash<auto> r = callSandbox(sandbox, "pool_check", allowed + DirSep + "out.csv");
+        assertEq(NOTHING, r.pinned.err, "the path is pinned in a task of the pool");
+        assertEq(NOTHING, r.pinned.errno, "the path is pinned in a task of the pool");
+        assertEq(Type::Int, r.pinned.id.type(), "the path is pinned in a task of the pool");
+        assertEq({"rc": -1, "errno": ENOENT}, r.pinned.check, "another file is checked in the task that pinned it");
+        assertEq(r.pinned.tid, r.other.tid, "the task of other code runs on the thread that pinned the path");
+        assertEq("FILESYSTEM-ACCESS-DENIED", r.other.check.err,
+            "another file is not checked in a task of other code on the thread that pinned the path");
+        assertRegex("thread that pinned", r.other.check.desc);
+        assertEq(r.pinned.tid, r.own.tid, "the task of the pinning code runs on the same pool thread");
+        assertEq({"rc": -1, "errno": ENOENT}, r.own.check,
+            "another file is checked in a task that the pinning code submitted");
+        assertEq({"rc": -1, "errno": ENOENT}, r.direct,
+            "another file is checked on the thread of the code that submitted the pinning task");
+        assertEq((), getEntries(allowed));
+    }
+
     noSandboxTest() {
         string path = allowed + DirSep + "out.csv";
         writeFile(path, "orig");
@@ -489,17 +558,87 @@ bool sub free(int id) {
 
     #! a path that reaches a descriptor whose file has no path: /dev/stdout of a child process whose output is a pipe
     stdoutPipeTest() {
+        # the output of a process started with backquote() is a pipe
+        (hash<string, string> res, list<string> data) = runStdoutChild();
+        # without a sandbox and with the link resolved, the path is used by its name
+        assertEq("0", res."resolve-pin", "/dev/stdout is pinned without a sandbox");
+        assertEq("-1", res."resolve-dirfd", "no directory is pinned");
+        assertEq("/dev/stdout", res."resolve-leaf", "the name is the path as given");
+        assertEq("fifo", res."resolve-stat", "the status is that of the pipe");
+        assertEq("0", res."resolve-open", "/dev/stdout is opened and written");
+        assertEq("0", res."resolve-access", "the access of the pipe");
+        assertEq(string(ELOOP), res."resolve-nofollow", "an O_NOFOLLOW of the caller is kept: /dev/stdout is a link");
+        # without resolving the link, the link at the path is not followed, as for any other file that it reaches
+        checkStdoutLink(res, "link");
+        assertEq(("DATA resolve",), data, "the data is written to the output of the process");
+        # with a sandbox, the policy cannot judge the file: it is denied
+        assertEq("FILESYSTEM-ACCESS-DENIED", res."sandbox-resolve-pin", "the pin is denied in a sandbox");
+        assertEq("FILESYSTEM-ACCESS-DENIED", res."sandbox-link-pin",
+            "the pin is denied in a sandbox without resolving the link too: the policy checks the path by its name");
+    }
+
+    #! /dev/stdout of a child process whose output is a file: a link at the path is followed only when it is resolved,
+    #! as when the output is a pipe
+    stdoutFileTest() {
+        string out = dir + DirSep + "stdout-child.txt";
+        on_exit unlink(out);
+        (hash<string, string> res, list<string> data) = runStdoutChild(out);
+        # resolved, the link reaches the file, which is pinned (and allowed in the sandbox that allows every file)
+        foreach string pfx in ("resolve", "sandbox-resolve") {
+            assertEq("0", res{pfx + "-pin"}, sprintf("%s: the file of /dev/stdout is pinned", pfx));
+            assertEq("0", res{pfx + "-dirfd"}, sprintf("%s: its directory is pinned", pfx));
+            assertEq("stdout-child.txt", res{pfx + "-leaf"}, sprintf("%s: the name is that of the file", pfx));
+            assertEq("file", res{pfx + "-stat"}, sprintf("%s: the status is that of the file", pfx));
+            assertEq("0", res{pfx + "-access"}, sprintf("%s: the access of the file", pfx));
+            assertEq("0", res{pfx + "-nofollow"}, sprintf("%s: the file pinned is not a link", pfx));
+            assertEq("0", res{pfx + "-open"}, sprintf("%s: the file is opened and written", pfx));
+        }
+        # not resolved, the link is not followed, with and without a sandbox, as when the output is a pipe
+        checkStdoutLink(res, "link");
+        checkStdoutLink(res, "sandbox-link");
+        assertEq(("DATA resolve", "DATA sandbox-resolve"), data, "the data is written to the file");
+    }
+
+    #! checks the results of a pin of /dev/stdout without resolving the link: the link is pinned and not followed
+    private checkStdoutLink(hash<string, string> res, string pfx) {
+        assertEq("0", res{pfx + "-pin"}, sprintf("%s: /dev/stdout is pinned", pfx));
+        assertEq("0", res{pfx + "-dirfd"}, sprintf("%s: the directory of the link is pinned", pfx));
+        assertEq("stdout", res{pfx + "-leaf"}, sprintf("%s: the name is that of the link", pfx));
+        assertEq("link", res{pfx + "-stat"}, sprintf("%s: the status is that of the link", pfx));
+        foreach string o in ("access", "nofollow", "open") {
+            assertEq("FILESYSTEM-ACCESS-DENIED", res{pfx + "-" + o}, sprintf("%s: %s: the link is not followed", pfx,
+                o));
+        }
+    }
+
+    #! runs the child that pins /dev/stdout; its output is a pipe, or the file given; returns its results and data
+    private list<auto> runStdoutChild(*string out) {
         if (!is_readable("/dev/stdout")) {
             testSkip("the system has no /dev/stdout");
         }
-        # the output of a process started with backquote() is a pipe
         string script = get_script_dir() + "sandbox-pinned-path-api-stdout-child.q";
+        string err = dir + DirSep + "stdout-child.err";
+        on_exit unlink(err);
         # the interpreter, never the running executable: compiled with qcc, the test is its own executable, which run
         # with the script would run the test again
-        string out = backquote(sprintf("%s %s", shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script)));
+        string cmd = sprintf("%s %s 2>%s", shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script),
+            shellQuote(err));
+        if (out) {
+            # appended, so that the output of the process and the data written through the pinned path do not
+            # overwrite each other
+            cmd += " >>" + shellQuote(out);
+        }
+        int rc;
+        string output = backquote(cmd, \rc);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, "the child process ends normally: " + stderr);
+        assertEq("", stderr, "the child process writes no error");
+        if (out) {
+            output = ReadOnlyFile::readTextFile(out);
+        }
         hash<string, string> res;
-        list<string> data;
-        foreach string line in (out.split("\n")) {
+        list<string> data = ();
+        foreach string line in (output.split("\n")) {
             if (line =~ /^RESULT /) {
                 (*string k, *string v) = (line =~ x/^RESULT ([^=]+)=(.*)$/);
                 res{k} = v;
@@ -507,20 +646,7 @@ bool sub free(int id) {
                 data += line;
             }
         }
-        # without a sandbox the path is used by its name, with and without resolving the link
-        foreach string r in ("resolve", "link") {
-            assertEq("0", res{r + "-pin"}, sprintf("%s: /dev/stdout is pinned without a sandbox", r));
-            assertEq("-1", res{r + "-dirfd"}, sprintf("%s: no directory is pinned", r));
-            assertEq("/dev/stdout", res{r + "-leaf"}, sprintf("%s: the name is the path as given", r));
-            assertEq("fifo", res{r + "-stat"}, sprintf("%s: the status is that of the pipe", r));
-            assertEq("0", res{r + "-open"}, sprintf("%s: /dev/stdout is opened and written", r));
-            assertEq("0", res{r + "-access"}, sprintf("%s: the access of the pipe", r));
-        }
-        assertEq(("DATA resolve", "DATA link"), data, "the data is written to the output of the process");
-        # with a sandbox, the policy cannot judge the file: it is denied
-        assertEq("FILESYSTEM-ACCESS-DENIED", res."sandbox-resolve-pin", "the pin is denied in a sandbox");
-        assertEq("FILESYSTEM-ACCESS-DENIED", res."sandbox-link-pin",
-            "the pin is denied in a sandbox without resolving the link too: the policy checks the path by its name");
+        return (res, data);
     }
 
     #! a FIFO at the path is not refused; its access is checked without opening it, and an open with O_NONBLOCK

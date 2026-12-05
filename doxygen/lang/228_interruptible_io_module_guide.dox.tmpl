@@ -240,10 +240,13 @@ while (true) {
     - A path that reaches a descriptor whose file has no path (a pipe or a socket, as \c /dev/stdout does when the
       output of the process is a pipe) cannot be pinned: with no policy, it is used by its name, following links, so
       that the module writes to it as it does without a sandbox (<tt>qore_pinned_path_dirfd()</tt> returns -1); with
-      a policy, it is denied.
+      a policy, it is denied.  A link at the path is followed only with \c QORE_PIN_RESOLVE_LEAF_LINK, whatever it
+      reaches: a module that replaces an open by name, which follows links, passes the flag, so that it writes to
+      \c /dev/stdout (a link) whether the output is a pipe, a file or a terminal.
     - <tt>qore_pinned_path_open()</tt>, <tt>qore_pinned_path_unlink()</tt>, <tt>qore_pinned_path_rename()</tt>,
       <tt>qore_pinned_path_access()</tt> and <tt>qore_pinned_path_stat()</tt> act relative to the pinned directory, on
-      a single name, without following a link: a link that replaced the file after the check is not followed (the
+      a single name, without following a link (except for a path used by its name, which they use as the name is used
+      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that replaced the file after the check is not followed (the
       operation is denied, \c FILESYSTEM-ACCESS-DENIED), and a directory of the path renamed or replaced after the
       check does not change the directory that they act in.  A rename that gives a file a name that no file had at
       the check does not replace a file that got the name since, unless the policy allows its deletion.
@@ -255,11 +258,12 @@ while (true) {
     - An operation on the file of the path needs an access that the path was pinned for (a read needs
       \c QSEC_READ, also for a path pinned for writing only); another file of the directory, such as a temporary
       file, is named by a single component and is checked with the policy for each operation
-      (<tt>qore_pinned_path_check()</tt> checks an access without an operation).  These checks are made on the thread
-      that pinned the path, which is the thread of the call whose policy applies: pin the path before handing work to
-      another thread, and not on a thread that only restored a captured sandbox (see
-      @ref interruptible_io_sandbox_threads); the operations on the file of the path itself can then be made on any
-      thread.
+      (<tt>qore_pinned_path_check()</tt> checks an access without an operation).  These checks are made in the work
+      that pinned the path, which is the call whose policy applies: on its thread, or in a task of a thread pool that
+      it started, but not on a pooled thread that runs the work of other code, nor on a thread that %Qore does not
+      know.  Pin the path before handing work to another thread, and not on a thread that only restored a captured
+      sandbox (see @ref interruptible_io_sandbox_threads); the operations on the file of the path itself can then be
+      made on any thread.
     - A denial is raised in the \c ExceptionSink given to an operation; without one, the operation sets \c errno to
       \c EACCES (\c ELOOP for a link).  Errors of the operating system set \c errno, so that the module raises its
       own error with the text of \c strerror().
@@ -326,7 +330,7 @@ while (true) {
       elsewhere; a write that replaces the file with a rename breaks the link, an open that truncates it does not;
     - Windows, where the path is checked but not pinned, and the operations use it by its name; another file of the
       directory is checked with the policy by its name (the directory part of the path, split at \c '/' and
-      \c '\\', and the name).
+      \c '\\', or after the drive of a drive-relative path such as \c "C:x.csv", and the name).
 
     The DBI form of a pinned path for database drivers (<tt>qore_dbi_pin_connect_path()</tt> in
     <tt>qore/DBI.h</tt>) differs: it is checked with the policies of the code that chose the connection, a file that

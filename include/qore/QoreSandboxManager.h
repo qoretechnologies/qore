@@ -2125,17 +2125,22 @@ struct stat;
     honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
     The path is pinned also when no policy governs the code, so that the operations behave the same way with and
     without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
-    as \c /dev/stdout does when the output of the process is a pipe), which a directory cannot hold: with no policy,
-    it is not pinned but used by its name, following links (also without @ref QORE_PIN_RESOLVE_LEAF_LINK), as on
-    Windows, so that a module writes to it as it does without a sandbox; with a policy, which cannot judge such a
-    file, it is denied (\c FILESYSTEM-ACCESS-DENIED).
+    as \c /proc/self/fd/1 does when the output of the process is a pipe), which a directory cannot hold: with no
+    policy, it is not pinned but used by its name, following links, as on Windows, so that a module writes to it as it
+    does without a sandbox; with a policy, which cannot judge such a file, it is denied
+    (\c FILESYSTEM-ACCESS-DENIED).  A link at the path, such as \c /dev/stdout, is followed only with
+    @ref QORE_PIN_RESOLVE_LEAF_LINK, whatever it reaches: a module that replaces an open of a path by its name, which
+    follows links, passes the flag, so that it writes to \c /dev/stdout whether the output is a pipe, a file or a
+    terminal.
 
     A pinned path is made on the thread of the call whose policy applies: a module that does the work of a call on a
     thread of its own pins the path before it hands the work over (a pinned path is not made on a thread that only
     restored a captured sandbox, see QoreSandboxCapture, as such a thread is not governed by the captured policy
     alone).  The operations on the file of the path itself can then be made on any thread; the operations on another
-    file of the directory (see qore_pinned_path_open()) check that file with the policy, and are made on the thread
-    that pinned the path.
+    file of the directory (see qore_pinned_path_open()) check that file with the policy, and are made in the work that
+    pinned the path: on its thread, or on a thread that runs a work item of the same code (a task of a thread pool
+    that it started), but not on a pooled or reused thread that runs the work of other code, nor on a thread that
+    %Qore does not know.
 
     @param path the path of the file (not of a directory: a path that ends with \c '/', \c "." or \c "..", or the
     root directory, is refused with \c EISDIR)
@@ -2156,7 +2161,7 @@ struct stat;
 
     @note on Windows the path is checked but not pinned: the operations use it by its name, and another file of the
     directory is checked with the policy by its name (the directory part of the path as given, split at \c '/' and
-    \c '\\', and the name)
+    \c '\\', or after the drive of a drive-relative path such as \c "C:x.csv", and the name)
 
     @since %Qore 3.0
 */
@@ -2175,15 +2180,16 @@ DLLEXPORT QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, E
 */
 DLLEXPORT int qore_pinned_path_check(const QorePinnedPath* pin, const char* name, int mode, ExceptionSink* xsink);
 
-//! opens the file of a pinned path, or another file in the directory pinned, without following a link
+//! opens the file of a pinned path, or another file in the directory pinned, without following a link (except for a
+//! path used by its name, see qore_pin_path())
 /** @param pin the pinned path
     @param name nullptr for the file of the path, or the name of another file in the directory pinned (a single
     component: not empty, not \c "." or \c "..", without \c '/'; otherwise \c EINVAL), which is checked with the
     policy that the path was checked with for the access of the open (as a file in the canonical directory pinned)
     @param flags the flags of open(2): the access mode with \c O_CREAT, \c O_EXCL, \c O_TRUNC, \c O_APPEND,
     \c O_NONBLOCK, \c O_NOCTTY, \c O_CLOEXEC, \c O_NOFOLLOW, \c O_SYNC, \c O_DSYNC; any other flag fails with
-    \c EINVAL; \c O_NOFOLLOW (except for a path used by its name, see qore_pin_path()), \c O_CLOEXEC and
-    \c O_NOCTTY are always added.  A read (\c O_RDONLY or \c O_RDWR)
+    \c EINVAL; \c O_NOFOLLOW (except for a path used by its name, see qore_pin_path(), which follows links unless
+    the caller passes \c O_NOFOLLOW), \c O_CLOEXEC and \c O_NOCTTY are always added.  A read (\c O_RDONLY or \c O_RDWR)
     needs \c QSEC_READ, a write, \c O_TRUNC or \c O_APPEND \c QSEC_WRITE, and \c O_CREAT \c QSEC_CREATE: for the
     file of the path, the path must have been pinned for the access; another file is checked with the policy for it
     @param mode the mode of a file created
@@ -2223,6 +2229,7 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
         ExceptionSink* xsink);
 
 //! checks the access of the file of a pinned path, or of another file in the directory pinned, without following a link
+//! (except for a path used by its name, see qore_pin_path())
 /** The file is not opened, so that a check has no side effect on a device or a FIFO (\c W_OK on a FIFO with no
     reader succeeds without blocking; an open of it for writing with \c O_NONBLOCK then fails with \c ENXIO, as
     open(2) does); a system without a check of access that does not follow a link opens the file with
@@ -2238,6 +2245,7 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
 DLLEXPORT int qore_pinned_path_access(const QorePinnedPath* pin, const char* name, int amode, ExceptionSink* xsink);
 
 //! gets the status of the file of a pinned path, or of another file in the directory pinned, without following a link
+//! (except for a path used by its name, see qore_pin_path())
 /** The status of the file of the path needs no access; that of another file is checked with the policy for
     \c QSEC_READ (see qore_pinned_path_open())
 
