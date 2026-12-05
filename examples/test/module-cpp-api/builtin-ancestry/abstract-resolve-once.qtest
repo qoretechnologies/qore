@@ -46,6 +46,8 @@ class AbstractResolveOnceTest inherits QUnit::Test {
             sub () { chainTest("four", 3); });
         addTestCase("subclasses resolved again once an ancestor created a method (diamond)",
             sub () { chainTest("diamond", 3); });
+        addTestCase("published subclasses resolved again once an ancestor created a method",
+            \publishedChainTest());
         addTestCase("a class resolved again once a base class is added to an ancestor", \baseLaterTest());
         addTestCase("a class resolved again once its relaxed matching is set", \relaxedTest());
         addTestCase("a resolution that fails, resolved again or destroyed", \faultTest());
@@ -119,9 +121,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
             assertFalse(h.x_abstract, label);
             assertTrue(h.x_has_late, label);
             if (exists h.resolutions) {
-                # X got a method after its first resolution: one of the copies resolves it again, and the others find
-                # it resolved
-                assertEq(1, h.resolutions, label);
+                # X got a method after its first resolution: it is resolved again when it is registered, before it
+                # is published (qore#7702), and the copies find it resolved
+                assertEq(0, h.resolutions, label);
                 assertEq(0, h.inside_after, label);
             }
         }
@@ -165,8 +167,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
     parentLaterTest() {
         Program p(PO_NEW_STYLE);
         hash<auto> h = AncestryProbe::abstractResolveParentLater(p);
-        # X was resolved while P had no m()
-        assertTrue(h.x_abstract_before);
+        # X was resolved while P had no m(); P was not complete then, so X has not merged its abstract methods yet: it
+        # merges them when P is registered (qore#7702)
+        assertFalse(h.x_abstract_before);
         assertFalse(h.p_abstract);
         # the resolution of a copy of X resolved X again with P::m(): before the fix (qore#7993) it found X resolved,
         # and X stayed abstract
@@ -178,11 +181,11 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         }
     }
 
-    #! one copy of each subclass, the lowest class first, resolves each once (\a resolutions in all); the lowest class
-    #! then reaches H::m(string) through the inheritance list of its m()
+    #! one copy of each subclass, the lowest class first, resolves each once (\a resolutions in all) before the
+    #! subclasses are published; the lowest class then reaches H::m(string) through the inheritance list of its m()
     chainTest(string shape, int resolutions) {
         Program p(PO_NEW_STYLE);
-        hash<auto> h = AncestryProbe::abstractResolveChain(p, shape);
+        hash<auto> h = AncestryProbe::abstractResolveChain(p, shape, False);
         assertFalse(h.g_abstract, shape);
         assertFalse(h.low_abstract, shape);
         # before the fix (qore#7993), the lowest class was resolved before the classes between it and G had the flag
@@ -192,15 +195,45 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         # its own m(int)
         assertEq(-1, h.low_m_int, shape);
         if (exists h.copy_resolutions) {
-            # one resolution for each class, whatever the order; then none
+            # one resolution for each class, whatever the order
             assertEq(resolutions, h.copy_resolutions, shape);
+            # G was not complete when the subclasses inherited it: each subclass merges the abstract methods of its
+            # parent class when it is registered (qore#7702), which changes the input of its resolution, so it is
+            # resolved again then, once, before it is published
+            assertEq(resolutions, h.register_resolutions, shape);
+            # then none
+            assertEq(0, h.again_resolutions, shape);
+        }
+    }
+
+    #! the subclasses are published before G creates G::m(): their copies resolve them once each, without a change to
+    #! their methods, which other threads can look up and call (qore#7702): the inheritance list of the m() of the
+    #! lowest class does not get the methods of G and H (the limit of the inheritance lists of published classes,
+    #! qore#7703), so that m("x") finds no variant, but m(1) is its own, and the class is not abstract
+    publishedChainTest() {
+        foreach hash<auto> i in ({"shape": "three", "resolutions": 2}, {"shape": "four", "resolutions": 3},
+                {"shape": "diamond", "resolutions": 3}) {
+            Program p(PO_NEW_STYLE);
+            hash<auto> h = AncestryProbe::abstractResolveChain(p, i.shape, True);
+            assertFalse(h.g_abstract, i.shape);
+            assertFalse(h.low_abstract, i.shape);
+            assertEq("string", h.low_m_string.type(), i.shape);
+            assertRegex("^RUNTIME-OVERLOAD-ERROR", h.low_m_string, i.shape);
+            assertEq(-1, h.low_m_int, i.shape);
+            if (exists h.copy_resolutions) {
+                assertEq(i.resolutions, h.copy_resolutions, i.shape);
+                # published already: nothing is resolved at registration, nor again
+                assertEq(0, h.register_resolutions, i.shape);
+                assertEq(0, h.again_resolutions, i.shape);
+            }
         }
     }
 
     baseLaterTest() {
         Program p(PO_NEW_STYLE);
         hash<auto> h = AncestryProbe::abstractResolveBaseLater(p);
-        assertTrue(h.x_abstract_before);
+        # P was not complete when X was created (A was not): X merges its abstract methods once it is (qore#7702)
+        assertFalse(h.x_abstract_before);
         assertFalse(h.x_abstract);
         assertEq(42, h.x_m);
         if (exists h.copy_resolutions) {
@@ -215,7 +248,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         assertFalse(h.x_abstract);
         assertEq(42, h.x_m);
         if (exists h.copy_resolutions) {
-            assertEq(1, h.copy_resolutions);
+            # X is resolved again with the relaxed matching when it is registered, before it is published (qore#7702):
+            # the copies find it resolved
+            assertEq(0, h.copy_resolutions);
         }
     }
 

@@ -339,11 +339,15 @@ struct AbstractMethod {
 
     DLLLOCAL ~AbstractMethod();
 
+    //! adds the pending and the saved variants of \a old to this empty method, each with a reference of its own
+    //! (qore#7702); on an exception, the variants added are released by the destructor
+    DLLLOCAL void copyFullFrom(const AbstractMethod& old);
+
     //! merges the abstract variants of the parent class's method \a m of the same name during parse initialization
     /** A concrete variant of the class's own method \a f (if any) implements the parent class's variant with its
         signature, whether the class has the abstract method already or not (qore#7330)
     */
-    DLLLOCAL void parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed = false);
+    DLLLOCAL void parseMergeBase(const AbstractMethod& m, MethodFunctionBase* f, bool committed = false);
 
     DLLLOCAL void parseAdd(MethodVariantBase* v);
 
@@ -406,6 +410,11 @@ struct AbstractMethodMap : amap_t {
             delete i.second;
         }
     }
+
+    //! copies the abstract methods of \a old, with their saved variants and their empty methods, into this empty map
+    //! (qore#7702): the map in which the abstract methods of a published class are completed; on an exception, the
+    //! methods added are freed by the destructor
+    DLLLOCAL void copyFullFrom(const AbstractMethodMap& old);
 
     DLLLOCAL AbstractMethod* findMethod(const std::string& name) {
         amap_t::iterator i = find(name);
@@ -3605,6 +3614,14 @@ public:
     //! the class was added with QoreClass::addBuiltinBaseClass(): its own ancestors are not in the list of ancestors
     //! of the subclass (qore#7614)
     bool parent_only : 1;
+    //! the node references its class (see holdUnreferencedClass()), released with the node (qore#8504); not a
+    //! bit-field: it is set by the thread that completes a parent class under the lock of the registry of ancestries
+    //! (qore_class_private::rebuildAncestors()) while other threads read the other fields of the node, and by the
+    //! thread that initializes the class, which can then be registered already.  The copy constructor reads it
+    //! without that lock: it can change only while the ancestry of the copied class is not final, and a copy of such
+    //! a class is always built again by qore_class_private::relinkCopiedAncestry(), whose rebuildAncestors() takes the
+    //! reference for the nodes of the copy that need it
+    std::atomic<bool> held_ref{false};
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
             is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
@@ -3634,22 +3651,30 @@ public:
         setClassPointer(qc);
     }
 
-    // called at runtime with committed classes
-    DLLLOCAL BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), sclass(old.sclass),
-            access(old.access), is_virtual(old.is_virtual),
-            parameterized_parent_registered(old.parameterized_parent_registered), parent_only(old.parent_only) {
-        assert(!old.cname);
-        assert(!old.cstr);
-        assert(!old.parsed_type);
-        assert(old.sclass);
-    }
+    // called at runtime with committed classes; a node that references its class references it in the copy too
+    DLLLOCAL BCNode(const BCNode &old);
 
-    DLLLOCAL ~BCNode() {
-        delete cname;
-        if (cstr)
-            free(cstr);
-        delete parsed_type;
-    }
+    DLLLOCAL ~BCNode();
+
+    //! makes the node reference its class if the list of ancestors of \a cls, the class of the node, does not
+    //! (qore#8504)
+    /** The node otherwise relies on the reference of the list of ancestors, which keeps one class for each class ID:
+        a class that inherits the import copy of a class and the class itself (or another copy of it), directly or
+        through another parent class, has only one of them in its list, and the node of the other one would name a
+        class that can be released first (its Program deleted), and that the list of ancestors of the class, built
+        again from its nodes (qore_class_private::rebuildAncestors()), walks afterwards.  The node of a user class keeps
+        naming its class: the signature of the class is made from the names of the classes of its nodes (do_sig(),
+        made again by the AOT loader for each class with base classes), so a node repointed to a class of another
+        name would make the signature of a class loaded from an AOT image differ from the one of the same class
+        parsed, and the classes incompatible across Programs; the batch order of the AOT loader and
+        QoreAOTBinaryDeserializer::rebuildBaseClassSmlOf() read the classes of the nodes too (the node of a builtin class
+        names the class of its list instead; see qore_class_private::linkBaseClass())
+    */
+    DLLLOCAL void holdUnreferencedClass(const QoreClass* cls);
+
+    //! repoints the node of a copied class to the copy of its class; the class that the node referenced is added to
+    //! \a released (see BCList::resolveCopy())
+    DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
     //! Sets the base class pointer to the canonical (primary) pointer for the class
     /** BCNode holds an unreferenced pointer, therefore it must not store a wrapper for a class
@@ -4394,6 +4419,19 @@ public:
     //! the cached result of runtimeAllMembersPublic(): -1 if not determined yet, otherwise 0 or 1; beside the flag above,
     //! in its padding, so that the size of the class's data does not change (#7048)
     mutable std::atomic<int8_t> runtime_all_members_public{-1};
+    //! Set when code in other threads can look up and call the methods of the class through a subclass (qore#7702)
+    /** Set for the ancestors of a class when it is published (markReachable()), for a base class and its ancestors
+        when the base class is added to a class whose methods are shared (markBaseClassShared()), and for a class
+        whose methods are shared (methodsShared(): the class or one of its registered subclasses is reachable) and for
+        its ancestors when the links of the registry to its subclasses are dropped because its data are complete
+        (DataRegistry::complete()): a published subclass is no longer found in the registry then.  The ancestors of a
+        class that is marked are marked with it (markAncestorsShared()), or when they are added to it later.
+
+        Written only when not set, with the lock of the registry of the data held; read with it (methodsShared()), and
+        without it by the check of markBaseClassShared() before it takes the lock (qore#7703).  In the padding after
+        the flags above, so that the size of the class's data does not change
+    */
+    std::atomic<bool> subclass_shared{false};
     //! the cache of runtimeGetContextStorageMembers(): a chain of nodes, one for each class context; nodes are only added
     //! and are deleted with the class (#7180)
     mutable std::atomic<struct ContextStorageNode*> context_storage_head{nullptr};
@@ -4519,7 +4557,62 @@ public:
     }
 
     //! marks the class as reachable by code in other threads (issue #6422)
+    /** Marked under the lock of the registry of the data (qore#7702): a completion of the class that found it not
+        reachable, and so changes its methods, is done before the class is reachable (completeBuiltinData())
+    */
     DLLLOCAL void markReachable();
+
+    //! records that code in other threads can look up and call the methods of the ancestors of the class
+    //! (subclass_shared), as the class is reachable or a published subclass reaches it; the lock of the registry of the
+    //! data is held (qore#7702)
+    /** Walks the lists of base classes, as the list of ancestors of the class does not have the base classes added
+        to a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
+        QoreClass::addBuiltinBaseClass(); the lock of the registry of ancestries is taken when the walk reaches a
+        class whose ancestry is not final.  A worklist; with markBaseClassesShared() if it cannot grow.
+    */
+    DLLLOCAL void markAncestorsShared() noexcept;
+
+    //! marks the classes of the list of base classes of the class that are not marked and, recursively, those of
+    //! their own lists (subclass_shared), but \a root; the lock of the registry of the data is held, and \a al holds
+    //! that of the registry of ancestries, or takes it when the walk reaches a class whose ancestry is not final
+    //! (qore#7702); used by markAncestorsShared() when its worklist cannot grow
+    DLLLOCAL void markBaseClassesShared(const qore_class_private& root, std::unique_lock<std::mutex>& al) noexcept;
+
+    //! sets subclass_shared if it is not set; the lock of the registry of the data is held (qore#7702)
+    DLLLOCAL void setSubclassShared() noexcept;
+
+    //! records that code in other threads can look up and call the methods of \a base and of its ancestors
+    //! (subclass_shared) if they can do so for this class (methodsShared()), after \a base was added to its base
+    //! classes (qore#7702)
+    /** A base class added to a class whose base classes are not all added, after a subclass of the class was
+        published, is not among the ancestors that markReachable() marked for the subclass, and is not registered with
+        the class in the registry of the data until the class is finalized: it is marked here, so that its resolution
+        when it is registered, or a later one, is staged as well.  Takes the lock of the registry of the data, after
+        the lock of the registry of ancestries is released; the base classes added to \a base later are marked when
+        they are added, as \a base is then shared.  Called by BaseClassSharedMark, also when the addition fails: a
+        class marked that is not reached is only resolved in stages.
+    */
+    DLLLOCAL void markBaseClassShared(qore_class_private& base) noexcept;
+
+    //! calls markBaseClassShared() when it is destroyed: made before a base class is added to a builtin class, so
+    //! that the base class is marked also if the addition fails after the base class was added to the list of base
+    //! classes (qore#7702)
+    class BaseClassSharedMark {
+    public:
+        DLLLOCAL BaseClassSharedMark(qore_class_private& qc, qore_class_private& base) : qc(qc), base(base) {
+        }
+
+        DLLLOCAL ~BaseClassSharedMark() {
+            qc.markBaseClassShared(base);
+        }
+
+        BaseClassSharedMark(const BaseClassSharedMark&) = delete;
+        BaseClassSharedMark& operator=(const BaseClassSharedMark&) = delete;
+
+    private:
+        qore_class_private& qc;
+        qore_class_private& base;
+    };
 
     //! called when a builtin class is committed into a namespace: marks it reachable now, or when the module whose
     //! initialization is running returns from it (issue #6422)
@@ -4866,6 +4959,10 @@ public:
     bool data_partial = false;
     //! true once finalizeBuiltin() has run; written by the thread that builds the class
     bool builtin_finalized = false;
+    //! the parent classes whose abstract methods the class has not merged yet, as their data were not final
+    //! (mergeAbstract()); merged once they are (qore#7702); written by the thread that builds the class before it is
+    //! registered, then under the lock of the registry
+    std::vector<qore_class_private*> abstract_deferred;
 
     // the state of the resolution of the abstract methods of a builtin class by
     // QoreClass::runtimeResolveAbstractMethods() (qore#7993), which module-jni calls for a class before it publishes
@@ -4888,6 +4985,17 @@ public:
     std::atomic<uint64_t> abstract_resolved_gen{NotResolvedGeneration};
     //! the value of abstract_resolved_gen of a class that was never resolved
     static constexpr uint64_t NotResolvedGeneration = ~static_cast<uint64_t>(0);
+    //! the value of abstract_resolved_gen of an import copy of a class that QoreClass::runtimeResolveAbstractMethods()
+    //! resolved (relinkCopiedData()): the copy is completed as the class is (qore#7702), and its own next call resolves
+    //! it, as no sum of generations reaches this value
+    static constexpr uint64_t CopiedResolvedGeneration = ~static_cast<uint64_t>(0) - 1;
+
+    //! returns true if QoreClass::runtimeResolveAbstractMethods() has resolved the class (qore#7993): the abstract
+    //! methods that the class merges later from parent classes whose data were not final are resolved as it resolves
+    //! them (AbstractMethodMap::runtimeInit(), qore#7702)
+    DLLLOCAL bool runtimeAbstractResolved() const {
+        return abstract_resolved_gen.load(std::memory_order_acquire) != NotResolvedGeneration;
+    }
 
     //! increments the generation of the abstract resolution input of the class (qore#7993)
     DLLLOCAL void bumpAbstractGeneration() {
@@ -5194,14 +5302,100 @@ public:
         class whose data were not final.  They are published so that other threads can read them meanwhile
         (QoreMemberMap::publishGeneration(), member_init_cur).
 
-        The abstract methods of the parent classes are not merged again (qore#7702): the merge and the resolution
-        would add methods to the class and rebuild the inheritance lists of its methods, which other threads can read.
+        The abstract methods of the parent classes that the class did not merge (abstract_deferred) are merged for the
+        first time (qore#7702).  A class that is not published yet (methodsShared()) resolves them again as it resolved
+        them (AbstractMethodMap::runtimeInit() if QoreClass::runtimeResolveAbstractMethods() resolved it, otherwise
+        as parseResolveAbstract() does), which can add methods to the class and build the inheritance lists of its
+        methods again.  A published class changes only its map of abstract methods: they are merged and resolved in a
+        copy of the map (stagedResolveAbstract()), which is swapped with it under the lock (see AbstractReadGuard);
+        its methods and their inheritance lists, which lookups and calls read without a lock, are not changed.
+
+        The lock is held: the completion takes no other lock than the leaf locks of the data of classes, and runs no
+        Qore or module code (the lock order is a Program's parse lock, then the locks of a module, then a root
+        namespace's runtime lock, then the lock of the registry of the data, then the locks of the data of classes).
     */
     DLLLOCAL void completeBuiltinData();
 
     //! Builds the members of the class again from its own members and those of its parent classes, and publishes
     //! them with a new member initialization list (qore#7701)
     DLLLOCAL void rebuildBuiltinMembers();
+
+    //! Merges the abstract methods \a mm of a parent class into \a target: the map of the abstract methods of the
+    //! class, or the map in which they are completed (see mergeAbstract(), completeBuiltinData()); the methods of the
+    //! class are only read
+    DLLLOCAL void mergeAbstractFrom(const AbstractMethodMap& mm, AbstractMethodMap& target) const;
+
+    //! Returns the abstract methods of the parent class \a p to merge into a subclass: its map if its data are final,
+    //! otherwise \a copy, which gets a copy of its map made under the lock of the registry of the data (qore#7702)
+    /** The merge itself runs without the lock: it reads the methods of the subclass, whose types a parse can resolve
+        (AbstractReadGuard: the lock is a leaf)
+    */
+    DLLLOCAL static const AbstractMethodMap& abstractMergeSource(const qore_class_private& p, AbstractMethodMap& copy);
+
+    //! Resolves the abstract variants of \a staging, a copy of the map of the abstract methods of the class, without a
+    //! change to the class (qore#7702)
+    /** Called with the lock of the registry of the data held, by the completion of the abstract methods of a published
+        class and by QoreClass::runtimeResolveAbstractMethods() for a published class.  An abstract variant is resolved
+        (moved to the saved variants of its method) when a concrete variant of the class's own method of the name
+        implements it, or when a concrete variant of a parent class implements it and a call of the method of the name
+        on an object of the class reaches it (runtimeDispatchReaches()) with the access that
+        AbstractMethodMap::runtimeInit() would give it in the method that it creates (the access of the variant,
+        restricted by the abstract declaration unless the class reaches the parent class publicly, qore#7277).  Unlike
+        AbstractMethodMap::runtimeInit(), no method is created or changed and no inheritance list is built again, as
+        lookups and calls read them without a lock: a variant that only a method created for it would reach, or reach
+        with that access, stays pending, so that the class is abstract (the documented limit of qore#7702).
+
+        The generation of the class (bumpAbstractGeneration()) is not incremented for the variants resolved: no method
+        is created (abstract_method_created stays as it is), and the registered subclasses, whose resolutions read
+        it, merge the map of the class when they are completed, after it is replaced.
+
+        @return the number of the variants resolved, and of those that a parent class implements but that a call does
+        not reach
+    */
+    struct StagedResolution {
+        //! the number of the abstract variants resolved
+        unsigned resolved = 0;
+        //! the number of the abstract variants that a parent class implements but that a call does not reach
+        unsigned unreached = 0;
+    };
+    DLLLOCAL StagedResolution stagedResolveAbstract(AbstractMethodMap& staging) const;
+
+    //! Resolves the abstract methods of a published class for QoreClass::runtimeResolveAbstractMethods() (qore#7702)
+    /** The lock of the registry of the data is held.  The map of the abstract methods is resolved in a copy
+        (stagedResolveAbstract()), which replaces it only if the data of the class are not final: readers of the map
+        of a class whose data are final do not take the lock (AbstractReadGuard).  The map of a class whose data are
+        final is not changed (an abstract variant that a method added to an ancestor after the class was published
+        would implement stays pending); a class resolved before a change of its own or of its ancestors is resolved
+        again before it is published (finalizeBuiltin())
+    */
+    DLLLOCAL void resolveAbstractStaged();
+
+    //! Returns true if a call of the method \a mname on an object of the class reaches the concrete variant \a v of
+    //! a parent class: through the class's own method of the name or, if it has none, the method that the lookup by
+    //! name finds in the parent classes, and its inheritance list (qore#7702); \a path_access is set to the access of
+    //! the path to the variant: the more restrictive of the access of the path to the method found (Public for the
+    //! class's own method) and of the access of the entry of \a v's method in its inheritance list
+    DLLLOCAL bool runtimeDispatchReaches(const char* mname, const MethodVariantBase* v, ClassAccess& path_access)
+        const;
+
+    //! Returns true if code in other threads can look up and call the methods of the class without a lock: the class
+    //! is reachable, or one of its registered subclasses is, as its lookups read the methods of the class (a class
+    //! finalized without registration, QoreClass::finalizeBuiltinWithoutRegistration(), or a parent class published
+    //! after its subclass); the lock of the registry of the data is held (qore#7702)
+    /** The registered subclasses of a class whose data are not final are all registered with it, as their data are
+        not final either: they are found in the registry.  The links to them are dropped when the data of the class
+        are complete; a class that a published subclass reached then keeps the answer (subclass_shared), so that a
+        later resolution of the class (QoreClass::runtimeResolveAbstractMethods()) does not change its methods.
+    */
+    DLLLOCAL bool methodsShared() const;
+
+    //! Completes the abstract methods of a published class in a map of its own, swapped with its map; the lock of the
+    //! registry of the data is held (qore#7702)
+    DLLLOCAL void completeAbstractStaged(const std::vector<qore_class_private*>& deferred);
+
+    //! Resolves the abstract methods of the class as parseResolveAbstract() does, without the recursion into the
+    //! parent classes
+    DLLLOCAL void resolveAbstractIntern();
 
     //! Removes the class from the registry of the data; called when the class is destroyed (qore#7701)
     DLLLOCAL void dropDataLinks();
@@ -5413,7 +5607,53 @@ public:
         }
     }
 
+    //! Locks the registry of the data of classes while the abstract methods of a class can be completed (qore#7702)
+    /** The abstract methods of a builtin class whose data are not final are completed once the data of its parent
+        classes are (completeBuiltinData()): once the class is published, the completion builds them in a map of its
+        own and swaps it with the class's map (ahm) under the lock of the registry of the data, before the data of the
+        class are marked final (release).  A reader of the map of a class whose data are final (acquire) reads it
+        without a lock; any other reader takes the lock, unless its thread holds it already (a completion, a
+        resolution).  The lock is a leaf for a reader: no other lock is taken under it, no Qore or module code runs and
+        no exception is raised while it is held.  Method lookups and calls do not read the map.
+
+        The writers of the map that hold the lock are the completion and the resolution of a class that code in
+        other threads can reach (the swaps of completeAbstractStaged() and resolveAbstractStaged()), the resolutions
+        of a class that none can reach yet, the import copies (relinkCopiedData()) and the release of a class
+        (dropDataLinks()).  The writers of the build of a builtin class do not take it: the addition of methods and
+        abstract methods (addBuiltinMethod() -> AbstractMethodMap::addAbstractVariant() and overrideAbstractVariant()),
+        the merge of the abstract methods of its parent classes (mergeAbstract(), when the class is finalized), its own
+        resolution at its finalization (parseResolveAbstract()) and QoreClass::setRelaxedAbstractMatch().  A reader
+        reached through a published subclass while the class is still built (a parse that checks the abstract methods
+        of the subclass) is therefore not serialized with them: the class is not safe to use from other threads
+        before it is finalized, the contract of the builtin classes whose base classes are still being added
+        (QoreClass::initializeBuiltin(), qore#7703).
+    */
+    class AbstractReadGuard {
+    public:
+        DLLLOCAL explicit AbstractReadGuard(const qore_class_private& qc)
+                : locked(!qc.dataFinal() && lockRegistry(qc)) {
+        }
+
+        DLLLOCAL ~AbstractReadGuard() {
+            if (locked) {
+                unlockRegistry();
+            }
+        }
+
+        AbstractReadGuard(const AbstractReadGuard&) = delete;
+        AbstractReadGuard& operator=(const AbstractReadGuard&) = delete;
+
+    private:
+        bool locked;
+
+        //! takes the lock of the registry of the data unless the thread holds it; returns true if it took it
+        DLLLOCAL static bool lockRegistry(const qore_class_private& qc);
+        //! releases the lock taken by lockRegistry()
+        DLLLOCAL static void unlockRegistry();
+    };
+
     DLLLOCAL bool hasAbstract() const {
+        AbstractReadGuard g(*this);
         return !ahm.empty();
     }
 
@@ -5423,6 +5663,7 @@ public:
         parent class than this one (issue #6161)
     */
     DLLLOCAL bool hasUnimplementedAbstractVariants(const char* mname) const {
+        AbstractReadGuard g(*this);
         return ahm.find(mname) != ahm.end();
     }
 
@@ -5485,8 +5726,16 @@ public:
     }
 
     DLLLOCAL int runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
+        // the abstract methods of a class whose data are not final are read under the lock of the registry of the
+        // data, and the exception is raised without it (qore#7702)
+        if (!dataFinal()) {
+            return runtimeCheckInstantiateClassNotFinal(xsink);
+        }
         return ahm.runtimeCheckInstantiateClass(name.c_str(), xsink);
     }
+
+    //! runtimeCheckInstantiateClass() for a class whose data are not final (qore#7702)
+    DLLLOCAL int runtimeCheckInstantiateClassNotFinal(ExceptionSink* xsink) const;
 
     DLLLOCAL void parseCheckAbstractNew(const QoreProgramLocation* loc) const;
 
@@ -5909,11 +6158,19 @@ public:
     DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access, QoreMemberMap& target);
 
     DLLLOCAL bool parseHasMemberGate() const {
-        return memberGate || hm.find("memberGate") != hm.end() || ahm.find("memberGate") != ahm.end();
+        if (memberGate || hm.find("memberGate") != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find("memberGate") != ahm.end();
     }
 
     DLLLOCAL bool parseHasMethodGate() const {
-        return methodGate || hm.find("methodGate") != hm.end() || ahm.find("methodGate") != ahm.end();
+        if (methodGate || hm.find("methodGate") != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find("methodGate") != ahm.end();
     }
 
     DLLLOCAL const QoreMethod* parseGetMethodGate() const {
@@ -8576,11 +8833,32 @@ public:
     //! adds the ancestors of the parent class \a qc and \a qc itself to the list of ancestors of this class as
     //! \a mode gives and registers this class as a subclass of \a qc if the ancestry of \a qc is not final, so that
     //! the ancestors that \a qc gets later are added to this class (qore#7614)
-    /** @param node if not nullptr, the new node of the base class, which is added to the class's base classes first;
-        the class takes ownership of it
-        @return 0 for OK, -1 for error (only in the Parse mode)
+    /** The class is registered only if its list of ancestors references \a qc afterwards (qore#8504): not if \a qc
+        is refused (a circular hierarchy), nor if the list has another class with the ID of \a qc (an import copy
+        and the class that it is a copy of have one ID), nor after an exception.
+
+        A builtin base class that is refused (a circular hierarchy) raises a parse error, which makes the module that
+        adds it fail to load; the class stays valid without it.  The ancestors of \a qc that were added to the list
+        of ancestors before an error or an exception stay in it (each is referenced), until the list is built again
+        from the base classes (rebuildAncestors()).
+
+        @param node if not nullptr, the new node of the base class (QoreClass::addBaseClass(), also called by the AOT
+        loader for user classes), which the class takes ownership of; it is added to the class's base classes if
+        \a qc is added to its list of ancestors or deduplicated by its ID, and freed if not; a node is in the base
+        classes of a parsed class already.  If the list does not have \a qc but another class with its ID, the node
+        of a builtin class names that class, and the node of a user class references \a qc
+        (BCNode::holdUnreferencedClass())
+        @return 0 for OK, -1 for error (the Builtin and ParentOnly modes raise their errors as parse errors, and their
+        callers ignore the return value)
     */
     DLLLOCAL int linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode mode, BCNode* node);
+
+    //! returns true if the list of ancestors of this class has \a p itself, not only a class with its ID (qore#8504)
+    /** A class is registered as a subclass of a parent class (in the registries of ancestries and of data) only if it
+        references the parent class: the registration of a subclass is removed when the subclass is released
+        (qore#8487), and until then only its reference keeps the parent class
+    */
+    DLLLOCAL bool referencesAncestor(const qore_class_private& p) const;
 
     //! registers a copy of a class whose ancestry was not final when it was copied, and adds the ancestors that the
     //! class got while it was copied (qore#7614)

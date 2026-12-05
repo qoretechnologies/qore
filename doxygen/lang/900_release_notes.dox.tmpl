@@ -3945,6 +3945,8 @@
     - such a subclass also gets the members of the parent class and of its later ancestors when the parent class is
       registered, so that its objects initialize and find them
       (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>)
+    - and their abstract methods: it is abstract only if the parent class leaves abstract methods unimplemented
+      (<a href="https://github.com/qoretechnologies/qore/issues/7702">issue 7702</a>)
     - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
       %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
