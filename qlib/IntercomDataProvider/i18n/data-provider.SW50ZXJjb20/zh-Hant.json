@@ -568,7 +568,7 @@
           "message": "每頁要擷取的結果筆數。"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "開始於此之後"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -660,7 +660,7 @@
           "message": "一頁要傳回的記錄筆數。Intercom 為每個回應 \"pages\" 物件的清單都記錄了游標分頁，但僅在部分清單中宣告了此參數。"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "開始於此之後"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "每頁要擷取的結果筆數。"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "開始於此之後"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "發生的事件名稱。這會在篩選和建立客群時顯示給您應用程式的管理員——為了提高可讀性，理想的事件名稱通常是過去式的「動詞-名詞」組合，例如 `updated-plan`。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Occurred At",
+          "source": "Occurred at",
           "message": "發生時間"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.Y3JlYXRlZF9hdA.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "一頁要傳回的記錄筆數。Intercom 為每個回應 \"pages\" 物件的清單都記錄了游標分頁，但僅在部分清單中宣告了此參數。"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "開始於此之後"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "一頁要傳回的記錄筆數。Intercom 為每個回應 \"pages\" 物件的清單都記錄了游標分頁，但僅在部分清單中宣告了此參數。"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.display_name": {
-          "source": "Starting After",
+          "source": "Starting after",
           "message": "開始於此之後"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.c3RhcnRpbmdfYWZ0ZXI.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "文章是否可供 AI 銷售代理使用。"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "受眾 ID"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlkzSmxZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -2760,7 +2760,7 @@
           "message": "Markdown 格式的文章內容。對於多語言文章，此為預設語言內容的正文。`body` 的替代選項——您可以提供 Markdown 內容而非 HTML。與 `body` 互斥。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "受眾 ID"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "文章是否可供 AI 銷售代理使用。"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "受眾 ID"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmRYQmtZWFJsUVhKMGFXTnNaUToqYXJ0aWNsZV9jb250ZW50IzllMGY3NjI4ZTg5YTViYWYxMzdjMTVlMDBjM2Y1YjMyODY2ODY5Y2ZlMjQxYzM1NWNiMmU2YjNkNTI0Y2NhNGU.field.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "文章內容。"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.display_name": {
-          "source": "Audience ids",
+          "source": "Audience IDs",
           "message": "受眾 ID"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.YXVkaWVuY2VfaWRz.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "回覆的文字內容（HTML 格式）。\n\nIntercom 對於 `quick_reply` 不需要此欄位，因為其內容會包含在 `reply_options` 中。"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.display_name": {
-          "source": "Reply Options",
+          "source": "Reply options",
           "message": "回覆選項"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.cmVwbHlfb3B0aW9ucw.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "回覆撰寫的時間（若是事後記錄）。\n\n以自 Unix 紀元以來的秒數傳送至 Intercom；若未設定，Intercom 將使用目前時間。"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "跳過通知"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {

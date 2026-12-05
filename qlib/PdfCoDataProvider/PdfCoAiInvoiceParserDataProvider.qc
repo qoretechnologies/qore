@@ -53,7 +53,7 @@ public class PdfCoAiInvoiceParserRequestDataType inherits HashDataType {
             },
             "lineItemStructure": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Line Item Structure",
+                "display_name": "Line item structure",
                 "short_desc": "JSON object defining the custom line-item schema",
                 "desc": "JSON object whose keys are camelCase field names and whose values are "
                     "either `\"string\"` or `\"number\"`. Each key/value pair declares one column "

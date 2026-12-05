@@ -28,8 +28,8 @@
           "message": "Read EDIFACT message data from a specific file location"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Location",
-          "message": "File Location"
+          "source": "File location",
+          "message": "File location"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.short_desc": {
           "source": "The location of the EDIFACT file to read",
@@ -40,8 +40,8 @@
           "message": "The absolute or relative path to the EDIFACT file. Supports standard file location syntax including file://, sftp://, etc."
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Character encoding of the EDIFACT data",
@@ -76,8 +76,8 @@
           "message": "ISO 8859-9 (Turkish)"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
-          "message": "Encoding Errors"
+          "source": "Encoding errors",
+          "message": "Encoding errors"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
           "source": "What text that is not valid in its character encoding gives",
@@ -88,8 +88,8 @@
           "message": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
-          "message": "Raise an Error"
+          "source": "Raise an error",
+          "message": "Raise an error"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
           "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
@@ -104,16 +104,16 @@
           "message": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
-          "message": "Keep Without a Check"
+          "source": "Keep without a check",
+          "message": "Keep without a check"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
           "source": "Keep the text in the input encoding as read, without a check",
           "message": "Keep the text in the input encoding as read, without a check"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.display_name": {
-          "source": "Skip Service Segments",
-          "message": "Skip Service Segments"
+          "source": "Skip service segments",
+          "message": "Skip service segments"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.short_desc": {
           "source": "Skip envelope segments during iteration",
@@ -148,8 +148,8 @@
           "message": "The absolute or relative path to write the EDIFACT file. Supports standard file location syntax including file://, sftp://, etc."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Character encoding for the output",
@@ -184,8 +184,8 @@
           "message": "ISO 8859-9 (Turkish)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.display_name": {
-          "source": "Write UNA Segment",
-          "message": "Write UNA Segment"
+          "source": "Write UNA segment",
+          "message": "Write UNA segment"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.short_desc": {
           "source": "Include UNA service string advice",
@@ -196,8 +196,8 @@
           "message": "If `True`, write the UNA segment at the beginning of the interchange to explicitly define the delimiter characters. Recommended for interoperability."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.display_name": {
-          "source": "Add Line Breaks",
-          "message": "Add Line Breaks"
+          "source": "Add line breaks",
+          "message": "Add line breaks"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.short_desc": {
           "source": "Add newlines after each segment",
@@ -208,8 +208,8 @@
           "message": "If `True`, add a newline character after each segment terminator. This makes the output more readable but increases file size slightly."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
-          "source": "Syntax Identifier",
-          "message": "Syntax Identifier"
+          "source": "Syntax identifier",
+          "message": "Syntax identifier"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
           "source": "EDIFACT syntax identifier for UNB",
@@ -272,8 +272,8 @@
           "message": "Level Y - UTF-8 (recommended for Unicode)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.display_name": {
-          "source": "Syntax Version",
-          "message": "Syntax Version"
+          "source": "Syntax version",
+          "message": "Syntax version"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.short_desc": {
           "source": "EDIFACT syntax version for UNB",
@@ -336,8 +336,8 @@
           "message": "Directory containing EDMD/EDSD/EDCD/EDED/UNCL flat files for the release."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
-          "message": "Cache Directory"
+          "source": "Cache directory",
+          "message": "Cache directory"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.short_desc": {
           "source": "Override cache directory root",
@@ -348,8 +348,8 @@
           "message": "Overrides QORE_EDIFACT_DIRCACHE for this process."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
-          "message": "Skip Cache Read"
+          "source": "Skip cache read",
+          "message": "Skip cache read"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
           "source": "Do not read from on-disk cache",
@@ -360,8 +360,8 @@
           "message": "If `True`, skip reading the on-disk cache."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
-          "message": "Cache Only"
+          "source": "Cache only",
+          "message": "Cache only"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.short_desc": {
           "source": "Load only from cache",
@@ -372,8 +372,8 @@
           "message": "If `True`, load only from cache and throw on cache miss."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
-          "message": "Cache Error Handling"
+          "source": "Cache error handling",
+          "message": "Cache error handling"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.short_desc": {
           "source": "Handle cache parse/type errors",
@@ -384,8 +384,8 @@
           "message": "How to handle cache parse/type errors: ignore, warn, or error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
-          "message": "Summary Only"
+          "source": "Summary only",
+          "message": "Summary only"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
           "source": "Return summary only",
@@ -408,8 +408,8 @@
           "message": "If `True`, ignore the in-memory registry and reload."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
-          "message": "Strict EDMD Validation"
+          "source": "Strict EDMD validation",
+          "message": "Strict EDMD validation"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.short_desc": {
           "source": "Enable strict EDMD validation",
@@ -456,8 +456,8 @@
           "message": "Directory containing EDMD/EDSD/EDCD/EDED/UNCL flat files for the release."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
-          "message": "Cache Directory"
+          "source": "Cache directory",
+          "message": "Cache directory"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.short_desc": {
           "source": "Override cache directory root",
@@ -468,8 +468,8 @@
           "message": "Overrides QORE_EDIFACT_DIRCACHE for this process."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
-          "message": "Skip Cache Read"
+          "source": "Skip cache read",
+          "message": "Skip cache read"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
           "source": "Do not read from on-disk cache",
@@ -480,8 +480,8 @@
           "message": "If `True`, skip reading the on-disk cache."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
-          "message": "Cache Only"
+          "source": "Cache only",
+          "message": "Cache only"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.short_desc": {
           "source": "Load only from cache",
@@ -492,8 +492,8 @@
           "message": "If `True`, load only from cache and throw on cache miss."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
-          "message": "Cache Error Handling"
+          "source": "Cache error handling",
+          "message": "Cache error handling"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.short_desc": {
           "source": "Handle cache parse/type errors",
@@ -504,8 +504,8 @@
           "message": "How to handle cache parse/type errors: ignore, warn, or error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
-          "message": "Summary Only"
+          "source": "Summary only",
+          "message": "Summary only"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.short_desc": {
           "source": "Return summary only",
@@ -528,8 +528,8 @@
           "message": "If `True`, ignore the in-memory registry and reload."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
-          "message": "Strict EDMD Validation"
+          "source": "Strict EDMD validation",
+          "message": "Strict EDMD validation"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.short_desc": {
           "source": "Enable strict EDMD validation",

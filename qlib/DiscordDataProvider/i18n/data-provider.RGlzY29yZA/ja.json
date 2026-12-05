@@ -364,7 +364,7 @@
           "message": "ユーザーがアクセス可能なDiscordサーバーの情報を取得"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.display_name": {
-          "source": "Server Name",
+          "source": "Server name",
           "message": "サーバー名"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.short_desc": {

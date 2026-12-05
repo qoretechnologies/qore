@@ -38,7 +38,7 @@ const FilePathField = {
 
 #! Common field describing the path of an existing folder
 const FolderPathField = {
-    "display_name": "Folder Path",
+    "display_name": "Folder path",
     "short_desc": "The path of the folder",
     "desc": "The path of the folder in the Dropbox account; the empty string addresses the account root",
     "type": AbstractDataProviderTypeMap."string",
@@ -48,7 +48,7 @@ const FolderPathField = {
 
 #! Common field describing whether a conflicting file should be renamed
 const AutorenameField = {
-    "display_name": "Auto-Rename",
+    "display_name": "Auto-rename",
     "short_desc": "Rename rather than fail when the destination is taken",
     "desc": "Choose a name that does not conflict rather than failing when a file already exists at the "
         "destination",
@@ -79,14 +79,14 @@ public class DropboxFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "path_lower": {
-                "display_name": "Lowercase Path",
+                "display_name": "Lowercase path",
                 "short_desc": "The full path of the file in lower case",
                 "desc": "The full path of the file in lower case; Dropbox paths are case-insensitive, and this "
                     "is the form to compare against",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "is_folder": {
-                "display_name": "Is Folder",
+                "display_name": "Is folder",
                 "short_desc": "The entry is a folder",
                 "desc": "`True` if the entry is a folder rather than a file",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -110,14 +110,14 @@ public class DropboxFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "client_modified": {
-                "display_name": "Client Modified",
+                "display_name": "Client modified",
                 "short_desc": "When the file was last modified by the uploading client",
                 "desc": "When the uploading client says the file was last modified; this is supplied by the "
                     "client and is not verified by Dropbox",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "content_hash": {
-                "display_name": "Content Hash",
+                "display_name": "Content hash",
                 "short_desc": "The Dropbox content hash of the file",
                 "desc": "The Dropbox content hash of the file, which can be used to tell whether local content "
                     "matches without downloading it; absent for folders",
@@ -187,7 +187,7 @@ public class DropboxListFolderResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "More entries are available",
                 "desc": "`True` if more entries are available; pass `cursor` back to retrieve them",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -219,7 +219,7 @@ public class DropboxSearchRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "max_results": {
-                "display_name": "Maximum Results",
+                "display_name": "Maximum results",
                 "short_desc": "The maximum number of matches to return",
                 "desc": "The maximum number of matches to return",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -251,14 +251,14 @@ public class DropboxSearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "filename_only": {
-                "display_name": "File Name Only",
+                "display_name": "File name only",
                 "short_desc": "Match on the file name only, not on content",
                 "desc": "Match on the file name only, rather than also searching inside file content",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "default_value": False,
             },
             "file_extensions": {
-                "display_name": "File Extensions",
+                "display_name": "File extensions",
                 "short_desc": "Match only files with these extensions",
                 "desc": "Match only files with these extensions, given without a leading dot and separated by "
                     "commas",
@@ -289,7 +289,7 @@ public class DropboxSearchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "More matches are available",
                 "desc": "`True` if more matches are available",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -389,7 +389,7 @@ public class DropboxUploadFileRequestDataType inherits HashDataType {
                 "required": True,
             },
             "path": {
-                "display_name": "Destination Path",
+                "display_name": "Destination path",
                 "short_desc": "The path to store the file at",
                 "desc": "The full path to store the file at, including the file name; if not set, the file's "
                     "own name is used and the file is stored in the account root",
@@ -398,7 +398,7 @@ public class DropboxUploadFileRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "mode": {
-                "display_name": "Write Mode",
+                "display_name": "Write mode",
                 "short_desc": "What to do when a file already exists at the path",
                 "desc": "What to do when a file already exists at the path",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -407,7 +407,7 @@ public class DropboxUploadFileRequestDataType inherits HashDataType {
             },
             "autorename": AutorenameField,
             "mute": {
-                "display_name": "Mute Notification",
+                "display_name": "Mute notification",
                 "short_desc": "Do not notify the user about this change",
                 "desc": "Do not show the user a desktop notification about this change; useful for uploads "
                     "made in bulk",
@@ -426,7 +426,7 @@ public class DropboxCreateTextFileRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "path": {
-                "display_name": "Destination Path",
+                "display_name": "Destination path",
                 "short_desc": "The path to create the file at",
                 "desc": "The full path to create the file at, including the file name",
                 "type": AbstractDataProviderTypeMap."string",
@@ -441,7 +441,7 @@ public class DropboxCreateTextFileRequestDataType inherits HashDataType {
                 "required": True,
             },
             "mode": {
-                "display_name": "Write Mode",
+                "display_name": "Write mode",
                 "short_desc": "What to do when a file already exists at the path",
                 "desc": "What to do when a file already exists at the path",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -450,7 +450,7 @@ public class DropboxCreateTextFileRequestDataType inherits HashDataType {
             },
             "autorename": AutorenameField,
             "mute": {
-                "display_name": "Mute Notification",
+                "display_name": "Mute notification",
                 "short_desc": "Do not notify the user about this change",
                 "desc": "Do not show the user a desktop notification about this change",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -468,7 +468,7 @@ public class DropboxCreateFolderRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "path": {
-                "display_name": "Folder Path",
+                "display_name": "Folder path",
                 "short_desc": "The path of the folder to create",
                 "desc": "The full path of the folder to create; parent folders are created as needed",
                 "type": AbstractDataProviderTypeMap."string",
@@ -503,12 +503,12 @@ public class DropboxCopyRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "from_path": FilePathField + {
-                "display_name": "Source Path",
+                "display_name": "Source path",
                 "short_desc": "The path of the file or folder to copy",
                 "desc": "The path of the file or folder to copy",
             },
             "to_path": {
-                "display_name": "Destination Path",
+                "display_name": "Destination path",
                 "short_desc": "The path to copy to",
                 "desc": "The full path to copy to, including the new name",
                 "type": AbstractDataProviderTypeMap."string",
@@ -528,12 +528,12 @@ public class DropboxMoveRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "from_path": FilePathField + {
-                "display_name": "Source Path",
+                "display_name": "Source path",
                 "short_desc": "The path of the file or folder to move",
                 "desc": "The path of the file or folder to move",
             },
             "to_path": {
-                "display_name": "Destination Path",
+                "display_name": "Destination path",
                 "short_desc": "The path to move to",
                 "desc": "The full path to move to, including the new name; a move to a different name in the "
                     "same folder renames the file",
@@ -621,7 +621,7 @@ public class DropboxListRevisionsResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "is_deleted": {
-                "display_name": "Is Deleted",
+                "display_name": "Is deleted",
                 "short_desc": "The file is currently deleted",
                 "desc": "`True` if the file is currently deleted; its revisions can still be restored",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -676,7 +676,7 @@ public class DropboxCreateSharedLinkRequestDataType inherits HashDataType {
                 "allowed_values": SharedLinkVisibilityValues,
             },
             "link_password": {
-                "display_name": "Link Password",
+                "display_name": "Link password",
                 "short_desc": "The password required to use the link",
                 "desc": "The password required to use the link; only used when `requested_visibility` is "
                     "`password`",
@@ -757,7 +757,7 @@ public class DropboxListSharedLinksRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "direct_only": {
-                "display_name": "Direct Links Only",
+                "display_name": "Direct links only",
                 "short_desc": "Exclude links inherited from a parent folder",
                 "desc": "List only links created for the path itself, excluding links to a parent folder that "
                     "also grant access to it",
@@ -788,7 +788,7 @@ public class DropboxListSharedLinksResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "More links are available",
                 "desc": "`True` if more links are available",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -880,13 +880,13 @@ public class DropboxAccountInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "email": {
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The account's email address",
                 "desc": "The email address the account is registered under",
                 "type": AbstractDataProviderTypeMap."*email",
             },
             "email_verified": {
-                "display_name": "Email Verified",
+                "display_name": "Email verified",
                 "short_desc": "The email address has been verified",
                 "desc": "`True` if the account's email address has been verified",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -918,46 +918,46 @@ public class DropboxAccountInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "is_paired": {
-                "display_name": "Is Paired",
+                "display_name": "Is paired",
                 "short_desc": "The account is paired with a team account",
                 "desc": "`True` if the user has both a personal and a work account linked together",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "team_name": {
-                "display_name": "Team Name",
+                "display_name": "Team name",
                 "short_desc": "The name of the team the account belongs to",
                 "desc": "The name of the Dropbox Business team the account belongs to; absent for an account "
                     "that is not part of a team",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "team_member_id": {
-                "display_name": "Team Member ID",
+                "display_name": "Team member ID",
                 "short_desc": "The account's ID within its team",
                 "desc": "The account's member identifier within its Dropbox Business team; absent for an "
                     "account that is not part of a team",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "root_namespace_id": {
-                "display_name": "Root Namespace ID",
+                "display_name": "Root namespace ID",
                 "short_desc": "The namespace paths are resolved against",
                 "desc": "The identifier of the namespace that paths in this account are resolved against; for a "
                     "team member this is the team space rather than the personal folder",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "home_namespace_id": {
-                "display_name": "Home Namespace ID",
+                "display_name": "Home namespace ID",
                 "short_desc": "The account's own namespace",
                 "desc": "The identifier of the account's own namespace",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "profile_photo_url": {
-                "display_name": "Profile Photo URL",
+                "display_name": "Profile photo URL",
                 "short_desc": "A link to the account's profile photo",
                 "desc": "A link to the account's profile photo; absent when no photo has been set",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "referral_link": {
-                "display_name": "Referral Link",
+                "display_name": "Referral link",
                 "short_desc": "The account's Dropbox referral link",
                 "desc": "The account's Dropbox referral link",
                 "type": AbstractDataProviderTypeMap."*uri",
@@ -994,21 +994,21 @@ public class DropboxSpaceUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "used_percent": {
-                "display_name": "Used Percent",
+                "display_name": "Used percent",
                 "short_desc": "The proportion of the quota in use, as a percentage",
                 "desc": "The proportion of the allocated storage currently in use, as a percentage; absent "
                     "when no fixed quota is reported",
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "team_used": {
-                "display_name": "Team Used",
+                "display_name": "Team used",
                 "short_desc": "The bytes of the team quota in use by the whole team",
                 "desc": "The number of bytes of the team's shared quota in use across the whole team; present "
                     "only for a team allocation",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "team_allocated": {
-                "display_name": "Team Allocated",
+                "display_name": "Team allocated",
                 "short_desc": "The bytes of storage available to the whole team",
                 "desc": "The number of bytes of storage available to the whole team; present only for a team "
                     "allocation",
@@ -1298,7 +1298,7 @@ public class DropboxAddFileMemberRequestDataType inherits HashDataType {
                 "ref_data": "files",
             },
             "emails": {
-                "display_name": "Email Addresses",
+                "display_name": "Email addresses",
                 "short_desc": "The people to grant access to",
                 "desc": "The email addresses of the people to grant access to",
                 "type": AbstractDataProviderType::get(SoftListOrNothingType),
@@ -1306,7 +1306,7 @@ public class DropboxAddFileMemberRequestDataType inherits HashDataType {
                 "example_value": ("colleague@example.com",),
             },
             "access_level": {
-                "display_name": "Access Level",
+                "display_name": "Access level",
                 "short_desc": "The level of access to grant",
                 "desc": "The level of access to grant",
                 "type": AbstractDataProviderTypeMap."*string",

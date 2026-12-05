@@ -35,6 +35,7 @@
 #include <optional>
 #include "qore/intern/QoreThreadScratch.h"
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreAbstractLoggerInterface.h>
 
 #include "qore/intern/Http2Session.h"
@@ -434,8 +435,12 @@ static BinaryNode* http2_socket_exec_recv_some(qore_socket_private* sock, size_t
 namespace {
 //! The live sessions, for dbg_http2_session_states() (qore#7826), by weak reference: a description takes a reference
 //! to each session outside the lock, so the lock is never held with the lock of a session
-std::mutex dbg_h2_sessions_lock;
-std::unordered_map<const Http2Session*, std::weak_ptr<Http2Session>> dbg_h2_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_h2_sessions_lock_storage;
+std::mutex& dbg_h2_sessions_lock = dbg_h2_sessions_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const Http2Session*, std::weak_ptr<Http2Session>>> dbg_h2_sessions_storage;
+std::unordered_map<const Http2Session*, std::weak_ptr<Http2Session>>& dbg_h2_sessions = dbg_h2_sessions_storage.value;
 
 //! Registers a session that a factory created
 void dbg_h2_register(const std::shared_ptr<Http2Session>& h2) {
@@ -3518,8 +3523,12 @@ int Http2Session::checkResponseLocked(int32_t stream_id, int status_code, const 
 #ifdef DEBUG
 namespace {
 //! the sessions with a stream held by dbg_http2_hold_stream_data(), which its release resumes
-std::mutex dbg_h2_held_sessions_m;
-std::vector<std::weak_ptr<Http2Session>> dbg_h2_held_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_h2_held_sessions_m_storage;
+std::mutex& dbg_h2_held_sessions_m = dbg_h2_held_sessions_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<std::weak_ptr<Http2Session>>> dbg_h2_held_sessions_storage;
+std::vector<std::weak_ptr<Http2Session>>& dbg_h2_held_sessions = dbg_h2_held_sessions_storage.value;
 
 void dbg_h2_note_held_session(Http2Session* h2) {
     std::weak_ptr<Http2Session> w = h2->weak_from_this();

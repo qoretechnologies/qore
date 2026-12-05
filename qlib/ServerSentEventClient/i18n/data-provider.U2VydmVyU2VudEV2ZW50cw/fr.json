@@ -28,7 +28,7 @@
           "message": "Recevoir un message Server Sent Event (SSE)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Délai d'expiration de connexion"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Délai d'expiration de connexion à utiliser en millisecondes"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Sérialisation des données"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Tout enregistreur (logger) à utiliser pour obtenir des informations sur les opérations du fournisseur de données"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max HTTP Redirects",
+          "source": "Max HTTP redirects",
           "message": "Redirections HTTP max"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Mot de passe pour l'authentification basique HTTP ; utilisé uniquement si aucun nom d'utilisateur ou mot de passe n'est défini dans l'URL et si l'option `username` est également utilisée"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Proxy HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Se reconnecter automatiquement lorsque la connexion est fermée ou perdue"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Méthode HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Corps de requête à envoyer avec la requête de connexion SSE ; si la sérialisation est définie sur 'json' et que le corps n'est pas une chaîne, il sera automatiquement sérialisé en JSON. Valide uniquement avec les méthodes autres que GET. Le corps est renvoyé à chaque tentative de reconnexion"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Schéma AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.short_desc": {
@@ -212,7 +212,7 @@
           "message": "URL ou chemin de fichier du schéma AsyncAPI utilisé pour valider les données d'événements SSE reçues"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Canal AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Nom de canal AsyncAPI à utiliser lorsque `asyncapi` est configuré"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Délai d'expiration d'E/S"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Durée maximale qu'une seule opération d'E/S peut prendre en millisecondes"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Jeton d'autorisation"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Tout jeton porteur (bearer token) à utiliser pour la connexion ; sera transmis sous la forme `Authorization: Bearer ...` (en supposant que `token_type` soit `Bearer`) dans les en-têtes de requête ; cette option ne peut pas être utilisée avec les options de nom d'utilisateur et de mot de passe ou les informations d'authentification dans l'URL ; si cette option est définie, les options OAuth2 sont ignorées pour la connexion"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Type de jeton d'autorisation"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Nom d'utilisateur pour l'authentification basique HTTP ; utilisé uniquement si aucun nom d'utilisateur ou mot de passe n'est défini dans l'URL et si l'option `password` est également utilisée"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.display_name": {
-          "source": "ServerSentEvent Client",
+          "source": "ServerSentEvent client",
           "message": "Client ServerSentEvent"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.short_desc": {

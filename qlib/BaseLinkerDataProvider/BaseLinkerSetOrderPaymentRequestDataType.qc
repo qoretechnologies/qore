@@ -16,7 +16,7 @@ public class BaseLinkerSetOrderPaymentRequestDataType inherits HashDataType {
                 "ref_data": "orders",
             },
             "payment_done": {
-                "display_name": "Amount Paid",
+                "display_name": "Amount paid",
                 "short_desc": "Total amount paid (order currency)",
                 "type": SoftFloatType,
                 "required": True,
@@ -35,7 +35,7 @@ public class BaseLinkerSetOrderPaymentRequestDataType inherits HashDataType {
                     "raw epoch number.",
             },
             "payment_comment": {
-                "display_name": "Payment Comment",
+                "display_name": "Payment comment",
                 "short_desc": "Free-text payment note",
                 "type": SoftStringType,
                 "required": True,

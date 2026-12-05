@@ -68,7 +68,7 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "deal_stage_id": {
                 "type": IntOrNothingType,
-                "display_name": "Deal Stage ID",
+                "display_name": "Deal stage ID",
                 "short_desc": "Pipeline stage",
                 "desc": "The ID of the current deal stage in the pipeline",
             },
@@ -80,13 +80,13 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "deal_type_id": {
                 "type": IntOrNothingType,
-                "display_name": "Deal Type ID",
+                "display_name": "Deal type ID",
                 "short_desc": "Deal category",
                 "desc": "The ID of the deal type/category",
             },
             "deal_reason_id": {
                 "type": IntOrNothingType,
-                "display_name": "Deal Reason ID",
+                "display_name": "Deal reason ID",
                 "short_desc": "Win/loss reason",
                 "desc": "The ID of the reason for winning or losing the deal",
             },
@@ -98,7 +98,7 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "lead_source_id": {
                 "type": IntOrNothingType,
-                "display_name": "Lead Source ID",
+                "display_name": "Lead source ID",
                 "short_desc": "Lead source identifier",
                 "desc": "The ID of the lead source for this deal",
             },
@@ -110,7 +110,7 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "deal_payment_status_id": {
                 "type": IntOrNothingType,
-                "display_name": "Payment Status ID",
+                "display_name": "Payment status ID",
                 "short_desc": "Payment status",
                 "desc": "The ID of the deal payment status",
             },
@@ -122,13 +122,13 @@ public class FreshsalesDealDataType inherits HashDataType {
             },
             "expected_close": {
                 "type": StringOrNothingType,
-                "display_name": "Expected Close",
+                "display_name": "Expected close",
                 "short_desc": "Expected close date",
                 "desc": "The anticipated closure date of the deal",
             },
             "closed_date": {
                 "type": StringOrNothingType,
-                "display_name": "Closed Date",
+                "display_name": "Closed date",
                 "short_desc": "Actual close date",
                 "desc": "The actual date the deal was closed",
             },
@@ -198,7 +198,7 @@ public class FreshsalesCreateDealRequestDataType inherits HashDataType {
             },
             "deal_stage_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Deal Stage ID",
+                "display_name": "Deal stage ID",
                 "short_desc": "Pipeline stage",
                 "desc": "The ID of the deal stage in the pipeline",
                 "preselected": True,
@@ -213,14 +213,14 @@ public class FreshsalesCreateDealRequestDataType inherits HashDataType {
             },
             "deal_type_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Deal Type ID",
+                "display_name": "Deal type ID",
                 "short_desc": "Deal category",
                 "desc": "The ID of the deal type/category",
                 "ref_data": "deal_types",
             },
             "deal_reason_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Deal Reason ID",
+                "display_name": "Deal reason ID",
                 "short_desc": "Win/loss reason",
                 "desc": "The ID of the reason for winning or losing the deal",
                 "ref_data": "deal_reasons",
@@ -234,7 +234,7 @@ public class FreshsalesCreateDealRequestDataType inherits HashDataType {
             },
             "lead_source_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Lead Source ID",
+                "display_name": "Lead source ID",
                 "short_desc": "Lead source identifier",
                 "desc": "The ID of the lead source for this deal",
                 "ref_data": "lead_sources",
@@ -248,7 +248,7 @@ public class FreshsalesCreateDealRequestDataType inherits HashDataType {
             },
             "deal_payment_status_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Status ID",
+                "display_name": "Payment status ID",
                 "short_desc": "Payment status",
                 "desc": "The ID of the deal payment status",
                 "ref_data": "deal_payment_statuses",
@@ -262,14 +262,14 @@ public class FreshsalesCreateDealRequestDataType inherits HashDataType {
             },
             "expected_close": {
                 "type": StringOrNothingType,
-                "display_name": "Expected Close",
+                "display_name": "Expected close",
                 "short_desc": "Expected close date",
                 "desc": "The anticipated closure date (format: `YYYY-MM-DD`)",
                 "preselected": True,
             },
             "closed_date": {
                 "type": StringOrNothingType,
-                "display_name": "Closed Date",
+                "display_name": "Closed date",
                 "short_desc": "Actual close date",
                 "desc": "The actual date the deal was closed (format: `YYYY-MM-DD`)",
             },

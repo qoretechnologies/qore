@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Jina AI](https://jina.ai) pour les embeddings et le reranking, la classification, l'extraction de contenu et le traitement par lots.\n\nExige une clé API pour l'authentification Bearer. Obtenez votre clé API depuis le [tableau de bord Jina AI](https://jina.ai/?sui=apikey).\n\nLes modèles utilisés lorsque cette connexion est sélectionnée pour les embeddings et le reranking sont définis indépendamment via les options `embedding-model` et `rerank-model`. La vérification de connexion utilise une petite liste de comptes sans générer d'embeddings."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Connexion API REST Jina AI"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

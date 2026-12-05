@@ -436,7 +436,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "항목을 나열할 폴더의 ID입니다. 생략하면 라이브러리의 루트에서 항목을 나열합니다."
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "검색 쿼리"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -556,7 +556,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "검색할 항목의 고유 식별자입니다. `id` 또는 `path` 중 하나를 제공하세요."
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "항목 경로"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -616,7 +616,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "대상 문서 라이브러리입니다. 사이트의 라이브러리 목록을 확인하려면 `list-drives` 작업을 사용하세요."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "폴더 이름"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "폴더에 대한 선택적 설명"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -664,7 +664,7 @@
           "message": "상위 폴더의 ID입니다. 생략하면 폴더가 드라이브 루트에 생성됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -724,7 +724,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "OneDrive에 업로드할 파일(파일명, 콘텐츠, MIME 타입 포함)입니다. 4MB보다 큰 파일의 경우 `create-upload-session` 액션을 대신 사용하세요."
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "파일 이름"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -904,7 +904,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "업로드할 파일의 이름(예: `large-file.zip`)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "상위 폴더 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "상위 폴더의 ID입니다. 생략하면 파일이 드라이브 루트에 업로드됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "업데이트할 항목의 고유 식별자"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "사용자에게 표시되는 항목 설명을 제공합니다."
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "새 상위 폴더 ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "복사할 파일 또는 폴더의 고유 식별자"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "새 이름"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "복사된 항목의 새 이름입니다. 제공하지 않으면 원본과 동일한 이름이 사용됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "대상 폴더 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "대상 폴더의 ID입니다. 생략하면 항목이 드라이브 루트로 복사됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "대상 드라이브 ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "대상 드라이브의 고유 식별자입니다. 다른 드라이브로 복사할 때 필요합니다."
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "충돌 동작"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "공유 링크를 생성할 항목의 고유 식별자"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "링크 유형"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "임베드 가능 링크"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "링크 범위"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
+          "source": "Include system lists",
           "message": "시스템 목록 포함"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "SharePoint가 자체 관리를 위해 유지하는 목록 포함"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
+          "source": "Include document libraries",
           "message": "문서 라이브러리 포함"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "대상 SharePoint 사이트입니다. 사용 가능한 사이트를 검색하려면 `list-sites` 작업을 사용하세요. 테넌트의 루트 사이트가 항상 제공됩니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
+          "source": "List name",
           "message": "리스트 이름"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "목록의 기반이 되는 SharePoint 템플릿입니다. `genericList`은 일반 레코드 목록이고 `documentLibrary`은 파일을 보관합니다."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
+          "source": "Generic list",
           "message": "일반 목록"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
@@ -1564,7 +1564,7 @@
           "message": "일반 레코드 목록"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "문서 라이브러리"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
@@ -1672,7 +1672,7 @@
           "message": "대상 목록입니다. 사이트의 목록 목록을 확인하려면 `list-lists` 작업을 사용하세요."
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
+          "source": "Writable only",
           "message": "쓰기 가능 항목만"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "대상 목록입니다. 사이트의 목록 목록을 확인하려면 `list-lists` 작업을 사용하세요."
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "열 값"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "대상 목록 항목"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "열 값"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {

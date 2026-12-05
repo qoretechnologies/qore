@@ -44,7 +44,7 @@ public class AnthropicSkillResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "display_title": {
-                "display_name": "Display Title",
+                "display_name": "Display title",
                 "short_desc": "Human-readable skill title",
                 "desc": "The human-readable title of the skill",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -107,7 +107,7 @@ public class AnthropicSkillListRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "source": {
-                "display_name": "Source Filter",
+                "display_name": "Source filter",
                 "short_desc": "Filter skills by source",
                 "desc": "Filter skills by their source",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -161,7 +161,7 @@ public class AnthropicSkillRequestDataType inherits HashDataType {
                 },
             },
             "display_title": {
-                "display_name": "Display Title",
+                "display_name": "Display title",
                 "short_desc": "Human-readable skill title",
                 "desc": "A human-readable title for the skill. This is shown in the UI but not included "
                     "in the prompt sent to the model",

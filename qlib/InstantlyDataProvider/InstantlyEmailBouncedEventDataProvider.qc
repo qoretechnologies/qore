@@ -30,7 +30,7 @@ public class InstantlyEmailBouncedEventDataProvider inherits InstantlyBaseEventD
     public {
         const ProviderInfo = <DataProviderInfo>{
             "type": "InstantlyEmailBouncedEventDataProvider",
-            "display_name": "Email Bounced",
+            "display_name": "Email bounced",
             "short_desc": "Watch for email bounce events",
             "desc": "Triggers when a campaign email bounces (hard or soft)",
             "constructor_options": ConstructorOptions,

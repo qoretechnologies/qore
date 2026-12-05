@@ -40,7 +40,7 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "ema_alpha": <DataProviderOptionInfo>{
-                "display_name": "EMA Smoothing Factor",
+                "display_name": "EMA smoothing factor",
                 "short_desc": "Smoothing factor for exponential moving average (0-1)",
                 "desc": "Controls how much weight is given to the most recent value vs. "
                     "historical values when computing the exponential moving average (EMA); "

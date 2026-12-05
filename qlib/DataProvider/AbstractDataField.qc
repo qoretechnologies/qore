@@ -209,7 +209,7 @@ public class AbstractDataField inherits Qore::Serializable {
         #! Canonical renderings for acronyms, initialisms, and irregularly capitalized proper nouns
         /** Used by @ref getDisplayName() to render a word in its conventional form regardless of the case
             it is written in in the technical name, so that lower-case and upper-case technical names produce
-            the same display name (ex: \c "api_key" and \c "API_KEY" both yield \c "API Key")
+            the same display name (ex: \c "api_key" and \c "API_KEY" both yield \c "API key")
 
             Keys must be in lower case; values give the canonical rendering, which may be mixed case
             (ex: \c "saas" -> \c "SaaS", \c "ipv4" -> \c "IPv4", \c "paypal" -> \c "PayPal")
@@ -252,7 +252,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "ecdsa": "ECDSA", "sha": "SHA", "md5": "MD5", "pki": "PKI", "csr": "CSR", "crl": "CRL",
             "cors": "CORS", "csrf": "CSRF", "xss": "XSS", "waf": "WAF", "iam": "IAM",
             # identifiers and reference numbers
-            "id": "ID", "uuid": "UUID", "guid": "GUID", "urid": "URID", "sku": "SKU", "upc": "UPC",
+            "id": "ID", "ids": "IDs", "uuid": "UUID", "guid": "GUID", "urid": "URID", "sku": "SKU", "upc": "UPC",
             "ean": "EAN", "isbn": "ISBN", "issn": "ISSN", "isin": "ISIN", "iban": "IBAN", "bic": "BIC",
             "swift": "SWIFT", "eori": "EORI", "vat": "VAT", "ein": "EIN", "ssn": "SSN", "tin": "TIN",
             "duns": "DUNS", "lei": "LEI", "imei": "IMEI", "vin": "VIN", "msisdn": "MSISDN",

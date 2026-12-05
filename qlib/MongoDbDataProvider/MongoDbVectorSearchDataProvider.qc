@@ -176,7 +176,7 @@ public class MongoDbVectorSearchRequestDataType inherits HashDataType {
                 "example_value": "embedding",
             },
             "query_vector": {
-                "display_name": "Query Vector",
+                "display_name": "Query vector",
                 "short_desc": "Query embedding vector",
                 "type": SoftListType,
                 "desc": "The query embedding vector (list of floats).",
@@ -190,7 +190,7 @@ public class MongoDbVectorSearchRequestDataType inherits HashDataType {
                 "example_value": 10,
             },
             "num_candidates": {
-                "display_name": "Number of Candidates",
+                "display_name": "Number of candidates",
                 "short_desc": "Number of HNSW candidates to consider",
                 "type": SoftIntOrNothingType,
                 "desc": "Number of nearest-neighbor candidates the HNSW index should consider "

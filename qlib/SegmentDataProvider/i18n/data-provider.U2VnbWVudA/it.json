@@ -448,7 +448,7 @@
           "message": "Un oggetto chiave-valore contenente le impostazioni di configurazione specifiche per il tipo di sorgente; le chiavi disponibili dipendono dal `metadataId` selezionato (ad esempio, una sorgente HTTP API può accettare `{\"trackUtmTags\": True}` mentre una sorgente JavaScript può accettare `{\"writeKey\": \"...\"}`); consulta il catalogo delle sorgenti per lo schema esatto"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.display_name": {
-          "source": "Disconnect All Warehouses",
+          "source": "Disconnect all warehouses",
           "message": "Disconnetti tutti i warehouse"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Un nome visualizzato leggibile per il warehouse"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.display_name": {
-          "source": "Disconnect All Sources",
+          "source": "Disconnect all sources",
           "message": "Disconnetti tutte le sorgenti"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "Piano di monitoraggio Live"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Libreria proprietà"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1024,7 +1024,7 @@
           "message": "Libreria proprietà"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Libreria regole"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1052,7 +1052,7 @@
           "message": "Recupera un singolo piano di tracciamento Segment tramite il suo ID univoco."
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID piano di tracciamento"
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Piano di monitoraggio Live"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Libreria proprietà"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1124,7 +1124,7 @@
           "message": "Libreria proprietà"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Libreria regole"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1164,7 +1164,7 @@
           "message": "Aggiorna un piano di tracciamento Segment esistente tramite il suo ID."
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID piano di tracciamento"
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Elimina un piano di tracciamento Segment tramite il suo ID."
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID piano di tracciamento"
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {

@@ -38,7 +38,7 @@ public class BitlyDeeplinkDataType inherits HashDataType {
             },
             "app_uri_path": {
                 "type": StringOrNothingType,
-                "display_name": "App URI Path",
+                "display_name": "App URI path",
                 "short_desc": "Path within the app",
                 "desc": "The path within the app to route to (e.g., `/store?id=123456`)",
                 "example_value": "/store?id=123456",
@@ -52,15 +52,15 @@ public class BitlyDeeplinkDataType inherits HashDataType {
             },
             "install_type": {
                 "type": StringOrNothingType,
-                "display_name": "Install Type",
+                "display_name": "Install type",
                 "short_desc": "App install behavior",
                 "desc": "Controls what happens when the app is not installed",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "no_install", "display_name": "No Install"},
+                    <AllowedValueInfo>{"value": "no_install", "display_name": "No install"},
                     <AllowedValueInfo>{"value": "auto_install",
-                        "display_name": "Auto Install"},
+                        "display_name": "Auto install"},
                     <AllowedValueInfo>{"value": "promote_install",
-                        "display_name": "Promote Install"},
+                        "display_name": "Promote install"},
                 ),
             },
         };

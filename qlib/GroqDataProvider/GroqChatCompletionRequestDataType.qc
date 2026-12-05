@@ -30,7 +30,7 @@ public class GroqChatToolCallDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "Unique identifier for the tool call",
                 "desc": "Unique identifier for this tool call.  The same `id` must be echoed back "
                     "in the corresponding `tool` role message that returns the tool's result.",
@@ -46,7 +46,7 @@ public class GroqChatToolCallDataType inherits HashDataType {
                 "allowed_values": (<AllowedValueInfo>{"value": "function", "display_name": "Function"},),
             },
             "function": {
-                "display_name": "Function Call",
+                "display_name": "Function call",
                 "short_desc": "Function name and JSON-encoded arguments",
                 "desc": "Hash with `name` (string) and `arguments` (JSON-encoded string) "
                     "describing the function the model wants to invoke.",
@@ -103,14 +103,14 @@ public class GroqChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool` — identifies which of the preceding "
                     "assistant message's `tool_calls` this message is returning the result for.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.  Present only on assistant "
                     "messages that chose to invoke a tool.",
@@ -159,33 +159,33 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "max_completion_tokens": {
-                "display_name": "Maximum Completion Tokens",
-                "short_desc": "Maximum Completion Tokens",
+                "display_name": "Maximum completion tokens",
+                "short_desc": "Maximum completion tokens",
                 "desc": "Upper token limit including reasoning and visible output.",
                 "type": AbstractDataProviderTypeMap."*int",
                 "example_value": 1024,
             },
             "parallel_tool_calls": {
-                "display_name": "Parallel Tool Calls",
-                "short_desc": "Parallel Tool Calls",
+                "display_name": "Parallel tool calls",
+                "short_desc": "Parallel tool calls",
                 "desc": "Allow multiple tool calls in a single response.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "disable_tool_validation": {
-                "display_name": "Disable Tool Validation",
-                "short_desc": "Disable Tool Validation",
+                "display_name": "Disable tool validation",
+                "short_desc": "Disable tool validation",
                 "desc": "Allow tool calls absent from `tools`; useful for external tool dispatch.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "include_reasoning": {
-                "display_name": "Include Reasoning",
-                "short_desc": "Include Reasoning",
+                "display_name": "Include reasoning",
+                "short_desc": "Include reasoning",
                 "desc": "Include reasoning in the response; mutually exclusive with `reasoning_format`.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "reasoning_effort": {
-                "display_name": "Reasoning Effort",
-                "short_desc": "Reasoning Effort",
+                "display_name": "Reasoning effort",
+                "short_desc": "Reasoning effort",
                 "desc": "Reasoning effort; supported choices depend on the selected model.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -215,8 +215,8 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                     },),
             },
             "reasoning_format": {
-                "display_name": "Reasoning Format",
-                "short_desc": "Reasoning Format",
+                "display_name": "Reasoning format",
+                "short_desc": "Reasoning format",
                 "desc": "How to expose reasoning; mutually exclusive with `include_reasoning`.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -231,8 +231,8 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                     },),
             },
             "service_tier": {
-                "display_name": "Service Tier",
-                "short_desc": "Service Tier",
+                "display_name": "Service tier",
+                "short_desc": "Service tier",
                 "desc": "Select processing capacity and latency handling.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -240,7 +240,7 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                         "display_name": "Auto",
                     }, <AllowedValueInfo>{
                         "value": "on_demand",
-                        "display_name": "On Demand",
+                        "display_name": "On demand",
                     }, <AllowedValueInfo>{
                         "value": "flex",
                         "display_name": "Flex",
@@ -250,8 +250,8 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                     },),
             },
             "compound_custom": {
-                "display_name": "Compound Configuration",
-                "short_desc": "Compound Configuration",
+                "display_name": "Compound configuration",
+                "short_desc": "Compound configuration",
                 "desc": "Configure Compound models and built-in tools with `models` and `tools`.",
                 "type": new GroqCompoundDataType(True),
             },
@@ -262,14 +262,14 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 "type": new ListDataType("GroqDocuments", new GroqDocumentDataType(), True),
             },
             "search_settings": {
-                "display_name": "Search Settings",
-                "short_desc": "Search Settings",
+                "display_name": "Search settings",
+                "short_desc": "Search settings",
                 "desc": "Configure web search with `include_domains`, `exclude_domains`, and `country`.",
                 "type": new GroqSearchSettingsDataType(True),
             },
             "citation_options": {
-                "display_name": "Citation Options",
-                "short_desc": "Citation Options",
+                "display_name": "Citation options",
+                "short_desc": "Citation options",
                 "desc": "Include citations for document and search grounding.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{
@@ -302,19 +302,19 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "frequency_penalty": {
-                "display_name": "Frequency Penalty",
+                "display_name": "Frequency penalty",
                 "short_desc": "Penalize repeated tokens proportional to their frequency",
                 "desc": "Reserved by Groq; currently unsupported by hosted models.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "presence_penalty": {
-                "display_name": "Presence Penalty",
+                "display_name": "Presence penalty",
                 "short_desc": "Penalize any token that has already appeared",
                 "desc": "Reserved by Groq; currently unsupported by hosted models.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "String or list of strings; generation halts when emitted",
                 "desc": "One or more stop sequences.  Can be a single string or a list (Groq "
                     "supports up to 4 stop sequences).",
@@ -326,7 +326,7 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 "short_desc": "Return a completed response",
                 "desc": "Use `False` or omit this option. Use `GroqLlmProvider` for SSE streaming.",
                 "type": AbstractDataProviderTypeMap."*bool",
-                "allowed_values": (<AllowedValueInfo>{"value": False, "display_name": "Completed Response"},),
+                "allowed_values": (<AllowedValueInfo>{"value": False, "display_name": "Completed response"},),
             },
             "tools": {
                 "display_name": "Tools",
@@ -336,7 +336,7 @@ public class GroqChatCompletionRequestDataType inherits HashDataType {
                 "type": new ListDataType("GroqToolsList", new GroqChatToolDataType(), True),
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Whether and which tool the model must invoke",
                 "desc": "Controls tool invocation.\n\n"
                     "- `none` — never call a tool (text-only reply)\n"

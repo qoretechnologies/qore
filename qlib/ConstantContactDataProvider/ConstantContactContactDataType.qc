@@ -69,13 +69,13 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "birthday_month": {
                 "type": IntOrNothingType,
-                "display_name": "Birthday Month",
+                "display_name": "Birthday month",
                 "short_desc": "The birthday month (1-12)",
                 "desc": "The birthday month of the contact (`1`-`12`)",
             },
             "birthday_day": {
                 "type": IntOrNothingType,
-                "display_name": "Birthday Day",
+                "display_name": "Birthday day",
                 "short_desc": "The birthday day (1-31)",
                 "desc": "The birthday day of the contact (`1`-`31`)",
             },
@@ -87,7 +87,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "update_source": {
                 "type": StringOrNothingType,
-                "display_name": "Update Source",
+                "display_name": "Update source",
                 "short_desc": "Source of last update",
                 "desc": "The source of the last update to the contact",
                 "allowed_values": (
@@ -99,7 +99,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "create_source": {
                 "type": StringOrNothingType,
-                "display_name": "Create Source",
+                "display_name": "Create source",
                 "short_desc": "Source of contact creation",
                 "desc": "The source of the contact creation",
                 "allowed_values": (
@@ -131,7 +131,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             "custom_fields": {
                 "type": new ListDataType("CustomFieldValueList",
                     new ConstantContactCustomFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Contact custom field values",
                 "desc": "A list of custom field value objects for the contact, each containing "
                     "`custom_field_id` and `value`",
@@ -152,7 +152,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "list_memberships": {
                 "type": AutoListOrNothingType,
-                "display_name": "List Memberships",
+                "display_name": "List memberships",
                 "short_desc": "List IDs the contact belongs to",
                 "desc": "A list of contact list IDs that the contact is a member of",
             },
@@ -171,7 +171,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "sms_channel": {
                 "type": new ConstantContactSmsChannelDataType(AutoHashOrNothingType),
-                "display_name": "SMS Channel",
+                "display_name": "SMS channel",
                 "short_desc": "SMS channel details",
                 "desc": "SMS channel details for the contact, including `sms_channel_id`, "
                     "`sms_address`, `dial_code`, `country_code`, and `sms_channel_consents`",
@@ -224,13 +224,13 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "birthday_month": {
                 "type": IntOrNothingType,
-                "display_name": "Birthday Month",
+                "display_name": "Birthday month",
                 "short_desc": "The birthday month (1-12)",
                 "desc": "The birthday month of the contact (`1`-`12`)",
             },
             "birthday_day": {
                 "type": IntOrNothingType,
-                "display_name": "Birthday Day",
+                "display_name": "Birthday day",
                 "short_desc": "The birthday day (1-31)",
                 "desc": "The birthday day of the contact (`1`-`31`)",
             },
@@ -242,7 +242,7 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "create_source": {
                 "type": StringOrNothingType,
-                "display_name": "Create Source",
+                "display_name": "Create source",
                 "short_desc": "Source of contact creation",
                 "desc": "The source of the contact creation",
                 "allowed_values": (
@@ -255,7 +255,7 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             "custom_fields": {
                 "type": new ListDataType("CustomFieldValueList",
                     new ConstantContactCustomFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field value objects, each containing "
                     "`custom_field_id` and `value`",
@@ -276,7 +276,7 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "list_memberships": {
                 "type": AutoListOrNothingType,
-                "display_name": "List Memberships",
+                "display_name": "List memberships",
                 "short_desc": "Contact list IDs to add contact to",
                 "desc": "A list of contact list IDs to add the contact to",
             },
@@ -307,7 +307,7 @@ public class ConstantContactUpdateContactRequestDataType inherits HashDataType {
         } + ConstantContactCreateContactRequestDataType::Fields + {
             "update_source": {
                 "type": StringOrNothingType,
-                "display_name": "Update Source",
+                "display_name": "Update source",
                 "short_desc": "Source of the update",
                 "desc": "The source of the update",
                 "allowed_values": (

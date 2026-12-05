@@ -84,7 +84,7 @@
           "message": "Codifica US-ASCII"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Errori di codifica"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Cosa produce il testo di input non valido nella sua codifica dei caratteri: `raise` (il valore predefinito) genera un errore `INVALID-ENCODING`, `latin1` legge il testo non valido (un'intera riga, per i dati letti per righe) come `ISO-8859-1`, e `keep` lo mantiene nella codifica di input senza controllo"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Generare un errore"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "Leggere il testo non valido (un'intera riga, per i dati letti per righe) come `ISO-8859-1`, con i suoi byte"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Mantenere senza controllo"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "Scrive i record come un array JSON standard in una posizione di file specifica.\n\nI record vengono accumulati e scritti come array JSON al termine dell'azione.\n\n### Opzioni chiave\n- `path`: la posizione del file di output (obbligatorio)\n- `pretty_print`: formatta l'output JSON con rientro (predefinito: `True`)\n- `encoding`: codifica dei caratteri (predefinita: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "Percorso del file di output"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Codifica US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Stampa formattata"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Codifica US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Stampa formattata"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

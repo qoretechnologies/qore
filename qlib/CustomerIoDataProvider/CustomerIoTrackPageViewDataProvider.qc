@@ -47,7 +47,7 @@ public class CustomerIoTrackPageViewRequestDataType inherits HashDataType {
             },
             "data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Page View Data",
+                "display_name": "Page view data",
                 "short_desc": "Additional page view data",
                 "desc": "Additional page view data",
             },

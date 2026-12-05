@@ -387,7 +387,7 @@
           "message": "Crea un indice definendo i campi su cui esegue la ricerca: vettori densi, vettori sparsi e campi full-text.\n\nÈ richiesto almeno un campo `dense_vector`, `sparse_vector` o `string` con `full_text_search`; uno schema vuoto viene rifiutato.  Due nomi riservati creano un **indice vettoriale classico**, letto e scritto tramite le azioni sui vettori anziché quelle sui documenti: `_values` per il denso e `_sparse_values` per lo sparso, senza altri campi accanto.\n\nPer far incorporare il testo a Pinecone, usa invece **Crea indice con embedding integrato**.\n\nLa creazione è **asincrona**: l'indice viene restituito prima di essere utilizzabile, quindi interroga **Descrivi indice** finché non è pronto."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Nome indice"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.short_desc": {
@@ -399,7 +399,7 @@
           "message": "Un nome per il nuovo indice, univoco all'interno del progetto.  Lettere minuscole, cifre e trattini, al massimo 45 caratteri."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Field Schema",
+          "source": "Field schema",
           "message": "Schema dei campi"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -591,7 +591,7 @@
           "message": "Ambiente BYOC in cui è ospitato l'indice."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Protezione dall'eliminazione"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -631,7 +631,7 @@
           "message": "Tag chiave/valore arbitrari da memorizzare sull'indice per la tua contabilità interna.  Pinecone non li interpreta."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.display_name": {
-          "source": "Customer-Managed Key ID",
+          "source": "Customer-managed key ID",
           "message": "ID della chiave gestita dal cliente"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.short_desc": {
@@ -643,7 +643,7 @@
           "message": "L'ID di una chiave di crittografia gestita dal cliente con cui crittografare l'indice, registrata per la tua organizzazione nella [console Pinecone](https://app.pinecone.io/).  Richiede che CMEK sia abilitato per l'organizzazione.\n\nUn indice crittografato non può contenere campi `full_text_search`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -655,7 +655,7 @@
           "message": "Come vengono servite le letture.\n\n- `{\"mode\": \"OnDemand\"}` — il valore predefinito; ti viene addebitato ciò che leggi.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — nodi di lettura dedicati per un carico prevedibile.\n\nUn indice BYOC deve impostare `Dedicated` esplicitamente: non supporta la modalità on-demand, e omettere questo valore usa il default on-demand e viene rifiutato."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -755,7 +755,7 @@
           "message": "Il tipo di strategia di scalabilità da usare."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -795,7 +795,7 @@
           "message": "Crea un indice legato a uno dei modelli di embedding ospitati da Pinecone, così scrivi e cerchi con il **testo** e Pinecone produce i vettori.\n\nÈ il tipo di indice richiesto dalle azioni **Inserisci o aggiorna testo** e **Cerca con testo**; inviare testo a qualsiasi altro indice viene rifiutato.  Non è disponibile su BYOC.\n\nLa creazione è asincrona — interroga **Descrivi indice** finché non è pronto."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Nome indice"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.short_desc": {
@@ -931,7 +931,7 @@
           "message": "Il modello di embedding ospitato che trasforma il testo in vettori.  Il modello fissa la dimensione del vettore e la metrica, a meno che non le sovrascriva."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.display_name": {
-          "source": "Field Map",
+          "source": "Field map",
           "message": "Mappatura dei campi"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.short_desc": {
@@ -943,7 +943,7 @@
           "message": "Quale campo dei tuoi record contiene il testo da incorporare, come `{\"text\": \"<your field name>\"}`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
+          "source": "Distance metric",
           "message": "Metrica di distanza"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.short_desc": {
@@ -963,7 +963,7 @@
           "message": "Similarità del coseno: l'angolo tra i vettori, indipendentemente dalla loro lunghezza.  La scelta abituale per gli embedding di testo."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.display_name": {
-          "source": "Dot Product",
+          "source": "Dot product",
           "message": "Prodotto scalare"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.desc": {
@@ -979,7 +979,7 @@
           "message": "Distanza in linea retta tra i vettori; più basso è il punteggio, maggiore è la similarità."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Protezione dall'eliminazione"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1019,7 +1019,7 @@
           "message": "Tag chiave/valore arbitrari da memorizzare sull'indice per la tua contabilità interna.  Pinecone non li interpreta."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "Schema dei metadati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.short_desc": {
@@ -1043,7 +1043,7 @@
           "message": "Una mappa di nomi di campi di metadati alle loro configurazioni. Il nome del campo deve essere un nome di campo di metadati valido. Il nome del campo deve essere unico. È possibile dichiarare al massimo 50 campi.\nI nomi dei campi non possono iniziare con `$`, che introduce un operatore di filtro. Quando dichiarati alla creazione dell'indice, i nomi che iniziano con `_` vengono inoltre rifiutati (riservati per uso interno)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1055,7 +1055,7 @@
           "message": "Come vengono servite le letture.\n\n- `{\"mode\": \"OnDemand\"}` — il valore predefinito; ti viene addebitato ciò che leggi.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — nodi di lettura dedicati per un carico prevedibile.\n\nUn indice BYOC deve impostare `Dedicated` esplicitamente: non supporta la modalità on-demand, e omettere questo valore usa il default on-demand e viene rifiutato."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1155,7 +1155,7 @@
           "message": "Il tipo di strategia di scalabilità da usare."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1195,7 +1195,7 @@
           "message": "La dimensione dei vettori di embedding prodotti per l'indice."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.display_name": {
-          "source": "Read Parameters",
+          "source": "Read parameters",
           "message": "Parametri di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
@@ -1207,7 +1207,7 @@
           "message": "I parametri di lettura per il modello di embedding."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.display_name": {
-          "source": "Write Parameters",
+          "source": "Write parameters",
           "message": "Parametri di scrittura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
@@ -1243,7 +1243,7 @@
           "message": "L'indice a cui si applica, per nome."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Protezione dall'eliminazione"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1319,7 +1319,7 @@
           "message": "Il numero di repliche. Le repliche duplicano l'indice. Offrono una maggiore disponibilità e throughput. Le repliche possono essere scalate in base alle esigenze."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Schema Changes",
+          "source": "Schema changes",
           "message": "Modifiche allo schema"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -1343,7 +1343,7 @@
           "message": "Una mappa di nomi di campi di testo semantico ai loro parametri aggiornati. Possono essere specificati solo campi di tipo `semantic_text`, e solo un campo per richiesta."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1355,7 +1355,7 @@
           "message": "Come vengono servite le letture.\n\n- `{\"mode\": \"OnDemand\"}` — il valore predefinito; ti viene addebitato ciò che leggi.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — nodi di lettura dedicati per un carico prevedibile.\n\nUn indice BYOC deve impostare `Dedicated` esplicitamente: non supporta la modalità on-demand, e omettere questo valore usa il default on-demand e viene rifiutato."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1455,7 +1455,7 @@
           "message": "La strategia di scalabilità. È supportato solo `Manual`. Obbligatorio quando `manual` è impostato."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.short_desc": {
@@ -1531,7 +1531,7 @@
           "message": "Il numero di risultati restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1591,7 +1591,7 @@
           "message": "Il numero di risultati restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1627,7 +1627,7 @@
           "message": "L'indice a cui si applica, per nome."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.display_name": {
-          "source": "Backup Name",
+          "source": "Backup name",
           "message": "Nome del backup"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.short_desc": {
@@ -1723,7 +1723,7 @@
           "message": "L'ID del backup da cui creare un indice."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.display_name": {
-          "source": "New Index Name",
+          "source": "New index name",
           "message": "Nome del nuovo indice"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.short_desc": {
@@ -1735,7 +1735,7 @@
           "message": "Il nome dell'indice. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-».\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Protezione dall'eliminazione"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1775,7 +1775,7 @@
           "message": "Tag chiave/valore arbitrari da memorizzare sull'indice per la tua contabilità interna.  Pinecone non li interpreta."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1787,7 +1787,7 @@
           "message": "Come vengono servite le letture.\n\n- `{\"mode\": \"OnDemand\"}` — il valore predefinito; ti viene addebitato ciò che leggi.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — nodi di lettura dedicati per un carico prevedibile.\n\nUn indice BYOC deve impostare `Dedicated` esplicitamente: non supporta la modalità on-demand, e omettere questo valore usa il default on-demand e viene rifiutato."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1887,7 +1887,7 @@
           "message": "Il tipo di strategia di scalabilità da usare."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Modalità capacità di lettura"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1951,7 +1951,7 @@
           "message": "Il numero di risultati restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1987,7 +1987,7 @@
           "message": "L'indice a cui si applica, per nome."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.display_name": {
-          "source": "Schedule Name",
+          "source": "Schedule name",
           "message": "Nome della pianificazione"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.short_desc": {
@@ -2047,7 +2047,7 @@
           "message": "Esegui il backup una volta al mese."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.display_name": {
-          "source": "Schedule Type",
+          "source": "Schedule type",
           "message": "Tipo pianificazione"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.short_desc": {
@@ -2103,7 +2103,7 @@
           "message": "Restituisce una pianificazione dei backup: la sua frequenza, la sua conservazione, se è abilitata e quando verrà eseguita la prossima volta."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Pianificazione dei backup"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2127,7 +2127,7 @@
           "message": "Modifica la frequenza di una pianificazione dei backup, la sua conservazione o se è abilitata.\n\nRiabilitare una pianificazione disabilitata **mette subito in coda un backup** e viene rifiutato con **409** se l'indice ha già un'altra pianificazione abilitata."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Pianificazione dei backup"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2223,7 +2223,7 @@
           "message": "Rimuove definitivamente una pianificazione dei backup.  I backup già creati vengono conservati."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Pianificazione dei backup"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2247,7 +2247,7 @@
           "message": "Elenca i backup creati da una pianificazione, con lo stato di ciascuno: è così che si scopre che un backup automatico sta fallendo."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Pianificazione dei backup"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2271,7 +2271,7 @@
           "message": "Il numero di risultati restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2307,7 +2307,7 @@
           "message": "Il numero di risultati restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2331,7 +2331,7 @@
           "message": "Restituisce un processo di ripristino: il suo stato, a che punto è arrivato e l'indice in cui sta ripristinando.  È ciò che un flusso interroga dopo **Crea indice da backup**."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.display_name": {
-          "source": "Restore Job",
+          "source": "Restore job",
           "message": "Processo di ripristino"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.short_desc": {
@@ -2367,7 +2367,7 @@
           "message": "Crea una collection da un indice basato su pod — uno snapshot statico dei suoi record.\n\n**Le collection sono legacy**: solo per indici basati su pod, che non possono essere creati in questa versione dell'API.  Per un indice serverless usa **Crea backup**."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.display_name": {
-          "source": "Collection Name",
+          "source": "Collection name",
           "message": "Nome della collection"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.short_desc": {
@@ -2379,7 +2379,7 @@
           "message": "Il nome della collection da creare. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-».\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
-          "source": "Source Index",
+          "source": "Source index",
           "message": "Indice di origine"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.short_desc": {
@@ -2463,7 +2463,7 @@
           "message": "L'indice i cui dati vengono letti o scritti da questa richiesta.\n\nPinecone serve i dati di ogni indice da **un host dedicato**, noto solo al control plane, quindi questo valore non viene inviato con la richiesta: determina dove la richiesta viene inoltrata.  L'host viene risolto una volta per indice e riutilizzato."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.short_desc": {
@@ -2511,7 +2511,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Uno spazio dei nomi partiziona un indice e una richiesta ne vede sempre e solo uno.\n\nLascia vuoto per usare lo spazio dei nomi predefinito, che Pinecone chiama anche `__default__`."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Vettore di query"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.short_desc": {
@@ -2523,7 +2523,7 @@
           "message": "Il vettore denso con cui cercare.  Deve avere lo stesso numero di dimensioni dell'indice.\n\nSi esclude a vicenda con **Query per ID del record**."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "Query per ID del record"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.short_desc": {
@@ -2535,7 +2535,7 @@
           "message": "Usa come query il vettore di un record già presente nell'indice — «altri simili a questo».\n\nSi esclude a vicenda con entrambe le forme vettoriali."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Numero di risultati"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.short_desc": {
@@ -2547,7 +2547,7 @@
           "message": "Quanti risultati restituire, da 1 a 10000."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.short_desc": {
@@ -2559,7 +2559,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Includi i metadati"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -2571,7 +2571,7 @@
           "message": "Indica se la risposta include i metadati oltre agli ID."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.display_name": {
-          "source": "Include Vector Values",
+          "source": "Include vector values",
           "message": "Includi i valori dei vettori"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.short_desc": {
@@ -2583,7 +2583,7 @@
           "message": "Restituisci il vettore di ogni risultato oltre al suo ID.  Lascialo disattivato a meno che non ti servano i vettori: su un indice on-demand vengono letti dall'object storage, il che è più lento, soprattutto con molti risultati."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.display_name": {
-          "source": "Query Sparse Vector",
+          "source": "Query sparse vector",
           "message": "Vettore sparso della query"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.short_desc": {
@@ -2619,7 +2619,7 @@
           "message": "I valori corrispondenti dei dati sparsi, che devono avere la stessa lunghezza degli indici."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.display_name": {
-          "source": "Scan Factor",
+          "source": "Scan factor",
           "message": "Fattore di scansione"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.short_desc": {
@@ -2631,7 +2631,7 @@
           "message": "Quanta parte dell'indice scansionare, da 0,5 a 4,0 (il valore predefinito).  Riducilo solo se la latenza delle query è troppo alta e aspettati risultati leggermente meno accurati.  Solo indici densi dedicati."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.display_name": {
-          "source": "Maximum Candidates",
+          "source": "Maximum candidates",
           "message": "Numero massimo di candidati"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.short_desc": {
@@ -2811,7 +2811,7 @@
           "message": "Il singolo record da aggiornare.  Si esclude a vicenda con **Filtro sui metadati**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.short_desc": {
@@ -2823,7 +2823,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.display_name": {
-          "source": "Vector Values",
+          "source": "Vector values",
           "message": "Valori del vettore"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.short_desc": {
@@ -2835,7 +2835,7 @@
           "message": "Un nuovo vettore denso per il record, che sostituisce quello precedente.  Valido solo quando si aggiorna tramite **ID del record**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.display_name": {
-          "source": "Set Metadata",
+          "source": "Set metadata",
           "message": "Imposta i metadati"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.short_desc": {
@@ -2847,7 +2847,7 @@
           "message": "Campi dei metadati da impostare.  Vengono modificati solo i campi indicati; tutto il resto del record rimane invariato.  I nomi dei campi non possono iniziare con `$`."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "Prova a vuoto"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.short_desc": {
@@ -2859,7 +2859,7 @@
           "message": "Conta ciò che corrisponde al filtro senza modificare nulla.  Vale la pena farlo prima di ogni aggiornamento filtrato."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.display_name": {
-          "source": "Sparse Vector Values",
+          "source": "Sparse vector values",
           "message": "Valori del vettore sparso"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.short_desc": {
@@ -2943,7 +2943,7 @@
           "message": "I record da eliminare, al massimo 1000 per chiamata."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.short_desc": {
@@ -2955,7 +2955,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "Elimina tutto"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.short_desc": {
@@ -3051,7 +3051,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Uno spazio dei nomi partiziona un indice e una richiesta ne vede sempre e solo uno.\n\nLascia vuoto per usare lo spazio dei nomi predefinito, che Pinecone chiama anche `__default__`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.short_desc": {
@@ -3075,7 +3075,7 @@
           "message": "Il numero massimo di record restituiti per pagina. Il valore predefinito è 100."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3123,7 +3123,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Uno spazio dei nomi partiziona un indice e una richiesta ne vede sempre e solo uno.\n\nLascia vuoto per usare lo spazio dei nomi predefinito, che Pinecone chiama anche `__default__`."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "Prefisso ID"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.short_desc": {
@@ -3147,7 +3147,7 @@
           "message": "Numero massimo di ID restituiti per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3183,7 +3183,7 @@
           "message": "L'indice i cui dati vengono letti o scritti da questa richiesta.\n\nPinecone serve i dati di ogni indice da **un host dedicato**, noto solo al control plane, quindi questo valore non viene inviato con la richiesta: determina dove la richiesta viene inoltrata.  L'host viene risolto una volta per indice e riutilizzato."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.display_name": {
-          "source": "Name Prefix",
+          "source": "Name prefix",
           "message": "Prefisso del nome"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.short_desc": {
@@ -3207,7 +3207,7 @@
           "message": "Numero massimo di spazi dei nomi restituiti per pagina. Il valore predefinito è 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3243,7 +3243,7 @@
           "message": "L'indice i cui dati vengono letti o scritti da questa richiesta.\n\nPinecone serve i dati di ogni indice da **un host dedicato**, noto solo al control plane, quindi questo valore non viene inviato con la richiesta: determina dove la richiesta viene inoltrata.  L'host viene risolto una volta per indice e riutilizzato."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.display_name": {
-          "source": "Namespace Name",
+          "source": "Namespace name",
           "message": "Nome dello spazio dei nomi"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.short_desc": {
@@ -3255,7 +3255,7 @@
           "message": "Un nome per il nuovo spazio dei nomi: ASCII, da 1 a 512 caratteri.  `__default__` è riservato."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "Schema dei metadati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.short_desc": {
@@ -3447,7 +3447,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Usa `__default__` per lo spazio dei nomi a cui le richieste si rivolgono quando non ne indicano alcuno."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.display_name": {
-          "source": "Query Text",
+          "source": "Query text",
           "message": "Testo di query"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.short_desc": {
@@ -3459,7 +3459,7 @@
           "message": "Il testo con cui cercare, come `{\"text\": \"...\"}`.  Richiede un indice con embedding integrato."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Numero di risultati"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.short_desc": {
@@ -3471,7 +3471,7 @@
           "message": "Quanti risultati restituire, da 1 a 10000."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.short_desc": {
@@ -3483,7 +3483,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Campi da restituire"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.short_desc": {
@@ -3507,7 +3507,7 @@
           "message": "Riordina i risultati con un modello di riordino, come `{\"model\": \"...\", \"rank_fields\": [\"...\"], \"top_n\": 10}`.\n\n**Elenca i modelli** con il tipo `rerank` mostra i modelli disponibili."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Modello di rielaborazione"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.short_desc": {
@@ -3567,7 +3567,7 @@
           "message": "Il numero di risultati migliori da restituire dopo il reranking. Valore predefinito: top_k."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Vettore di query"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.short_desc": {
@@ -3615,7 +3615,7 @@
           "message": "Questi sono i dati vettoriali inclusi nella richiesta."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "Query per ID del record"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.short_desc": {
@@ -3627,7 +3627,7 @@
           "message": "L'ID univoco del vettore da usare come vettore di query."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.display_name": {
-          "source": "Required Terms",
+          "source": "Required terms",
           "message": "Termini obbligatori"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.short_desc": {
@@ -3639,7 +3639,7 @@
           "message": "Specifica quali termini devono essere presenti nel testo di ogni risultato, in base alla strategia indicata. La corrispondenza viene eseguita\nsul campo di testo indicato nella configurazione `field_map` dell'indice integrato.\n\nI termini vengono normalizzati e suddivisi in singoli token prima della corrispondenza, e l'ordine non ha importanza.\n\nEsempio:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` verrà suddiviso\n  in `[\"animal\", \"character\", \"donald\", \"duck\"]` e corrisponderebbe a\n  `\"Donald F. Duck is a funny animal character\"` ma non a `\"A duck is a funny animal\"`.\n\nIl filtraggio per corrispondenza di termini è supportato solo per indici sparsi con [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigurata per usare il modello [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
-          "source": "Match Strategy",
+          "source": "Match strategy",
           "message": "Strategia di corrispondenza"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.short_desc": {
@@ -3767,7 +3767,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Usa `__default__` per lo spazio dei nomi a cui le richieste si rivolgono quando non ne indicano alcuno."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.display_name": {
-          "source": "Score By",
+          "source": "Score by",
           "message": "Punteggio in base a"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.short_desc": {
@@ -3851,7 +3851,7 @@
           "message": "I valori corrispondenti dei dati sparsi, che devono avere la stessa lunghezza degli indici."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring Method",
+          "source": "Scoring method",
           "message": "Metodo punteggio"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
@@ -3863,7 +3863,7 @@
           "message": "Il tipo di metodo di scoring.\nValori possibili: `dense_vector`, `sparse_vector`, `text` o `query_string`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense Vector",
+          "source": "Dense vector",
           "message": "Vettore denso"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
@@ -3871,7 +3871,7 @@
           "message": "Punteggio in base alla similarità con un vettore denso. Richiede `values` e un campo."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse Vector",
+          "source": "Sparse vector",
           "message": "Vettore spars"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
@@ -3887,7 +3887,7 @@
           "message": "Punteggio in base alla similarità testuale BM25 su uno o più campi. Richiede `query`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query String",
+          "source": "Query string",
           "message": "Query String"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
@@ -3907,7 +3907,7 @@
           "message": "I valori del vettore denso da utilizzare per il tipo di valutazione `dense_vector`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Numero di risultati"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.short_desc": {
@@ -3919,7 +3919,7 @@
           "message": "Il numero di documenti meglio classificati da restituire."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -3931,7 +3931,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Campi da restituire"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -3991,7 +3991,7 @@
           "message": "I documenti da leggere, al massimo 1000.  Si esclude a vicenda con **Filtro sui metadati**."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.short_desc": {
@@ -4003,7 +4003,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Campi da restituire"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -4027,7 +4027,7 @@
           "message": "Quanti documenti restituire per pagina, da 1 a 10000 (100 per impostazione predefinita).  Si applica al recupero per filtro; un recupero per ID ignora un valore nell'intervallo, ma un valore fuori intervallo viene rifiutato in entrambi i casi."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4111,7 +4111,7 @@
           "message": "Un elenco di nomi di campo da eliminare dal documento."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4123,7 +4123,7 @@
           "message": "Un filtro sui metadati che seleziona i record interessati, scritto nel linguaggio di filtri proprio di Pinecone — un hash di nomi di campo verso condizioni:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nGli operatori sono `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` e `$and` / `$or`.  Vedi [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.display_name": {
-          "source": "Set Fields",
+          "source": "Set fields",
           "message": "Imposta campi"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.short_desc": {
@@ -4135,7 +4135,7 @@
           "message": "Campi da impostare su ogni documento che corrisponde al filtro, e i valori da assegnare loro.  Valido solo con un **Filtro sui metadati**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.display_name": {
-          "source": "Remove Fields",
+          "source": "Remove fields",
           "message": "Rimuovi campi"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.short_desc": {
@@ -4195,7 +4195,7 @@
           "message": "I documenti da eliminare, al massimo 1000 per chiamata."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filtro sui metadati"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4207,7 +4207,7 @@
           "message": "Elimina tutti i documenti che corrispondono a questo filtro sui metadati.  Un filtro vuoto viene rifiutato anziché corrispondere a tutto: per questo usa **Elimina tutto**.  Qui non sono accettati operatori di corrispondenza testuale."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "Elimina tutto"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.short_desc": {
@@ -4255,7 +4255,7 @@
           "message": "Lo spazio dei nomi in cui operare.  Usa `__default__` per lo spazio dei nomi a cui le richieste si rivolgono quando non ne indicano alcuno."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "Prefisso ID"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.short_desc": {
@@ -4279,7 +4279,7 @@
           "message": "Il numero massimo di documenti restituiti per pagina. Il valore predefinito è 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4327,7 +4327,7 @@
           "message": "Numero massimo di operazioni restituite per pagina."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Token di paginazione"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -4375,7 +4375,7 @@
           "message": "Il prefisso dell'object storage da cui importare, ad esempio `s3://my-bucket/my-prefix/`."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.display_name": {
-          "source": "Storage Integration",
+          "source": "Storage integration",
           "message": "Integrazione dello storage"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.short_desc": {
@@ -4387,7 +4387,7 @@
           "message": "L'ID dell'integrazione dello storage che contiene le credenziali per leggere il bucket, configurata nella [console Pinecone](https://app.pinecone.io/).  Non necessario per un bucket leggibile pubblicamente."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "In caso di errore"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.short_desc": {
@@ -4399,7 +4399,7 @@
           "message": "Cosa fare quando un record fallisce, come `{\"onError\": \"continue\"}`.  `continue` lo salta e importa il resto; `abort` interrompe l'intera importazione."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "In caso di errore"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.short_desc": {
@@ -4547,7 +4547,7 @@
           "message": "L'input di testo per generare gli embedding."
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "Parametri del modello"
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.short_desc": {
@@ -4619,7 +4619,7 @@
           "message": "Quale campo del documento legge il modello.  La maggior parte dei modelli ne accetta esattamente uno."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Numero di risultati"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4643,7 +4643,7 @@
           "message": "Se restituire i documenti nella risposta."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "Parametri del modello"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.short_desc": {
@@ -4695,7 +4695,7 @@
           "message": "Modelli che riordinano i risultati di ricerca per rilevanza rispetto a una query."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.display_name": {
-          "source": "Vector Type",
+          "source": "Vector type",
           "message": "Tipo di vettore"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.short_desc": {

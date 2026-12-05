@@ -56,7 +56,7 @@ public class ShippoParcelDataType inherits HashDataType {
             },
             "distance_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Distance Unit",
+                "display_name": "Distance unit",
                 "short_desc": "Unit for dimensions",
                 "desc": "Unit of measurement for length, width, and height",
                 "allowed_values": (
@@ -76,7 +76,7 @@ public class ShippoParcelDataType inherits HashDataType {
             },
             "mass_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Mass Unit",
+                "display_name": "Mass unit",
                 "short_desc": "Unit for weight",
                 "desc": "Unit of measurement for weight",
                 "allowed_values": (
@@ -159,7 +159,7 @@ public class ShippoParcelInputDataType inherits HashDataType {
             },
             "distance_unit": {
                 "type": StringType,
-                "display_name": "Distance Unit",
+                "display_name": "Distance unit",
                 "short_desc": "Unit for dimensions",
                 "desc": "Unit of measurement for length, width, and height",
                 "required": True,
@@ -181,7 +181,7 @@ public class ShippoParcelInputDataType inherits HashDataType {
             },
             "mass_unit": {
                 "type": StringType,
-                "display_name": "Mass Unit",
+                "display_name": "Mass unit",
                 "short_desc": "Unit for weight",
                 "desc": "Unit of measurement for weight",
                 "required": True,

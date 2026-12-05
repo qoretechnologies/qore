@@ -388,7 +388,7 @@
           "message": "Temat wiadomości e-mail"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
+          "source": "Text body",
           "message": "Treść tekstowa"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Wersja tekstowa (zwykły tekst) treści wiadomości e-mail"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
+          "source": "HTML body",
           "message": "Treść HTML"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Tagi do kategoryzacji i śledzenia wiadomości"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
+          "source": "Enable tracking",
           "message": "Włącz śledzenie"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Włącz śledzenie dla tej wiadomości"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
+          "source": "Track clicks",
           "message": "Śledź kliknięcia"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Włącz śledzenie kliknięć dla tej wiadomości"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
+          "source": "Track opens",
           "message": "Śledź otwarcia"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Zweryfikuj adres e-mail za pomocą API walidacji e-mail Mailgun. Zwraca informacje o dostarczalności, ocenie ryzyka i sugerowanych poprawkach."
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Adres e-mail"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Dodaj nowego członka do listy wysyłkowej Mailgun. Obsługuje zmienne niestandardowe i tryb upsert."
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Lista wysyłkowa"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Wybierz listę wysyłkową, do której chcesz dodać członka"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Adres e-mail członka"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Pobierz określonego członka z listy wysyłkowej Mailgun na podstawie jego adresu e-mail."
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Lista wysyłkowa"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Wybierz listę wysyłkową, z której chcesz pobrać członka"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Adres e-mail członka"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Usuń członka z listy wysyłkowej Mailgun na podstawie jego adresu e-mail."
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Lista wysyłkowa"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Wybierz listę wysyłkową, z której chcesz usunąć członka"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Adres e-mail członka"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Wyświetl listę wszystkich członków listy wysyłkowej Mailgun z opcjonalnym filtrowaniem według statusu subskrypcji."
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Lista wysyłkowa"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {

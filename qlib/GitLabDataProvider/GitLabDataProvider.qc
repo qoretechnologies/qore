@@ -84,14 +84,14 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "A GitLab personal, project or group access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A GitLab access token with the `api` scope, sent as a bearer token",
                 "sensitive": True,
             },
             "hostname": <DataProviderOptionInfo>{
-                "display_name": "GitLab Hostname",
+                "display_name": "GitLab hostname",
                 "short_desc": "The GitLab instance to work against",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The base URL of the GitLab installation, ex: `https://gitlab.com` or "

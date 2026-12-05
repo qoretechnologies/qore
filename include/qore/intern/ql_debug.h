@@ -403,7 +403,7 @@ struct QoreDbgStreamCreditStats {
     //! bytes reported as consumed after their session was gone
     std::atomic<int64_t> orphaned{0};
 };
-DLLLOCAL extern QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
+DLLLOCAL extern QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats;
 //! the bytes held by the extended-CONNECT stream buffers of all QUIC sessions (QuicSession::connect_stream_data_),
 //! for dbg_quic_connect_buffered_bytes() (issue #5821)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_connect_buffered;
@@ -645,6 +645,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an advance of the QUIC test clock parked the I/O threads and is about to check that they are quiet (the
     //! advancing thread; qore#8472)
     QuicClockParked,
+    //! an HTTP/2 or HTTP/3 server poll operation's abort() closed the operation, took its inner operations and
+    //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
+    //! thread; armed for the server operation's object; qore#8496)
+    ServerAbortInner,
     //! the number of hold points
     Count,
 };

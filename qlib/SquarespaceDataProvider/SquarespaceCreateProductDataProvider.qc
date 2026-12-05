@@ -44,7 +44,7 @@ public class SquarespaceCreateProductRequestDataType inherits HashDataType {
             },
             "storePageId": {
                 "type": StringType,
-                "display_name": "Store Page ID",
+                "display_name": "Store page ID",
                 "short_desc": "The store page to add the product to",
                 "desc": "The store page ID to add the product to",
                 "required": True,
@@ -64,7 +64,7 @@ public class SquarespaceCreateProductRequestDataType inherits HashDataType {
             },
             "urlSlug": {
                 "type": StringOrNothingType,
-                "display_name": "URL Slug",
+                "display_name": "URL slug",
                 "short_desc": "The URL slug for the product",
                 "desc": "The URL slug for the product (alphanumeric + hyphens, must be unique)",
             },
@@ -76,13 +76,13 @@ public class SquarespaceCreateProductRequestDataType inherits HashDataType {
             },
             "isVisible": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "short_desc": "Whether the product is visible on the store",
                 "desc": "Whether the product is visible on the store; defaults to hidden if omitted",
             },
             "variantAttributes": {
                 "type": new ListDataType("VariantAttributes", SoftStringType, True),
-                "display_name": "Variant Attributes",
+                "display_name": "Variant attributes",
                 "short_desc": "List of variant attribute names",
                 "desc": "List of variant attribute names (e.g., Size, Color); "
                     "PHYSICAL and SERVICE products only",

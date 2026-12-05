@@ -91,14 +91,14 @@ public class AzureOpenAiChatCompletionRequestDataType inherits HashDataType {
                     "parameters: <JSON schema>}}`",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Tool-selection policy",
                 "type": AbstractDataProviderType::anyType,
                 "desc": "Tool-selection policy: `\"auto\"`, `\"none\"`, "
                     "`\"required\"`, or `{type:\"function\",function:{name}}`",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Stop sequences",
                 "type": AutoListOrNothingType,
                 "desc": "Up to four stop sequences that terminate generation",
@@ -170,7 +170,7 @@ public class AzureOpenAiChatCompletionResponseDataType inherits HashDataType {
                     "`total_tokens`",
             },
             "prompt_filter_results": {
-                "display_name": "Prompt Filter Results",
+                "display_name": "Prompt filter results",
                 "short_desc": "Azure Content Safety prompt-side results",
                 "type": AutoListOrNothingType,
                 "desc": "Azure Content Safety annotations on the prompt "

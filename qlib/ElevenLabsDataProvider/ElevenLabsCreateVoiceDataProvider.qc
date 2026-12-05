@@ -91,7 +91,7 @@ public class ElevenLabsCreateVoiceRequestType inherits HashDataType {
                 "required": True,
             },
             "files": {
-                "display_name": "Audio Files",
+                "display_name": "Audio files",
                 "short_desc": "Audio samples for voice cloning",
                 "desc": "A list of audio sample files (as binary data) to use for voice cloning. Each file should "
                     "be a clear recording of the target voice",

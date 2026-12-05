@@ -364,8 +364,8 @@
           "message": "List only buckets whose name begins with this string"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1idWNrZXRz.option.bWF4X3Jlc3VsdHM.short_desc": {
           "source": "Maximum buckets to return per page",
@@ -460,8 +460,8 @@
           "message": "Objects whose name contains this string after `prefix` are omitted from `objects` and rolled up into `prefixes` instead.  Setting it to `/` together with `prefix` makes a bucket browsable one level at a time, as though it had folders — which it does not"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.display_name": {
-          "source": "Include Trailing Delimiter",
-          "message": "Include Trailing Delimiter"
+          "source": "Include trailing delimiter",
+          "message": "Include trailing delimiter"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.aW5jbHVkZV90cmFpbGluZ19kZWxpbWl0ZXI.short_desc": {
           "source": "Also return objects whose name ends with the delimiter",
@@ -496,8 +496,8 @@
           "message": "List only objects whose name is lexicographically less than this value"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.display_name": {
-          "source": "Include Versions",
-          "message": "Include Versions"
+          "source": "Include versions",
+          "message": "Include versions"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.dmVyc2lvbnM.short_desc": {
           "source": "Include noncurrent object generations",
@@ -508,8 +508,8 @@
           "message": "Include noncurrent generations of objects, which exist only in a bucket with versioning enabled; each generation is returned as a separate entry"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.bGlzdC1vYmplY3Rz.option.bWF4X3Jlc3VsdHM.short_desc": {
           "source": "Maximum objects to return per page",
@@ -556,8 +556,8 @@
           "message": "The name of the bucket holding the object"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Z2V0LW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
           "source": "The object's name",
@@ -604,8 +604,8 @@
           "message": "The name of the bucket holding the object"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.b2JqZWN0.short_desc": {
           "source": "The object's name",
@@ -628,8 +628,8 @@
           "message": "The MIME type served with the object's content"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
-          "message": "Custom Metadata"
+          "source": "Custom metadata",
+          "message": "Custom metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.bWV0YWRhdGE.short_desc": {
           "source": "User-defined metadata to set",
@@ -640,8 +640,8 @@
           "message": "User-defined metadata as key/value pairs.  A `PATCH` merges these with the existing metadata; set a key to `null` to remove it"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
-          "message": "Cache Control"
+          "source": "Cache control",
+          "message": "Cache control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y2FjaGVfY29udHJvbA.short_desc": {
           "source": "The Cache-Control header to set",
@@ -652,8 +652,8 @@
           "message": "The `Cache-Control` header served with the object's content"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
-          "message": "Content Disposition"
+          "source": "Content disposition",
+          "message": "Content disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
           "source": "The Content-Disposition header to set",
@@ -664,8 +664,8 @@
           "message": "The `Content-Disposition` header served with the object's content"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
-          "message": "Content Encoding"
+          "source": "Content encoding",
+          "message": "Content encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
           "source": "The Content-Encoding header to set",
@@ -676,8 +676,8 @@
           "message": "The `Content-Encoding` header served with the object's content (e.g. `gzip`)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
-          "message": "Content Language"
+          "source": "Content language",
+          "message": "Content language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBkYXRlLW9iamVjdC1tZXRhZGF0YQ.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
           "source": "The Content-Language header to set",
@@ -748,8 +748,8 @@
           "message": "The content to upload, including the file name, the content, and the MIME type"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -868,8 +868,8 @@
           "message": "The filename"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.b2JqZWN0.short_desc": {
           "source": "The object name to write",
@@ -892,8 +892,8 @@
           "message": "The MIME type to store the object with.  When omitted the file's MIME type is used; if that is unset or `auto`, it is derived from the object name, falling back to `application/octet-stream`"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.display_name": {
-          "source": "Cache Control",
-          "message": "Cache Control"
+          "source": "Cache control",
+          "message": "Cache control"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y2FjaGVfY29udHJvbA.short_desc": {
           "source": "The Cache-Control header to store",
@@ -904,8 +904,8 @@
           "message": "The `Cache-Control` header to serve the object's content with"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Content Disposition",
-          "message": "Content Disposition"
+          "source": "Content disposition",
+          "message": "Content disposition"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
           "source": "The Content-Disposition header to store",
@@ -916,8 +916,8 @@
           "message": "The `Content-Disposition` header to serve the object's content with"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.display_name": {
-          "source": "Content Encoding",
-          "message": "Content Encoding"
+          "source": "Content encoding",
+          "message": "Content encoding"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9lbmNvZGluZw.short_desc": {
           "source": "The Content-Encoding header to store",
@@ -928,8 +928,8 @@
           "message": "The `Content-Encoding` header to serve the object's content with (e.g. `gzip`).  This declares how the bytes being uploaded are already encoded; it does not compress them"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.display_name": {
-          "source": "Content Language",
-          "message": "Content Language"
+          "source": "Content language",
+          "message": "Content language"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.Y29udGVudF9sYW5ndWFnZQ.short_desc": {
           "source": "The Content-Language header to store",
@@ -940,8 +940,8 @@
           "message": "The `Content-Language` header to serve the object's content with"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
-          "message": "Storage Class"
+          "source": "Storage class",
+          "message": "Storage class"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.c3RvcmFnZV9jbGFzcw.short_desc": {
           "source": "The storage class to store the object with",
@@ -952,8 +952,8 @@
           "message": "The storage class for the new object: `STANDARD`, `NEARLINE`, `COLDLINE` or `ARCHIVE`.  When omitted the bucket's default is used"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
-          "message": "Custom Metadata"
+          "source": "Custom metadata",
+          "message": "Custom metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.bWV0YWRhdGE.short_desc": {
           "source": "User-defined metadata to store",
@@ -976,8 +976,8 @@
           "message": "A user-specified date and time on the object, usable in lifecycle rules"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.display_name": {
-          "source": "If Generation Match",
-          "message": "If Generation Match"
+          "source": "If generation match",
+          "message": "If generation match"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.dXBsb2FkLW9iamVjdA.option.aWZfZ2VuZXJhdGlvbl9tYXRjaA.short_desc": {
           "source": "Only write if the live generation matches",
@@ -1012,8 +1012,8 @@
           "message": "The name of the bucket holding the object"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZG93bmxvYWQtb2JqZWN0.option.b2JqZWN0.short_desc": {
           "source": "The object's name",
@@ -1060,8 +1060,8 @@
           "message": "The name of the bucket holding the object"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0.short_desc": {
           "source": "The object's name",
@@ -1096,8 +1096,8 @@
           "message": "Copies an object to another name or bucket entirely within Google Cloud Storage, without transferring the content through the caller.\n\nHandles an object of any size and a copy between different locations, storage classes, or encryption keys. Copying an object onto itself with a new `destination_storage_class` is how an object's storage class is changed."
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
-          "message": "Source Bucket"
+          "source": "Source bucket",
+          "message": "Source bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
           "source": "The bucket holding the source object",
@@ -1108,8 +1108,8 @@
           "message": "The name of the bucket holding the object to copy"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.display_name": {
-          "source": "Source Object Name",
-          "message": "Source Object Name"
+          "source": "Source object name",
+          "message": "Source object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX29iamVjdA.short_desc": {
           "source": "The object to copy",
@@ -1120,8 +1120,8 @@
           "message": "The name of the object to copy, used verbatim"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.display_name": {
-          "source": "Destination Bucket",
-          "message": "Destination Bucket"
+          "source": "Destination bucket",
+          "message": "Destination bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fYnVja2V0.short_desc": {
           "source": "The bucket to copy the object into",
@@ -1132,8 +1132,8 @@
           "message": "The name of the bucket to copy the object into; may be the same as the source bucket"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
-          "message": "Destination Object Name"
+          "source": "Destination object name",
+          "message": "Destination object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
           "source": "The name to copy the object to",
@@ -1144,8 +1144,8 @@
           "message": "The name the copy should have, used verbatim"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.display_name": {
-          "source": "Source Generation",
-          "message": "Source Generation"
+          "source": "Source generation",
+          "message": "Source generation"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.c291cmNlX2dlbmVyYXRpb24.short_desc": {
           "source": "A specific source content generation to copy",
@@ -1156,8 +1156,8 @@
           "message": "The content generation of the source to copy; when omitted the live version is copied"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Destination Storage Class",
-          "message": "Destination Storage Class"
+          "source": "Destination storage class",
+          "message": "Destination storage class"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.ZGVzdGluYXRpb25fc3RvcmFnZV9jbGFzcw.short_desc": {
           "source": "The storage class for the copy",
@@ -1180,8 +1180,8 @@
           "message": "The MIME type the copy should have; when omitted the source's is kept"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
-          "message": "Custom Metadata"
+          "source": "Custom metadata",
+          "message": "Custom metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29weS1vYmplY3Q.option.bWV0YWRhdGE.short_desc": {
           "source": "User-defined metadata for the copy",
@@ -1216,8 +1216,8 @@
           "message": "The name of the bucket; every source and the destination must be in the same bucket, which is a Google Cloud Storage restriction on compose"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.display_name": {
-          "source": "Destination Object Name",
-          "message": "Destination Object Name"
+          "source": "Destination object name",
+          "message": "Destination object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.ZGVzdGluYXRpb25fb2JqZWN0.short_desc": {
           "source": "The object to write the concatenation to",
@@ -1228,8 +1228,8 @@
           "message": "The name of the object the sources are concatenated into, used verbatim; it may be one of the sources, which is how content is appended"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.display_name": {
-          "source": "Source Object Names",
-          "message": "Source Object Names"
+          "source": "Source object names",
+          "message": "Source object names"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.c291cmNlX29iamVjdHM.short_desc": {
           "source": "The objects to concatenate, in order",
@@ -1252,8 +1252,8 @@
           "message": "The MIME type the composed object should have.  Google Cloud Storage does not infer it from the sources, so it should be set explicitly"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.display_name": {
-          "source": "Custom Metadata",
-          "message": "Custom Metadata"
+          "source": "Custom metadata",
+          "message": "Custom metadata"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y29tcG9zZQ.option.bWV0YWRhdGE.short_desc": {
           "source": "User-defined metadata for the destination",
@@ -1288,8 +1288,8 @@
           "message": "The name of the bucket the signed URL should address"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.b2JqZWN0.short_desc": {
           "source": "The object's name",
@@ -1300,8 +1300,8 @@
           "message": "The name of the object the signed URL should address, used verbatim"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
-          "message": "HTTP Method"
+          "source": "HTTP method",
+          "message": "HTTP method"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.bWV0aG9k.short_desc": {
           "source": "The HTTP method to sign for",
@@ -1360,8 +1360,8 @@
           "message": "Grants deleting the object"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
-          "source": "Expires In (Seconds)",
-          "message": "Expires In (Seconds)"
+          "source": "Expires in (seconds)",
+          "message": "Expires in (seconds)"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.ZXhwaXJlc19pbl9zZWNvbmRz.short_desc": {
           "source": "How long the URL stays valid",
@@ -1372,8 +1372,8 @@
           "message": "The lifetime of the signed URL in seconds; Google Cloud Storage allows at most 604800 (7 days) for a V4 signature"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.display_name": {
-          "source": "Signer Email",
-          "message": "Signer Email"
+          "source": "Signer email",
+          "message": "Signer email"
         },
         "app.R29vZ2xlQ2xvdWRTdG9yYWdl.action.Y3JlYXRlLXNpZ25lZC11cmw.option.c2lnbmVyX2VtYWls.short_desc": {
           "source": "The service account to sign with",

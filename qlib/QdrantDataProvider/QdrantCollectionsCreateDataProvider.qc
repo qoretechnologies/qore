@@ -142,13 +142,13 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "sparse_vectors": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Sparse Vectors",
+                "display_name": "Sparse vectors",
                 "short_desc": "Sparse vector configuration",
                 "desc": "Sparse vector configuration for the collection",
             },
             "shard_number": {
                 "type": IntOrNothingType,
-                "display_name": "Shard Number",
+                "display_name": "Shard number",
                 "short_desc": "Number of shards",
                 "desc": "The number of shards for the collection. A higher number of shards can improve "
                     "performance for large collections",
@@ -156,7 +156,7 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "sharding_method": {
                 "type": StringOrNothingType,
-                "display_name": "Sharding Method",
+                "display_name": "Sharding method",
                 "short_desc": "Sharding method",
                 "desc": "The sharding method to use for the collection",
                 "example_value": "auto",
@@ -167,14 +167,14 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "replication_factor": {
                 "type": IntOrNothingType,
-                "display_name": "Replication Factor",
+                "display_name": "Replication factor",
                 "short_desc": "Replication factor",
                 "desc": "The number of replicas for each shard in the collection",
                 "example_value": 1,
             },
             "write_consistency_factor": {
                 "type": IntOrNothingType,
-                "display_name": "Write Consistency Factor",
+                "display_name": "Write consistency factor",
                 "short_desc": "Write consistency factor",
                 "desc": "The minimum number of replicas that must acknowledge a write operation before it is "
                     "considered successful",
@@ -182,7 +182,7 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "on_disk_payload": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "On Disk Payload",
+                "display_name": "On disk payload",
                 "short_desc": "Store payload on disk",
                 "desc": "If `true`, the payload will be stored on disk rather than in memory. This can reduce "
                     "memory usage for large payloads",
@@ -190,25 +190,25 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "hnsw_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "HNSW Config",
+                "display_name": "HNSW config",
                 "short_desc": "HNSW index configuration",
                 "desc": "Configuration for the HNSW (Hierarchical Navigable Small World) index algorithm",
             },
             "wal_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "WAL Config",
+                "display_name": "WAL config",
                 "short_desc": "WAL configuration",
                 "desc": "Configuration for the Write-Ahead Log (WAL)",
             },
             "optimizers_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Optimizers Config",
+                "display_name": "Optimizers config",
                 "short_desc": "Optimizer settings",
                 "desc": "Configuration for the collection optimizers, controlling indexing and merging behavior",
             },
             "init_from": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Init From",
+                "display_name": "Init from",
                 "short_desc": "Initialize from another collection",
                 "desc": "Initialize the collection from another existing collection by specifying the source "
                     "collection name",
@@ -216,7 +216,7 @@ public class QdrantCollectionsCreateRequestDataType inherits DataProvider::HashD
             },
             "quantization_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Quantization Config",
+                "display_name": "Quantization config",
                 "short_desc": "Quantization settings",
                 "desc": "Configuration for vector quantization to reduce memory usage and improve search speed",
             },

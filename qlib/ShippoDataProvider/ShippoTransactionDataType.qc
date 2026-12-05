@@ -93,7 +93,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "tracking_url_provider": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking URL (Provider)",
+                "display_name": "Tracking URL (provider)",
                 "short_desc": "Carrier tracking URL",
                 "desc": "URL to the carrier's tracking page",
             },
@@ -111,7 +111,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "commercial_invoice_url": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Commercial Invoice URL",
+                "display_name": "Commercial invoice URL",
                 "short_desc": "URL to commercial invoice",
                 "desc": "URL to download the commercial invoice for international shipments",
             },

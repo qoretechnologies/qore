@@ -81,7 +81,7 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
                 "default_value": True,
             },
             "max_tracked_entries": <DataProviderOptionInfo>{
-                "display_name": "Maximum Tracked Entries",
+                "display_name": "Maximum tracked entries",
                 "short_desc": "How many entry identities the watch remembers",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How many entry identities the watch remembers in order to tell a new file from a "

@@ -72,13 +72,13 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
             },
             "origination_channel_id": {
                 "type": IntOrNothingType,
-                "display_name": "Origination Channel ID",
+                "display_name": "Origination channel ID",
                 "short_desc": "The origination channel ID",
                 "desc": "The ID of the channel where the order originated",
             },
             "origination_channel_type": {
                 "type": StringOrNothingType,
-                "display_name": "Origination Channel Type",
+                "display_name": "Origination channel type",
                 "short_desc": "The origination channel type",
                 "desc": "The type of channel where the order originated",
             },
@@ -90,7 +90,7 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
             },
             "in_trial": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "In Trial",
+                "display_name": "In trial",
                 "short_desc": "Whether the order is in trial",
                 "desc": "Whether the order is currently in a trial period",
             },

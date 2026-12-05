@@ -92,7 +92,7 @@ public class GorgiasUserDataType inherits HashDataType {
             },
             "updated_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The ISO 8601 timestamp when the user was last updated",
             },

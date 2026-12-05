@@ -364,7 +364,7 @@
           "message": "要新增活動的行事曆"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.display_name": {
-          "source": "Event Description",
+          "source": "Event description",
           "message": "活動描述"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.short_desc": {
@@ -376,7 +376,7 @@
           "message": "描述要建立之活動的文字；例如：`Appointment at Somewhere on June 3rd 10am-10:25am`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.display_name": {
-          "source": "Send Updates",
+          "source": "Send updates",
           "message": "傳送更新"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "活動開始時間的上限（不含此值）；只會傳回在此時間之前開始的活動。預設不依開始時間篩選"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "結果數上限"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "單一結果頁面傳回的活動數上限；即使有更多活動符合查詢，頁面所包含的活動數也可能少於此值，甚至沒有任何活動。可透過回應中非空白的 `nextPageToken` 欄位偵測不完整的頁面。預設值為 `250`；頁面大小絕不能超過 `2500`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.display_name": {
-          "source": "Expand Recurring Events",
+          "source": "Expand recurring events",
           "message": "展開週期性活動"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.short_desc": {
@@ -564,7 +564,7 @@
           "message": "依最後修改時間排序（遞增）"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.display_name": {
-          "source": "Search Terms",
+          "source": "Search terms",
           "message": "搜尋字詞"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.short_desc": {
@@ -648,7 +648,7 @@
           "message": "列出已驗證使用者行事曆清單中的行事曆；每個項目的 `id` 可作為活動動作的行事曆使用"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "結果數上限"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -672,7 +672,7 @@
           "message": "指定要傳回哪一頁結果的權杖；請使用上一個回應中的 `nextPageToken` 值來擷取下一頁"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.display_name": {
-          "source": "Show Hidden",
+          "source": "Show hidden",
           "message": "顯示隱藏的項目"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.short_desc": {

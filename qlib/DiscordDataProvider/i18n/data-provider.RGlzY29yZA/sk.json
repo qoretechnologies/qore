@@ -364,7 +364,7 @@
           "message": "Získať informácie o Discord serveri prístupnom pre používateľa"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.display_name": {
-          "source": "Server Name",
+          "source": "Server name",
           "message": "Názov servera"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.short_desc": {

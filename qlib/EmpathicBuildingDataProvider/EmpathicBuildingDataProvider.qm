@@ -88,7 +88,7 @@ module EmpathicBuildingDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "data": <ActionOptionInfo>{
-                    "display_name": "Measurement Data",
+                    "display_name": "Measurement data",
                     "short_desc": "Measurement data to post in EmpathicBuilding",
                     "desc": "Measurement data to post in EmpathicBuilding",
                     "type": EmpathicBuildingMeasurementsCreateDataProvider::RequestType,

@@ -28,7 +28,7 @@
           "message": "Generovať stream záznamov s konfigurovateľným počtom, typmi polí a stratégiou generovania údajov na testovanie dátových potrubí"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Počet záznamov"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Celkový počet záznamov na vygenerovanie vo výstupnom streame; musí byť nezáporné celé číslo; predvolená hodnota je 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Stratégia generovania"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Generovať pseudonáhodné hodnoty pre každé pole"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.display_name": {
-          "source": "Field Definitions",
+          "source": "Field definitions",
           "message": "Definície polí"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Názov poľa v generovanom zázname"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "Typ poľa"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Hodnoty dátumu a času"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Zahrnúť hodnoty null"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Ak je `True` a stratégia je `random`, približne 10%% hodnôt polí bude nastavených na `NOTHING` (null); užitočné na testovanie spracovania hodnôt null v dátových potrubiach; predvolená hodnota je `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Náhodný seed"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Vygenerovať prúd záznamov opakovaním a obmieňaním vzorového záznamu s voliteľnou náhodnosťou na testovanie dátových kanálov (data pipelines)"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.display_name": {
-          "source": "Template Record",
+          "source": "Template record",
           "message": "Záznam šablóny"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Hash reprezentujúci jeden záznam, ktorého štruktúra a hodnoty sa použijú ako základ pre všetky vygenerované záznamy; typy polí sa odvodzujú z hodnôt šablóny; každý vygenerovaný záznam obmieňa hodnoty šablóny na základe indexu záznamu alebo náhodne"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Počet záznamov"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Celkový počet záznamov, ktoré sa majú vygenerovať zo šablóny; musí ísť o nezáporné celé číslo; predvolená hodnota je 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Stratégia generovania"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Aplikovať náhodné variácie na hodnoty šablóny"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Zahrnúť hodnoty null"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Ak je `True` a stratégia je `random`, približne 10%% hodnôt polí bude nastavených na `NOTHING` (null); užitočné na testovanie spracovania hodnôt null v dátových potrubiach; predvolená hodnota je `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Náhodný seed"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.short_desc": {

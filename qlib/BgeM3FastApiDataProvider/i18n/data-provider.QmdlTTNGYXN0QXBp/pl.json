@@ -364,7 +364,7 @@
           "message": "Lista tekstów do przekształcenia na wektory osadzeń.\n\n**Przykład**: `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
+          "source": "Return dense vectors",
           "message": "Zwracaj wektory gęste"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Jeśli `True` (wartość domyślna), odpowiedź zawiera tablicę `dense` z jednym wektorem liczb zmiennoprzecinkowych dla każdego tekstu wejściowego. Ustaw na `False` tylko wtedy, gdy chcesz wyłącznie wektory rzadkie."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
+          "source": "Return sparse vectors",
           "message": "Zwracaj wektory rzadkie"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {

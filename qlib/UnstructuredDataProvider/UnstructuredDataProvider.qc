@@ -51,10 +51,10 @@ public const UnstructuredPartitionOptionFields = {
         "allowed_values": (
             <AllowedValueInfo>{"value": "auto", "display_name": "Auto"},
             <AllowedValueInfo>{"value": "fast", "display_name": "Fast"},
-            <AllowedValueInfo>{"value": "hi_res", "display_name": "Hi-Res"},
-            <AllowedValueInfo>{"value": "ocr_only", "display_name": "OCR Only"},
-            <AllowedValueInfo>{"value": "od_only", "display_name": "Object Detection Only"},
-            <AllowedValueInfo>{"value": "vlm", "display_name": "Vision Language Model"},
+            <AllowedValueInfo>{"value": "hi_res", "display_name": "Hi-res"},
+            <AllowedValueInfo>{"value": "ocr_only", "display_name": "OCR only"},
+            <AllowedValueInfo>{"value": "od_only", "display_name": "Object detection only"},
+            <AllowedValueInfo>{"value": "vlm", "display_name": "Vision language model"},
         ),
         "preselected": True,
     },
@@ -71,7 +71,7 @@ public const UnstructuredPartitionOptionFields = {
         "preselected": True,
     },
     "chunking_strategy": {
-        "display_name": "Chunking Strategy",
+        "display_name": "Chunking strategy",
         "short_desc": "Server-side chunking strategy",
         "desc": "Groups the partitioned elements into chunks server-side, returning "
             "`CompositeElement` chunks instead of the raw element tree.\n\n"
@@ -83,9 +83,9 @@ public const UnstructuredPartitionOptionFields = {
         "type": AbstractDataProviderTypeMap."*softstring",
         "allowed_values": (
             <AllowedValueInfo>{"value": "basic", "display_name": "Basic"},
-            <AllowedValueInfo>{"value": "by_title", "display_name": "By Title"},
-            <AllowedValueInfo>{"value": "by_page", "display_name": "By Page"},
-            <AllowedValueInfo>{"value": "by_similarity", "display_name": "By Similarity"},
+            <AllowedValueInfo>{"value": "by_title", "display_name": "By title"},
+            <AllowedValueInfo>{"value": "by_page", "display_name": "By page"},
+            <AllowedValueInfo>{"value": "by_similarity", "display_name": "By similarity"},
         ),
         "preselected": True,
     },
@@ -105,7 +105,7 @@ public const UnstructuredPartitionOptionFields = {
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "extract_image_block_types": {
-        "display_name": "Extract Image Block Types",
+        "display_name": "Extract image block types",
         "short_desc": "Element types to return as base64 images",
         "desc": "Element types to extract as images, returned base64-encoded in "
             "`metadata.image_base64`.\n\n"
@@ -115,13 +115,13 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": ("Image", "Table"),
     },
     "include_page_breaks": {
-        "display_name": "Include Page Breaks",
+        "display_name": "Include page breaks",
         "short_desc": "Emit an element at each page boundary",
         "desc": "When `True`, a `PageBreak` element is emitted at each page boundary.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "starting_page_number": {
-        "display_name": "Starting Page Number",
+        "display_name": "Starting page number",
         "short_desc": "Page number to assign to the first page",
         "desc": "Page number to assign to the first page of the submitted document.  Set it "
             "when submitting a slice of a larger document so that `metadata.page_number` "
@@ -129,14 +129,14 @@ public const UnstructuredPartitionOptionFields = {
         "type": AbstractDataProviderTypeMap."*softint",
     },
     "unique_element_ids": {
-        "display_name": "Unique Element IDs",
+        "display_name": "Unique element IDs",
         "short_desc": "Assign a unique ID to every element",
         "desc": "When `True`, every element gets a UUID.  By default the ID is a hash of the "
             "element's text, so identical text produces identical IDs.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "pdf_infer_table_structure": {
-        "display_name": "Infer PDF Table Structure",
+        "display_name": "Infer PDF table structure",
         "short_desc": "Reconstruct table structure in PDFs",
         "desc": "When `True` (the API default), `Table` elements from PDFs carry an HTML "
             "rendering of the table in `metadata.text_as_html`.  Requires the `hi_res` "
@@ -144,21 +144,21 @@ public const UnstructuredPartitionOptionFields = {
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "skip_infer_table_types": {
-        "display_name": "Skip Table Inference For",
+        "display_name": "Skip table inference for",
         "short_desc": "Document types to skip table extraction for",
         "desc": "Document types to skip table extraction for, for example `pdf`, `jpg` or "
             "`heic`.",
         "type": AbstractDataProviderTypeMap."*softlist",
     },
     "hi_res_model_name": {
-        "display_name": "Hi-Res Model Name",
+        "display_name": "Hi-res model name",
         "short_desc": "Layout model to use with the hi_res strategy",
         "desc": "Name of the layout inference model used when `strategy` is `hi_res`.",
         "type": AbstractDataProviderTypeMap."*softstring",
         "example_value": "yolox",
     },
     "vlm_model_provider": {
-        "display_name": "VLM Provider",
+        "display_name": "VLM provider",
         "short_desc": "Vision language model provider",
         "desc": "Provider of the vision language model used when `strategy` is `vlm`.",
         "type": AbstractDataProviderTypeMap."*softstring",
@@ -173,7 +173,7 @@ public const UnstructuredPartitionOptionFields = {
         ),
     },
     "vlm_model": {
-        "display_name": "VLM Model",
+        "display_name": "VLM model",
         "short_desc": "Vision language model to use",
         "desc": "Vision language model to use when `strategy` is `vlm`; must be available from "
             "`vlm_model_provider`.",
@@ -181,28 +181,28 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": "gpt-4o",
     },
     "xml_keep_tags": {
-        "display_name": "Keep XML Tags",
+        "display_name": "Keep XML tags",
         "short_desc": "Retain XML tags in extracted text",
         "desc": "When `True`, XML tags are retained in the extracted text instead of being "
             "stripped.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "include_slide_notes": {
-        "display_name": "Include Slide Notes",
+        "display_name": "Include slide notes",
         "short_desc": "Include presenter notes from presentations",
         "desc": "When `True` (the API default), presenter notes in PPTX documents are "
             "partitioned along with the slides.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "encoding": {
-        "display_name": "Text Encoding",
+        "display_name": "Text encoding",
         "short_desc": "Character encoding used to decode the input",
         "desc": "Character encoding used to decode the document text; defaults to `utf-8`.",
         "type": AbstractDataProviderTypeMap."*softstring",
         "example_value": "utf-8",
     },
     "max_characters": {
-        "display_name": "Maximum Chunk Size",
+        "display_name": "Maximum chunk size",
         "short_desc": "Hard character limit per chunk",
         "desc": "Hard maximum number of characters in a chunk; a larger element is split.  "
             "Applies only when `chunking_strategy` is set.",
@@ -210,7 +210,7 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": 500,
     },
     "new_after_n_chars": {
-        "display_name": "Soft Chunk Size",
+        "display_name": "Soft chunk size",
         "short_desc": "Soft character limit per chunk",
         "desc": "Soft maximum: a chunk is closed once it reaches this length, without "
             "splitting the element that crosses it.  Applies only when `chunking_strategy` "
@@ -219,7 +219,7 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": 1500,
     },
     "combine_under_n_chars": {
-        "display_name": "Combine Under N Characters",
+        "display_name": "Combine under N characters",
         "short_desc": "Merge chunks smaller than this",
         "desc": "Consecutive chunks are combined until they reach this length, so that a "
             "short section does not become a chunk of its own.  Applies only when "
@@ -228,7 +228,7 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": 500,
     },
     "overlap": {
-        "display_name": "Chunk Overlap",
+        "display_name": "Chunk overlap",
         "short_desc": "Characters carried over between chunks",
         "desc": "Number of characters drawn from the end of one chunk and prefixed to the "
             "next, so that context is not lost at a chunk boundary.  By default this applies "
@@ -237,27 +237,27 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": 0,
     },
     "overlap_all": {
-        "display_name": "Overlap All Chunks",
+        "display_name": "Overlap all chunks",
         "short_desc": "Apply the overlap between every pair of chunks",
         "desc": "When `True`, `overlap` is applied between every pair of adjacent chunks, not "
             "only those produced by splitting an oversized element.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "multipage_sections": {
-        "display_name": "Multipage Sections",
+        "display_name": "Multipage sections",
         "short_desc": "Allow a chunk to span pages",
         "desc": "When `True` (the API default), a chunk may span more than one page.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "include_orig_elements": {
-        "display_name": "Include Original Elements",
+        "display_name": "Include original elements",
         "short_desc": "Return the elements each chunk was built from",
         "desc": "When `True` (the API default), each chunk carries the elements it was "
             "assembled from in `metadata.orig_elements`.",
         "type": AbstractDataProviderTypeMap."*softbool",
     },
     "similarity_threshold": {
-        "display_name": "Similarity Threshold",
+        "display_name": "Similarity threshold",
         "short_desc": "Minimum similarity for by_similarity chunking",
         "desc": "Value between `0.0` and `1.0` giving the minimum similarity two elements "
             "must have to land in the same chunk.  Applies only when `chunking_strategy` is "
@@ -266,7 +266,7 @@ public const UnstructuredPartitionOptionFields = {
         "example_value": 0.5,
     },
     "skip_table_chunking": {
-        "display_name": "Skip Table Chunking",
+        "display_name": "Skip table chunking",
         "short_desc": "Leave table elements unchunked",
         "desc": "When `True`, `Table` elements are returned whole instead of being chunked.",
         "type": AbstractDataProviderTypeMap."*softbool",
@@ -307,7 +307,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                     "and jobs.  Derived from `url` unless set here.",
             },
             "platformclient": <DataProviderOptionInfo>{
-                "display_name": "Platform REST Client",
+                "display_name": "Platform REST client",
                 "short_desc": "The Platform API REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("UnstructuredRestClient::UnstructuredPlatformRestClientIo"),
@@ -492,7 +492,7 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "file_data": {
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "Document content to partition",
                 "desc": "Raw content of the document to partition — a PDF, DOCX, PPTX, XLSX, "
                     "image, email or any other format Unstructured supports.\n\n"
@@ -554,7 +554,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "parent_id": {
-                "display_name": "Parent Element ID",
+                "display_name": "Parent element ID",
                 "short_desc": "ID of the element this one is nested under",
                 "desc": "`element_id` of the element this one is nested under, normally the "
                     "`Title` that heads the section.  Use it to rebuild the document "
@@ -562,7 +562,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "category_depth": {
-                "display_name": "Category Depth",
+                "display_name": "Category depth",
                 "short_desc": "Nesting depth of the element's category",
                 "desc": "Nesting depth of the element within its category; `0` is the "
                     "outermost heading or list level.",
@@ -577,7 +577,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "image_base64": {
-                "display_name": "Image Data",
+                "display_name": "Image data",
                 "short_desc": "Base64-encoded image extracted from the element",
                 "desc": "Base64-encoded image data for the element, returned only for the "
                     "element types named in `extract_image_block_types`.",
@@ -604,21 +604,21 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "emphasized_text_contents": {
-                "display_name": "Emphasized Text",
+                "display_name": "Emphasized text",
                 "short_desc": "Emphasized runs of text in the element",
                 "desc": "Runs of text that carry emphasis (bold, italic) in the source "
                     "document.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "emphasized_text_tags": {
-                "display_name": "Emphasis Tags",
+                "display_name": "Emphasis tags",
                 "short_desc": "Emphasis markers for the emphasized text runs",
                 "desc": "Emphasis markers corresponding to `emphasized_text_contents`, for "
                     "example `b` and `i`.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "orig_elements": {
-                "display_name": "Original Elements",
+                "display_name": "Original elements",
                 "short_desc": "Compressed elements a chunk was built from",
                 "desc": "The elements consolidated to form a `CompositeElement` chunk, as a "
                     "compressed base64 string.  Returned only when a chunking strategy is "
@@ -632,7 +632,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "Last modification timestamp of the source document",
                 "desc": "Last modification timestamp reported for the source document.",
                 "type": AbstractDataProviderTypeMap."*date",

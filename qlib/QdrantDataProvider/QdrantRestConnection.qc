@@ -53,7 +53,7 @@ public class QdrantRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("QdrantDataProvider",
             "QdrantRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Qdrant REST Connection",
+            "display_name": "Qdrant REST connection",
             "short_desc": "A connection to a Qdrant vector database server",
             "desc": "A connection to a Qdrant vector database server",
             "cls": Class::forName("QdrantRestConnection"),

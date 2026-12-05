@@ -122,7 +122,7 @@ public class ElevenLabsGetDubbingResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "target_languages": {
-                "display_name": "Target Languages",
+                "display_name": "Target languages",
                 "short_desc": "List of target languages",
                 "desc": "The list of target languages for the dubbing project",
                 "type": new SoftListDataType(AbstractDataProviderTypeMap."string", True),

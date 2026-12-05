@@ -412,7 +412,7 @@
           "message": "Lista obiektów kontaktów do utworzenia i powiązania z tym leadem. Każdy kontakt może zawierać pola `name`, `title`, `emails` i `phones`"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Adresy e-mail"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Nazwa stanu lub prowincji lub skrót"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
+          "source": "Zip code",
           "message": "Kod pocztowy"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Stanowisko kontaktu"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Adresy e-mail"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Nowe stanowisko kontaktu"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Adresy e-mail"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Wartość pieniężna szansy sprzedaży w centach (np. 10000 = $100.00)"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "Główny kontakt dla tej szansy sprzedaży"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Value Currency",
+          "source": "Value currency",
           "message": "Waluta wartości"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "Użytkownik, do którego ma zostać przypisana ta szansa sprzedaży"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.display_name": {
-          "source": "Date Won",
+          "source": "Date won",
           "message": "Data wygrania"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Data wygrania w formacie RRRR-MM-DD"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.display_name": {
-          "source": "Date Lost",
+          "source": "Date lost",
           "message": "Data przegrania"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Nowa wartość pieniężna w centach"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "Filtruj szanse sprzedaży według leada, do którego należą"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.display_name": {
-          "source": "Status Type",
+          "source": "Status type",
           "message": "Typ statusu"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Lead, z którym ma zostać powiązane zadanie"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Typ zadania"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Termin wykonania zadania w formacie RRRR-MM-DD"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Przypisano do"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "Zadanie do zaktualizowania"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Przypisano do"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Nowy termin w formacie RRRR-MM-DD"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "Czy ukończone"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "Filtruj zadania według powiązanego leada"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Typ zadania"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Zadanie połączenia wychodzącego"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
+          "source": "Is complete",
           "message": "Czy ukończone"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Filtruj zadania według stanu ukończenia"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Przypisano do"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.short_desc": {
@@ -1868,7 +1868,7 @@
           "message": "Czas trwania połączenia w sekundach"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Numer telefonu"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.short_desc": {
@@ -2160,7 +2160,7 @@
           "message": "Temat wiadomości e-mail"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Treść tekstowa"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "Lead, z którym ma zostać powiązany SMS"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.display_name": {
-          "source": "Local Phone",
+          "source": "Local phone",
           "message": "Telefon lokalny"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "Lokalny numer telefonu, z którego ma zostać wysłany SMS"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.display_name": {
-          "source": "Remote Phone",
+          "source": "Remote phone",
           "message": "Telefon zdalny"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.short_desc": {

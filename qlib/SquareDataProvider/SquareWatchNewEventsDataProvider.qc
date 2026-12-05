@@ -40,7 +40,7 @@ public class SquareWatchNewEventsDataProvider inherits SquareWatchDataProviderBa
         #! Constructor options specific to Watch New Events
         const WatchNewEventsConstructorOptions = WatchConstructorOptions + {
             "event_types": <DataProviderOptionInfo>{
-                "display_name": "Event Types",
+                "display_name": "Event types",
                 "short_desc": "Square event types to watch",
                 "type": new ListDataType("EventTypes", SoftStringType, True),
                 "desc": "List of Square event types to watch (e.g. 'payment.created', "

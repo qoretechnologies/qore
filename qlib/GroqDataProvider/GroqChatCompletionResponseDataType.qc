@@ -46,12 +46,12 @@ public class GroqChatResponseMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "executed_tools": {
-                "display_name": "Executed Tools",
+                "display_name": "Executed tools",
                 "desc": "Built-in tools executed by Compound models.",
                 "type": new ListDataType("GroqExecutedTools", AbstractDataProviderTypeMap."hash", True),
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "desc": "List of tool invocations emitted by the assistant, if any.",
                 "type": new ListDataType("GroqChatToolCallList",
                     new GroqChatToolCallDataType(), True),
@@ -88,7 +88,7 @@ public class GroqChatChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "desc": "Per-token log-probability information (only returned when requested).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -123,24 +123,24 @@ public class GroqUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "prompt_time": {
-                "display_name": "Prompt Time (seconds)",
+                "display_name": "Prompt time (seconds)",
                 "desc": "Wall-clock seconds Groq spent encoding the prompt — LPU performance "
                     "instrumentation.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "completion_time": {
-                "display_name": "Completion Time (seconds)",
+                "display_name": "Completion time (seconds)",
                 "desc": "Wall-clock seconds Groq spent generating the completion.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "total_time": {
-                "display_name": "Total Time (seconds)",
+                "display_name": "Total time (seconds)",
                 "desc": "Wall-clock seconds Groq spent on the full request (prompt + "
                     "completion).",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "queue_time": {
-                "display_name": "Queue Time (seconds)",
+                "display_name": "Queue time (seconds)",
                 "desc": "Wall-clock seconds the request spent queued before processing began.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
@@ -181,13 +181,13 @@ public class GroqChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "system_fingerprint": {
-                "display_name": "System Fingerprint",
+                "display_name": "System fingerprint",
                 "desc": "Opaque identifier of the backend model+config combination that served "
                     "this request.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "x_groq": {
-                "display_name": "Groq Internal Metadata",
+                "display_name": "Groq internal metadata",
                 "desc": "Groq-specific metadata returned on every response (e.g. `id`).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },

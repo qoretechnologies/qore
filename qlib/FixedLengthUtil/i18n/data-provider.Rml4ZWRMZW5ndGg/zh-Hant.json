@@ -28,7 +28,7 @@
           "message": "從特定檔案位置讀取定長檔案資料"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "Input Location",
+          "source": "Input location",
           "message": "輸入位置"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "定長資料的路徑；與 \"stream\" 互斥；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 解析"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "記錄說明"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "定長記錄規格雜湊"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input Stream",
+          "source": "Input stream",
           "message": "輸入串流"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
@@ -76,7 +76,7 @@
           "message": "用於解析 `date` 欄位的預設日期格式；有關此選項的詳細資訊，請參閱 [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask)（例如：`DD/MM/YYYY HH:mm:SS`）"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "輸入字元編碼"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -88,7 +88,7 @@
           "message": "輸入檔案（及輸出資料）的字元編碼"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "編碼錯誤"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "引發錯誤"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -116,7 +116,7 @@
           "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "不經檢查而保留"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -124,7 +124,7 @@
           "message": "將文字依讀取時的樣子保留為輸入編碼，不經檢查"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.short_desc": {
@@ -136,7 +136,7 @@
           "message": "行尾字元；若未指定，將自動偵測行尾字元"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "忽略空白行"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -160,7 +160,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設格式，以字串表示千位分隔符號，後接小數點分隔符號（例如：歐陸數字格式為 `.,`）"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "時區地區"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -184,7 +184,7 @@
           "message": "將定長檔案資料寫入特定檔案位置"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output Path",
+          "source": "Output path",
           "message": "輸出路徑"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "定長資料的路徑；與 \"stream\" 互斥；輸出位置透過呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9 處理"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "記錄說明"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "定長記錄規格雜湊"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "輸出串流"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -232,7 +232,7 @@
           "message": "`date` 值輸出格式化的預設遮罩；有關更多資訊，請參閱 [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "字元編碼"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -244,7 +244,7 @@
           "message": "資料的輸出字元編碼"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "行尾字元"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -256,7 +256,7 @@
           "message": "行尾 / 記錄結尾字元；若未提供，將使用目前平台的標準"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.display_name": {
-          "source": "File Flags",
+          "source": "File flags",
           "message": "檔案旗標"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "寫入器檔案開啟的其他旗標；預設使用 `O_WRONLY | O_CREAT`；使用 `O_EXCL` 確保不覆寫目標，使用 `O_TRUNC` 替換任何現有檔案，或使用 `O_APPEND` 附加到現有檔案"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "輸出數字格式"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -280,7 +280,7 @@
           "message": "`int`、`float` 和 `number` 欄位的預設輸出格式；這是一個包含 1 到 3 個欄位的數字格式字串，格式如下：*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]；例如：`\".,3\"`（= 千分位分隔符號為 `.`、小數點分隔符號為 `,`，小數點後 3 位數字）"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.display_name": {
-          "source": "Truncate Long Fields",
+          "source": "Truncate long fields",
           "message": "截斷過長欄位"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.short_desc": {
@@ -292,7 +292,7 @@
           "message": "控制當輸出欄位值大於其指定的 `length` 時是否截斷；預設值為 `false`"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.display_name": {
-          "source": "Convert Tabs to Spaces",
+          "source": "Convert tabs to spaces",
           "message": "將定位字元轉換為空格"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.short_desc": {

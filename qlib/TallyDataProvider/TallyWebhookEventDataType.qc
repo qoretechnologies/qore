@@ -52,7 +52,7 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 "desc": "The type of webhook event; the only valid value is `FORM_RESPONSE`",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form Response"},
+                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form response"},
                 ),
             },
             "deliveryStatus": {
@@ -80,7 +80,7 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "retry": {
-                "display_name": "Retry Count",
+                "display_name": "Retry count",
                 "short_desc": "Number of delivery attempts",
                 "desc": "The number of times this event has been retried",
                 "type": AbstractDataProviderTypeMap."*int",

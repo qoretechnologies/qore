@@ -40,7 +40,7 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "n_bins": <DataProviderOptionInfo>{
-                "display_name": "Number of Bins",
+                "display_name": "Number of bins",
                 "short_desc": "Number of histogram bins",
                 "desc": "The number of bins to divide the value range into; more bins "
                     "show finer detail but need more data to be meaningful; "
@@ -49,7 +49,7 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
                 "example_value": 10,
             },
             "bin_method": <DataProviderOptionInfo>{
-                "display_name": "Binning Method",
+                "display_name": "Binning method",
                 "short_desc": "Method used to determine bin boundaries",
                 "desc": "How to determine bin boundaries: `uniform` (equal-width) or "
                     "`quantile` (equal-count)",

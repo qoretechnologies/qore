@@ -293,7 +293,7 @@ public class GitLabNewCommitDataProvider inherits GitLabWatchDataProviderBase {
         #! Constructor options
         const ConstructorOptions = WatchConstructorOptions + {
             "ref_name": <DataProviderOptionInfo>{
-                "display_name": "Branch or Tag",
+                "display_name": "Branch or tag",
                 "short_desc": "Watch this branch or tag instead of the default branch",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The branch or tag to watch; the project's default branch when unset",
@@ -315,7 +315,7 @@ public class GitLabNewCommitDataProvider inherits GitLabWatchDataProviderBase {
                 "desc": "Only report commits whose author name matches this value",
             },
             "withStats": <DataProviderOptionInfo>{
-                "display_name": "With Stats",
+                "display_name": "With stats",
                 "short_desc": "Include the lines added and removed by each commit",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Include the lines added and removed by each commit in the event",
@@ -618,7 +618,7 @@ public class GitLabNewMergeRequestDataProvider inherits GitLabWatchDataProviderB
         #! Constructor options
         const ConstructorOptions = WatchConstructorOptions + {
             "target_branch": <DataProviderOptionInfo>{
-                "display_name": "Target Branch",
+                "display_name": "Target branch",
                 "short_desc": "Only report merge requests targeting this branch",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Only report merge requests whose target branch is this one",

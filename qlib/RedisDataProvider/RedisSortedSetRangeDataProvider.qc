@@ -158,21 +158,21 @@ public class RedisSortedSetRangeRequestDataType inherits DataProvider::HashDataT
                 "example_value": -1,
             },
             "min": {
-                "display_name": "Min Score",
+                "display_name": "Min score",
                 "short_desc": "Minimum score",
                 "desc": "Min score for ZRANGEBYSCORE (default: '-inf')",
                 "type": AutoType,
                 "example_value": 0,
             },
             "max": {
-                "display_name": "Max Score",
+                "display_name": "Max score",
                 "short_desc": "Maximum score",
                 "desc": "Max score for ZRANGEBYSCORE (default: '+inf')",
                 "type": AutoType,
                 "example_value": 100,
             },
             "withscores": {
-                "display_name": "With Scores?",
+                "display_name": "With scores?",
                 "short_desc": "Include scores",
                 "desc": "Include scores in response",
                 "type": SoftBoolOrNothingType,
@@ -208,7 +208,7 @@ public class RedisSortedSetRangeResponseDataType inherits DataProvider::HashData
                 "type": SoftListOrNothingType,
             },
             "members_with_scores": {
-                "display_name": "Members With Scores",
+                "display_name": "Members with scores",
                 "short_desc": "Members with their scores",
                 "desc": "List of {member, score} hashes",
                 "type": SoftListOrNothingType,

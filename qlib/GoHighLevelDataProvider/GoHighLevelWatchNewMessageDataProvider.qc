@@ -86,7 +86,7 @@ public class GoHighLevelMessageDataType inherits HashDataType {
             },
             "dateAdded": {
                 "type": DateOrNothingType,
-                "display_name": "Date Added",
+                "display_name": "Date added",
                 "short_desc": "Timestamp when the message was created",
                 "desc": "Timestamp when the message was created",
             },

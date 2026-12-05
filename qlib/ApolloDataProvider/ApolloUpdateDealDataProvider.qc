@@ -50,13 +50,13 @@ public class ApolloUpdateDealRequestDataType inherits HashDataType {
             },
             "closed_date": {
                 "type": StringOrNothingType,
-                "display_name": "Closed Date",
+                "display_name": "Closed date",
                 "short_desc": "The new expected close date",
                 "desc": "The new expected close date of the deal",
             },
             "stage_name": {
                 "type": StringOrNothingType,
-                "display_name": "Stage Name",
+                "display_name": "Stage name",
                 "short_desc": "The new stage name",
                 "desc": "The new stage name of the deal",
             },

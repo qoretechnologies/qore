@@ -30,14 +30,14 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
         #! Constructor arguments
         const ConstructorOptions = {
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "The connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The connect timeout in milliseconds",
                 "default_value": Pop3Client::DefaultConnectTimeout.durationMilliseconds(),
             },
             "io_timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "The I/O timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The I/O timeout in milliseconds",
@@ -58,7 +58,7 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
                 "sensitive": True,
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Set an authorization token for an SASL XOAUTH2 login",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any authorization token to use for the connection; will be used for SASL XOAUTH2 "

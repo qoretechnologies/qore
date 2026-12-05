@@ -436,8 +436,8 @@
           "message": "Order returned entities by the specified field and direction (`[ASC]` or `[DESC]`). For example, `?order_by=id[ASC]`.\n\nValid fields for ordering: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",
@@ -896,8 +896,8 @@
           "message": "Order returned entities by the specified field and direction (`[ASC]` or `[DESC]`). For example, `?order_by=id[ASC]`.\n\nValid fields for ordering: `created_at`, `custom_data`, `description`, `id`, `image_url`, `name`, `status`, `tax_category`, and `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",
@@ -1488,8 +1488,8 @@
           "message": "Return entities where the price billing cycle frequency matches this value."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",
@@ -3716,8 +3716,8 @@
           "message": "Order returned entities by the specified field and direction (`[ASC]` or `[DESC]`). For example, `?order_by=id[ASC]`.\n\nValid fields for ordering: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",
@@ -3952,8 +3952,8 @@
           "message": "Order returned entities by the specified field and direction (`[ASC]` or `[DESC]`). For example, `?order_by=id[ASC]`.\n\nValid fields for ordering: `billed_at`, `created_at`, `id`, and `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",
@@ -5360,8 +5360,8 @@
           "message": "Order returned entities by the specified field and direction (`[ASC]` or `[DESC]`). For example, `?order_by=id[ASC]`.\n\nValid fields for ordering: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
-          "message": "Skip Count"
+          "source": "Skip count",
+          "message": "Skip count"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.short_desc": {
           "source": "Skip the count query, making a large listing cheaper",

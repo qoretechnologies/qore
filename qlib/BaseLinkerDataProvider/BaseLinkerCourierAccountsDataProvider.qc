@@ -22,7 +22,7 @@ public class BaseLinkerCourierAccountsDataProvider inherits BaseLinkerDataProvid
 
         const SearchOptions = {
             "courier_code": <DataProviderOptionInfo>{
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "BaseLinker courier code",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The courier whose accounts should be listed.",

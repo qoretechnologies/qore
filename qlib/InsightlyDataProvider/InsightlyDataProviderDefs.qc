@@ -71,7 +71,7 @@ public namespace InsightlyDataProvider {
     public const VisibleToAllowedValues = (
         <AllowedValueInfo>{"value": "EVERYONE", "display_name": "Everyone",
             "desc": "Visible to everyone"},
-        <AllowedValueInfo>{"value": "OWNER", "display_name": "Owner Only",
+        <AllowedValueInfo>{"value": "OWNER", "display_name": "Owner only",
             "desc": "Visible only to the owner"},
         <AllowedValueInfo>{"value": "TEAM", "display_name": "Team",
             "desc": "Visible to the owner's team"},
@@ -119,7 +119,7 @@ public namespace InsightlyDataProvider {
                 "`X-Total-Count` response header",
         },
         "updated_after_utc": <ActionOptionInfo>{
-            "display_name": "Updated After (UTC)",
+            "display_name": "Updated after (UTC)",
             "short_desc": "Only return records updated after this UTC timestamp",
             "type": AbstractDataProviderTypeMap."*date",
             "desc": "Only return records that were updated after the given UTC timestamp. "

@@ -55,7 +55,7 @@ public class KitUpdateSubscriberRequestDataType inherits HashDataType {
             },
             "fields": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A hash of custom field values to set on the subscriber",
             },

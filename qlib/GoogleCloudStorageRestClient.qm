@@ -356,18 +356,18 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "read_only",
-                            "display_name": "Read Only",
+                            "display_name": "Read only",
                             "desc": "Read buckets and objects; no writes (`devstorage.read_only`)",
                         },
                         <AllowedValueInfo>{
                             "value": "read_write",
-                            "display_name": "Read/Write",
+                            "display_name": "Read/write",
                             "desc": "Read and write buckets and objects (`devstorage.read_write`); "
                                 "this covers the entire object surface of this application",
                         },
                         <AllowedValueInfo>{
                             "value": "full_control",
-                            "display_name": "Full Control",
+                            "display_name": "Full control",
                             "desc": "Read and write buckets and objects and change their ACLs "
                                 "(`devstorage.full_control`)",
                         },

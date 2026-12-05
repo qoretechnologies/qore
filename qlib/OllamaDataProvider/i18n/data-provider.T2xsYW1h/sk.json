@@ -416,7 +416,7 @@
           "message": "Nástroj"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Volania nástrojov"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Hranica vzorkovania nucleus."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Keď je `True` (predvolené), vstupy dlhšie ako kontextové okno modelu sa skrátia. Keď je `False`, požiadavka namiesto toho skončí chybou."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.display_name": {
-          "source": "Model Options",
+          "source": "Model options",
           "message": "Možnosti modelu"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Hash runtime možností špecifických pre daný model. Rozšírenie špecifické pre Ollama; bežné kľúče zahŕňajú `num_ctx`, `num_thread`."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.display_name": {
-          "source": "Keep Alive",
+          "source": "Keep alive",
           "message": "Ponechať načítané (Keep Alive)"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.short_desc": {

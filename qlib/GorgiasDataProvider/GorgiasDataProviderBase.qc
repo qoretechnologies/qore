@@ -31,14 +31,14 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options for Gorgias data providers
         const BaseConstructorOptions = {
             "gorgiasrestclient": <DataProviderOptionInfo>{
-                "display_name": "Gorgias REST Client",
+                "display_name": "Gorgias REST client",
                 "short_desc": "The GorgiasRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "gorgiasrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Gorgias REST Client Options",
+                "display_name": "Gorgias REST client options",
                 "short_desc": "Options for creating a GorgiasRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a GorgiasRestClientIo object if one is not provided "

@@ -352,7 +352,7 @@
           "message": "Créer un nouveau contrat de prestataire ou de salarié dans Deel"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Type de contrat"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Un titre descriptif pour le contrat"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
+          "source": "Worker email",
           "message": "E-mail du travailleur"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Le montant monétaire pour le contrat (taux ou montant fixe)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
+          "source": "Payment cycle",
           "message": "Cycle de paiement"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Paiements bimensuels (toutes les deux semaines)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Périmètre du travail"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "L'identifiant unique du contrat à résilier"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
+          "source": "Termination reason",
           "message": "Motif de résiliation"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Le motif de la résiliation du contrat"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
+          "source": "Last day of work",
           "message": "Dernier jour de travail"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Contrats résiliés"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Type de contrat"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Le montant monétaire mis à jour pour le contrat"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Périmètre du travail"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "L'identifiant unique du contrat auquel cette feuille de temps appartient"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Date de soumission"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "La date de cette entrée de feuille de temps (format AAAA-MM-JJ)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Heures (quantité)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -868,7 +868,7 @@
           "message": "L'identifiant unique de l'entrée de feuille de temps à mettre à jour"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Heures (quantité)"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "L'identifiant unique de l'entrée de feuille de temps à rejeter"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Motif du rejet"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Feuilles de temps rejetées"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Date de début"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Filtrer les feuilles de temps à partir de cette date (format AAAA-MM-JJ)"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Date de fin"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Le code devise ISO 4217 (par ex. `USD`, `EUR`)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Date de soumission"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "L'identifiant unique de l'ajustement de facture à examiner"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
+          "source": "Review status",
           "message": "Statut de l'examen"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Filtrer les travailleurs par code pays (ISO 3166-1 alpha-2)"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
+          "source": "Employment status",
           "message": "Statut professionnel"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "L'identifiant unique du contrat pour cette demande de congé"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
+          "source": "Time-off type ID",
           "message": "ID du type de congé"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Factures annulées"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Date de début"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Filtrer les factures à partir de cette date (format AAAA-MM-JJ)"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Date de fin"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "L'identifiant unique de la demande de congé à rejeter"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Motif du rejet"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {

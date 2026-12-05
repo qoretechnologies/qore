@@ -48,7 +48,7 @@ public class InstantlyCampaignVariantDataType inherits HashDataType {
             },
             "v_disabled": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Variant Disabled",
+                "display_name": "Variant disabled",
                 "short_desc": "Whether this variant is disabled",
                 "desc": "If `True`, this variant will not be used for sending; by default all "
                     "variants are enabled",
@@ -91,7 +91,7 @@ public class InstantlyCampaignStepDataType inherits HashDataType {
             },
             "delay_unit": {
                 "type": StringOrNothingType,
-                "display_name": "Delay Unit",
+                "display_name": "Delay unit",
                 "short_desc": "Time unit for delay",
                 "desc": "The time unit for the `delay` value; defaults to `days`",
                 "allowed_values": (

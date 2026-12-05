@@ -388,7 +388,7 @@
           "message": "Hacer coincidir solo archivos de este tipo MIME; use `application/vnd.google-apps.folder` para enumerar carpetas"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "Incluir en papelera"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -424,7 +424,7 @@
           "message": "El orden de clasificación de los resultados, como una expresión `orderBy` de Drive"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID de unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Archivos de los que el usuario es propietario o que se han compartido directamente con él, en su propio `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "Una unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Archivos almacenados en la unidad compartida indicada en `drive_id`, que debe estar establecida"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "Mi unidad y todas las unidades compartidas"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Archivos compartidos con todo el dominio del usuario; requiere una cuenta de Google Workspace"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "Incluir unidades compartidas"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -604,7 +604,7 @@
           "message": "El identificador de Drive del documento nativo de Google que se va a exportar"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.display_name": {
-          "source": "Export Format",
+          "source": "Export format",
           "message": "Formato de exportación"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Portable Document Format; disponible para Docs, Sheets y Slides"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.display_name": {
-          "source": "Word Document (docx)",
+          "source": "Word document (docx)",
           "message": "Documento de Word (docx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC53b3JkcHJvY2Vzc2luZ21sLmRvY3VtZW50.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Documento de Microsoft Word `docx`; disponible para Docs"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.display_name": {
-          "source": "Excel Workbook (xlsx)",
+          "source": "Excel workbook (xlsx)",
           "message": "Libro de Excel (xlsx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5zcHJlYWRzaGVldG1sLnNoZWV0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Libro de Microsoft Excel `xlsx`; disponible para Sheets"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.display_name": {
-          "source": "PowerPoint Presentation (pptx)",
+          "source": "PowerPoint presentation (pptx)",
           "message": "Presentación de PowerPoint (pptx)"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOmFwcGxpY2F0aW9uL3ZuZC5vcGVueG1sZm9ybWF0cy1vZmZpY2Vkb2N1bWVudC5wcmVzZW50YXRpb25tbC5wcmVzZW50YXRpb24.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Valores separados por comas; disponible para Sheets, y exporta solo la primera hoja"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texto plano"
         },
         "app.R29vZ2xlRHJpdmU.action.ZXhwb3J0LWZpbGU.option.bWltZV90eXBl.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.short_desc": {
@@ -712,7 +712,7 @@
           "message": "El archivo a subir, incluidos su nombre, contenido y tipo MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R29vZ2xlRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "El contenido de reemplazo"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVwbGFjZS1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "El nombre para la nueva carpeta"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID de la carpeta principal"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2ZvbGRlcl9pZA.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "El identificador de Drive del archivo que se va a copiar"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nuevo nombre"
         },
         "app.R29vZ2xlRHJpdmU.action.Y29weS1maWxl.option.bmFtZQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "El identificador de Drive del archivo a renombrar; el archivo conserva su ID, su ubicación y su configuración de uso compartido"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nuevo nombre"
         },
         "app.R29vZ2xlRHJpdmU.action.cmVuYW1lLWZpbGU.option.bmFtZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "El identificador de Drive del archivo que se va a eliminar"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.display_name": {
-          "source": "Permanently Delete",
+          "source": "Permanently delete",
           "message": "Eliminar permanentemente"
         },
         "app.R29vZ2xlRHJpdmU.action.ZGVsZXRlLWZpbGU.option.cGVybWFuZW50bHlfZGVsZXRl.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Puede ver y modificar el archivo"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.display_name": {
-          "source": "Grantee Type",
+          "source": "Grantee type",
           "message": "Tipo de destinatario"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.dHlwZQ.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "El dominio al que se concederá acceso; obligatorio cuando `type` es `domain`"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "Enviar notificación"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.c2VuZF9ub3RpZmljYXRpb24.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "El nombre para el acceso directo; no es necesario que coincida con el nombre del archivo al que apunta"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.display_name": {
-          "source": "Target File ID",
+          "source": "Target file ID",
           "message": "ID del archivo de destino"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXNob3J0Y3V0.option.dGFyZ2V0X2lk.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Hacer coincidir solo archivos de este tipo MIME; use `application/vnd.google-apps.folder` para leer carpetas"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.display_name": {
-          "source": "Include Trashed",
+          "source": "Include trashed",
           "message": "Incluir en papelera"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV90cmFzaGVk.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "El orden de clasificación de los resultados, como una expresión `orderBy` de Drive"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive",
+          "source": "Shared drive",
           "message": "Unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Archivos de los que el usuario es propietario o que se han compartido directamente con él, en su propio `My Drive`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "One Shared Drive",
+          "source": "One shared drive",
           "message": "Una unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmRyaXZl.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Archivos almacenados en la unidad compartida indicada en `drive_id`, que debe estar establecida"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.display_name": {
-          "source": "My Drive and All Shared Drives",
+          "source": "My Drive and all shared drives",
           "message": "Mi unidad y todas las unidades compartidas"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y29ycG9yYQ.allowed-value.c3RyaW5nOmFsbERyaXZlcw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Archivos compartidos con todo el dominio del usuario; requiere una cuenta de Google Workspace"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.display_name": {
-          "source": "Include Shared Drives",
+          "source": "Include shared drives",
           "message": "Incluir unidades compartidas"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.aW5jbHVkZV9zaGFyZWRfZHJpdmVz.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Reportar solo los elementos contenidos directamente en esta carpeta.\n\nLa fuente de cambios de Drive cubre toda la unidad y no se puede limitar en el servidor, por lo que esto filtra lo que llega en lugar de lo que se recupera. Déjelo sin definir para monitorear todo lo que la conexión pueda ver"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID de unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Reportar solo los elementos contenidos directamente en esta carpeta.\n\nLa fuente de cambios de Drive cubre toda la unidad y no se puede limitar en el servidor, por lo que esto filtra lo que llega en lugar de lo que se recupera. Déjelo sin definir para monitorear todo lo que la conexión pueda ver"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Shared Drive ID",
+          "source": "Shared drive ID",
           "message": "ID de unidad compartida"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {

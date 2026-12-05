@@ -436,7 +436,7 @@
           "message": "Numéro de téléphone du client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.TW9iaWxlTnVtYmVy.display_name": {
-          "source": "Mobile Number",
+          "source": "Mobile number",
           "message": "Numéro de mobile"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.TW9iaWxlTnVtYmVy.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Numéro de téléphone du client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.TW9iaWxlTnVtYmVy.display_name": {
-          "source": "Mobile Number",
+          "source": "Mobile number",
           "message": "Numéro de mobile"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.TW9iaWxlTnVtYmVy.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Indique si le client est soumis aux taxes"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.U3RvcENyZWRpdA.display_name": {
-          "source": "Stop Credit",
+          "source": "Stop credit",
           "message": "Bloquer le crédit"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.U3RvcENyZWRpdA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "L'unité de mesure (par ex., 'Each', 'Box', 'Kg')"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.RGVmYXVsdFB1cmNoYXNlUHJpY2U.display_name": {
-          "source": "Default Purchase Price",
+          "source": "Default purchase price",
           "message": "Prix d'achat par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.RGVmYXVsdFB1cmNoYXNlUHJpY2U.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Le prix d'achat par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.RGVmYXVsdFNlbGxQcmljZQ.display_name": {
-          "source": "Default Sell Price",
+          "source": "Default sell price",
           "message": "Prix de vente par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.RGVmYXVsdFNlbGxQcmljZQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Le prix de vente par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNTZWxsYWJsZQ.display_name": {
-          "source": "Is Sellable",
+          "source": "Is sellable",
           "message": "Est vendable"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNTZWxsYWJsZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Indique si le produit peut être vendu"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNQdXJjaGFzYWJsZQ.display_name": {
-          "source": "Is Purchasable",
+          "source": "Is purchasable",
           "message": "Est achetable"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNQdXJjaGFzYWJsZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Indique si le produit peut être acheté"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNBc3NlbWJsZWRQcm9kdWN0.display_name": {
-          "source": "Is Assembled Product",
+          "source": "Is assembled product",
           "message": "Est un produit assemblé"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.SXNBc3NlbWJsZWRQcm9kdWN0.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Le code-barres du produit"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.RGVmYXVsdFB1cmNoYXNlUHJpY2U.display_name": {
-          "source": "Default Purchase Price",
+          "source": "Default purchase price",
           "message": "Prix d'achat par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.RGVmYXVsdFB1cmNoYXNlUHJpY2U.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Le prix d'achat par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.RGVmYXVsdFNlbGxQcmljZQ.display_name": {
-          "source": "Default Sell Price",
+          "source": "Default sell price",
           "message": "Prix de vente par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.RGVmYXVsdFNlbGxQcmljZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Le prix de vente par défaut"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.SXNTZWxsYWJsZQ.display_name": {
-          "source": "Is Sellable",
+          "source": "Is sellable",
           "message": "Est vendable"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.SXNTZWxsYWJsZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Indique si le produit peut être vendu"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.SXNQdXJjaGFzYWJsZQ.display_name": {
-          "source": "Is Purchasable",
+          "source": "Is purchasable",
           "message": "Est achetable"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.SXNQdXJjaGFzYWJsZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Commande en attente de réapprovisionnement"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.display_name": {
-          "source": "Sales Order Lines",
+          "source": "Sales order lines",
           "message": "Lignes de commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Le numéro de ligne dans la commande"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRheA.display_name": {
-          "source": "Line Tax",
+          "source": "Line tax",
           "message": "Taxe de ligne"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRheA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Adresse de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlTdWJ1cmI.display_name": {
-          "source": "Delivery Suburb",
+          "source": "Delivery suburb",
           "message": "Quartier de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlTdWJ1cmI.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Quartier de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlDaXR5.display_name": {
-          "source": "Delivery City",
+          "source": "Delivery city",
           "message": "Ville de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlDaXR5.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Région ou État de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlDb3VudHJ5.display_name": {
-          "source": "Delivery Country",
+          "source": "Delivery country",
           "message": "Pays de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlDb3VudHJ5.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Pays de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlQb3N0Q29kZQ.display_name": {
-          "source": "Delivery Post Code",
+          "source": "Delivery post code",
           "message": "Code postal de livraison"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlQb3N0Q29kZQ.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Récupérer des informations détaillées sur une commande client spécifique."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Z2V0LXNhbGVzLW9yZGVy.option.Z3VpZA.display_name": {
-          "source": "Sales Order GUID",
+          "source": "Sales order GUID",
           "message": "GUID de la commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Z2V0LXNhbGVzLW9yZGVy.option.Z3VpZA.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Mettre à jour une commande client existante dans Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Z3VpZA.display_name": {
-          "source": "Sales Order GUID",
+          "source": "Sales order GUID",
           "message": "GUID de la commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Z3VpZA.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Commentaires ou notes pour cette commande"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.display_name": {
-          "source": "Sales Order Lines",
+          "source": "Sales order lines",
           "message": "Lignes de commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Le numéro de ligne dans la commande"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRheA.display_name": {
-          "source": "Line Tax",
+          "source": "Line tax",
           "message": "Taxe de ligne"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRheA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Supprimer une commande client d'Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.Z3VpZA.display_name": {
-          "source": "Sales Order GUID",
+          "source": "Sales order GUID",
           "message": "GUID de la commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.Z3VpZA.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Marquer une commande client comme terminée dans Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y29tcGxldGUtc2FsZXMtb3JkZXI.option.Z3VpZA.display_name": {
-          "source": "Sales Order GUID",
+          "source": "Sales order GUID",
           "message": "GUID de la commande client"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y29tcGxldGUtc2FsZXMtb3JkZXI.option.Z3VpZA.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "Le client pour cet avoir. Doit inclure `Guid` (le GUID du client)"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZU51bWJlcg.display_name": {
-          "source": "Credit Note Number",
+          "source": "Credit note number",
           "message": "Numéro de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZU51bWJlcg.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Le numéro de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZURhdGU.display_name": {
-          "source": "Credit Note Date",
+          "source": "Credit note date",
           "message": "Date de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZURhdGU.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "La date de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.display_name": {
-          "source": "Credit Note Lines",
+          "source": "Credit note lines",
           "message": "Lignes de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Commentaires pour cet élément (longueur maximale = 1024 caractères)"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UHJpY2U.display_name": {
-          "source": "Credit Price",
+          "source": "Credit price",
           "message": "Prix de crédit"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UHJpY2U.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Récupérer des informations détaillées sur un avoir spécifique."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Z2V0LWNyZWRpdC1ub3Rl.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Z2V0LWNyZWRpdC1ub3Rl.option.Z3VpZA.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Mettre à jour un avoir existant dans Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Z3VpZA.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "L'identifiant unique (GUID) de l'avoir à mettre à jour"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.display_name": {
-          "source": "Credit Note Lines",
+          "source": "Credit note lines",
           "message": "Lignes de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Commentaires pour cet élément (longueur maximale = 1024 caractères)"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UHJpY2U.display_name": {
-          "source": "Credit Price",
+          "source": "Credit price",
           "message": "Prix de crédit"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UHJpY2U.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Supprimer un avoir d'Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLWNyZWRpdC1ub3Rl.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLWNyZWRpdC1ub3Rl.option.Z3VpZA.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Marquer un avoir comme terminé dans Unleashed."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y29tcGxldGUtY3JlZGl0LW5vdGU.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y29tcGxldGUtY3JlZGl0LW5vdGU.option.Z3VpZA.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Créer une nouvelle ligne d'article sur un avoir existant."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Mettre à jour une ligne existante sur un avoir."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Supprimer une ligne d'un avoir."
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.display_name": {
-          "source": "Credit Note GUID",
+          "source": "Credit note GUID",
           "message": "GUID de l'avoir"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.ZGVsZXRlLWNyZWRpdC1ub3RlLWxpbmU.option.Z3VpZA.short_desc": {

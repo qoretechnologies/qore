@@ -484,7 +484,7 @@
           "message": "모바일 애플리케이션의 식별자"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.YXBwX3VyaV9wYXRo.display_name": {
-          "source": "App URI Path",
+          "source": "App URI path",
           "message": "앱 URI 경로"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.YXBwX3VyaV9wYXRo.short_desc": {
@@ -496,7 +496,7 @@
           "message": "앱 내로 라우팅할 경로(예: `/store?id=123456`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.display_name": {
-          "source": "Install Type",
+          "source": "Install type",
           "message": "설치 유형"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.short_desc": {
@@ -508,15 +508,15 @@
           "message": "앱이 설치되지 않은 경우의 동작을 제어합니다"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOm5vX2luc3RhbGw.display_name": {
-          "source": "No Install",
+          "source": "No install",
           "message": "설치 없음"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOmF1dG9faW5zdGFsbA.display_name": {
-          "source": "Auto Install",
+          "source": "Auto install",
           "message": "자동 설치"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOnByb21vdGVfaW5zdGFsbA.display_name": {
-          "source": "Promote Install",
+          "source": "Promote install",
           "message": "설치 프로모션"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF91cmw.display_name": {
@@ -652,7 +652,7 @@
           "message": "클릭 요약을 검색할 bitlink ID (예: `bit.ly/abc123`)"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdA.display_name": {
-          "source": "Time Unit",
+          "source": "Time unit",
           "message": "시간 단위"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdA.short_desc": {
@@ -684,7 +684,7 @@
           "message": "월"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdHM.display_name": {
-          "source": "Number of Units",
+          "source": "Number of units",
           "message": "단위 수"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdHM.short_desc": {
@@ -708,7 +708,7 @@
           "message": "브랜드 URL 생성을 위해 기존 bitlink에 사용자 정의 백하프(슬러그) 추가"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWN1c3RvbS1iaXRsaW5r.option.Y3VzdG9tX2JpdGxpbms.display_name": {
-          "source": "Custom Bitlink",
+          "source": "Custom bitlink",
           "message": "맞춤 Bitlink"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWN1c3RvbS1iaXRsaW5r.option.Y3VzdG9tX2JpdGxpbms.short_desc": {
@@ -768,7 +768,7 @@
           "message": "키워드로 검색"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9hZnRlcg.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "생성일 이후"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9hZnRlcg.short_desc": {
@@ -776,7 +776,7 @@
           "message": "생성일별 필터링"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "생성일 이전"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9iZWZvcmU.short_desc": {
@@ -804,7 +804,7 @@
           "message": "보관됨"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.YXJjaGl2ZWQ.allowed-value.c3RyaW5nOm9mZg.display_name": {
-          "source": "Not Archived",
+          "source": "Not archived",
           "message": "보관되지 않음"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.YXJjaGl2ZWQ.allowed-value.c3RyaW5nOmJvdGg.display_name": {
@@ -812,7 +812,7 @@
           "message": "양방향"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.display_name": {
-          "source": "Custom Bitlink",
+          "source": "Custom bitlink",
           "message": "맞춤 Bitlink"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.short_desc": {
@@ -820,11 +820,11 @@
           "message": "사용자 지정 백하프 필터링"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOm9u.display_name": {
-          "source": "Has Custom",
+          "source": "Has custom",
           "message": "사용자 지정 있음"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOm9mZg.display_name": {
-          "source": "No Custom",
+          "source": "No custom",
           "message": "사용자 지정 없음"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOmJvdGg.display_name": {
@@ -952,7 +952,7 @@
           "message": "그룹을 이동할 조직의 GUID"
         },
         "app.Qml0bHk.action.dXBkYXRlLWdyb3Vw.option.YnNkcw.display_name": {
-          "source": "Branded Short Domains",
+          "source": "Branded short domains",
           "message": "브랜디드 단축 도메인"
         },
         "app.Qml0bHk.action.dXBkYXRlLWdyb3Vw.option.YnNkcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "QR 코드의 대상 URL. `long_url` 또는 `bitlink_id` 중 하나는 반드시 제공되어야 합니다"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.display_name": {
-          "source": "Render Customizations",
+          "source": "Render customizations",
           "message": "렌더링 맞춤설정"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "색상 및 도트 패턴을 포함한 QR 코드 모양 맞춤설정"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "배경 색상"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "16진수 색상 코드(알파 채널 포함, 예: `\"#FFFFFFFF\"`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.display_name": {
-          "source": "Dot Pattern Color",
+          "source": "Dot pattern color",
           "message": "점 패턴 색상"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "16진수 문자열로 지정된 QR 코드 점 패턴의 색상 (예: `\"#000000FF\"`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.display_name": {
-          "source": "Dot Pattern Type",
+          "source": "Dot pattern type",
           "message": "점 패턴 유형"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "QR 코드의 제목, 대상, 모양 또는 보관 상태 업데이트"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "QR 코드 ID"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "QR 코드의 대상 URL. `long_url` 또는 `bitlink_id` 중 하나는 반드시 제공되어야 합니다"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.display_name": {
-          "source": "Render Customizations",
+          "source": "Render customizations",
           "message": "렌더링 맞춤설정"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "QR 코드의 업데이트된 모양 사용자 지정 설정"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "배경 색상"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "16진수 색상 코드(알파 채널 포함, 예: `\"#FFFFFFFF\"`)"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.display_name": {
-          "source": "Dot Pattern Color",
+          "source": "Dot pattern color",
           "message": "점 패턴 색상"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "16진수 문자열로 지정된 QR 코드 점 패턴의 색상 (예: `\"#000000FF\"`)"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.display_name": {
-          "source": "Dot Pattern Type",
+          "source": "Dot pattern type",
           "message": "점 패턴 유형"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "선택적 필터링을 사용하여 그룹의 QR 코드 목록 조회"
         },
         "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "QR 코드 ID"
         },
         "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.cXJjb2RlX2lk.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "ID로 단일 QR 코드 조회"
         },
         "app.Qml0bHk.action.Z2V0LXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "QR 코드 ID"
         },
         "app.Qml0bHk.action.Z2V0LXFyLWNvZGU.option.cXJjb2RlX2lk.short_desc": {

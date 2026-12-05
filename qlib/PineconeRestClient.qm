@@ -435,7 +435,7 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
                     RestConnection::ConnectionScheme.options.oauth2_grant_type, {
                         "default_value": "client_credentials",
                         "allowed_values": (
-                            <AllowedValueInfo>{"value": "client_credentials", "display_name": "Client Credentials"},
+                            <AllowedValueInfo>{"value": "client_credentials", "display_name": "Client credentials"},
                         ),
                     }),
                 "oauth2_token_url": connection_option_override(

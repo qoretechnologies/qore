@@ -37,14 +37,14 @@ public class OneDriveCreateUploadSessionRequestDataType inherits HashDataType {
                 "example_value": "large-file.zip",
             },
             "parent_id": {
-                "display_name": "Parent Folder ID",
+                "display_name": "Parent folder ID",
                 "short_desc": "The parent folder ID",
                 "desc": "The ID of the parent folder. If omitted, the file is uploaded to the drive root",
                 "type": AbstractDataProviderTypeMap."*string",
                 "ref_data": "folders",
             },
             "conflict_behavior": {
-                "display_name": "Conflict Behavior",
+                "display_name": "Conflict behavior",
                 "short_desc": "How to handle naming conflicts",
                 "desc": "The conflict resolution behavior if a file with the same name exists:\n"
                     "- `rename`: automatically rename the new file\n"

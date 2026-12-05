@@ -132,7 +132,7 @@ public class Cin7CoreAddSalePackRequestDataType inherits HashDataType {
             },
             "PickDate": {
                 "type": DateOrNothingType,
-                "display_name": "Pick Date",
+                "display_name": "Pick date",
                 "short_desc": "Pick date",
                 "desc": "The date the items were picked",
             },

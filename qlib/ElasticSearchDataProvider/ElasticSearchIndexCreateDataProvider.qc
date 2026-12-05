@@ -139,7 +139,7 @@ public class ElasticSearchIndexCreateRequestDataType inherits ElasticSearchIndex
             },
             "wait_for_active_shards": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Wait For Active Shards",
+                "display_name": "Wait for active shards",
                 "short_desc": "Required active shards",
                 "desc": "The number of shard copies that must be active before proceeding with the operation. "
                     "Set to `all` or any positive integer up to the total number of shards in the "
@@ -148,7 +148,7 @@ public class ElasticSearchIndexCreateRequestDataType inherits ElasticSearchIndex
             },
             "master_timeout": {
                 "type": StringOrNothingType,
-                "display_name": "Master Timeout",
+                "display_name": "Master timeout",
                 "short_desc": "Master node timeout",
                 "desc": "Period to wait for a connection to the master node (default `30s`). If no response is "
                     "received before the timeout expires, the request fails and returns an error",
@@ -203,7 +203,7 @@ public class ElasticSearchIndexCreateResponseDataType inherits ElasticSearchAckn
         const Fields = {
             "shards_acknowledged": {
                 "type": BoolType,
-                "display_name": "Shards Acknowledged?",
+                "display_name": "Shards acknowledged?",
                 "short_desc": "Shards started in time",
                 "desc": "Indicates whether the requisite number of shard copies were started for each shard in the "
                     "index before timing out",

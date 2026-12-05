@@ -92,7 +92,7 @@ public const DebugMcpFields = {
         "desc": "The arguments of the script, as strings",
     },
     "define": {
-        "display_name": "Parse Defines",
+        "display_name": "Parse defines",
         "type": AbstractDataProviderTypeMap."*softlist",
         "desc": "Parse defines of the script, each as `name` or `name=value`",
     },
@@ -132,7 +132,7 @@ public const DebugMcpFields = {
         "example_value": "count > 10",
     },
     "hit_condition": {
-        "display_name": "Hit Condition",
+        "display_name": "Hit condition",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "When the breakpoint pauses a thread, or a logpoint logs, by the number of times that it is reached "
             "(for a data breakpoint, the number of changes with its condition true): "
@@ -142,7 +142,7 @@ public const DebugMcpFields = {
         "example_value": ">= 3",
     },
     "log_message": {
-        "display_name": "Log Message",
+        "display_name": "Log message",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "A message that the breakpoint logs instead of pausing a thread (a logpoint), with expressions in "
             "braces, as `count={count}`; the messages are given in `logOutput` of the reports of the tools",
@@ -162,7 +162,7 @@ public const DebugMcpFields = {
         "example_value": "h.lines[1]",
     },
     "max_elements": {
-        "display_name": "Maximum Elements",
+        "display_name": "Maximum elements",
         "type": AbstractDataProviderTypeMap."*int",
         "desc": "The most elements and keys in all that the watched value can have, at most 100000 (the default); a "
             "data breakpoint whose value grows beyond it ends",
@@ -196,19 +196,19 @@ public const DebugMcpFields = {
             },
             <AllowedValueInfo>{
                 "value": "step",
-                "display_name": "Step Into",
+                "display_name": "Step into",
                 "short_desc": "Run to the next statement, into calls",
                 "desc": "Runs the thread to the next statement, also into the functions that the statement calls",
             },
             <AllowedValueInfo>{
                 "value": "next",
-                "display_name": "Step Over",
+                "display_name": "Step over",
                 "short_desc": "Run to the next statement of the function",
                 "desc": "Runs the thread to the next statement of its function",
             },
             <AllowedValueInfo>{
                 "value": "finish",
-                "display_name": "Step Out",
+                "display_name": "Step out",
                 "short_desc": "Run until the function returns",
                 "desc": "Runs the thread until its function returns, and pauses it at the next statement of the "
                     "caller",

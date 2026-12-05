@@ -448,7 +448,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -12760,7 +12760,7 @@
           "message": "반복 인보이스 템플릿을 생성하거나 업데이트합니다.\n\n`Schedule`은 주기, 단위 및 다음 예약 날짜와 같이 반복을 설정하는 항목이며, `Status`은 Xero가 각 발생 건을 전송할지(`AUTHORISED`) 또는 임시 저장 상태로 둘지(`DRAFT`)를 결정합니다."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
+          "source": "Repeating invoices",
           "message": "반복 청구서"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
@@ -17288,7 +17288,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -29188,7 +29188,7 @@
           "message": "결제에 대한 선택적 설명(예: Direct Debit)"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "크레딧 노트"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
@@ -29236,7 +29236,7 @@
           "message": "연락처"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "크레딧 노트"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -32412,7 +32412,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -32436,7 +32436,7 @@
           "message": "크레딧 노트를 하나 이상의 인보이스에 적용합니다.\n\n할당이 하나뿐이더라도 `Allocations`은 **배열**이며, 각각은 적용할 `Invoice` 및 적용된 `Amount`을(를) 지정합니다. 크레딧 노트에 잔여 크레딧이 충분해야 하며, 인보이스는 `AUTHORISED` 상태여야 합니다."
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "크레딧 노트"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -43500,7 +43500,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -43524,7 +43524,7 @@
           "message": "은행 거래를 생성하거나 업데이트합니다.\n\n`BankTransactions`은 단일 항목인 경우에도 **배열**입니다. 각 항목에는 `Type`(`SPEND` 또는 `RECEIVE`), `Contact`, `BankAccount` 및 `LineItems`이 필요합니다.\n\n은행 계좌는 `BANK` 유형의 계좌여야 하며 드롭다운에서 제공됩니다. 품목은 전기할 계좌를 지정하기 위해 `AccountCode` 또는 `AccountID`가 필요합니다."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
+          "source": "Bank transactions",
           "message": "은행 거래"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
@@ -43532,11 +43532,11 @@
           "message": "생성하거나 업데이트할 거래. 단일 항목인 경우에도 배열 형식"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "은행 계좌"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "은행 계좌"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
@@ -48900,7 +48900,7 @@
           "message": "예: unitdp=4 – (단위 소수점 자릿수) 단위 금액에 소수점 4자리를 사용하도록 선택할 수 있습니다."
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49216,7 +49216,7 @@
           "message": "임의의 요소를 기준으로 정렬"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49368,7 +49368,7 @@
           "message": "한 페이지에 반환할 레코드 수입니다. Xero의 기본값은 100이며 최대값은 1000입니다."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "이후 수정됨"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49588,7 +49588,7 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
+          "source": "Task IDs",
           "message": "작업 ID"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {

@@ -416,7 +416,7 @@
           "message": "ツール - ツール呼び出し結果"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ツール呼び出しID"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "`role` が `tool` の場合に必須 — 以前のアシスタントメッセージの `tool_calls` のうち、このメッセージが結果を返す対象を識別します。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "ツール呼び出し"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "アシスタントがツールを呼び出すことを選択したアシスタントメッセージにのみ存在する。"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "関数呼び出し"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "`name`（文字列）と`arguments`（JSONエンコードされた文字列）を含むハッシュ。モデルが呼び出したい関数を記述"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ツール呼び出しID"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "サンプリングを確率が上位K個の次のトークンに制限します。OpenAI chat APIに対するSGLang固有の拡張機能で、低確率トークンのノイズを減らすのに役立ちます。無効にするには `-1` に設定するか省略します。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻度ペナルティ"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "出力にすでに出現した頻度に基づいてトークンにペナルティを課します。範囲は `-2.0` から `2.0` です。正の値を指定すると逐語的な重複が減少します。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在ペナルティ"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "頻度に関係なく、出力内に既に出現したトークンにペナルティを適用します。範囲は`-2.0`から`2.0`です。正の値を指定すると、トピックの多様性が促進されます。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止シーケンス"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "モデルが呼び出すことができるツールの定義リスト。各エントリは、`type` フィールド（`function`）と、`name`、`description`、およびJSONスキーマ `parameters` オブジェクトを含む `function` ハッシュを持つハッシュです。\n\n**例**:\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "ツール選択"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "OpenAI互換の `/v1/embeddings` エンドポイント経由でローカルSGLangモデルを使用して、テキスト入力を埋め込みベクトルに変換します。\n\nSGLangサーバーは埋め込みモデル（例: `bge-m3`）で設定されている必要があります。\n\n**使用例**:\n- ローカル推論を使用したRAGベクトルインデックスの作成\n- クラウドに依存しないオンプレミスのセマンティック検索"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "入力テキスト"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "制約付きデコードを備えたSGLangネイティブの `/generate` エンドポイントを使用します。モデルはJSONスキーマ、正規表現パターン、またはEBNF文法に一致する出力を確実に生成します。\n\n制約は事後ではなくトークンサンプリング段階で適用されるため、OpenAIスタイルのスキーマ強制にありがちなリトライループが排除されます。\n\n**使用例**:\n- スキーマ準拠が保証された型付きフィールド抽出（請求書、領収書、契約書）\n- 出力がN個のラベルのうち完全に1つでなければならない分類タスク\n- 引数が正確な形式に一致しなければならないツール呼び出し引数の生成\n\n出力を制約するには、`json_schema`、`regex`、または `ebnf` のいずれか1つを正確に指定してください。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "プロンプトテキスト"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "モデルに送信する生のプロンプト。単一の文字列またはバッチ補完用の文字列のリストを指定できます。\n\nチャットエンドポイントとは異なり、`/generate` はチャットテンプレートを適用しません。テキストはトークン化されて直接モデルに渡されます。モデルが期待するロールマーカーやフォーマットは自身で含めてください。\n\n**例**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "JSONスキーマ制約"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "`sampling_params.json_schema` にマージされる便利なフィールド。\n\n文字列としてシリアル化されたJSONスキーマ。出力がこれに一致することが保証されます。SGLangはトークンサンプリングレベルでスキーマを強制するため、出力は**常に**スキーマに準拠した有効なJSONとなり、パースエラーやリトライは発生しません。\n\n**例**（請求書の合計金額を抽出）:\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\n`regex`、`ebnf`、および `structural_tag` とは相互排他です。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "正規表現制約"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "`sampling_params.regex` にマージされる便利なフィールド。\n\n生成された出力が一致することが保証される正規表現。厳密な単一値の抽出（日付、識別子、分類など）に役立ちます。\n\n**例**（3つのラベルのいずれか1つに分類）:\n`\"^(positive|negative|neutral)$\"`\n\n`json_schema`、`ebnf`、`structural_tag` とは相互排他です。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "EBNF文法制約"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "`sampling_params.temperature` にマージされる便利なフィールド。\n\n- `0.0` — 決定的（貪欲デコード、抽出タスクに推奨）\n- `0.7` — バランス型\n- `1.0`以上 — より多様な出力"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "最大新規トークン数"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "`sampling_params.max_new_tokens` にマージされる便利なフィールド。生成するトークンの最大数。長文出力の場合は増やし、コストを抑える場合は減らします。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "入力トークンID"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "`text` の代替手段 — 事前にトークン化された整数トークンIDのリストを直接渡します。すでに自身でトークナイザーを実行済みで、再トークン化をスキップしたい場合に便利です。`text` または `input_ids` のいずれか1つを正確に指定してください。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "サンプリングパラメータ"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "`True` の場合、サーバーは単一のレスポンスを返す代わりに出力の一部を Server-Sent Events としてストリーミングします。ほとんどのアクションフローは非ストリーミングを想定しています。ストリーミングコンシューマーに接続する場合にのみ有効にしてください。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "対数確率を返す"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "`True` の場合、レスポンスの `meta_info` にトークンごとの対数確率が含まれます。キャリブレーションや信頼度推定に有用ですが、レスポンスサイズが増加します。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "対数確率開始長"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "対数確率のレポートを開始するトークンオフセット。生成された最初のトークン以降からレポートするには `-1` を使用します（標準的）。`return_logprob` が `True` でない限り効果はありません。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "上位対数確率の数"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "生成された各トークンについて、上位N個の代替トークンとその対数確率を含めます。`return_logprob` が `True` でない限り効果はありません。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "対数確率にテキストを含める"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

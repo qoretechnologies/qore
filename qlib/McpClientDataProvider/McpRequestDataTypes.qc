@@ -31,7 +31,7 @@ public class McpToolCallRequestDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "Name of the tool to call",
                 "desc": "The name of the MCP tool to execute",
                 "example_value": "get_weather",
@@ -85,7 +85,7 @@ public class McpPromptGetRequestDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Prompt Name",
+                "display_name": "Prompt name",
                 "short_desc": "Name of the prompt",
                 "desc": "The name of the prompt to retrieve",
                 "example_value": "code_review",
@@ -115,7 +115,7 @@ public class McpCompletionRequestDataType inherits HashDataType {
         const Fields = {
             "ref_type": {
                 "type": StringType,
-                "display_name": "Reference Type",
+                "display_name": "Reference type",
                 "short_desc": "Type of completion reference",
                 "desc": "The type of completion reference: `ref/prompt` or `ref/resource`",
                 "example_value": McpCompletionRefType::Prompt,
@@ -136,19 +136,19 @@ public class McpCompletionRequestDataType inherits HashDataType {
             },
             "ref_name": {
                 "type": StringType,
-                "display_name": "Reference Name",
+                "display_name": "Reference name",
                 "short_desc": "Name or URI of the reference",
                 "desc": "The name (for prompts) or URI (for resources) to complete",
             },
             "argument_name": {
                 "type": StringType,
-                "display_name": "Argument Name",
+                "display_name": "Argument name",
                 "short_desc": "Argument to complete",
                 "desc": "The name of the argument to get completions for",
             },
             "argument_value": {
                 "type": StringType,
-                "display_name": "Argument Value",
+                "display_name": "Argument value",
                 "short_desc": "Partial value",
                 "desc": "The partial value to complete",
             },
@@ -183,7 +183,7 @@ public class McpCompletionResultDataType inherits HashDataType {
             },
             "hasMore": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "More available",
                 "desc": "Whether there are more completions available",
             },

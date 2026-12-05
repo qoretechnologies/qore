@@ -64,7 +64,7 @@
           "message": "メールの件名"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "メッセージボディ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.short_desc": {
@@ -100,7 +100,7 @@
           "message": "インライン添付ファイル用のContent-ID（角括弧なし）。HTMLメール内に`cid:content-id`として参照される画像に使用します。設定すると、添付ファイルは通常の添付ファイルではなくインライン添付としてマークされます。"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "添付データ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -112,7 +112,7 @@
           "message": "添付ファイルのデータ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "添付エンコーディング"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -152,7 +152,7 @@
           "message": "添付ファイルに送信するオプションのヘッダー"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.display_name": {
-          "source": "Mime Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.short_desc": {
@@ -188,7 +188,7 @@
           "message": "メール用の1つ以上の `Bcc:` アドレス"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "プレーンテキストの代替"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "本文が空でない text/html 文字列の場合、この空でないプレーンテキストを multipart/alternative メッセージの最初に送信します。本文のみを送信するには省略してください。"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "本文のエンコーディング"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -228,7 +228,7 @@
           "message": "Base64 エンコーディング"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "本文のMIMEタイプ"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.short_desc": {

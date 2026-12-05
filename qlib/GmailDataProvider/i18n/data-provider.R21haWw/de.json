@@ -352,7 +352,7 @@
           "message": "Nach Nachrichten im Konto suchen"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Die Gmail-Suchkriterien zum Abrufen der Nachrichten; z. B.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Max. Ergebnisse"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Die maximale Anzahl der zurückzugebenden Ergebnisse"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Spam und Papierkorb einbeziehen?"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Auf neue E-Mails reagieren; wenn eine neue E-Mail eingeht, werden alle Nachrichteninformationen einschließlich des Nachrichtentexts als Ausgabedaten zurückgegeben"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Die Gmail-Suchkriterien für übereinstimmende Nachrichten; z. B.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Nachrichten löschen?"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Wie oft in Sekunden nach übereinstimmenden E-Mails gesucht werden soll; Untergrenze 30; niedrigere Werte setzen das minimale Abrufintervall"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachments?",
+          "source": "Retrieve attachments?",
           "message": "Anhänge abrufen?"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Legt Startdatum und -uhrzeit für übereinstimmende Nachrichten fest"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "Nur neueste Nachricht?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Einen Rückstau auf die neueste Nachricht reduzieren, anstatt ihn erneut abzuspielen.\n\nEinige Feeds sind Snapshots statt Protokolle: Jede Nachricht gibt den aktuellen Zustand wieder, sodass nach einem Ausfall nur die letzte verarbeitet werden muss. Wenn diese Option festgelegt ist, löst jeder Abrufzyklus ein Ereignis pro Gruppe aus (siehe `snapshot_key`), das die neueste übereinstimmende Nachricht enthält, und meldet die zusammengefassten Nachrichten in den Feldern `superseded_count` und `superseded_ids` des Ereignisses. Die zusammengefassten Nachrichten werden nie vollständig abgerufen, sodass ein großer Rückstau nur einen Nachrichtenabruf erfordert und nicht einen pro Nachricht.\n\nLassen Sie dies deaktiviert für Feeds, bei denen jede Nachricht verarbeitet werden muss"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "Snapshot-Gruppierung"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Wie übereinstimmende Nachrichten gruppiert werden, bevor die jeweils neueste in jeder Gruppe ausgewählt wird; wird ignoriert, sofern `snapshot_mode` nicht gesetzt ist.\n\n- `all`: eine globale Gruppe, sodass jeder Zyklus ein einzelnes Ereignis mit der neuesten übereinstimmenden Nachricht auslöst\n- `thread`: Gruppierung nach Gmail-Thread, sodass jeder Zyklus ein Ereignis pro Thread mit der neuesten Nachricht dieses Threads auslöst"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "Neueste insgesamt"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -576,7 +576,7 @@
           "message": "Nur die neueste übereinstimmende Nachricht behalten"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "Neueste pro Thread"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -584,7 +584,7 @@
           "message": "Die neueste Nachricht in jedem Gmail-Thread behalten"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "Aktion für ersetzte Nachrichten"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Ersetzte Nachrichten im Postfach belassen"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "In Papierkorb verschieben"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -612,7 +612,7 @@
           "message": "Ersetzte Nachrichten in den Gmail-Papierkorb verschieben"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "Dauerhaft löschen"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -620,7 +620,7 @@
           "message": "Ersetzte Nachrichten dauerhaft löschen"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "Maximale Nachrichten pro Zyklus"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Auf neue E-Mail-Anhänge reagieren"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Die Gmail-Suchkriterien für übereinstimmende Nachrichten; z. B.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Anhang-Dateimuster"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Ein optionales Dateinamenmuster (Glob) zum Abgleich von Anhängen; wenn nicht festgelegt, werden alle Anhänge gemeldet; wenn festgelegt, werden nur Anhänge gemeldet, die dem Muster entsprechen; standardmäßig unterscheidet das Glob-Muster nicht zwischen Groß- und Kleinschreibung; um die Groß-/Kleinschreibung zu beachten, setzen Sie die Option `ignore_case` auf `false`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Nachrichten löschen?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Jede übereinstimmende Nachricht nach dem Auslösen ihrer Ereignisse dauerhaft löschen? Jede übereinstimmende Nachricht wird gelöscht, selbst wenn alle ihre Anhänge die Anhangskriterien nicht erfüllt und daher überhaupt kein Ereignis ausgelöst haben.\n\n**Die Nachricht wird gelöscht, sobald ihre Ereignisse ausgelöst wurden, unabhängig davon, was der Ereignis-Konsument anschließend damit tut.** Ein Konsument, der fehlschlägt, eine Zeitüberschreitung aufweist oder mitten in der Verarbeitung neu gestartet wird, hat die einzige Kopie des Anhangs bereits verloren, und ein Löschvorgang in Gmail kann nicht rückgängig gemacht werden.\n\nLassen Sie diese Option für alle Workloads, die die Quellnachricht nicht verlieren dürfen, deaktiviert und verwenden Sie nach erfolgreicher Verarbeitung die Aktion `delete-message` oder `trash-message` über den Konsumenten mit dem `message_id`, den jedes Anhangsereignis enthält"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Glob Case?",
+          "source": "Ignore glob case?",
           "message": "Glob-Groß-/Kleinschreibung ignorieren?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -716,7 +716,7 @@
           "message": "Legt Startdatum und -uhrzeit für übereinstimmende Nachrichten fest"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "Nur neueste Nachricht?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -728,7 +728,7 @@
           "message": "Einen Rückstau auf die neueste Nachricht reduzieren, anstatt ihn erneut abzuspielen.\n\nEinige Feeds sind Snapshots statt Protokolle: Jede Nachricht gibt den aktuellen Zustand wieder, sodass nach einem Ausfall nur die letzte verarbeitet werden muss. Wenn diese Option festgelegt ist, löst jeder Abrufzyklus ein Ereignis pro Gruppe aus (siehe `snapshot_key`), das die neueste übereinstimmende Nachricht enthält, und meldet die zusammengefassten Nachrichten in den Feldern `superseded_count` und `superseded_ids` des Ereignisses. Die zusammengefassten Nachrichten werden nie vollständig abgerufen, sodass ein großer Rückstau nur einen Nachrichtenabruf erfordert und nicht einen pro Nachricht.\n\nLassen Sie dies deaktiviert für Feeds, bei denen jede Nachricht verarbeitet werden muss"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "Snapshot-Gruppierung"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Wie übereinstimmende Nachrichten gruppiert werden, bevor die jeweils neueste in jeder Gruppe ausgewählt wird; wird ignoriert, sofern `snapshot_mode` nicht gesetzt ist.\n\n- `all`: eine globale Gruppe, sodass jeder Zyklus ein einzelnes Ereignis mit der neuesten übereinstimmenden Nachricht auslöst\n- `thread`: Gruppierung nach Gmail-Thread, sodass jeder Zyklus ein Ereignis pro Thread mit der neuesten Nachricht dieses Threads auslöst"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "Neueste insgesamt"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -748,7 +748,7 @@
           "message": "Nur die neueste übereinstimmende Nachricht behalten"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "Neueste pro Thread"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -756,7 +756,7 @@
           "message": "Die neueste Nachricht in jedem Gmail-Thread behalten"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "Aktion für ersetzte Nachrichten"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "Ersetzte Nachrichten im Postfach belassen"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "In Papierkorb verschieben"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -784,7 +784,7 @@
           "message": "Ersetzte Nachrichten in den Gmail-Papierkorb verschieben"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "Dauerhaft löschen"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -792,7 +792,7 @@
           "message": "Ersetzte Nachrichten dauerhaft löschen"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "Maximale Nachrichten pro Zyklus"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Der Betreff der E-Mail"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Nachrichtentext"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.short_desc": {
@@ -936,7 +936,7 @@
           "message": "Anhänge für die Nachricht"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Anhangsdaten"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Die Daten, der Dateiname und der MIME-Typ der Anlage"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Der Dateiname"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Anhangskodierung"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Keine Inhaltscodierung (nicht empfohlen)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "Optionale Header, die mit der Anlage gesendet werden"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Klartext-Alternative"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Bei einem nicht leeren text/html-String als Nachrichtentext wird dieser nicht leere Klartext zuerst in einer multipart/alternative-Nachricht gesendet. Lassen Sie ihn weg, um nur den Nachrichtentext zu senden."
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Textcodierung"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "Keine Inhaltscodierung (nicht empfohlen)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Ideal für Binärdaten"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Nachrichtentext-MIME-Typ"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "Die ID des Gmail-Threads, dem die Nachricht hinzugefügt werden soll; setzen Sie diesen Wert, um innerhalb einer bestehenden Konversation zu antworten. Gmail berücksichtigt ihn nur, wenn `subject` dem Betreff des Threads entspricht und `in_reply_to` (oder `references`) eine Nachricht im Thread benennt. Überwachungsereignisse übertragen diesen Wert als `threadId`"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "Antwort auf"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Sucht nach Nachrichten im Konto und gibt jede passende Nachricht mit ihren Metadaten zurück, anstelle der bloßen Nachrichten- und Thread-IDs, die `list` zurückgibt. Jeder Treffer wird einzeln im angeforderten `format` abgerufen, sodass eine Seite mit `maxResults` Nachrichten `maxResults` + 1 API-Anfragen kostet; halten Sie `maxResults` klein und verwenden Sie `pageToken`, um weitere Seiten zu durchlaufen"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Die Gmail-Suchkriterien zum Abrufen der Nachrichten; z. B.: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Max. Ergebnisse"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Die maximale Anzahl der zurückzugebenden Ergebnisse; jede zurückgegebene Nachricht kostet eine zusätzliche API-Anfrage"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Spam und Papierkorb einbeziehen?"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "Page-Token zum Abrufen einer bestimmten Ergebnisseite in der Liste"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "Nachrichtenformat"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Die vollständige Nachricht einschließlich aller Header und der MIME-Textteile; Anhangsdaten sind nicht enthalten und müssen mit `get-attachment` abgerufen werden"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.display_name": {
-          "source": "Metadata Headers",
+          "source": "Metadata headers",
           "message": "Metadaten-Header"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "Die ID der Nachricht, deren Etiketten geändert werden sollen; Überwachungsereignisse übertragen diesen Wert als `message_id`"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.display_name": {
-          "source": "Labels to Add",
+          "source": "Labels to add",
           "message": "Hinzuzufügende Etiketten"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "Die IDs der Etiketten, die der Nachricht hinzugefügt werden sollen; ein Etikett wird durch seine ID (z. B. `INBOX`, `STARRED`, `Label_12`) identifiziert, nicht durch seinen Namen"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.display_name": {
-          "source": "Labels to Remove",
+          "source": "Labels to remove",
           "message": "Zu entfernende Etiketten"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Erstellt ein neues Benutzeretikett im Konto und gibt es mit der ID zurück, die `modify-message-labels` erwartet"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.display_name": {
-          "source": "Label Name",
+          "source": "Label name",
           "message": "Etikettname"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.short_desc": {
@@ -1524,7 +1524,7 @@
           "message": "Der Anzeigename des Etiketts; verwenden Sie `/`, um ein Etikett unter einem anderen zu verschachteln, z. B. `Projects/Alpha`"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.display_name": {
-          "source": "Label List Visibility",
+          "source": "Label list visibility",
           "message": "Sichtbarkeit in der Etikettenliste"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Das Etikett in der Etikettenliste anzeigen"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.display_name": {
-          "source": "Show If Unread",
+          "source": "Show if unread",
           "message": "Anzeigen, wenn ungelesen"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.desc": {
@@ -1560,7 +1560,7 @@
           "message": "Das Etikett nicht in der Etikettenliste anzeigen"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.display_name": {
-          "source": "Message List Visibility",
+          "source": "Message list visibility",
           "message": "Sichtbarkeit in der Nachrichtenliste"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Der Betreff der E-Mail"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Nachrichtentext"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Anhänge für die Nachricht"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Anhangsdaten"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Die Daten, der Dateiname und der MIME-Typ der Anlage"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Der Dateiname"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Anhangskodierung"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Keine Inhaltscodierung (nicht empfohlen)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Optionale Header, die mit der Anlage gesendet werden"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Klartext-Alternative"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Bei einem nicht leeren text/html-String als Nachrichtentext wird dieser nicht leere Klartext zuerst in einer multipart/alternative-Nachricht gesendet. Lassen Sie ihn weg, um nur den Nachrichtentext zu senden."
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Textcodierung"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Keine Inhaltscodierung (nicht empfohlen)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Ideal für Binärdaten"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "Nachrichtentext-MIME-Typ"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Die ID des Gmail-Threads, dem die Nachricht hinzugefügt werden soll; setzen Sie diesen Wert, um innerhalb einer bestehenden Konversation zu antworten. Gmail berücksichtigt ihn nur, wenn `subject` dem Betreff des Threads entspricht und `in_reply_to` (oder `references`) eine Nachricht im Thread benennt. Überwachungsereignisse übertragen diesen Wert als `threadId`"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "Antwort auf"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Sucht nach Entwürfen im Konto; jeder Entwurf wird mit seiner ID sowie der ID und Thread-ID der Nachricht zurückgegeben, die er enthält. Verwenden Sie `get-draft`, um den Inhalt eines Entwurfs abzurufen"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Die Gmail-Suchkriterien zum Abrufen der Entwürfe; z. B. `to:me@gmail.com subject:hello`; wenn nicht gesetzt, werden alle Entwürfe zurückgegeben"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Max. Ergebnisse"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Die maximale Anzahl der zurückzugebenden Ergebnisse"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "Spam und Papierkorb einbeziehen?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Die ID des abzurufenden Entwurfs; `list-drafts` und `create-draft` geben diesen Wert als `id` zurück"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "Nachrichtenformat"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.short_desc": {

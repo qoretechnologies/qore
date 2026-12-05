@@ -55,7 +55,7 @@ public class MongoDbDataProvider inherits DataProvider::AbstractDataProvider {
         #! Constructor options
         const ConstructorOptions = {
             "client": <DataProviderOptionInfo>{
-                "display_name": "MongoDB Client",
+                "display_name": "MongoDB client",
                 "short_desc": "The MongoDB client object for accessing the server",
                 "type": AbstractDataProviderType::get(new Type("MongoClient")),
                 "desc": "The MongoDB client object for accessing the server",

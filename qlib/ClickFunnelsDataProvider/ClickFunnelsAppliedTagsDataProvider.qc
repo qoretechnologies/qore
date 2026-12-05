@@ -48,7 +48,7 @@ public class ClickFunnelsAppliedTagsDataProvider inherits ClickFunnelsDataProvid
                 "desc": "The contact ID to list applied tags for (required for listing)",
             },
             "applied_tag_id": <DataProviderOptionInfo>{
-                "display_name": "Applied Tag ID",
+                "display_name": "Applied tag ID",
                 "short_desc": "Get a specific applied tag",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by applied tag ID for single record lookup",
@@ -61,7 +61,7 @@ public class ClickFunnelsAppliedTagsDataProvider inherits ClickFunnelsDataProvid
                 "ref_data": "contact_tags",
             },
             "after": <DataProviderOptionInfo>{
-                "display_name": "After Cursor",
+                "display_name": "After cursor",
                 "short_desc": "Pagination cursor",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The cursor value for fetching the next page of results",
@@ -200,7 +200,7 @@ public class ClickFunnelsDeleteAppliedTagRequestDataType inherits HashDataType {
             },
             "applied_tag_id": {
                 "type": StringType,
-                "display_name": "Applied Tag",
+                "display_name": "Applied tag",
                 "short_desc": "The applied tag to remove",
                 "desc": "The applied tag to remove from the contact",
                 "required": True,

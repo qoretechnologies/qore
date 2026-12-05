@@ -1,0 +1,272 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%exec-class RequestObservationTest
+
+hashdecl ObservationRecord {
+    int count;
+}
+
+class NamedFieldsType inherits QoreDataType {
+    constructor() : QoreDataType(AutoHashType) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        return {
+            "field_name": new QoreDataField({"name": "field_name", "type": StringType}),
+            "token": new QoreDataField({"name": "token", "type": StringType, "attr": {"sensitive": True}}),
+        };
+    }
+}
+
+class ObservedProvider inherits AbstractDataProvider {
+    public {
+        int calls = 0;
+        int validations = 0;
+        bool fail;
+        bool fail_preparation;
+        bool missing_output_type;
+        bool echo;
+        auto reply = "provider result";
+        *AbstractDataProviderType input = AbstractDataProviderType::get(SoftIntType);
+        *AbstractDataProviderType output = AbstractDataProviderType::get(StringType);
+    }
+
+    string getName() { return "test"; }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "test", "type": "ObservedProvider", "supports_request": True};
+    }
+
+    private *AbstractDataProviderType getRequestTypeWithDataImpl(auto req) {
+        ++validations;
+        if (fail_preparation) {
+            throw "REQUEST-OBSERVATION-UNSUPPORTED", "provider failed to prepare";
+        }
+        return input;
+    }
+
+    private *AbstractDataProviderType getResponseTypeWithDataImpl(auto req) {
+        if (missing_output_type) {
+            throw "NO-METADATA", "cannot describe this response";
+        }
+        return output;
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> options) {
+        ++calls;
+        if (fail) {
+            throw "private identifier", "private description", {"password": "private argument"};
+        }
+        return echo ? req : reply;
+    }
+}
+
+class CustomProvider inherits ObservedProvider {
+    auto doRequest(auto req, *hash<auto> options) {
+        return 2 * AbstractDataProvider::doRequest(req + 1, options);
+    }
+
+    private auto doRequestObservedImpl(auto req, *hash<auto> options,
+            code<nothing(auto, *AbstractDataProviderType)> at_dispatch) {
+        return 2 * AbstractDataProvider::doRequestObservedImpl(req + 1, options, at_dispatch);
+    }
+}
+
+class UnobservedProvider inherits CustomProvider {
+    auto doRequest(auto req, *hash<auto> options) {
+        return CustomProvider::doRequest(req * 2, options);
+    }
+}
+
+class OverloadedProvider inherits ObservedProvider {
+    auto doRequest(int req, *hash<auto> options) {
+        return req + 1;
+    }
+
+    private auto doRequestObservedImpl(int req) {
+        return req;
+    }
+}
+
+class RequestObservationTest inherits QUnit::Test {
+    private {
+        list<hash<DataProviderRequestObservation>> observations;
+    }
+
+    constructor() : Test("RequestObservationTest", "1.0", \ARGV) {
+        addTestCase("actual dispatch and safe failures", \testDispatch());
+        addTestCase("redaction across nested field and element types", \testRedaction());
+        addTestCase("custom dispatch and capability preflight", \testCustom());
+        set_return_value(main());
+    }
+
+    private capture(hash<DataProviderRequestObservation> obs) {
+        push observations, obs;
+    }
+
+    testDispatch() {
+        observations = ();
+        ObservedProvider p();
+        assertTrue(p.supportsRequestObservation());
+        assertEq("provider result", p.doRequestObserved("4", NOTHING, \capture()));
+        assertEq(1, p.calls);
+        assertEq(1, p.validations);
+        assertEq(1, observations.size());
+        hash<DataProviderRequestObservation> obs = observations[-1];
+        assertTrue(obs.success && obs.dispatched && obs.complete);
+        assertEq(4, obs.effective_request);
+        assertEq(NT_INT, obs.effective_request.typeCode());
+        assertEq("provider result", obs.response);
+        assertEq(NOTHING, obs.error);
+
+        p.reply = NOTHING;
+        assertEq(NOTHING, p.doRequestObserved(4, NOTHING, \capture()));
+        assertTrue(observations[-1].success && observations[-1].complete);
+        assertEq(NOTHING, observations[-1].response);
+        code<nothing(hash<DataProviderRequestObservation>)> throwing = sub (hash<DataProviderRequestObservation> o) {
+            capture(o);
+            throw "OBSERVER-ERROR", "observer failed";
+        };
+        p.reply = "ok";
+        assertEq("ok", p.doRequestObserved(4, NOTHING, throwing));
+        p.fail = True;
+        assertThrows("private identifier", \p.doRequestObserved(), (4, NOTHING, throwing));
+        assertEq("execution", observations[-1].error);
+        assertTrue(observations[-1].dispatched && !observations[-1].success);
+        assertEq(NOTHING, observations[-1].response);
+        assertFalse(sprintf("%y", observations[-1]) =~ /private/);
+        p.input = AbstractDataProviderType::get(IntType);
+        assertThrows("INVALID-REQUEST", \p.doRequestObserved(), ("not an integer", NOTHING, \capture()));
+        assertEq("preparation", observations[-1].error);
+        assertFalse(observations[-1].dispatched || observations[-1].complete);
+        assertEq(4, p.calls);
+        assertEq(5, observations.size());
+        p.fail_preparation = True;
+        assertThrows("REQUEST-OBSERVATION-UNSUPPORTED", \p.doRequestObserved(), (4, NOTHING, \capture()));
+        assertEq("preparation", observations[-1].error);
+        assertFalse(observations[-1].dispatched);
+        assertEq(6, observations.size());
+    }
+
+    testRedaction() {
+        observations = ();
+        ObservedProvider p();
+        HashDataType row("row");
+        row.addQoreFields({
+            "name": {"type": StringType},
+            "password": {"type": StringType, "attr": {"sensitive": True}},
+            "access": {"type": StringType, "sensitive": True},
+        });
+        ListDataType rows("rows", row);
+        HashDataType envelope("envelope");
+        envelope.addQoreFields({"rows": {"type": rows}});
+        p.input = envelope;
+        p.output = envelope;
+        p.echo = True;
+        hash<auto> request = {"rows": ({"name": "plain", "password": "first-secret", "access": "second-secret"},)};
+        assertEq(request, p.doRequestObserved(request, NOTHING, \capture()));
+        hash<auto> expected = {"rows": ({"name": "plain", "password": DataProviderRedactedValue,
+            "access": DataProviderRedactedValue},)};
+        assertEq(expected, observations[-1].effective_request);
+        assertEq(expected, observations[-1].response);
+        assertFalse(observations[-1].complete);
+        assertFalse(sprintf("%y", observations[-1]) =~ /first-secret|second-secret/);
+        p.input = p.output = new NamedFieldsType();
+        hash<auto> named = {"field_name": "public", "token": "private"};
+        assertEq(named, p.doRequestObserved(named, NOTHING, \capture()));
+        assertEq({"field_name": "public", "token": DataProviderRedactedValue}, observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
+        p.input = p.output = AbstractDataProviderType::get(StringType);
+        assertEq(DataProviderRedactedValue, p.doRequestObserved(DataProviderRedactedValue, NOTHING, \capture()));
+        assertTrue(observations[-1].complete);
+        p.input = p.output = AbstractDataProviderType::get(new Type("list<int>"));
+        list<int> numbers = (1, 2);
+        auto typed_list = p.doRequestObserved(numbers, NOTHING, \capture());
+        assertTrue(observations[-1].complete);
+        assertEq(typed_list.fullType(), observations[-1].effective_request.fullType());
+        assertEq(typed_list.fullType(), observations[-1].response.fullType());
+        hash<ObservationRecord> record = <ObservationRecord>{"count": 4};
+        p.input = p.output = AbstractDataProviderType::get(new Type("hash<ObservationRecord>"));
+        auto typed_record = p.doRequestObserved(record, NOTHING, \capture());
+        assertTrue(observations[-1].complete);
+        assertEq(typed_record.fullType(), observations[-1].response.fullType());
+        p.input = rows;
+        p.output = envelope;
+        p.echo = False;
+        p.reply = "response of the wrong shape";
+        assertEq(p.reply, p.doRequestObserved(request.rows, NOTHING, \capture()));
+        assertFalse(observations[-1].complete);
+        assertEq(NOTHING, observations[-1].response);
+        ListDataType sensitive_items("tokens", AbstractDataProviderType::get(StringType).copyWithTags(
+            {"sensitive": True}));
+        p.input = p.output = sensitive_items;
+        p.echo = True;
+        assertEq(("element-secret",), p.doRequestObserved(("element-secret",), NOTHING, \capture()));
+        assertEq((DataProviderRedactedValue,), observations[-1].effective_request);
+        assertEq((DataProviderRedactedValue,), observations[-1].response);
+        assertFalse(observations[-1].complete);
+        HashDataType secrets("credentials");
+        secrets.setDefaultOtherFieldType(AbstractDataProviderType::get(StringType).copyWithTags(
+            {"sensitive": True}));
+        p.input = p.output = secrets;
+        hash<auto> credentials = {"named-by-caller": "token"};
+        assertEq(credentials, p.doRequestObserved(credentials, NOTHING, \capture()));
+        assertEq({"named-by-caller": DataProviderRedactedValue}, observations[-1].effective_request);
+        assertEq({"named-by-caller": DataProviderRedactedValue}, observations[-1].response);
+        assertFalse(observations[-1].complete);
+        p.input = AbstractDataProviderType::get(AutoType);
+        p.output = AbstractDataProviderType::get(StringType);
+        p.echo = False;
+        p.reply = "ok";
+        assertEq("ok", p.doRequestObserved(new Mutex(), NOTHING, \capture()));
+        assertEq(NOTHING, observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
+        p.echo = True;
+        p.output = p.input;
+        hash<auto> untyped = {"count": 4};
+        assertEq(untyped, p.doRequestObserved(untyped, NOTHING, \capture()));
+        assertFalse(observations[-1].complete);
+        assertEq(NOTHING, observations[-1].effective_request);
+        assertEq(NOTHING, observations[-1].response);
+        p.echo = False;
+        p.input = p.output = AbstractDataProviderType::get(StringType);
+        p.missing_output_type = True;
+        assertEq("ok", p.doRequestObserved("plain", NOTHING, \capture()));
+        assertFalse(observations[-1].complete);
+        assertEq(NOTHING, observations[-1].response);
+        p.missing_output_type = False;
+        p.reply = new Mutex();
+        assertTrue(p.doRequestObserved("plain", NOTHING, \capture()) instanceof Mutex);
+        assertTrue(observations[-1].success);
+        assertFalse(observations[-1].complete);
+        assertEq(NOTHING, observations[-1].response);
+    }
+
+    testCustom() {
+        observations = ();
+        CustomProvider p();
+        p.echo = True;
+        p.output = p.input;
+        assertTrue(p.supportsRequestObservation());
+        assertEq(p.doRequest(2), p.doRequestObserved(2, NOTHING, \capture()));
+        assertEq(3, observations[-1].effective_request);
+        assertEq(6, observations[-1].response);
+        assertEq(2, p.calls);
+        UnobservedProvider u();
+        u.echo = True;
+        assertFalse(u.supportsRequestObservation());
+        assertThrows("REQUEST-OBSERVATION-UNSUPPORTED", \u.doRequestObserved(), (2, NOTHING, \capture()));
+        assertEq(0, u.calls);
+        assertEq(1, observations.size());
+        assertEq(10, u.doRequest(2));
+        OverloadedProvider overloaded();
+        assertFalse(overloaded.supportsRequestObservation());
+        assertEq(3, overloaded.doRequest(2));
+    }
+}

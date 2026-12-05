@@ -51,13 +51,13 @@ public class ApolloDealDataType inherits HashDataType {
             },
             "closed_date": {
                 "type": DateOrNothingType,
-                "display_name": "Closed Date",
+                "display_name": "Closed date",
                 "short_desc": "Expected close date",
                 "desc": "The expected close date of the deal",
             },
             "stage_name": {
                 "type": StringOrNothingType,
-                "display_name": "Stage Name",
+                "display_name": "Stage name",
                 "short_desc": "Pipeline stage name",
                 "desc": "The name of the pipeline stage for this deal",
             },

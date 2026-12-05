@@ -352,7 +352,7 @@
           "message": "문서를 [Unstructured.io](https://unstructured.io)에 전송하고 형식화된 요소 목록(`Title`, `NarrativeText`, `ListItem`, `Table`, `Image` 등)으로 반환합니다. 각 요소는 고유한 메타데이터를 가집니다.\n\n**PDF, Office 문서, 이미지, 이메일**을 비롯해 Unstructured가 지원하는 모든 형식에는 이 작업을 사용하십시오. 이미 텍스트로 보유한 내용에는 `partition-text`를 사용하십시오.\n\n**일반적인 용도**:\n- 문서 아카이브를 RAG 파이프라인이 색인할 수 있는 레코드로 변환(`chunking_strategy`가 검색에 적합한 크기의 청크를 바로 생성)\n- `pdf_infer_table_structure`로 보고서에서 표를 HTML로 추출\n- `ocr_only` 또는 `hi_res` 전략으로 스캔본과 사진을 판독\n\n문서는 `file_data`로 직접 전달하거나 `file_path`로 지정하십시오."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -420,19 +420,19 @@
           "message": "빠름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "고해상도"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "OCR 전용"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "객체 탐지 전용"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "비전 언어 모델"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -448,7 +448,7 @@
           "message": "문서 내용의 MIME 유형이며 `type/subtype` 형식입니다.\n\nUnstructured는 이를 기준으로 입력을 구문 분석하는 방법을 결정하므로, 구조를 가진 텍스트 형식에서는 설정이 중요합니다. `text/plain`으로 전송된 내용은 마크업이 구문 분석되지 않습니다. HTML은 원시 마크업을 담은 단일 요소로 반환되고, Markdown은 요소 텍스트에 `#` 및 `-` 기호를 그대로 유지합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "청크 전략"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -464,15 +464,15 @@
           "message": "기본"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "제목 기준"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "페이지 기준"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "유사도 기준"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bGFuZ3VhZ2Vz.display_name": {
@@ -500,7 +500,7 @@
           "message": "`True`이면 각 요소가 `metadata.coordinates`에 자신의 경계 상자를 포함합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "추출할 이미지 블록 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "이미지로 추출하여 `metadata.image_base64`에 base64로 인코딩해 반환할 요소 유형입니다.\n\n텍스트 추출로는 복원할 수 없는 의미를 지닌 그림과 표(차트, 도해, 스캔된 표)를 텍스트와 함께 보존하는 데 사용하십시오."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "페이지 나누기 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "`True`이면 각 페이지 경계에서 `PageBreak` 요소가 생성됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "시작 페이지 번호"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -536,7 +536,7 @@
           "message": "전송한 문서의 첫 페이지에 할당할 페이지 번호입니다. 더 큰 문서의 일부를 전송할 때 설정하면 `metadata.page_number`가 정확하게 유지됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "고유 요소 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -548,7 +548,7 @@
           "message": "`True`이면 모든 요소에 UUID가 부여됩니다. 기본적으로 ID는 요소 텍스트의 해시이므로 동일한 텍스트는 동일한 ID를 생성합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF 표 구조 추론"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "`True`(API 기본값)이면 PDF에서 나온 `Table` 요소가 표의 HTML 표현을 `metadata.text_as_html`에 담습니다. `hi_res` 전략이 필요합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "표 추론을 건너뛸 대상"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -572,7 +572,7 @@
           "message": "표 추출을 건너뛸 문서 유형입니다. 예를 들어 `pdf`, `jpg`, `heic` 등입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "고해상도 모델 이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -584,7 +584,7 @@
           "message": "`strategy`가 `hi_res`일 때 사용되는 레이아웃 추론 모델의 이름입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM 공급자"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -624,7 +624,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM 모델"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.short_desc": {
@@ -636,7 +636,7 @@
           "message": "`strategy`가 `vlm`일 때 사용되는 비전 언어 모델이며, `vlm_model_provider`에서 사용할 수 있어야 합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML 태그 유지"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "`True`이면 XML 태그가 제거되지 않고 추출된 텍스트에 유지됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "슬라이드 노트 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "`True`(API 기본값)이면 PPTX 문서의 발표자 노트가 슬라이드와 함께 분할됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "텍스트 인코딩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -672,7 +672,7 @@
           "message": "문서 텍스트를 디코딩하는 데 사용하는 문자 인코딩이며 기본값은 `utf-8`입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "최대 청크 크기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -684,7 +684,7 @@
           "message": "청크의 하드 최대 문자 수이며, 이를 초과하는 요소는 분할됩니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "소프트 청크 크기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -696,7 +696,7 @@
           "message": "소프트 최대값입니다. 청크는 이 길이에 도달하면 닫히며, 경계를 넘는 요소는 분할되지 않습니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "N자 미만 결합"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "짧은 섹션이 단독 청크가 되지 않도록, 연속된 청크는 이 길이에 도달할 때까지 결합됩니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "청크 중첩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.short_desc": {
@@ -720,7 +720,7 @@
           "message": "청크 경계에서 문맥이 유실되지 않도록 한 청크의 끝에서 가져와 다음 청크 앞에 붙이는 문자 수입니다. 기본적으로 크기가 너무 큰 요소를 분할해 생성된 청크에만 적용됩니다. `overlap_all`을 참조하십시오."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "모든 청크 중첩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True`이면 `overlap`이 인접한 모든 청크 쌍에 적용되며, 크기가 너무 큰 요소의 분할로 생성된 청크에만 국한되지 않습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "다중 페이지 섹션"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True`(API 기본값)이면 청크가 두 페이지 이상에 걸칠 수 있습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "원본 요소 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True`(API 기본값)이면 각 청크가 구성 요소들을 `metadata.orig_elements`에 담습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "유사도 임계값"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -768,7 +768,7 @@
           "message": "두 요소가 같은 청크에 포함되기 위해 필요한 최소 유사도를 나타내는 `0.0`에서 `1.0` 사이의 값입니다. `chunking_strategy`가 `by_similarity`인 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "표 청크 처리 건너뛰기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -836,19 +836,19 @@
           "message": "빠름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "고해상도"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "OCR 전용"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "객체 탐지 전용"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "비전 언어 모델"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
@@ -864,7 +864,7 @@
           "message": "문서 내용의 MIME 유형이며 `type/subtype` 형식입니다.\n\nUnstructured는 이를 기준으로 입력을 구문 분석하는 방법을 결정하므로, 구조를 가진 텍스트 형식에서는 설정이 중요합니다. `text/plain`으로 전송된 내용은 마크업이 구문 분석되지 않습니다. HTML은 원시 마크업을 담은 단일 요소로 반환되고, Markdown은 요소 텍스트에 `#` 및 `-` 기호를 그대로 유지합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "청킹 전략"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -880,15 +880,15 @@
           "message": "기본"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "제목별"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "페이지 기준"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "유사도 기준"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bGFuZ3VhZ2Vz.display_name": {
@@ -916,7 +916,7 @@
           "message": "`True`이면 각 요소가 `metadata.coordinates`에 자신의 경계 상자를 포함합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "추출할 이미지 블록 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "이미지로 추출하여 `metadata.image_base64`에 base64로 인코딩해 반환할 요소 유형입니다.\n\n텍스트 추출로는 복원할 수 없는 의미를 지닌 그림과 표(차트, 도해, 스캔된 표)를 텍스트와 함께 보존하는 데 사용하십시오."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "페이지 나누기 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -940,7 +940,7 @@
           "message": "`True`이면 각 페이지 경계에서 `PageBreak` 요소가 생성됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "시작 페이지 번호"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -952,7 +952,7 @@
           "message": "전송한 문서의 첫 페이지에 할당할 페이지 번호입니다. 더 큰 문서의 일부를 전송할 때 설정하면 `metadata.page_number`가 정확하게 유지됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "고유 요소 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -964,7 +964,7 @@
           "message": "`True`이면 모든 요소에 UUID가 부여됩니다. 기본적으로 ID는 요소 텍스트의 해시이므로 동일한 텍스트는 동일한 ID를 생성합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF 표 구조 추론"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "`True`(API 기본값)이면 PDF에서 나온 `Table` 요소가 표의 HTML 표현을 `metadata.text_as_html`에 담습니다. `hi_res` 전략이 필요합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "표 추론을 건너뛸 대상"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "표 추출을 건너뛸 문서 유형입니다. 예를 들어 `pdf`, `jpg`, `heic` 등입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "고해상도 모델 이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "`strategy`가 `hi_res`일 때 사용되는 레이아웃 추론 모델의 이름입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM 공급자"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM 모델"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "`strategy`가 `vlm`일 때 사용되는 비전 언어 모델이며, `vlm_model_provider`에서 사용할 수 있어야 합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML 태그 유지"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "`True`이면 XML 태그가 제거되지 않고 추출된 텍스트에 유지됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "슬라이드 노트 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "`True`(API 기본값)이면 PPTX 문서의 발표자 노트가 슬라이드와 함께 분할됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "텍스트 인코딩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "문서 텍스트를 디코딩하는 데 사용하는 문자 인코딩이며 기본값은 `utf-8`입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "최대 청크 크기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "청크의 하드 최대 문자 수이며, 이를 초과하는 요소는 분할됩니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "소프트 청크 크기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "소프트 최대값입니다. 청크는 이 길이에 도달하면 닫히며, 경계를 넘는 요소는 분할되지 않습니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "N자 미만 결합"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "짧은 섹션이 단독 청크가 되지 않도록, 연속된 청크는 이 길이에 도달할 때까지 결합됩니다. `chunking_strategy`가 설정된 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "청크 중첩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "청크 경계에서 문맥이 유실되지 않도록 한 청크의 끝에서 가져와 다음 청크 앞에 붙이는 문자 수입니다. 기본적으로 크기가 너무 큰 요소를 분할해 생성된 청크에만 적용됩니다. `overlap_all`을 참조하십시오."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "모든 청크 중첩"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "`True`이면 `overlap`이 인접한 모든 청크 쌍에 적용되며, 크기가 너무 큰 요소의 분할로 생성된 청크에만 국한되지 않습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "다중 페이지 섹션"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "`True`(API 기본값)이면 청크가 두 페이지 이상에 걸칠 수 있습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "원본 요소 포함"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "`True`(API 기본값)이면 각 청크가 구성 요소들을 `metadata.orig_elements`에 담습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "유사도 임계값"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "두 요소가 같은 청크에 포함되기 위해 필요한 최소 유사도를 나타내는 `0.0`에서 `1.0` 사이의 값입니다. `chunking_strategy`가 `by_similarity`인 경우에만 적용됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "표 청크 처리 건너뛰기"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "비활성"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "이 소스 커넥터에서 읽는 워크플로만 반환합니다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "이 대상 커넥터에 쓰는 워크플로만 반환합니다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "생성 시작일"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "페이지당 반환할 워크플로 수"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Node Configuration ID",
+          "source": "Node configuration ID",
           "message": "노드 구성 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "이 노드 구성을 사용하는 워크플로만 반환합니다.\n\nUnstructured는 노드 구성 목록을 공개하지 않으므로, 이 값은 이미 그것을 사용하는 워크플로, 즉 **Get Workflow**가 반환하는 워크플로의 `workflow_nodes`에서 가져와야 합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.display_name": {
-          "source": "Only Deleted",
+          "source": "Only deleted",
           "message": "삭제된 항목만"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "워크플로 이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "워크플로 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "사용자 지정"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "문서를 읽어 올 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "워크플로가 자동으로 실행되는 주기입니다. 명시적으로 실행할 때만 동작시키려면 설정하지 마세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDE1IG1pbnV0ZXM.display_name": {
-          "source": "Every 15 Minutes",
+          "source": "Every 15 minutes",
           "message": "15분마다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IGhvdXI.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "1시간마다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDYgaG91cnM.display_name": {
-          "source": "Every 6 Hours",
+          "source": "Every 6 hours",
           "message": "6시간마다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmRhaWx5.display_name": {
@@ -1604,7 +1604,7 @@
           "message": "기반으로 사용할 워크플로 템플릿"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.display_name": {
-          "source": "Processing Nodes",
+          "source": "Processing nodes",
           "message": "처리 노드"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.display_name": {
-          "source": "Reprocess All",
+          "source": "Reprocess all",
           "message": "전체 재처리"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "이미 처리한 문서를 다시 처리합니다"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "안정 키"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "문서를 읽어 올 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "결과를 기록할 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "워크플로 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "실행할 워크플로"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.display_name": {
-          "source": "Input Files",
+          "source": "Input files",
           "message": "입력 파일"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "예약됨"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "진행 중"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
@@ -2004,7 +2004,7 @@
           "message": "파일을 생성한 작업"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.display_name": {
-          "source": "Output File",
+          "source": "Output file",
           "message": "출력 파일"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "다운로드할 출력 파일이며, 목록은 선택한 작업의 `output_node_files`입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.display_name": {
-          "source": "Processing Node",
+          "source": "Processing node",
           "message": "처리 노드"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "소스 커넥터를 나열하며, 커넥터 유형으로 좁힐 수 있습니다.\n\n소스 커넥터는 워크플로가 문서를 읽어 오는 곳입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "커넥터 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -2196,7 +2196,7 @@
           "message": "소스 커넥터 하나와 그 구성을 반환합니다. 구성에 포함된 비밀 값은 가려진 상태로 반환됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "커넥터 이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "커넥터 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -3068,7 +3068,7 @@
           "message": "Sas 토큰"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "안정 키"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "소스 커넥터의 구성을 수정합니다. 커넥터 유형은 변경할 수 없으므로 새 커넥터를 만드세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "소스 커넥터를 삭제합니다. 아직 이 커넥터를 사용하는 워크플로는 다음 실행에서 실패합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Unstructured가 소스에 연결을 시도해 자격 증명과 위치가 유효한지 보고하도록 합니다. 점검은 비동기로 실행되며, 결과는 **Get Source Connector Check**로 확인하세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "커넥터의 가장 최근 연결 점검 결과를 상태 및 보고된 오류와 함께 반환합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "소스 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "대상 커넥터를 나열하며, 커넥터 유형으로 좁힐 수 있습니다.\n\n대상 커넥터는 워크플로가 처리한 결과를 기록하는 곳으로, 보통 검색용 벡터 저장소입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "커넥터 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4032,7 +4032,7 @@
           "message": "대상 커넥터 하나와 그 구성을 반환합니다. 구성에 포함된 비밀 값은 가려진 상태로 반환됩니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "커넥터 이름"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "커넥터 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.short_desc": {
@@ -4116,7 +4116,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4816,7 +4816,7 @@
           "message": "Sas 토큰"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "안정 키"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "대상 커넥터의 구성을 수정합니다. 커넥터 유형은 변경할 수 없으므로 새 커넥터를 만드세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "대상 커넥터를 삭제합니다. 아직 이 커넥터를 사용하는 워크플로는 다음 실행에서 실패합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5500,7 +5500,7 @@
           "message": "Unstructured가 대상에 연결을 시도해 자격 증명과 위치가 유효한지 보고하도록 합니다. 점검은 비동기로 실행되며, 결과는 **Get Destination Connector Check**로 확인하세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "커넥터의 가장 최근 연결 점검 결과를 상태 및 보고된 오류와 함께 반환합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "대상 커넥터"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "한 종류의 알림 채널을 나열합니다. 채널은 Unstructured가 작업 알림을 보내는 곳, 즉 웹훅 URL 또는 이메일 주소입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "채널 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "구독할 이벤트 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "서명 비밀키"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "수정할 채널"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "채널 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "채널에 대한 설명이며 최대 255자입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "이벤트 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.short_desc": {
@@ -5832,27 +5832,27 @@
           "message": "이 채널이 알림을 받을 작업 이벤트이며, 최소 하나가 필요합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zY2hlZHVsZWQ.display_name": {
-          "source": "Job Scheduled",
+          "source": "Job scheduled",
           "message": "작업 예약됨"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5pbl9wcm9ncmVzcw.display_name": {
-          "source": "Job In Progress",
+          "source": "Job in progress",
           "message": "작업 진행 중"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5wcm9ncmVzcw.display_name": {
-          "source": "Job Progress",
+          "source": "Job progress",
           "message": "작업 진행률"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5jb21wbGV0ZWQ.display_name": {
-          "source": "Job Completed",
+          "source": "Job completed",
           "message": "작업 완료됨"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zdG9wcGVk.display_name": {
-          "source": "Job Stopped",
+          "source": "Job stopped",
           "message": "작업 중지됨"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5mYWlsZWQ.display_name": {
-          "source": "Job Failed",
+          "source": "Job failed",
           "message": "작업 실패"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW5hYmxlZA.display_name": {
@@ -5880,7 +5880,7 @@
           "message": "웹훅 알림을 게시할 위치이며, HTTPS가 필요합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "서명 비밀 값"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.short_desc": {
@@ -5892,7 +5892,7 @@
           "message": "Unstructured가 웹훅 페이로드에 서명할 때 사용하는 24~75바이트의 비밀 값입니다. 이미 설정된 비밀 값을 없애려면 빈 문자열을 보내세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.display_name": {
-          "source": "Email Settings",
+          "source": "Email settings",
           "message": "이메일 설정"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "확인할 채널"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.display_name": {
-          "source": "Verification Code",
+          "source": "Verification code",
           "message": "확인 코드"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "지정한 커넥터 유형이 받아들이는 구성 필드를 나열하므로, `config` 해시의 내용을 추측하지 않고 커넥터를 만들 수 있습니다.\n\nUnstructured는 커넥터 구성을 커넥터 유형마다 스키마가 하나씩 있는 합집합으로 정의합니다. S3 소스는 버킷 URL과 자격 증명이 필요하고 Confluence 소스는 사이트 URL과 API 토큰이 필요하므로, 유형이 정해지기 전에는 보여 줄 수 있는 단일 필드 목록이 존재하지 않습니다.\n\n이 액션은 이 모듈에 함께 제공되는 API 기술서로 응답하며, Unstructured에 요청을 보내지 않습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "커넥터 유형"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {

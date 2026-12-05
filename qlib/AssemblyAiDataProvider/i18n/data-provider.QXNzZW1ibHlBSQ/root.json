@@ -2428,8 +2428,8 @@
           "message": "ID of the transcript"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.display_name": {
-          "source": "Subtitle Format",
-          "message": "Subtitle Format"
+          "source": "Subtitle format",
+          "message": "Subtitle format"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.short_desc": {
           "source": "The format of the captions: Format of the subtitles",
@@ -3140,8 +3140,8 @@
           "message": "Retrieve an agent by ID. Secret tool header values are masked by the service."
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
-          "message": "Voice Agent"
+          "source": "Voice agent",
+          "message": "Voice agent"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.short_desc": {
           "source": "The agent's unique ID",
@@ -3164,8 +3164,8 @@
           "message": "Update only the agent fields you provide. Omitted fields retain their existing values."
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
-          "message": "Voice Agent"
+          "source": "Voice agent",
+          "message": "Voice agent"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
           "source": "The agent's unique ID",
@@ -3684,8 +3684,8 @@
           "message": "Delete the selected agent. A successful request returns no body."
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
-          "message": "Voice Agent"
+          "source": "Voice agent",
+          "message": "Voice agent"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
           "source": "The agent's unique ID",
@@ -3744,8 +3744,8 @@
           "message": "Return only sessions with this status."
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
-          "message": "Voice Agent"
+          "source": "Voice agent",
+          "message": "Voice agent"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.short_desc": {
           "source": "Return only sessions for this agent",
@@ -4000,8 +4000,8 @@
           "message": "This action returns a completed response. Use the native client for server-sent events."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Completed Response",
-          "message": "Completed Response"
+          "source": "Completed response",
+          "message": "Completed response"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dG9vbHM.display_name": {
           "source": "Tools",
@@ -4744,8 +4744,8 @@
           "message": "Events"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
-          "message": "Signing Secret"
+          "source": "Signing secret",
+          "message": "Signing secret"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.short_desc": {
           "source": "Signing secret, 32–256 printable ASCII chars (no whitespace)",
@@ -4756,8 +4756,8 @@
           "message": "Signing secret, 32–256 printable ASCII chars (no whitespace). Write-only; never returned."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
-          "message": "Voice Agent"
+          "source": "Voice agent",
+          "message": "Voice agent"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.short_desc": {
           "source": "Scope to one agent",
@@ -4832,8 +4832,8 @@
           "message": "Events"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
-          "message": "Signing Secret"
+          "source": "Signing secret",
+          "message": "Signing secret"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.ZW5hYmxlZA.display_name": {
           "source": "Enabled",
@@ -4880,8 +4880,8 @@
           "message": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5132,8 +5132,8 @@
           "message": "Whether to compute per-word `start`/`end` timestamps. When `false` (default), no timestamps are computed and `start`/`end` are omitted from the `words` objects. When `true`, exact timings are computed for each word, at an additional latency cost. Words that can't be aligned have `start`/`end` omitted rather than estimated. Accuracy is best for English audio."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
-          "message": "Speech Model"
+          "source": "Speech model",
+          "message": "Speech model"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.short_desc": {
           "source": "Model identifier used for request routing",
@@ -5304,8 +5304,8 @@
           "message": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5424,8 +5424,8 @@
           "message": "The filename"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
-          "message": "Speech Model"
+          "source": "Speech model",
+          "message": "Speech model"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.short_desc": {
           "source": "Model identifier used for request routing",
@@ -5548,8 +5548,8 @@
           "message": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -7560,8 +7560,8 @@
           "message": "This parameter does not currently have any functionality attached to it."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Polling Interval",
-          "message": "Polling Interval"
+          "source": "Polling interval",
+          "message": "Polling interval"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Time between transcript status checks",
@@ -7572,8 +7572,8 @@
           "message": "Positive interval between status checks. Defaults to three seconds."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.display_name": {
-          "source": "Overall Transcription Timeout",
-          "message": "Overall Transcription Timeout"
+          "source": "Overall transcription timeout",
+          "message": "Overall transcription timeout"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.short_desc": {
           "source": "Maximum time to wait for the transcript",

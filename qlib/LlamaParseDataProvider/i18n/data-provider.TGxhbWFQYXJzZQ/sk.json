@@ -392,7 +392,7 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
+          "source": "Cost effective",
           "message": "Úsporná"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
@@ -404,7 +404,7 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
+          "source": "Tier version",
           "message": "Verzia úrovne"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
@@ -416,7 +416,7 @@
           "message": "Ktorú datovanú verziu zvolenej úrovne spustiť. `latest` sleduje najnovšiu; datovaná verzia zafixuje správanie. **Vypísať verzie analýzy** uvádza verzie, ktoré každá úroveň momentálne prijíma, a ktorúkoľvek z nich možno zadať sem – ponúkané hodnoty sú tie, ktoré uvádza zafixovaný opis API."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Ľubovoľné značky kľúč/hodnota pripojené k tejto úlohe. Vracajú sa pri načítaní úlohy. Nedá sa v nich vyhľadávať. Platia obmedzenia počtu položiek a dĺžky kľúčov a hodnôt; príliš veľké metadáta sa odmietnu."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Uložené konfigurácie webhookov"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Zoznam konkrétnych stránok na spracovanie oddelených čiarkami (1-založené indexovanie). Podporuje jednotlivé stránky a rozsahy. Príklady: '1,3,5' (stránky 1, 3, 5), '1-5' (stránky 1 až 5 vrátane), '1,3,5-8,10' (stránky 1, 3, 5-8 a 10). Stránky sú automaticky zoradené a odstránené duplikáty. Duplikáty stránok spôsobia chybu"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
+          "source": "Bypass cache",
           "message": "Obísť vyrovnávaciu pamäť"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Ďalší časový limit na stránku v sekundách (max 300 = 5 minút). Celkový časový limit = základný + (toto číslo × počet stránok)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Proxy HTTP"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Organizácia, v ktorej sa pracuje. Ponechajte nenastavené na použitie organizácie, ku ktorej patrí kľúč API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvorené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Zahrnúť položky vytvorené v tomto čase alebo neskôr (vrátane)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Vráti úlohu analýzy. Samo osebe je to len stav úlohy; analyzovaný obsah sa vráti, keď si ho vyžiada `expand`.\n\nPre celý dokument si vyžiadajte `markdown` alebo `text`, pre verziu po stranách `items` a hodnotu `..._content_metadata` pre adresu URL na stiahnutie namiesto samotného obsahu – to je vhodné, keď je výsledok príliš veľký na to, aby sa zmestil do odpovede."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Úloha analýzy"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Výstupné formáty, ktoré majú byť zahrnuté v odpovedi. Bez toho sa úloha vráti so svojím stavom a bez analyzovaného obsahu."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Obyčajný text"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
+          "source": "Structured items",
           "message": "Štruktúrované prvky"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
@@ -2396,7 +2396,7 @@
           "message": "Formuláre"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
+          "source": "Job metadata",
           "message": "Metadáta úlohy"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
@@ -2404,43 +2404,43 @@
           "message": "Spotreba"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
+          "source": "Plain text download URL",
           "message": "Adresa URL na stiahnutie obyčajného textu"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
+          "source": "Markdown download URL",
           "message": "Adresa URL na stiahnutie markdownu"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
+          "source": "Structured items download URL",
           "message": "Adresa URL na stiahnutie štruktúrovaných prvkov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
+          "source": "Metadata download URL",
           "message": "Adresa URL na stiahnutie metadát"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
+          "source": "Forms download URL",
           "message": "Adresa URL na stiahnutie formulárov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
+          "source": "Raw words download URL",
           "message": "Adresa URL na stiahnutie nespracovaných slov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
+          "source": "Spreadsheet download URL",
           "message": "Adresa URL na stiahnutie tabuľky"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
+          "source": "Output PDF download URL",
           "message": "Adresa URL na stiahnutie výstupného PDF"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
+          "source": "Images download URL",
           "message": "Adresa URL na stiahnutie obrázkov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
+          "source": "Image filenames",
           "message": "Názvy súborov obrázkov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Zruší úlohu analýzy, ktorá čaká alebo prebieha. Úlohu, ktorá už bola dokončená, zlyhala alebo bola zrušená, nemožno zrušiť znova."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Úloha analýzy"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "ID (vzostupne)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
+          "source": "Newest first",
           "message": "Najnovšie ako prvé"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
@@ -2792,7 +2792,7 @@
           "message": "Súbor, ktorý sa má stiahnuť"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
+          "source": "Expires in",
           "message": "Vyprší o"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "Súbor alebo dokončená úloha analýzy, z ktorej sa extrahuje. ID súboru začína na `dfl-`, ID úlohy analýzy na `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Použite 'latest' pre najnovšiu verziu pre vybraný úroveň alebo dátumový reťazec (formát YYYY-MM-DD) na zafixovanie najblížejšej verzie na alebo pred týmto dňom. Odpovede úloh vždy uvádzajú konkrétnu vyriešenú verziu, ktorú úloha spúšťa, pevné pri vytváraní úlohy; uložené konfigurácie uchovávajú hodnotu ako bola poskytnutá."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Uložené konfigurácie webhookov"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -3500,11 +3500,11 @@
           "message": "Ďalšie polia, ktoré sa zahrnú: configuration, extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
+          "source": "Configuration used",
           "message": "Použitá konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
+          "source": "Per-field metadata",
           "message": "Metadáta jednotlivých polí"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
@@ -3532,7 +3532,7 @@
           "message": "Organizácia, v ktorej sa pracuje. Ponechajte nenastavené na použitie organizácie, ku ktorej patrí kľúč API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "Filtrovať podľa ID konfigurácie"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvorené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Zahrnúť položky vytvorené v tomto čase alebo neskôr (vrátane)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Vráti úlohu extrakcie vrátane štruktúrovaných údajov, ktoré po dokončení vytvorila."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Úloha extrakcie"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Zruší úlohu extrakcie, ktorá čaká alebo prebieha. Úlohu v koncovom stave nemožno zrušiť."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Úloha extrakcie"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "Odstráni úlohu extrakcie a údaje, ktoré extrahovala. Dokument, nad ktorým bežala, sa neodstráni."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Úloha extrakcie"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Opis dátovej štruktúry, ktorá sa má extrahovať, v prirodzenom jazyku"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
+          "source": "Example document",
           "message": "Ukážkový dokument"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Súbor alebo dokončená úloha analýzy, ktorá sa má klasifikovať. ID súboru začína na `dfl-`, ID úlohy analýzy na `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Typ dokumentu priradený pri splnení pravidla"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Uložené konfigurácie webhookov"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "URL pre prijímanie oznámení webhook POST"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Kľúč idempotencie"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "Organizácia, v ktorej sa pracuje. Ponechajte nenastavené na použitie organizácie, ku ktorej patrí kľúč API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "Filtrovať podľa ID konfigurácie"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvorené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "Zahrnúť položky vytvorené v tomto čase alebo neskôr (vrátane)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Vráti úlohu klasifikácie vrátane nájdeného typu dokumentu, skóre spoľahlivosti a zdôvodnenia, hneď ako je dokončená."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Úloha klasifikácie"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "Zruší úlohu klasifikácie, ktorá čaká alebo prebieha. Úlohu v koncovom stave nemožno zrušiť."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Úloha klasifikácie"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "ID súboru alebo ID úlohy analýzy"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Uložená konfigurácia"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "Minimálny počet stránok na segment. Kratšie segmenty sú zlúčené do susedného segmentu; hodnota 1 vypne zlučovanie."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Kľúč idempotencie"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Kľúč idempotencie v rámci projektu. Opätovné použitie kľúča vráti pôvodnú úlohu; nové telo požiadavky sa ignoruje."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Uložené konfigurácie webhookov"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4676,7 +4676,7 @@
           "message": "Hodnota next_page_token z predchádzajúcej odpovede"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvorené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "Zahrnúť položky vytvorené v tomto čase alebo neskôr (vrátane)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Vráti úlohu rozdelenia vrátane čiastkových dokumentov, ktoré po dokončení rozpoznala."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Úloha rozdelenia"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "Zruší úlohu rozdelenia, ktorá čaká alebo sa spracúva."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Úloha rozdelenia"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "Odstráni úlohu rozdelenia a časti, ktoré rozpoznala. Dokument, nad ktorým bežala, sa neodstráni."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Úloha rozdelenia"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "Spracuje každý súbor v zdrojovom adresári podľa jednej konfigurácie a vráti spustenú dávku.\n\nTakto prejde celý priečinok rovnakým reťazcom spracovania bez jednej požiadavky na dokument. Dávka v stave `COMPLETED` znamená, že každý súbor bol priradený k úlohe, nie že každý súbor uspel – výsledok jednotlivých súborov nájdete v `results`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Zdrojový adresár"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Typ úlohy produktu, ktorý sa má spustiť pre každý súbor v zdrojovom adresári."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Uložené konfigurácie webhookov"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "Hodnota next_page_token z predchádzajúcej odpovede"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvorené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -5072,7 +5072,7 @@
           "message": "Vrátiť iba dávky vytvorené v tento deň alebo neskôr"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "Zrušené"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Zdrojový adresár"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "Polia, ktoré sa rozbalia. Podporovaná hodnota: results."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
+          "source": "Per-file results",
           "message": "Výsledky jednotlivých súborov"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
@@ -7404,7 +7404,7 @@
           "message": "Verzia pre vybranú úroveň. Použite `latest`, alebo zafixujte jednu z verzií tejto úrovne s dátumom.\n\nAktuálna `latest` podľa úrovne:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nPlný zoznam: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "ID konfigurácií webhookenov"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "Token stránkovania."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
+          "source": "Latest version only",
           "message": "Iba najnovšia verzia"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
@@ -10028,7 +10028,7 @@
           "message": "Verzia pre vybranú úroveň. Použite `latest`, alebo zafixujte jednu z verzií tejto úrovne s dátumom.\n\nAktuálna `latest` podľa úrovne:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nPlný zoznam: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "ID konfigurácií webhookenov"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -10872,7 +10872,7 @@
           "message": "Vrátiť iba súbory zobrazované pod týmto názvom"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
+          "source": "Name contains",
           "message": "Názov obsahuje"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
@@ -10916,7 +10916,7 @@
           "message": "Hodnota next_page_token z predchádzajúcej odpovede"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
+          "source": "Updated since",
           "message": "Zmenené od"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -10928,7 +10928,7 @@
           "message": "Zahrnúť položky aktualizované v tomto čase alebo neskôr (vrátane)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Zmenené pred"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "Aktualizovaný zobrazovaný názov."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
+          "source": "Move to directory",
           "message": "Presunúť do adresára"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
@@ -11336,7 +11336,7 @@
           "message": "Nahrá dokument do LlamaParse a vráti uložený súbor.\n\nOplatí sa nahrať samostatne namiesto odovzdávania adresy URL každej úlohe: dokument sa uloží raz a ďalej sa naň odkazuje cez ID, takže analýza, extrakcia a klasifikácia toho istého dokumentu stojí jeden prenos namiesto troch. Je to aj spôsob, ako odoslať dokument, ktorý nie je dostupný na verejnej adrese URL.\n\nDokument zadajte buď priamo v `file_data`, alebo pomocou `file_path`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
+          "source": "File contents",
           "message": "Obsah súboru"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -11404,11 +11404,11 @@
           "message": "Tabuľka"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
+          "source": "Agent application",
           "message": "Agentová aplikácia"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
+          "source": "User data",
           "message": "Používateľské údaje"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -11488,7 +11488,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Čistý text"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
@@ -11496,7 +11496,7 @@
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
+          "source": "Parsing instruction",
           "message": "Inštrukcia pre analýzu"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
@@ -11520,7 +11520,7 @@
           "message": "Nápoveda jazyka dokumentu."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
+          "source": "Poll interval (ms)",
           "message": "Interval dopytovania (ms)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
@@ -11532,7 +11532,7 @@
           "message": "Interval dopytovania v milisekundách počas čakania na dokončenie úlohy extrakcie."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
+          "source": "Job timeout",
           "message": "Časový limit úlohy"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {

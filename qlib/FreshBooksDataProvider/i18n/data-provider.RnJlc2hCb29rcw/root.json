@@ -444,8 +444,8 @@
           "message": "City"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
-          "message": "Province/State"
+          "source": "Province/state",
+          "message": "Province/state"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
           "source": "Province or state",
@@ -564,8 +564,8 @@
           "message": "City"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
-          "message": "Province/State"
+          "source": "Province/state",
+          "message": "Province/state"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
           "source": "Province or state",
@@ -1012,8 +1012,8 @@
           "message": "Terms and conditions"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
-          "message": "PO Number"
+          "source": "PO number",
+          "message": "PO number"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
           "source": "Purchase order number",
@@ -1192,8 +1192,8 @@
           "message": "Terms and conditions"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
-          "message": "PO Number"
+          "source": "PO number",
+          "message": "PO number"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
           "source": "Purchase order number",
@@ -1256,8 +1256,8 @@
           "message": "The FreshBooks account ID for accounting API endpoints"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
-          "message": "Staff Member"
+          "source": "Staff member",
+          "message": "Staff member"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
           "source": "Staff member for this expense",
@@ -1332,8 +1332,8 @@
           "message": "Tax name"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
-          "message": "Tax Percent"
+          "source": "Tax percent",
+          "message": "Tax percent"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
           "source": "Tax percentage",
@@ -1372,8 +1372,8 @@
           "message": "The expense to update"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
-          "message": "Staff Member"
+          "source": "Staff member",
+          "message": "Staff member"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
           "source": "Staff member for this expense",
@@ -1440,8 +1440,8 @@
           "message": "Tax name"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
-          "message": "Tax Percent"
+          "source": "Tax percent",
+          "message": "Tax percent"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
           "source": "Tax percentage",
@@ -1624,8 +1624,8 @@
           "message": "Invoice date in YYYY-MM-DD format"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
-          "message": "Due in Days"
+          "source": "Due in days",
+          "message": "Due in days"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
           "source": "Days until due",
@@ -1684,8 +1684,8 @@
           "message": "Terms and conditions"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
-          "message": "PO Number"
+          "source": "PO number",
+          "message": "PO number"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
           "source": "Purchase order number",
@@ -1752,8 +1752,8 @@
           "message": "Invoice date in YYYY-MM-DD format"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
-          "message": "Due in Days"
+          "source": "Due in days",
+          "message": "Due in days"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
           "source": "Days until due",
@@ -1804,8 +1804,8 @@
           "message": "Currency code"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
-          "message": "PO Number"
+          "source": "PO number",
+          "message": "PO number"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
           "source": "Purchase order number",
@@ -1984,8 +1984,8 @@
           "message": "Stock keeping unit"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
-          "message": "Unit Cost"
+          "source": "Unit cost",
+          "message": "Unit cost"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {
           "source": "Cost per unit",
@@ -2084,8 +2084,8 @@
           "message": "Stock keeping unit"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
-          "message": "Unit Cost"
+          "source": "Unit cost",
+          "message": "Unit cost"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {
           "source": "Cost per unit",

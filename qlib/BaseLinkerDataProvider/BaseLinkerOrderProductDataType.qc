@@ -22,11 +22,11 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "desc": "The storage the product originates from. One of `db`, `shop`, `warehouse`.",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "db",
-                        "display_name": "BaseLinker Inventory"},
+                        "display_name": "BaseLinker inventory"},
                     <AllowedValueInfo>{"value": "shop",
-                        "display_name": "External Shop"},
+                        "display_name": "External shop"},
                     <AllowedValueInfo>{"value": "warehouse",
-                        "display_name": "Legacy Warehouse"},
+                        "display_name": "Legacy warehouse"},
                 ),
             },
             "storage_id": {
@@ -50,7 +50,7 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "desc": "Optional product-variant identifier.",
             },
             "name": {
-                "display_name": "Product Name",
+                "display_name": "Product name",
                 "short_desc": "Name of the product",
                 "type": SoftStringType,
                 "required": True,
@@ -88,7 +88,7 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "desc": "Comma-separated list of variant attributes, e.g. `Size: L, Color: Red`.",
             },
             "price_brutto": {
-                "display_name": "Price (Gross)",
+                "display_name": "Price (gross)",
                 "short_desc": "Unit price including tax",
                 "type": SoftFloatType,
                 "required": True,
@@ -120,7 +120,7 @@ public class BaseLinkerOrderProductDataType inherits HashDataType {
                 "desc": "Weight per unit in kilograms.",
             },
             "auction_id": {
-                "display_name": "Marketplace Listing ID",
+                "display_name": "Marketplace listing ID",
                 "short_desc": "Marketplace auction/listing ID",
                 "type": SoftStringOrNothingType,
                 "desc": "Marketplace auction or listing ID (eBay, Allegro, Amazon, etc.).",

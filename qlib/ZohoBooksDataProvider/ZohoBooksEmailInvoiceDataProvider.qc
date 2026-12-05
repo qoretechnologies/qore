@@ -76,7 +76,7 @@ public class ZohoBooksEmailInvoiceDataProvider inherits ZohoBooksDataProviderBas
                 "desc": "Email body content",
             },
             "send_from_org_email_id": {
-                "display_name": "Send From Org Email",
+                "display_name": "Send from org email",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether to send from organization email",
             },

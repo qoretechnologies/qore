@@ -31,19 +31,19 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options for Customer.io data providers
         const BaseConstructorOptions = {
             "customeriorestclient": <DataProviderOptionInfo>{
-                "display_name": "Customer.io REST Client",
+                "display_name": "Customer.io REST client",
                 "short_desc": "The CustomerIoRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("CustomerIoRestClient::CustomerIoRestClientIo")),
                 "desc": "The `CustomerIoRestClientIo` object to use for App API calls",
             },
             "customeriorestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Customer.io REST Client Options",
+                "display_name": "Customer.io REST client options",
                 "short_desc": "Options for creating a CustomerIoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `CustomerIoRestClientIo` object if one is not provided directly",
             },
             "app_api_key": <DataProviderOptionInfo>{
-                "display_name": "App API Key",
+                "display_name": "App API key",
                 "short_desc": "Customer.io App API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Customer.io App API key for Bearer token authentication",

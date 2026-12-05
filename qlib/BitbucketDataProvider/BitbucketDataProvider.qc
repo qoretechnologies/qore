@@ -71,7 +71,7 @@ public class BitbucketDataProvider inherits RestSchemaActions::RestSchemaActionS
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "A Bitbucket repository, project or workspace access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A Bitbucket access token, sent as a bearer token",
@@ -85,7 +85,7 @@ public class BitbucketDataProvider inherits RestSchemaActions::RestSchemaActionS
                     "address",
             },
             "password": <DataProviderOptionInfo>{
-                "display_name": "App Password",
+                "display_name": "App password",
                 "short_desc": "An app password, used with the username",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An app password created under **Personal settings > App passwords**",

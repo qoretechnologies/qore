@@ -30,7 +30,7 @@ public class ExaDataProviderCommon inherits DataProvider::AbstractDataProvider {
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Exa API Key",
+                "display_name": "Exa API key",
                 "short_desc": "Exa API key (x-api-key header)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Exa API key — sent as the `x-api-key` header.",

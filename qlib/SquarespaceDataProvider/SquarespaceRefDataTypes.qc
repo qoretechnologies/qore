@@ -64,7 +64,7 @@ public class SquarespaceBasePricingDataType inherits HashDataType {
         const Fields = {
             "basePrice": {
                 "type": new SquarespaceMoneyDataType(),
-                "display_name": "Base Price",
+                "display_name": "Base price",
                 "short_desc": "The base price of the variant",
                 "desc": "The base price of the variant (currency + value)",
                 "required": True,
@@ -83,14 +83,14 @@ public class SquarespaceFullPricingDataType inherits HashDataType {
         const Fields = {
             "basePrice": {
                 "type": new SquarespaceMoneyDataType(),
-                "display_name": "Base Price",
+                "display_name": "Base price",
                 "short_desc": "The base price of the variant",
                 "desc": "The base price of the variant (currency + value)",
                 "required": True,
             },
             "onSale": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "On Sale",
+                "display_name": "On sale",
                 "short_desc": "Whether the variant is on sale",
                 "desc": "Whether the variant is on sale; if `true`, `salePrice` is required",
             },
@@ -345,7 +345,7 @@ public class SquarespacePhysicalVariantDataType inherits HashDataType {
             },
             "shippingMeasurements": {
                 "type": new SquarespaceShippingMeasurementsDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Measurements",
+                "display_name": "Shipping measurements",
                 "short_desc": "The shipping measurements",
                 "desc": "The shipping measurements (weight + dimensions)",
             },
@@ -479,7 +479,7 @@ public class SquarespaceLineItemDataType inherits HashDataType {
             },
             "unitPricePaid": {
                 "type": new SquarespaceMoneyDataType(),
-                "display_name": "Unit Price Paid",
+                "display_name": "Unit price paid",
                 "short_desc": "The unit price paid",
                 "desc": "The unit price paid for this line item",
                 "required": True,

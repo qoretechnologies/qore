@@ -352,8 +352,8 @@
           "message": "Post measurements to an EmpathicBuilding instance"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.display_name": {
-          "source": "Measurement Data",
-          "message": "Measurement Data"
+          "source": "Measurement data",
+          "message": "Measurement data"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.short_desc": {
           "source": "Measurement data to post in EmpathicBuilding",

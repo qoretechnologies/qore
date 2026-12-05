@@ -14,12 +14,12 @@ public class BaseLinkerInvoiceAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_company": {
-                "display_name": "Invoice Company",
+                "display_name": "Invoice company",
                 "short_desc": "Billing company name",
                 "type": SoftStringOrNothingType,
             },
             "invoice_nip": {
-                "display_name": "Invoice Tax ID",
+                "display_name": "Invoice tax ID",
                 "short_desc": "NIP / VAT / tax identifier",
                 "type": SoftStringOrNothingType,
                 "desc": "Tax ID (NIP in Poland, VAT ID in the EU, etc.).",
@@ -30,17 +30,17 @@ public class BaseLinkerInvoiceAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_city": {
-                "display_name": "Invoice City",
+                "display_name": "Invoice city",
                 "short_desc": "Billing city",
                 "type": SoftStringOrNothingType,
             },
             "invoice_state": {
-                "display_name": "Invoice State/Province",
+                "display_name": "Invoice state/province",
                 "short_desc": "Billing state/province",
                 "type": SoftStringOrNothingType,
             },
             "invoice_postcode": {
-                "display_name": "Invoice Postcode",
+                "display_name": "Invoice postcode",
                 "short_desc": "Billing postal code",
                 "type": SoftStringOrNothingType,
             },

@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QorePollCompat.h"
 
 #ifdef HAVE_POLL
@@ -297,7 +298,8 @@ public:
     }
 };
 
-QoreFifoForkHandler fifo_end_read_fork_handler;
+// never destroyed, like the lock that it handles (qore#8458)
+QoreNeverDestroyed<QoreFifoForkHandler> fifo_end_read_fork_handler;
 
 
 //! returns the record of the pipe in fifo_end_read_pipes(), or the end; the lock must be held

@@ -51,7 +51,7 @@ public class WaveTransactionDataType inherits HashDataType {
             },
             "postedOn": {
                 "type": DateOrNothingType,
-                "display_name": "Posted On",
+                "display_name": "Posted on",
                 "short_desc": "When the transaction was posted",
                 "desc": "The date when the transaction was posted to the ledger",
             },

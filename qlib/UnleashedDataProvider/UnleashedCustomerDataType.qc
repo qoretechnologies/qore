@@ -73,7 +73,7 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "StopCredit": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Stop Credit",
+                "display_name": "Stop credit",
                 "short_desc": "Credit stop status",
                 "desc": "Whether credit is stopped for this customer",
             },
@@ -115,7 +115,7 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "MobileNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Mobile Number",
+                "display_name": "Mobile number",
                 "short_desc": "Mobile phone number",
                 "desc": "Customer's mobile phone number",
             },
@@ -145,13 +145,13 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "DefaultWarehouse": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Default Warehouse",
+                "display_name": "Default warehouse",
                 "short_desc": "Default warehouse",
                 "desc": "The default warehouse for this customer",
             },
             "PaymentTerm": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Payment Term",
+                "display_name": "Payment term",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms for this customer",
             },
@@ -169,19 +169,19 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "DeliveryInstruction": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Instruction",
+                "display_name": "Delivery instruction",
                 "short_desc": "Delivery instructions",
                 "desc": "Special delivery instructions for this customer",
             },
             "CreatedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "Creation date",
                 "desc": "When the customer was created",
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified On",
+                "display_name": "Last modified on",
                 "short_desc": "Last modification date",
                 "desc": "When the customer was last modified",
             },

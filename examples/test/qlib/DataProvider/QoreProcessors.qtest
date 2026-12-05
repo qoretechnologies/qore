@@ -1060,7 +1060,7 @@ class QoreProcessorsTest inherits QUnit::Test {
         # option members that connection options do not have, while the data provider subtypes of a connection
         # load
         hash<auto> opt = QoreFilterRecordsProcessor::ConstructorOptions.where_cond - "type" + {"type": "string"};
-        assertEq("Filter Expression", cast<hash<ConnectionOptionInfo>>(opt).display_name);
+        assertEq("Filter expression", cast<hash<ConnectionOptionInfo>>(opt).display_name);
 
         # DPQL template references and escapes reach the parser unchanged
         QoreFilterRecordsProcessor proc({"dpql_where": "@name == \"z\\$local:x\" || @name == \"two words\""});

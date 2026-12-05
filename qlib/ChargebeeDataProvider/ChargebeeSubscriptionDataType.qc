@@ -65,7 +65,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "in_trial",
-                        "display_name": "In Trial",
+                        "display_name": "In trial",
                         "desc": "Subscription is in its trial period",
                     },
                     <AllowedValueInfo>{
@@ -75,7 +75,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "non_renewing",
-                        "display_name": "Non-Renewing",
+                        "display_name": "Non-renewing",
                         "desc": "Subscription will not renew at end of term",
                     },
                     <AllowedValueInfo>{
@@ -103,25 +103,25 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "trial_start": {
                 "type": IntOrNothingType,
-                "display_name": "Trial Start",
+                "display_name": "Trial start",
                 "short_desc": "Trial start timestamp",
                 "desc": "Unix timestamp (in seconds) when the trial period started",
             },
             "trial_end": {
                 "type": IntOrNothingType,
-                "display_name": "Trial End",
+                "display_name": "Trial end",
                 "short_desc": "Trial end timestamp",
                 "desc": "Unix timestamp (in seconds) when the trial period ends",
             },
             "current_term_start": {
                 "type": IntOrNothingType,
-                "display_name": "Current Term Start",
+                "display_name": "Current term start",
                 "short_desc": "Current billing term start",
                 "desc": "Unix timestamp (in seconds) when the current billing term started",
             },
             "current_term_end": {
                 "type": IntOrNothingType,
-                "display_name": "Current Term End",
+                "display_name": "Current term end",
                 "short_desc": "Current billing term end",
                 "desc": "Unix timestamp (in seconds) when the current billing term ends",
             },
@@ -157,7 +157,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "billing_period": {
                 "type": IntOrNothingType,
-                "display_name": "Billing Period",
+                "display_name": "Billing period",
                 "short_desc": "Billing period value",
                 "desc": "The number of billing period units that make up a billing cycle",
             },
@@ -191,7 +191,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "remaining_billing_cycles": {
                 "type": IntOrNothingType,
-                "display_name": "Remaining Billing Cycles",
+                "display_name": "Remaining billing cycles",
                 "short_desc": "Remaining billing cycles",
                 "desc": "The number of billing cycles remaining for the subscription",
             },
@@ -227,7 +227,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "subscription_items": {
                 "type": new ListDataType("SubscriptionItems", AutoHashType, True),
-                "display_name": "Subscription Items",
+                "display_name": "Subscription items",
                 "short_desc": "Items in the subscription",
                 "desc": "The list of subscription items (plan and addon details)",
             },

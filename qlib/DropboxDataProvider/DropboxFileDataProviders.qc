@@ -192,7 +192,7 @@ public class DropboxSearchDataProvider inherits DropboxDataProviderBase {
                 "default_value": "active",
             },
             "filename_only": <DataProviderOptionInfo>{
-                "display_name": "Filename Only",
+                "display_name": "Filename only",
                 "short_desc": "Match names only, not content",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Match file names only rather than searching content as well",
@@ -206,7 +206,7 @@ public class DropboxSearchDataProvider inherits DropboxDataProviderBase {
                 "allowed_values": SearchOrderValues,
             },
             "file_extensions": <DataProviderOptionInfo>{
-                "display_name": "File Extensions",
+                "display_name": "File extensions",
                 "short_desc": "Match only these file extensions",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Match only files with these extensions, comma-separated and without a leading `.`",

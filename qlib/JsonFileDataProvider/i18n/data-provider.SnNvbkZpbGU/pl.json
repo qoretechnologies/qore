@@ -84,7 +84,7 @@
           "message": "Kodowanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Błędy kodowania"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Co daje tekst wejściowy, który nie jest prawidłowy w swoim kodowaniu znaków: `raise` (domyślnie) zgłasza błąd `INVALID-ENCODING`, `latin1` odczytuje nieprawidłowy tekst (cały wiersz w przypadku danych czytanych wierszami) jako `ISO-8859-1`, a `keep` zachowuje go w kodowaniu wejściowym bez sprawdzania"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Zgłoś błąd"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "Odczytaj nieprawidłowy tekst (cały wiersz w przypadku danych czytanych wierszami) jako `ISO-8859-1`, z jego bajtami"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Zachowaj bez sprawdzania"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "Zapisz rekordy jako standardową tablicę JSON do określonej lokalizacji pliku.\n\nRekordy są gromadzone i zapisywane jako tablica JSON po zakończeniu akcji.\n\n### Kluczowe opcje\n- `path`: lokalizacja pliku wyjściowego (wymagane)\n- `pretty_print`: formatuj dane wyjściowe JSON z wcięciami (domyślnie: `True`)\n- `encoding`: kodowanie znaków (domyślnie: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "Ścieżka pliku wyjściowego"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Kodowanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Czytelne formatowanie (Pretty Print)"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Kodowanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Czytelne formatowanie (Pretty Print)"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

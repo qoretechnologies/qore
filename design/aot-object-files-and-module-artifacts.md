@@ -561,6 +561,29 @@ Inputs of an aggregated `.qmod` (`qcc -m --from-objects`) are not checked
 individually: the glue object records the identity of the aggregating qcc, and
 the build-system contract below keeps the `.qo` inputs current.
 
+### RPM Dependencies on the Identity
+
+RPM packaging reads the referenced identity from allocated, read-only ELF
+sections: `.qore.aot.runtime.v1` in libqore and `.qore.aot.module.v1` in compiled
+modules. Each record is 64 lowercase hexadecimal SHA-256 characters followed
+by NUL, with byte alignment. Linking objects can concatenate identical records;
+conflicting identities are rejected. The compiler assigns the module section
+after resolving the output target, leaving non-ELF formats unchanged. Normal
+stripping preserves both sections and the strings used by the loader.
+
+The RPM generator reads artifact data without executing it. libqore provides
+`qore-aot-runtime(<digest>)(<ISA>)`; AOT modules require the exact same capability.
+The digest is in the name, since RPM's numeric version normalization does not
+preserve hash equality. Native-only modules keep their ABI and SDK version-floor
+requirements. The SDK requires matching RPM helpers. A mandatory post-install
+validation command rejects old or malformed AOT artifacts before RPM processing;
+dependency-generator failures alone are nonfatal in RPM. See `rpm/README.rst`
+for the build and transaction tests. The generator and the validation cover
+libqore and the `.qmod` files of both module directories that the loader
+searches: the system module directory (`%{_libdir}/qore-modules`) and the user
+module directory (`%{_datadir}/qore-modules`), where packages built with a
+`QORE_AOT_MODULE_DIR` override install them.
+
 ## AOT Module Builtin API Identity
 
 A qmod's code can have the metadata of the builtin classes, functions and

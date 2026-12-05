@@ -31,7 +31,7 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Firecrawl API Key",
+                "display_name": "Firecrawl API key",
                 "short_desc": "The API key required to communicate with Firecrawl servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Firecrawl API key used for authentication; sent as the "

@@ -92,19 +92,19 @@ public const ExportFormatValues = (
     },
     <AllowedValueInfo>{
         "value": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "display_name": "Word Document (docx)",
+        "display_name": "Word document (docx)",
         "short_desc": "Microsoft Word document",
         "desc": "Microsoft Word `docx` document; available for Docs",
     },
     <AllowedValueInfo>{
         "value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "display_name": "Excel Workbook (xlsx)",
+        "display_name": "Excel workbook (xlsx)",
         "short_desc": "Microsoft Excel workbook",
         "desc": "Microsoft Excel `xlsx` workbook; available for Sheets",
     },
     <AllowedValueInfo>{
         "value": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "display_name": "PowerPoint Presentation (pptx)",
+        "display_name": "PowerPoint presentation (pptx)",
         "short_desc": "Microsoft PowerPoint presentation",
         "desc": "Microsoft PowerPoint `pptx` presentation; available for Slides",
     },
@@ -116,7 +116,7 @@ public const ExportFormatValues = (
     },
     <AllowedValueInfo>{
         "value": "text/plain",
-        "display_name": "Plain Text",
+        "display_name": "Plain text",
         "short_desc": "Plain text",
         "desc": "Plain text; available for Docs",
     },
@@ -135,13 +135,13 @@ public const CorporaValues = (
     },
     <AllowedValueInfo>{
         "value": "drive",
-        "display_name": "One Shared Drive",
+        "display_name": "One shared drive",
         "short_desc": "Files on the shared drive named in drive_id",
         "desc": "Files held on the shared drive named in `drive_id`, which must be set",
     },
     <AllowedValueInfo>{
         "value": "allDrives",
-        "display_name": "My Drive and All Shared Drives",
+        "display_name": "My Drive and all shared drives",
         "short_desc": "Files in My Drive and on every shared drive the user can reach",
         "desc": "Files in the user's `My Drive` and on every shared drive the user is a member of.\n\n"
             "**This is the slowest option**; Google recommends narrowing to `user` or `drive` whenever the "

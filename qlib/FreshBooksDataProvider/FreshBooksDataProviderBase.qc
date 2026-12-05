@@ -83,14 +83,14 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options for FreshBooks data providers
         const BaseConstructorOptions = {
             "freshbooksrestclient": <DataProviderOptionInfo>{
-                "display_name": "FreshBooks REST Client",
+                "display_name": "FreshBooks REST client",
                 "short_desc": "The FreshBooksRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("FreshBooksRestClient::FreshBooksRestClientIo")),
                 "desc": "The `FreshBooksRestClientIo` object to use for API calls",
             },
             "freshbooksrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "FreshBooks REST Client Options",
+                "display_name": "FreshBooks REST client options",
                 "short_desc": "Options for creating a FreshBooksRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `FreshBooksRestClientIo` object if one is not provided "

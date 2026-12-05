@@ -135,7 +135,9 @@ DLLLOCAL QoreListNode* QORE_ARGV = nullptr;
 // default location for Qore builtin C++ code
 const QoreProgramLocation loc_builtin("<builtin>", -1, -1);
 
-QoreString random_salt;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> random_salt_storage;
+QoreString& random_salt = random_salt_storage.value;
 
 DLLLOCAL bool q_disable_gc = false;
 
@@ -145,14 +147,18 @@ static QoreNeverDestroyed<QoreThreadLock> mod_opt_lock_storage;
 DLLLOCAL QoreThreadLock& mod_opt_lock = mod_opt_lock_storage.value;
 typedef std::map<std::string, QoreValue> mod_opt_val_map_t;
 typedef std::map<std::string, mod_opt_val_map_t> mod_opt_map_t;
-DLLLOCAL mod_opt_map_t mod_opt_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<mod_opt_map_t> mod_opt_map_storage;
+DLLLOCAL mod_opt_map_t& mod_opt_map = mod_opt_map_storage.value;
 
 // application registry: write requires QDOM_PROCESS, read is unrestricted
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreThreadLock> app_reg_lock_storage;
 DLLLOCAL QoreThreadLock& app_reg_lock = app_reg_lock_storage.value;
 typedef std::map<std::string, QoreValue> app_reg_map_t;
-DLLLOCAL app_reg_map_t app_reg_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<app_reg_map_t> app_reg_map_storage;
+DLLLOCAL app_reg_map_t& app_reg_map = app_reg_map_storage.value;
 
 // sets a module option with mod_opt_lock held; the replaced value is returned in old
 static void qore_set_module_option_intern(std::string mod, std::string opt, QoreValue val, QoreValue& old);

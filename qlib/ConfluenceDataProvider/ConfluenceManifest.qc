@@ -179,7 +179,7 @@ public class ConfluenceManifest {
 
         #! Overlay for the blog post an action works on
         const BlogPostOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Blog Post",
+            "display_name": "Blog post",
             "ref_data": RefBlogPost,
             "supports_custom_values": True,
             "preselected": True,
@@ -291,7 +291,7 @@ public class ConfluenceManifest {
                 "fields": {
                     "spaceId": SpaceOverlay,
                     "parentId": PageOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parent Page",
+                        "display_name": "Parent page",
                         "short_desc": "Create the page under this page",
                     },
                     "body": BodyOverlay,
@@ -337,7 +337,7 @@ public class ConfluenceManifest {
                     "body.id": IdFollowsPathOverlay,
                     "spaceId": SpaceOverlay + <RestSchemaFieldOverlayInfo>{"preselected": False},
                     "parentId": PageOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parent Page",
+                        "display_name": "Parent page",
                         "preselected": False,
                     },
                     "body.body": BodyOverlay,
@@ -427,7 +427,7 @@ public class ConfluenceManifest {
                 "fields": PagingOverlay + {
                     "space-id": SpaceFilterOverlay,
                     "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Blog Posts",
+                        "display_name": "Blog posts",
                         "short_desc": "Return only these blog posts",
                         "element_ref_data": RefBlogPost,
                         "supports_custom_values": True,

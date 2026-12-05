@@ -364,43 +364,43 @@
           "message": "テキストを埋め込みに変換するために使用するVoyage AIモデルを選択します。\n\n**推奨モデル**:\n- `voyage-4-large` — 最高品質、多言語コンテンツや複雑なドキュメントに最適\n- `voyage-4` — ほとんどのユースケースで品質と速度のバランスが良好\n- `voyage-4-lite` — 最速かつ最も安価、大容量またはレイテンシに敏感なワークロードに最適\n- `voyage-code-3` — ソースコードの検索と取得に特化\n\n**ドメイン特化型モデル**（特化データで学習）:\n- `voyage-finance-2` — 財務諸表、SEC提出書類、収益レポート\n- `voyage-law-2` — 法的契約、判例、規制文書"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxhcmdl.display_name": {
-          "source": "Voyage 4 Large - Best Quality (general-purpose, multilingual)",
+          "source": "Voyage 4 Large - best quality (general-purpose, multilingual)",
           "message": "Voyage 4 Large - 最高品質 (汎用、多言語対応)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00.display_name": {
-          "source": "Voyage 4 - Balanced (good quality and speed)",
+          "source": "Voyage 4 - balanced (good quality and speed)",
           "message": "Voyage 4 - バランス型 (優れた品質と速度)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS00LWxpdGU.display_name": {
-          "source": "Voyage 4 Lite - Fastest (high-volume workloads)",
+          "source": "Voyage 4 Lite - fastest (high-volume workloads)",
           "message": "Voyage 4 Lite - 最速 (大量ワークロード向け)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1jb2RlLTM.display_name": {
-          "source": "Voyage Code 3 - Code Search (source code retrieval)",
+          "source": "Voyage Code 3 - code search (source code retrieval)",
           "message": "Voyage Code 3 - コード検索 (ソースコード取得)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1maW5hbmNlLTI.display_name": {
-          "source": "Voyage Finance 2 - Finance (SEC filings, earnings)",
+          "source": "Voyage Finance 2 - finance (SEC filings, earnings)",
           "message": "Voyage Finance 2 - 金融 (SEC 提出書類、決算)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1sYXctMg.display_name": {
-          "source": "Voyage Law 2 - Legal (contracts, case law)",
+          "source": "Voyage Law 2 - legal (contracts, case law)",
           "message": "Voyage Law 2 - 法律（契約書、判例）"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0zLWxhcmdl.display_name": {
-          "source": "Voyage 3 Large - Previous Gen (general-purpose)",
+          "source": "Voyage 3 Large - previous gen (general-purpose)",
           "message": "Voyage 3 Large - 前世代 (汎用)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS0z.display_name": {
-          "source": "Voyage 3 - Previous Gen (balanced)",
+          "source": "Voyage 3 - previous gen (balanced)",
           "message": "Voyage 3 - 前世代 (バランス型)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOnZveWFnZS1tdWx0aWxpbmd1YWwtMg.display_name": {
-          "source": "Voyage Multilingual 2 - Previous Gen (multilingual)",
+          "source": "Voyage Multilingual 2 - previous gen (multilingual)",
           "message": "Voyage Multilingual 2 - 前世代（多言語）"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "入力テキスト"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -424,15 +424,15 @@
           "message": "入力テキストが検索クエリなのか、検索対象のドキュメントなのかをモデルに伝えます。これにより埋め込みが最適化され、検索精度が向上します。\n\n- ユーザーの検索質問（例: `\"How do I reset my password?\"`）を埋め込む場合は **Query** を使用します\n- 検索されるコンテンツ（ナレッジベース記事、商品説明など）を埋め込む場合は **Document** を使用します\n\n検索/取得に埋め込みを使用しない場合は空のままにしてください"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5.display_name": {
-          "source": "Query - Search question (e.g., user's search input)",
+          "source": "Query - search question (e.g., user's search input)",
           "message": "Query - 検索質問 (ユーザーの検索入力など)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmRvY3VtZW50.display_name": {
-          "source": "Document - Content to be searched (e.g., articles, products)",
+          "source": "Document - content to be searched (e.g., articles, products)",
           "message": "Document - 検索対象のコンテンツ (記事、商品など)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.display_name": {
-          "source": "Output Dimensions",
+          "source": "Output dimensions",
           "message": "出力次元"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.short_desc": {
@@ -444,23 +444,23 @@
           "message": "出力埋め込みベクトルのサイズを制御します。次元数が高いほど高精度の結果が得られますが、より多くのストレージとメモリを使用します。\n\n- **256** — 最小、ストレージが約4分の1、大規模な近似検索に適しています\n- **512** — コンパクト、多くのアプリケーションに適したバランス\n- **1024** — デフォルト、高精度検索に推奨\n- **2048** — 最高精度、ストレージが問題にならない場合に最適\n\nすべてのモデルがすべての次元をサポートしているわけではありません。デフォルトは `1024` です"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjI1Ng.display_name": {
-          "source": "256 - Smallest (least storage)",
+          "source": "256 - smallest (least storage)",
           "message": "256 - 最小 (最小ストレージ)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjUxMg.display_name": {
-          "source": "512 - Compact (good balance)",
+          "source": "512 - compact (good balance)",
           "message": "512 - コンパクト (優れたバランス)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjEwMjQ.display_name": {
-          "source": "1024 - Default (recommended)",
+          "source": "1024 - default (recommended)",
           "message": "1024 - デフォルト (推奨)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2RpbWVuc2lvbg.allowed-value.aW50OjIwNDg.display_name": {
-          "source": "2048 - Largest (highest accuracy)",
+          "source": "2048 - largest (highest accuracy)",
           "message": "2048 - 最大 (最高精度)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "長いテキストの自動切り捨て"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dHJ1bmNhdGlvbg.short_desc": {
@@ -472,7 +472,7 @@
           "message": "有効（デフォルト）の場合、モデルの制限を超える長さのテキストは自動的に短縮されます。無効にするとエラーが返されます。これは完全なテキストが処理されることを確認する必要がある場合に便利です"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.display_name": {
-          "source": "Output Precision",
+          "source": "Output precision",
           "message": "出力精度"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.short_desc": {
@@ -484,23 +484,23 @@
           "message": "埋め込み値の数値精度を制御します。精度を下げるとわずかな精度のトレードオフでストレージ使用量を削減できます。\n\n- **Float** — フル精度 (デフォルト)、最高精度\n- **Int8/Uint8** — ストレージが4分の1に削減、精度の低下は最小限\n- **Binary/Unsigned Binary** — ストレージが32分の1に削減、大規模な近似検索に適しています\n\n数百万件の埋め込みに対してストレージを最適化する必要がない限り、デフォルト (`float`) を使用してください"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmZsb2F0.display_name": {
-          "source": "Float - Full Precision (default, best accuracy)",
+          "source": "Float - full precision (default, best accuracy)",
           "message": "Float - フル精度 (デフォルト、最高精度)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Int8 - Compact (4x less storage, minimal accuracy loss)",
+          "source": "Int8 - compact (4x less storage, minimal accuracy loss)",
           "message": "Int8 - コンパクト (ストレージ4分の1、精度の低下は最小限)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Uint8 - Compact Unsigned (4x less storage)",
+          "source": "Uint8 - compact unsigned (4x less storage)",
           "message": "Uint8 - コンパクト符号なし (ストレージ4分の1)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Binary - Minimal Storage (32x less, for large-scale search)",
+          "source": "Binary - minimal storage (32x less, for large-scale search)",
           "message": "Binary - 最小ストレージ (32分の1、大規模検索向け)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3V0cHV0X2R0eXBl.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary - Minimal Storage (32x less)",
+          "source": "Unsigned binary - minimal storage (32x less)",
           "message": "Unsigned Binary - 最小ストレージ (32分の1)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
@@ -516,7 +516,7 @@
           "message": "API レスポンスにおける埋め込みベクトルのフォーマット方法を制御します。\n\nデフォルトでは、埋め込みは通常の数値配列として返されます。`int8` や `binary` などのコンパクトな出力タイプを使用する場合に、ネットワーク転送をより効率的に行える base64 エンコードされたバイナリデータを受け取るには `base64` に設定します"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
-          "source": "Base64 - Encoded Binary (efficient for compact types)",
+          "source": "Base64 - encoded binary (efficient for compact types)",
           "message": "Base64 - エンコードされたバイナリ (コンパクトな型に効率的)"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.display_name": {
@@ -544,19 +544,19 @@
           "message": "ドキュメントのリランキングに使用するVoyage AIモデルを選択します。\n\n- `rerank-2.5` — 最高品質、最も正確な関連性スコアリング\n- `rerank-2.5-lite` — より高速で低コスト、大容量ワークロードに最適\n- `rerank-2` — 前世代モデル"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjU.display_name": {
-          "source": "Rerank 2.5 - Best Quality (most accurate relevance scoring)",
+          "source": "Rerank 2.5 - best quality (most accurate relevance scoring)",
           "message": "Rerank 2.5 - 最高品質（最も正確な関連性スコアリング）"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0yLjUtbGl0ZQ.display_name": {
-          "source": "Rerank 2.5 Lite - Fastest (high-volume workloads)",
+          "source": "Rerank 2.5 Lite - fastest (high-volume workloads)",
           "message": "Rerank 2.5 Lite - 最速（大容量ワークロード向け）"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.bW9kZWw.allowed-value.c3RyaW5nOnJlcmFuay0y.display_name": {
-          "source": "Rerank 2 - Previous Generation",
+          "source": "Rerank 2 - previous generation",
           "message": "Rerank 2 - 前世代"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "検索クエリ"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cXVlcnk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "検索クエリへの関連性によってランク付けするテキストドキュメントのリスト。完全なドキュメント、段落、または短いテキストスニペットを指定できます。\n\n**例**: `[\"Guide to canceling subscriptions...\", \"Billing FAQ...\", \"How to upgrade your plan...\"]`\n\nリクエストあたり最大 **1,000** 件のドキュメント"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.display_name": {
-          "source": "Number of Results",
+          "source": "Number of results",
           "message": "結果件数"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dG9wX2s.short_desc": {
@@ -592,7 +592,7 @@
           "message": "最も関連性の高い上位ドキュメントのみに結果を制限します。\n\nたとえば、`5` に設定すると、最も関連性の高い上位5件のドキュメントのみを取得します。指定しない場合、関連性スコア順にソートされたすべてのドキュメントが返されます"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Include Document Text",
+          "source": "Include document text",
           "message": "ドキュメントテキストを含める"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "有効にすると、各結果に関連性スコアとともにドキュメントの全文が含まれます。インデックスでドキュメントを検索せずに結果を直接表示したい場合に便利です。\n\nレスポンスサイズを削減するため、デフォルトでは無効になっています"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.display_name": {
-          "source": "Auto-Truncate Long Text",
+          "source": "Auto-truncate long text",
           "message": "長いテキストの自動切り捨て"
         },
         "app.Vm95YWdlQUk.action.cmVyYW5r.option.dHJ1bmNhdGlvbg.short_desc": {

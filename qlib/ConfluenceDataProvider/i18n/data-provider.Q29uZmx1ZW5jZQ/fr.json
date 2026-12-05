@@ -640,7 +640,7 @@
           "message": "Wiki"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Page parente"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "ID de l'espace conteneur.\n\nCela **ne prend actuellement pas en charge le déplacement de la page vers un autre espace**."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Page parente"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Le curseur de pagination : prenez l'argument de requête `cursor` de l'URL `_links.next` dans la réponse précédente et transmettez-le ici.\n\nIl est opaque et ne doit pas être construit manuellement."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
+          "source": "Blog posts",
           "message": "Articles de blog"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Récupère un article de blog. Comme pour une page, le corps et les éléments supplémentaires `include-*` ne sont renvoyés que s'ils sont demandés."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Article de blog"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Met à jour un article de blog.\n\nComme pour une page, il s'agit d'une opération de lecture-modification-écriture : `version.number` doit être supérieur d'une unité à la version actuelle, et `title`, `body` et `status` sont requis même lorsqu'ils restent inchangés."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Article de blog"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Supprime un article de blog. Comme pour une page, il est placé dans la corbeille à moins que `purge` ne soit défini."
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Article de blog"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Le curseur de pagination : prenez l'argument de requête `cursor` de l'URL `_links.next` dans la réponse précédente et transmettez-le ici.\n\nIl est opaque et ne doit pas être construit manuellement."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
+          "source": "IDs",
           "message": "Identifiants"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {

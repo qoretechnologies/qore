@@ -45,13 +45,11 @@ class ReachableVariantParseTypeTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("ReachableVariantParseType", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         foreach hash<auto> i in (Probes.pairIterator()) {
             addTestCase(i.key, \testModes(), (i.key, i.value));
@@ -83,6 +81,8 @@ class ReachableVariantParseTypeTest inherits QUnit::Test {
             "--jit-jit-threshold=1000000 %s 2>&1", env, qore_bin, file)), "tiered, IR tier");
         assertEq(expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
             "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
+        # the shared selector of the test runner: the qcc of the selected interpreter, and a skip if it has none
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach string opt in (("-O0", "-O3")) {
             string exe = file + opt;
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,

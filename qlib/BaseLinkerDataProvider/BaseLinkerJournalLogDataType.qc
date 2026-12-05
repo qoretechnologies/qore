@@ -14,7 +14,7 @@ public class BaseLinkerJournalLogDataType inherits HashDataType {
                 "type": SoftIntType,
             },
             "log_type": {
-                "display_name": "Log Type",
+                "display_name": "Log type",
                 "short_desc": "Numeric event type code",
                 "type": SoftIntType,
                 "desc": "Numeric event type (1-22); see BaseLinker `getJournalList` documentation.",

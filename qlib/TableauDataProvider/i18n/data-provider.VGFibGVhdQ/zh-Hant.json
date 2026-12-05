@@ -456,7 +456,7 @@
           "message": "要將資料來源移至的專案 ID"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.display_name": {
-          "source": "Is Certified",
+          "source": "Is certified",
           "message": "已認證"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "資料來源是否已認證"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.display_name": {
-          "source": "Certification Note",
+          "source": "Certification note",
           "message": "認證備註"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.short_desc": {
@@ -716,7 +716,7 @@
           "message": "父專案的 ID (如果要建立巢狀專案)"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "內容權限"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -728,15 +728,15 @@
           "message": "專案的內容權限模式"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "由擁有者管理"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "鎖定至專案"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "鎖定至專案 (不含巢狀)"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.display_name": {
@@ -800,7 +800,7 @@
           "message": "用於移動專案的新父專案 ID"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "內容權限"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -812,15 +812,15 @@
           "message": "專案的內容權限模式"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "由擁有者管理"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "鎖定至專案"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "鎖定至專案 (不含巢狀)"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXByb2plY3Q.display_name": {
@@ -884,7 +884,7 @@
           "message": "依名稱篩選使用者"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "網站角色"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "新使用者的使用者名稱"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "網站角色"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "檢視者"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "驗證設定"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "使用者的新電子郵件地址"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "網站角色"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "檢視者"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "驗證設定"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {

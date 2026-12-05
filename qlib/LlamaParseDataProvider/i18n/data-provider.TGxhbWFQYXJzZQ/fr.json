@@ -392,7 +392,7 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
+          "source": "Cost effective",
           "message": "Économique"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
@@ -404,7 +404,7 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
+          "source": "Tier version",
           "message": "Version du niveau"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
@@ -416,7 +416,7 @@
           "message": "Quelle version datée du niveau choisi exécuter. `latest` suit la plus récente ; une version datée fige le comportement. **Lister les versions d'analyse** indique les versions que chaque niveau accepte actuellement, et n'importe laquelle peut être indiquée ici – les valeurs proposées sont celles que nomme la description d'API figée."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Étiquettes clé/valeur libres à attacher à cette tâche. Renvoyées lors de la consultation de la tâche. Non interrogeables. Des limites s'appliquent au nombre d'entrées et à la longueur des clés et des valeurs ; des métadonnées trop volumineuses sont refusées."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Configurations de webhook enregistrées"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Liste séparée par des virgules des pages spécifiques à traiter en utilisant un index basé sur 1. Prend en charge les pages individuelles et les plages. Exemples : '1,3,5' (pages 1, 3 et 5), '1-5' (pages 1 à 5 incluses), '1,3,5-8,10' (pages 1, 3, 5-8 et 10). Les pages sont triées et dédoublonnées automatiquement. Les pages en double provoquent une erreur"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
+          "source": "Bypass cache",
           "message": "Ignorer le cache"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Délai supplémentaire par page en secondes (max 300 = 5 minutes). Délai total = base + (cette valeur × nombre de pages)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Proxy HTTP"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "L'organisation dans laquelle travailler. Laissez vide pour utiliser l'organisation à laquelle appartient la clé d'API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Créées depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Inclure les éléments créés à cet horodatage ou après (inclus)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créées avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Renvoie une tâche d'analyse. En soi, ce n'est que l'état de la tâche ; le contenu analysé revient lorsque `expand` le demande.\n\nDemandez `markdown` ou `text` pour le document entier, `items` pour sa version page par page, et une valeur `..._content_metadata` pour obtenir une URL de téléchargement plutôt que le contenu lui-même, ce qu'il faut faire lorsqu'un résultat est trop volumineux pour tenir dans la réponse."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Tâche d'analyse"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Les formats de sortie à inclure dans la réponse. Sans cela, la tâche revient avec son état et sans contenu analysé."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
+          "source": "Structured items",
           "message": "Éléments structurés"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
@@ -2396,7 +2396,7 @@
           "message": "Formulaires"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
+          "source": "Job metadata",
           "message": "Métadonnées de la tâche"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
@@ -2404,43 +2404,43 @@
           "message": "Consommation"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
+          "source": "Plain text download URL",
           "message": "URL de téléchargement du texte brut"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
+          "source": "Markdown download URL",
           "message": "URL de téléchargement du markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
+          "source": "Structured items download URL",
           "message": "URL de téléchargement des éléments structurés"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
+          "source": "Metadata download URL",
           "message": "URL de téléchargement des métadonnées"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
+          "source": "Forms download URL",
           "message": "URL de téléchargement des formulaires"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
+          "source": "Raw words download URL",
           "message": "URL de téléchargement des mots bruts"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
+          "source": "Spreadsheet download URL",
           "message": "URL de téléchargement du tableur"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
+          "source": "Output PDF download URL",
           "message": "URL de téléchargement du PDF de sortie"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
+          "source": "Images download URL",
           "message": "URL de téléchargement des images"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
+          "source": "Image filenames",
           "message": "Noms de fichiers d'images"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Annule une tâche d'analyse en attente ou en cours d'exécution. Une tâche déjà terminée, échouée ou annulée ne peut pas être annulée de nouveau."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Tâche d'analyse"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "ID (croissant)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
+          "source": "Newest first",
           "message": "Plus récents d'abord"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
@@ -2792,7 +2792,7 @@
           "message": "Le fichier à télécharger"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
+          "source": "Expires in",
           "message": "Expire dans"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "Le fichier ou la tâche d'analyse terminée dont extraire les données. Un ID de fichier commence par `dfl-`, un ID de tâche d'analyse par `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Utilisez 'latest' pour la dernière version du niveau sélectionné ou une chaîne de date (format AAAA-MM-JJ) pour figer la version la plus proche à ou avant cette date. Les réponses des jobs indiquent toujours la version concrète résolue exécutée, fixée au moment de la création du job ; les configurations sauvegardées conservent la valeur fournie."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Configurations de webhook enregistrées"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -3500,11 +3500,11 @@
           "message": "Champs supplémentaires à inclure : configuration, extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
+          "source": "Configuration used",
           "message": "Configuration utilisée"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
+          "source": "Per-field metadata",
           "message": "Métadonnées par champ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
@@ -3532,7 +3532,7 @@
           "message": "L'organisation dans laquelle travailler. Laissez vide pour utiliser l'organisation à laquelle appartient la clé d'API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "Filtrer par ID de configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Créées depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Inclure les éléments créés à cet horodatage ou après (inclus)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créées avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Renvoie une tâche d'extraction, y compris les données structurées qu'elle a produites une fois terminée."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Tâche d'extraction"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Annule une tâche d'extraction en attente ou en cours d'exécution. Une tâche dans un état final ne peut pas être annulée."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Tâche d'extraction"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "Supprime une tâche d'extraction et les données qu'elle a extraites. Le document sur lequel elle a été exécutée n'est pas supprimé."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Tâche d'extraction"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Description en langage naturel de la structure de données à extraire"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
+          "source": "Example document",
           "message": "Document d'exemple"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Le fichier ou la tâche d'analyse terminée à classer. Un ID de fichier commence par `dfl-`, un ID de tâche d'analyse par `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Type de document à attribuer lorsque la règle correspond"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Configurations de webhook enregistrées"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "URL pour recevoir des notifications webhook POST"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Clé d'idempotence"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "L'organisation dans laquelle travailler. Laissez vide pour utiliser l'organisation à laquelle appartient la clé d'API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "Filtrer par ID de configuration"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Créées depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "Inclure les éléments créés à cet horodatage ou après (inclus)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créées avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Renvoie une tâche de classification, y compris le type de document trouvé, le score de confiance et le raisonnement, une fois qu'elle est terminée."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Tâche de classification"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "Annule une tâche de classification en attente ou en cours d'exécution. Une tâche dans un état final ne peut pas être annulée."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Tâche de classification"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "ID de fichier ou ID de tâche d'analyse"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Configuration enregistrée"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "Nombre minimal de pages par segment. Les segments plus courts sont fusionnés avec un segment adjacent ; la valeur 1 désactive la fusion."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Clé d'idempotence"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Clé d'idempotence limitée au projet. Réutiliser une clé renvoie la tâche d'origine ; le nouveau corps de requête est ignoré."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Configurations de webhook enregistrées"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4676,7 +4676,7 @@
           "message": "Le next_page_token de la réponse précédente"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Créées depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "Inclure les éléments créés à cet horodatage ou après (inclus)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créées avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Renvoie une tâche de division, y compris les sous-documents qu'elle a identifiés une fois terminée."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Tâche de division"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "Annule une tâche de division en attente ou en traitement."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Tâche de division"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "Supprime une tâche de division et les parties qu'elle a identifiées. Le document sur lequel elle a été exécutée n'est pas supprimé."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Tâche de division"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "Traite chaque fichier d'un répertoire source sous une même configuration et renvoie le lot qui a été lancé.\n\nC'est ainsi qu'un dossier entier passe par la même chaîne de traitement sans une requête par document. Un lot qui atteint `COMPLETED` signifie que chaque fichier a été associé à une tâche, non que chaque fichier a réussi : lisez `results` pour le résultat de chaque fichier."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Répertoire source"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Type de tâche produit à exécuter pour chaque fichier du répertoire source."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Configurations de webhook enregistrées"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "Le next_page_token de la réponse précédente"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Créées depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -5072,7 +5072,7 @@
           "message": "Ne renvoyer que les lots créés à cette date ou après"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créées avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "Annulée"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Répertoire source"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "Champs à développer. Valeur prise en charge : results."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
+          "source": "Per-file results",
           "message": "Résultats par fichier"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
@@ -7404,7 +7404,7 @@
           "message": "Version pour le niveau sélectionné. Utilisez `latest`, ou fixez une version datée de ce niveau.\n\nVersion actuelle `latest` par niveau :\n- `fast` : `2026-06-15`\n- `cost_effective` : `2026-08-19`\n- `agentic` : `2026-08-19`\n- `agentic_plus` : `2026-08-19`\n\nListe complète : `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Identifiants de configuration du webhook"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "Jeton de pagination."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
+          "source": "Latest version only",
           "message": "Dernière version seulement"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
@@ -10028,7 +10028,7 @@
           "message": "Version pour le niveau sélectionné. Utilisez `latest`, ou fixez une version datée de ce niveau.\n\nVersion actuelle `latest` par niveau :\n- `fast` : `2026-06-15`\n- `cost_effective` : `2026-08-19`\n- `agentic` : `2026-08-19`\n- `agentic_plus` : `2026-08-19`\n\nListe complète : `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Identifiants de configuration du webhook"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -10872,7 +10872,7 @@
           "message": "Ne renvoyer que les fichiers affichés sous ce nom"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
+          "source": "Name contains",
           "message": "Le nom contient"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
@@ -10916,7 +10916,7 @@
           "message": "Le next_page_token de la réponse précédente"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
+          "source": "Updated since",
           "message": "Modifiés depuis"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -10928,7 +10928,7 @@
           "message": "Inclure les éléments mis à jour à cet horodatage ou après (inclus)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Modifiés avant"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "Nom affiché mis à jour."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
+          "source": "Move to directory",
           "message": "Déplacer vers le répertoire"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
@@ -11336,7 +11336,7 @@
           "message": "Téléverse un document vers LlamaParse et renvoie le fichier stocké.\n\nIl vaut la peine de téléverser séparément plutôt que de passer une URL à chaque tâche : le document est stocké une fois puis désigné par son ID, de sorte qu'analyser, exploiter et classer le même document coûte un transfert au lieu de trois. C'est aussi la façon d'envoyer un document qui n'est accessible à aucune URL publique.\n\nIndiquez le document soit directement dans `file_data`, soit par `file_path`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
+          "source": "File contents",
           "message": "Contenu du fichier"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -11404,11 +11404,11 @@
           "message": "Tableur"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
+          "source": "Agent application",
           "message": "Application d'agent"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
+          "source": "User data",
           "message": "Données utilisateur"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -11488,7 +11488,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
@@ -11496,7 +11496,7 @@
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
+          "source": "Parsing instruction",
           "message": "Instruction d'analyse"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
@@ -11520,7 +11520,7 @@
           "message": "Indication de la langue du document."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
+          "source": "Poll interval (ms)",
           "message": "Intervalle de sondage (ms)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
@@ -11532,7 +11532,7 @@
           "message": "Intervalle de sondage en millisecondes pendant l'attente de la fin du job d'extraction."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
+          "source": "Job timeout",
           "message": "Délai d'expiration du job"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {

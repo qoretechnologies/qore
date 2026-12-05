@@ -352,7 +352,7 @@
           "message": "ドキュメントを [Unstructured.io](https://unstructured.io) に送信し、型付き要素のリスト（`Title`、`NarrativeText`、`ListItem`、`Table`、`Image` など）として返します。各要素は独自のメタデータを持ちます。\n\n**PDF、Office ドキュメント、画像、電子メール** をはじめ、Unstructured が対応するあらゆる形式にはこのアクションを使用します。すでにテキストとして保持している内容には `partition-text` を使用してください。\n\n**主な用途**:\n- ドキュメントアーカイブを RAG パイプラインが索引付けできるレコードに変換する（`chunking_strategy` により検索に適したサイズのチャンクを直接生成）\n- `pdf_infer_table_structure` を使ってレポートから表を HTML として抽出する\n- `ocr_only` または `hi_res` ストラテジーでスキャンや写真を読み取る\n\nドキュメントは `file_data` としてインラインで渡すか、`file_path` で指定します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -420,19 +420,19 @@
           "message": "高速"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "高解像度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "OCR のみ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "物体検出のみ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "視覚言語モデル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -448,7 +448,7 @@
           "message": "ドキュメント内容の MIME タイプ（`type/subtype` 形式）。\n\nUnstructured はこれをもとに入力の解析方法を決めるため、構造を持つテキスト形式では設定が重要です。`text/plain` として送信された内容はマークアップが解析されません。HTML は生のマークアップを含む単一要素として返り、Markdown は要素テキスト内に `#` や `-` の記号を残したままになります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "チャンク化ストラテジー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -464,15 +464,15 @@
           "message": "基本"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "タイトル単位"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "ページ単位"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "類似度単位"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bGFuZ3VhZ2Vz.display_name": {
@@ -500,7 +500,7 @@
           "message": "`True` の場合、各要素は自身の境界ボックスを `metadata.coordinates` に含めます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "抽出する画像ブロック種別"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "画像として抽出し、base64 エンコードして `metadata.image_base64` に返す要素種別。\n\nテキスト抽出では取り戻せない意味を持つ図表（グラフ、図解、スキャンされた表）をテキストと併せて保持するために使用します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "改ページを含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "`True` の場合、ページ区切りごとに `PageBreak` 要素が出力されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "開始ページ番号"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -536,7 +536,7 @@
           "message": "送信したドキュメントの最初のページに割り当てるページ番号。大きなドキュメントの一部を送信する場合に設定すると、`metadata.page_number` が正しく保たれます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "一意の要素 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -548,7 +548,7 @@
           "message": "`True` の場合、各要素に UUID が割り当てられます。既定では ID は要素テキストのハッシュであるため、同一のテキストは同一の ID になります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF の表構造を推定する"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "`True`（API の既定値）の場合、PDF 由来の `Table` 要素は表の HTML 表現を `metadata.text_as_html` に保持します。`hi_res` ストラテジーが必要です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "表の推定をスキップする対象"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -572,7 +572,7 @@
           "message": "表抽出をスキップするドキュメント種別。たとえば `pdf`、`jpg`、`heic` など。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "高解像度モデル名"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -584,7 +584,7 @@
           "message": "`strategy` が `hi_res` のときに使用されるレイアウト推論モデルの名前。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM プロバイダー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -624,7 +624,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM モデル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.short_desc": {
@@ -636,7 +636,7 @@
           "message": "`strategy` が `vlm` のときに使用される視覚言語モデル。`vlm_model_provider` から利用可能である必要があります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML タグを保持"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "`True` の場合、XML タグは除去されずに抽出テキスト内に保持されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "スライドノートを含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "`True`（API の既定値）の場合、PPTX ドキュメントの発表者ノートもスライドとともに分割されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "テキストエンコーディング"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -672,7 +672,7 @@
           "message": "ドキュメントテキストのデコードに使用する文字エンコーディング。既定は `utf-8` です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "チャンクの最大サイズ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -684,7 +684,7 @@
           "message": "1 チャンクの文字数のハード上限。これを超える要素は分割されます。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "チャンクのソフトサイズ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -696,7 +696,7 @@
           "message": "ソフト上限。チャンクはこの長さに達した時点で閉じられ、境界をまたぐ要素は分割されません。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "N 文字未満を結合"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "短いセクションが単独のチャンクにならないよう、連続するチャンクはこの長さに達するまで結合されます。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "チャンクの重なり"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.short_desc": {
@@ -720,7 +720,7 @@
           "message": "チャンク境界で文脈が失われないよう、あるチャンクの末尾から取り出して次のチャンクの先頭に付加する文字数。既定では、大きすぎる要素を分割して生じたチャンクにのみ適用されます。`overlap_all` を参照してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "すべてのチャンクを重ねる"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True` の場合、`overlap` は隣接するすべてのチャンクの組み合わせに適用され、大きすぎる要素の分割で生じたものに限られません。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "複数ページにまたがるセクション"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True`（API の既定値）の場合、チャンクは複数のページにまたがることができます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "元の要素を含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True`（API の既定値）の場合、各チャンクは構成元となった要素を `metadata.orig_elements` に保持します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "類似度のしきい値"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -768,7 +768,7 @@
           "message": "2 つの要素が同一チャンクに入るために必要な最小類似度を表す `0.0` から `1.0` の値。`chunking_strategy` が `by_similarity` の場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "表のチャンク化をスキップ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -836,19 +836,19 @@
           "message": "高速"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "高解像度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "OCR のみ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "物体検出のみ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "視覚言語モデル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
@@ -864,7 +864,7 @@
           "message": "ドキュメント内容の MIME タイプ（`type/subtype` 形式）。\n\nUnstructured はこれをもとに入力の解析方法を決めるため、構造を持つテキスト形式では設定が重要です。`text/plain` として送信された内容はマークアップが解析されません。HTML は生のマークアップを含む単一要素として返り、Markdown は要素テキスト内に `#` や `-` の記号を残したままになります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "チャンキング戦略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -880,15 +880,15 @@
           "message": "ベーシック"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "タイトル別"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "ページ単位"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "類似度単位"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bGFuZ3VhZ2Vz.display_name": {
@@ -916,7 +916,7 @@
           "message": "`True` の場合、各要素は自身の境界ボックスを `metadata.coordinates` に含めます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "抽出する画像ブロック種別"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "画像として抽出し、base64 エンコードして `metadata.image_base64` に返す要素種別。\n\nテキスト抽出では取り戻せない意味を持つ図表（グラフ、図解、スキャンされた表）をテキストと併せて保持するために使用します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "改ページを含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -940,7 +940,7 @@
           "message": "`True` の場合、ページ区切りごとに `PageBreak` 要素が出力されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "開始ページ番号"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -952,7 +952,7 @@
           "message": "送信したドキュメントの最初のページに割り当てるページ番号。大きなドキュメントの一部を送信する場合に設定すると、`metadata.page_number` が正しく保たれます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "一意の要素 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -964,7 +964,7 @@
           "message": "`True` の場合、各要素に UUID が割り当てられます。既定では ID は要素テキストのハッシュであるため、同一のテキストは同一の ID になります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "PDF の表構造を推定する"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "`True`（API の既定値）の場合、PDF 由来の `Table` 要素は表の HTML 表現を `metadata.text_as_html` に保持します。`hi_res` ストラテジーが必要です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "表の推定をスキップする対象"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "表抽出をスキップするドキュメント種別。たとえば `pdf`、`jpg`、`heic` など。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "高解像度モデル名"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "`strategy` が `hi_res` のときに使用されるレイアウト推論モデルの名前。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM プロバイダー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM モデル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "`strategy` が `vlm` のときに使用される視覚言語モデル。`vlm_model_provider` から利用可能である必要があります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "XML タグを保持"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "`True` の場合、XML タグは除去されずに抽出テキスト内に保持されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "スライドノートを含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "`True`（API の既定値）の場合、PPTX ドキュメントの発表者ノートもスライドとともに分割されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "テキストエンコーディング"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "ドキュメントテキストのデコードに使用する文字エンコーディング。既定は `utf-8` です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "チャンクの最大サイズ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "1 チャンクの文字数のハード上限。これを超える要素は分割されます。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "チャンクのソフトサイズ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "ソフト上限。チャンクはこの長さに達した時点で閉じられ、境界をまたぐ要素は分割されません。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "N 文字未満を結合"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "短いセクションが単独のチャンクにならないよう、連続するチャンクはこの長さに達するまで結合されます。`chunking_strategy` が設定されている場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "チャンクの重なり"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "チャンク境界で文脈が失われないよう、あるチャンクの末尾から取り出して次のチャンクの先頭に付加する文字数。既定では、大きすぎる要素を分割して生じたチャンクにのみ適用されます。`overlap_all` を参照してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "すべてのチャンクを重ねる"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "`True` の場合、`overlap` は隣接するすべてのチャンクの組み合わせに適用され、大きすぎる要素の分割で生じたものに限られません。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "複数ページにまたがるセクション"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "`True`（API の既定値）の場合、チャンクは複数のページにまたがることができます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "元の要素を含める"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "`True`（API の既定値）の場合、各チャンクは構成元となった要素を `metadata.orig_elements` に保持します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "類似度のしきい値"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "2 つの要素が同一チャンクに入るために必要な最小類似度を表す `0.0` から `1.0` の値。`chunking_strategy` が `by_similarity` の場合にのみ適用されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "表のチャンク化をスキップ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "無効"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "このソースコネクタから読み取るワークフローのみを返します"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "この宛先コネクタに書き込むワークフローのみを返します"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "作成日（以降）"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "1 ページあたりに返すワークフローの件数"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Node Configuration ID",
+          "source": "Node configuration ID",
           "message": "ノード構成 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "このノード構成を使用するワークフローのみを返します。\n\nUnstructured はノード構成の一覧を公開していないため、この値はすでにそれを使用しているワークフロー、すなわち **Get Workflow** が返すワークフローの `workflow_nodes` から取得してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.display_name": {
-          "source": "Only Deleted",
+          "source": "Only deleted",
           "message": "削除済みのみ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "ワークフローの名前"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "ワークフローの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "カスタム"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "ドキュメントの読み取り元となるコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "ワークフローが自動で実行される頻度。明示的に実行したときだけ動かす場合は未設定のままにしてください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDE1IG1pbnV0ZXM.display_name": {
-          "source": "Every 15 Minutes",
+          "source": "Every 15 minutes",
           "message": "15 分ごと"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IGhvdXI.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "1 時間ごと"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDYgaG91cnM.display_name": {
-          "source": "Every 6 Hours",
+          "source": "Every 6 hours",
           "message": "6 時間ごと"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmRhaWx5.display_name": {
@@ -1604,7 +1604,7 @@
           "message": "元にするワークフローテンプレート"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.display_name": {
-          "source": "Processing Nodes",
+          "source": "Processing nodes",
           "message": "処理ノード"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "タイプ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.display_name": {
-          "source": "Reprocess All",
+          "source": "Reprocess all",
           "message": "すべて再処理"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "すでに処理済みのドキュメントを再処理します"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "安定キー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "名前"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "ドキュメントの読み取り元となるコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "結果の書き込み先となるコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "ワークフローの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "実行するワークフロー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.display_name": {
-          "source": "Input Files",
+          "source": "Input files",
           "message": "入力ファイル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "スケジュール済み"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "進行中"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
@@ -2004,7 +2004,7 @@
           "message": "ファイルを生成したジョブ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.display_name": {
-          "source": "Output File",
+          "source": "Output file",
           "message": "出力ファイル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "ダウンロードする出力ファイル。一覧は選択したジョブの `output_node_files` です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.display_name": {
-          "source": "Processing Node",
+          "source": "Processing node",
           "message": "処理ノード"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "ソースコネクタを一覧表示します。コネクタの種類で絞り込めます。\n\nソースコネクタは、ワークフローがドキュメントを読み取る場所です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "コネクタの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -2196,7 +2196,7 @@
           "message": "ソースコネクタ 1 件とその設定を返します。設定内のシークレットは伏せて返されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "コネクタの名前"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "コネクタの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -3068,7 +3068,7 @@
           "message": "Sasトークン"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "安定キー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "ソースコネクタの設定を更新します。コネクタの種類は変更できません。新しいコネクタを作成してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "ソースコネクタを削除します。まだそれを使っているワークフローは、次回の実行で失敗します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Unstructured にソースへの接続を試みさせ、認証情報と場所が有効かどうかを報告させます。検査は非同期に実行されます。結果は **Get Source Connector Check** で読み取ってください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "コネクタの最新の接続検査を、そのステータスと報告されたエラーとともに返します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "ソースコネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "宛先コネクタを一覧表示します。コネクタの種類で絞り込めます。\n\n宛先コネクタは、ワークフローが処理済みの出力を書き込む場所で、通常は検索用のベクトルストアです。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "コネクタの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4032,7 +4032,7 @@
           "message": "宛先コネクタ 1 件とその設定を返します。設定内のシークレットは伏せて返されます。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "コネクタの名前"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "コネクタの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.short_desc": {
@@ -4116,7 +4116,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4816,7 +4816,7 @@
           "message": "Sasトークン"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "安定キー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "宛先コネクタの設定を更新します。コネクタの種類は変更できません。新しいコネクタを作成してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "宛先コネクタを削除します。まだそれを使っているワークフローは、次回の実行で失敗します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5500,7 +5500,7 @@
           "message": "Unstructured に宛先への接続を試みさせ、認証情報と場所が有効かどうかを報告させます。検査は非同期に実行されます。結果は **Get Destination Connector Check** で読み取ってください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "コネクタの最新の接続検査を、そのステータスと報告されたエラーとともに返します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "宛先コネクタ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "1 つの種別の通知チャネルを一覧表示します。チャネルとは、Unstructured がジョブ通知を送る先、すなわち Webhook の URL またはメールアドレスです。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "チャネルの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "購読するイベントタイプ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "署名シークレット"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "更新するチャネル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "チャネルの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "チャネルの説明。255 文字まで。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "イベントの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.short_desc": {
@@ -5832,27 +5832,27 @@
           "message": "このチャネルが通知を受けるジョブイベント。少なくとも 1 つが必要です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zY2hlZHVsZWQ.display_name": {
-          "source": "Job Scheduled",
+          "source": "Job scheduled",
           "message": "ジョブがスケジュール済み"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5pbl9wcm9ncmVzcw.display_name": {
-          "source": "Job In Progress",
+          "source": "Job in progress",
           "message": "ジョブが進行中"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5wcm9ncmVzcw.display_name": {
-          "source": "Job Progress",
+          "source": "Job progress",
           "message": "ジョブの進捗"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5jb21wbGV0ZWQ.display_name": {
-          "source": "Job Completed",
+          "source": "Job completed",
           "message": "ジョブが完了"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zdG9wcGVk.display_name": {
-          "source": "Job Stopped",
+          "source": "Job stopped",
           "message": "ジョブが停止"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5mYWlsZWQ.display_name": {
-          "source": "Job Failed",
+          "source": "Job failed",
           "message": "ジョブが失敗"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW5hYmxlZA.display_name": {
@@ -5880,7 +5880,7 @@
           "message": "Webhook 通知の送信先。HTTPS が必要です。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "署名シークレット"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.short_desc": {
@@ -5892,7 +5892,7 @@
           "message": "Unstructured が Webhook のペイロードに署名するためのシークレットで、24〜75 バイトです。設定済みのシークレットを削除するには空文字列を送信してください。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.display_name": {
-          "source": "Email Settings",
+          "source": "Email settings",
           "message": "メール設定"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "確認するチャネル"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.display_name": {
-          "source": "Verification Code",
+          "source": "Verification code",
           "message": "確認コード"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "指定したコネクタの種類が受け付ける設定フィールドを一覧表示します。`config` ハッシュの中身を推測せずにコネクタを作成できます。\n\nUnstructured はコネクタの設定を、コネクタの種類ごとに 1 つのスキーマを持つ共用体として型付けしています — S3 のソースはバケットの URL と認証情報を、Confluence のソースはサイトの URL と API トークンを必要とします — そのため、種類が決まるまで表示できる単一のフィールド一覧は存在しません。\n\nこのアクションは本モジュールに同梱された API 記述から回答し、Unstructured へのリクエストは行いません。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "コネクタの種類"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {

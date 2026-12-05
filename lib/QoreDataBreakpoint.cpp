@@ -32,6 +32,7 @@
 // the data breakpoints of the debugger (qore#5565); see design/debugger-data-breakpoints.md
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreDataBreakpoint.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -187,6 +188,8 @@ struct DataWatchForeignSlot {
 //! the number of the last records of foreign writers that are kept; a registry that missed more compares all its
 //! watches of global variables and members
 constexpr unsigned DW_FOREIGN_RING = 64;
+static_assert(std::is_trivially_destructible_v<DataWatchForeignSlot>, "the ring is never destroyed: code run at exit "
+    "can still write it (qore#8458)");
 DataWatchForeignSlot dw_foreign_ring[DW_FOREIGN_RING];
 //! the sequence number of the last record of a foreign writer; the registries compare it with the last one they
 //! processed at each event (one relaxed load)
@@ -284,12 +287,19 @@ void dw_note(const void* anchor) {
 
 //! the number of watches of each watched variable and object, of all Programs; a variable can be imported by several
 //! Programs, and an object can be reached from several
-std::mutex dw_watched_vars_lock;
-std::unordered_map<const Var*, unsigned> dw_watched_vars;
-std::unordered_map<const QoreObject*, unsigned> dw_watched_objs;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dw_watched_vars_lock_storage;
+std::mutex& dw_watched_vars_lock = dw_watched_vars_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const Var*, unsigned>> dw_watched_vars_storage;
+std::unordered_map<const Var*, unsigned>& dw_watched_vars = dw_watched_vars_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const QoreObject*, unsigned>> dw_watched_objs_storage;
+std::unordered_map<const QoreObject*, unsigned>& dw_watched_objs = dw_watched_objs_storage.value;
 //! a leaf lock: its holders take no other registered lock (only the lock of the variable whose flag they change, which
 //! no holder of that lock waits for this one under)
-QoreForkStdMutex dw_watched_vars_fork_handler(dw_watched_vars_lock, QFLR_LEAF, "data_watch_vars");
+// never destroyed, like the lock that it handles (qore#8458)
+QoreNeverDestroyed<QoreForkStdMutex> dw_watched_vars_fork_handler(dw_watched_vars_lock, QFLR_LEAF, "data_watch_vars");
 
 //! returns true if a data breakpoint of any Program watches the variable or object; it is not dereferenced
 bool dw_anchor_watched(const void* a) {
@@ -590,7 +600,9 @@ struct DataWatchCompareGate {
     bool release = false;
 };
 
-DataWatchCompareGate dw_compare_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DataWatchCompareGate> dw_compare_gate_storage;
+DataWatchCompareGate& dw_compare_gate = dw_compare_gate_storage.value;
 
 //! stops the comparison at the armed gate; called with no lock held, after the value has been read
 void data_watch_compare_gate() {
@@ -605,7 +617,9 @@ void data_watch_compare_gate() {
 }
 
 //! the gate of qore_dbg_arm_data_watch_note_gate() (tests)
-DataWatchCompareGate dw_note_gate;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DataWatchCompareGate> dw_note_gate_storage;
+DataWatchCompareGate& dw_note_gate = dw_note_gate_storage.value;
 
 //! stops the write of a member of a watched object at the armed gate, once it is noted (after the value is stored)
 void data_watch_note_gate() {

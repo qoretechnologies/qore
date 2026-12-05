@@ -60,7 +60,7 @@ public class SwaggerDataProvider inherits SwaggerDataProviderCommon {
         #! Constructor options
         const ConstructorOptions = {
             "lax_parsing": <DataProviderOptionInfo>{
-                "display_name": "Swagger Lax Parsing",
+                "display_name": "Swagger lax parsing",
                 "short_desc": "Sets lax parsing for Swagger schemas",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then common errors in Swagger schemas will be ignored; some Swagger schemas with "

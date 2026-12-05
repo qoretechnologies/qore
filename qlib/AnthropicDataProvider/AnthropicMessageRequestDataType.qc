@@ -102,7 +102,7 @@ public class AnthropicJsonSchemaDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Schema Type",
+                "display_name": "Schema type",
                 "short_desc": "The JSON Schema type",
                 "desc": "The JSON Schema type. Typically `object` for tool input schemas",
                 "type": AbstractDataProviderTypeMap."string",
@@ -129,7 +129,7 @@ public class AnthropicJsonSchemaDataType inherits HashDataType {
                 "example_value": {"city": "string", "temperature": "number"},
             },
             "required": {
-                "display_name": "Required Properties",
+                "display_name": "Required properties",
                 "short_desc": "List of required property names",
                 "desc": "A list of property names that are required",
                 "type": new ListDataType("AnthropicSchemaRequired", StringType, True),
@@ -159,7 +159,7 @@ public class AnthropicToolDefinitionDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "The name of the tool",
                 "desc": "The name of the tool. Must match `^[a-zA-Z0-9_-]{1,64}$`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -204,20 +204,20 @@ public class AnthropicToolChoiceDataType inherits HashDataType {
                         "short_desc": "Model decides whether to use tools"},
                     <AllowedValueInfo>{"value": "any", "display_name": "Any",
                         "short_desc": "Model must use a tool"},
-                    <AllowedValueInfo>{"value": "tool", "display_name": "Specific Tool",
+                    <AllowedValueInfo>{"value": "tool", "display_name": "Specific tool",
                         "short_desc": "Model must use the named tool"},
                     <AllowedValueInfo>{"value": "none", "display_name": "None",
                         "short_desc": "Model must not use tools"},
                 ),
             },
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "Name of the specific tool to use",
                 "desc": "The name of the specific tool to use. Only applicable when `type` is `tool`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "disable_parallel_tool_use": {
-                "display_name": "Disable Parallel Tool Use",
+                "display_name": "Disable parallel tool use",
                 "short_desc": "Whether to disable parallel tool use",
                 "desc": "Whether to disable parallel tool use. Defaults to `False`",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -256,7 +256,7 @@ public class AnthropicThinkingConfigDataType inherits HashDataType {
                 ),
             },
             "budget_tokens": {
-                "display_name": "Budget Tokens",
+                "display_name": "Budget tokens",
                 "short_desc": "Maximum tokens for thinking",
                 "desc": "The maximum number of tokens to use for extended thinking. Must be at least `1024` "
                     "and less than `max_tokens`",
@@ -376,7 +376,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "default_value": 1024,
             },
             "system": {
-                "display_name": "System Prompt",
+                "display_name": "System prompt",
                 "short_desc": "System prompt for the conversation",
                 "desc": "System prompt providing context and instructions. Can be a string or a list of content "
                     "blocks for cache control",
@@ -408,7 +408,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "stop_sequences": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Custom text sequences that will cause the model to stop generating",
                 "desc": "Custom text sequences that will cause the model to stop generating. The model will stop "
                     "when it encounters any of the provided sequences",
@@ -428,13 +428,13 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "type": new ListDataType("AnthropicToolsList", new AnthropicToolDefinitionDataType(), True),
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "How the model should use the provided tools",
                 "desc": "How the model should use the provided tools. Set `type` to control tool usage behavior",
                 "type": new AnthropicToolChoiceDataType(AutoHashOrNothingType),
             },
             "thinking": {
-                "display_name": "Extended Thinking",
+                "display_name": "Extended thinking",
                 "short_desc": "Configuration for extended thinking",
                 "desc": "Configuration for extended thinking. Budget must be at least `1024` and less than "
                     "`max_tokens`",
@@ -447,19 +447,19 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "type": new AnthropicMetadataDataType(AutoHashOrNothingType),
             },
             "service_tier": {
-                "display_name": "Service Tier",
+                "display_name": "Service tier",
                 "short_desc": "Service tier for the request",
                 "desc": "Determines which tier of service to use for the request",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "auto", "display_name": "Auto",
                         "short_desc": "Automatically select the best available tier"},
-                    <AllowedValueInfo>{"value": "standard_only", "display_name": "Standard Only",
+                    <AllowedValueInfo>{"value": "standard_only", "display_name": "Standard only",
                         "short_desc": "Use only the standard tier, never prioritized capacity"},
                 ),
             },
             "output_config": {
-                "display_name": "Output Config",
+                "display_name": "Output config",
                 "short_desc": "Configuration for structured output and effort",
                 "desc": "Controls structured output (JSON Schema) and effort level. Use `json_schema` for "
                     "machine-readable output, and `effort` to control response thoroughness",
@@ -506,7 +506,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 ),
             },
             "thinking_mode": {
-                "display_name": "Thinking Mode",
+                "display_name": "Thinking mode",
                 "short_desc": "Whether extended thinking is enabled",
                 "desc": "Whether extended thinking is enabled or disabled. Extended thinking allows the model "
                     "to reason through complex problems step by step before responding",
@@ -521,7 +521,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 ),
             },
             "thinking_budget_tokens": {
-                "display_name": "Thinking Budget Tokens",
+                "display_name": "Thinking budget tokens",
                 "short_desc": "Maximum tokens for thinking",
                 "desc": "The maximum number of tokens to use for extended thinking. Must be at least `1024` "
                     "and less than `max_tokens`. Only applicable when thinking mode is `enabled`",
@@ -549,7 +549,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "conversation_key": {
-                "display_name": "Conversation Key",
+                "display_name": "Conversation key",
                 "short_desc": "Key for conversation context persistence",
                 "desc": "An opaque key used to load and save conversation context via the configured context store. "
                     "When provided, previous messages are prepended automatically",

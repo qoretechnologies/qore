@@ -44,13 +44,13 @@ public class GrokResponseStreamEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "event": {
-                "display_name": "Event Name",
+                "display_name": "Event name",
                 "short_desc": "SSE event name",
                 "desc": "SSE event name",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "raw_data": {
-                "display_name": "Raw Data",
+                "display_name": "Raw data",
                 "short_desc": "Raw event data",
                 "desc": "Raw event data when JSON parsing is not possible",
                 "type": AbstractDataProviderTypeMap."*string",

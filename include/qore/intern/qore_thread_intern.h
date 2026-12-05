@@ -6870,7 +6870,7 @@ public:
 #endif
 };
 
-DLLLOCAL extern QorePThreadAttr ta_default;
+DLLLOCAL extern QorePThreadAttr& ta_default;
 
 #ifdef QORE_MANAGE_STACK
 DLLLOCAL int check_stack(ExceptionSink* xsink);

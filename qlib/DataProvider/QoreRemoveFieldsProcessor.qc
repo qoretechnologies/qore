@@ -38,7 +38,7 @@ public class QoreRemoveFieldsProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Fields to Remove",
+                "display_name": "Fields to remove",
                 "short_desc": "Field names to remove",
                 "desc": "A list of field names to remove from each record; supports dot-notation for nested "
                     "fields (e.g. `address.city`)",

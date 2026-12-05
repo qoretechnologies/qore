@@ -460,7 +460,7 @@
           "message": "Прочитайте тип процесора та його підтримувані можливості.\n\nОтримує відомості про тип процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.display_name": {
-          "source": "Processor Type",
+          "source": "Processor type",
           "message": "Тип процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci10eXBl.option.cHJvY2Vzc29yX3R5cGU.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Стандартна версія процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Відображуване ім'я"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.ZGlzcGxheU5hbWU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "[Ключ KMS] (https://cloud.google.com/security-key-management), який використовується для шифрування та дешифрування в сценаріях CMEK."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.display_name": {
-          "source": "Processor Type",
+          "source": "Processor type",
           "message": "Тип процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Y3JlYXRlLXByb2Nlc3Nvcg.option.dHlwZQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.display_name": {
-          "source": "Default Processor Version",
+          "source": "Default processor version",
           "message": "Версія процесора за замовчуванням"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c2V0LWRlZmF1bHQtdmVyc2lvbg.option.ZGVmYXVsdFByb2Nlc3NvclZlcnNpb24.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1024,7 +1024,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1056,7 +1056,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1064,7 +1064,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1072,7 +1072,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1080,7 +1080,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1088,7 +1088,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0WW1GMFkyZ3RjSEp2WTJWemMybHVadzpHb29nbGVDbG91ZERvY3VtZW50YWlWMURvY3VtZW50U2NoZW1hRW50aXR5VHlwZVByb3BlcnR5IzJhZmU3NjJlYWFlNDczZDA0MDhiMGUxMjc3MjhhY2QxMDk4NjQ4MjBmZjY4NmVhOTA5MzhjMGQyOTNkYTdmNTE.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -1132,7 +1132,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.c3RhcnQtdmVyc2lvbi1iYXRjaC1wcm9jZXNzaW5n.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1432,7 +1432,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1464,7 +1464,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1472,7 +1472,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1480,7 +1480,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1488,7 +1488,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1496,7 +1496,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmMzUmhjblF0ZG1WeWMybHZiaTFpWVhSamFDMXdjbTlqWlhOemFXNW46R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -1588,7 +1588,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -1696,15 +1696,15 @@
           "message": "Метод навчання для навчання CDE."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRSQUlOSU5HX01FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Training Method Unspecified",
+          "source": "Training method unspecified",
           "message": "Метод навчання не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOk1PREVMX0JBU0VE.display_name": {
-          "source": "Model Based",
+          "source": "Model based",
           "message": "На основі моделі"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.Y3VzdG9tRG9jdW1lbnRFeHRyYWN0aW9uT3B0aW9ucw.field.dHJhaW5pbmdNZXRob2Q.allowed-value.c3RyaW5nOlRFTVBMQVRFX0JBU0VE.display_name": {
-          "source": "Template Based",
+          "source": "Template based",
           "message": "На основі шаблону"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dHJhaW4tcHJvY2Vzc29yLXZlcnNpb24.option.ZG9jdW1lbnRTY2hlbWE.display_name": {
@@ -1852,7 +1852,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -1876,7 +1876,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -1908,7 +1908,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -1916,7 +1916,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -1924,7 +1924,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -1932,7 +1932,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -1940,7 +1940,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRISmhhVzR0Y0hKdlkyVnpjMjl5TFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -2140,7 +2140,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVwbG95LXByb2Nlc3Nvci12ZXJzaW9u.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dW5kZXBsb3ktcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZXZhbHVhdGUtcHJvY2Vzc29yLXZlcnNpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.bGlzdC1ldmFsdWF0aW9ucw.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраного процесора."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LWV2YWx1YXRpb24.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраної схеми."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "Ідентифікатор версії схеми"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.Z2V0LXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3016,7 +3016,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3048,7 +3048,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3056,7 +3056,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3064,7 +3064,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3072,7 +3072,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3080,7 +3080,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlkzSmxZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -3136,7 +3136,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраної схеми."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "Ідентифікатор версії схеми"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.dXBkYXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3340,7 +3340,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3372,7 +3372,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3380,7 +3380,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3388,7 +3388,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3396,7 +3396,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3404,7 +3404,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmRYQmtZWFJsTFhOamFHVnRZUzEyWlhKemFXOXU6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -3472,7 +3472,7 @@
           "message": "Ідентифікатор або повна назва ресурсу для ідентифікатора вибраної схеми."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.display_name": {
-          "source": "Schema Version ID",
+          "source": "Schema version ID",
           "message": "Ідентифікатор версії схеми"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.ZGVsZXRlLXNjaGVtYS12ZXJzaW9u.option.c2NoZW1hX3ZlcnNpb25faWQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -3736,7 +3736,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -3768,7 +3768,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -3776,7 +3776,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -3784,7 +3784,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -3792,7 +3792,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -3800,7 +3800,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -4084,7 +4084,7 @@
           "message": "Розмах сторінки блоку."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
+          "source": "Source block IDs",
           "message": "Ідентифікатори вихідних блоків"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
@@ -4396,7 +4396,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -4492,7 +4492,7 @@
           "message": "Тип елемента макета, на який посилається, якщо такий є."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
+          "source": "Layout type unspecified",
           "message": "Тип макета не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -4532,7 +4532,7 @@
           "message": "Посилається на елемент Page.tokens."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
+          "source": "Visual element",
           "message": "Візуальний елемент"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
@@ -4548,7 +4548,7 @@
           "message": "Повторює елемент Page.tables."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
+          "source": "Form field",
           "message": "Поле форми"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
@@ -4796,7 +4796,7 @@
           "message": "Результат правила перевірки."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
+          "source": "Validation result type unspecified",
           "message": "Тип результату перевірки не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -4804,7 +4804,7 @@
           "message": "Тип результату перевірки не вказано."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
+          "source": "Validation result type valid",
           "message": "Тип результату перевірки дійсний"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
@@ -4812,7 +4812,7 @@
           "message": "Перевірка дійсна."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
+          "source": "Validation result type invalid",
           "message": "Недійсний тип результату перевірки"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
@@ -4820,7 +4820,7 @@
           "message": "Перевірка недійсна."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
+          "source": "Validation result type skipped",
           "message": "Тип результату перевірки пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
@@ -4828,7 +4828,7 @@
           "message": "Перевірка пропущена."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
+          "source": "Validation result type not applicable",
           "message": "Тип результату перевірки не застосовується"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
@@ -5796,7 +5796,7 @@
           "message": "Перегляди, на яких базується цей перегляд. Це може включати один або більше батьків (якщо документи об’єднані). Це поле представляє індекс у полі `revisions`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
+          "source": "Parent IDs",
           "message": "Ідентифікатори батьків"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
@@ -5928,7 +5928,7 @@
           "message": "Тип операції походження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "Тип операції не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -5968,7 +5968,7 @@
           "message": "На даний момент не використовується. Замініть елемент, ідентифікований `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "Запитано Eval"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -5976,7 +5976,7 @@
           "message": "Застаріле. Надішліть запит на перевірку елемента, ідентифікованого `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "Eval Approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -5984,7 +5984,7 @@
           "message": "Застаріле. Елемент перевірено та схвалено під час перевірки персоналом, достовірність буде встановлено на 1,0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "Eval пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -6496,7 +6496,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -6520,7 +6520,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -6552,7 +6552,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -6560,7 +6560,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -6568,7 +6568,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -6576,7 +6576,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -6584,7 +6584,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxYmV0YTNEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSNiMDBhMjY5M2RiY2VmOTA3Njk1Njg0ZjczY2Y2YWJmMGVhY2ViYWJhZGU4YjdjNjllNGQyNTI2ODI2YmU1NjM4.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -6712,7 +6712,7 @@
           "message": "Читає версію за попередньо визначеним регістром."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
+          "source": "Revision case unspecified",
           "message": "Випадок перегляду не визначено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
@@ -6720,7 +6720,7 @@
           "message": "Невизначений випадок, поверніться до читання `LATEST_HUMAN_REVIEW`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
+          "source": "Latest human review",
           "message": "Останній огляд людини"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
@@ -6728,7 +6728,7 @@
           "message": "Остання редакція, зроблена людиною."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
+          "source": "Latest timestamp",
           "message": "Остання позначка часу"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
@@ -6736,7 +6736,7 @@
           "message": "Остання версія на основі позначки часу."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
+          "source": "Base OCR revision",
           "message": "База OCR Версія"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1nZXQtZGF0YXNldC1kb2N1bWVudA.option.ZG9jdW1lbnRJZC5yZXZpc2lvblJlZi5yZXZpc2lvbkNhc2U.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
@@ -6984,7 +6984,7 @@
           "message": "Розділ цільового набору даних, де мають зберігатися документи."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Dataset Split Type Unspecified",
+          "source": "Dataset split type unspecified",
           "message": "Тип поділу набору даних не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -6992,7 +6992,7 @@
           "message": "Значення за замовчуванням, якщо перелік не встановлено."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.display_name": {
-          "source": "Dataset Split Train",
+          "source": "Dataset split train",
           "message": "Розділення набору даних"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVFJBSU4.desc": {
@@ -7000,7 +7000,7 @@
           "message": "Ідентифікує документи на поїзд."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.display_name": {
-          "source": "Dataset Split Test",
+          "source": "Dataset split test",
           "message": "Спліт-тест набору даних"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVEVTVA.desc": {
@@ -7008,7 +7008,7 @@
           "message": "Ідентифікує тестові документи."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.display_name": {
-          "source": "Dataset Split Unassigned",
+          "source": "Dataset split unassigned",
           "message": "Розділення набору даних не призначено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1pbXBvcnQtZGF0YXNldC1kb2N1bWVudHM.option.YmF0Y2hEb2N1bWVudHNJbXBvcnRDb25maWdz.field.ZGF0YXNldFNwbGl0.allowed-value.c3RyaW5nOkRBVEFTRVRfU1BMSVRfVU5BU1NJR05FRA.desc": {
@@ -7076,7 +7076,7 @@
           "message": "Фільтр, що відповідає документам. Має той самий формат і обмеження, що й [google.cloud.documentai.master.ListDocumentsRequest.filter]."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.display_name": {
-          "source": "Individual document ids",
+          "source": "Individual document IDs",
           "message": "Індивідуальні ідентифікатори документів"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.YmV0YS1kZWxldGUtZGF0YXNldC1kb2N1bWVudHM.option.ZGF0YXNldERvY3VtZW50cw.field.aW5kaXZpZHVhbERvY3VtZW50SWRz.short_desc": {
@@ -7220,7 +7220,7 @@
           "message": "Ідентифікатор процесора або повна назва ресурсу в проекті з’єднання та його розташування."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "Байти документа"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -7296,7 +7296,7 @@
           "message": "GCS URI документа (наприклад, `gs://my-bucket/docs/invoice.pdf`). Взаємовиключне з `document_bytes` та `document_path`. Якщо вказано, також слід надати `mime_type`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.display_name": {
-          "source": "Process Options",
+          "source": "Process options",
           "message": "Параметри обробки"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc19vcHRpb25z.short_desc": {
@@ -7464,7 +7464,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -7488,7 +7488,7 @@
           "message": "Значення сутності виводиться шляхом логічного висновку й не обов’язково є точним вилученням тексту з документа."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.display_name": {
-          "source": "Relaxed Extract",
+          "source": "Relaxed extract",
           "message": "Розслаблений екстракт"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.bWV0aG9k.allowed-value.c3RyaW5nOlJFTEFYRURfRVhUUkFDVA.desc": {
@@ -7520,7 +7520,7 @@
           "message": "Тип входження обмежує кількість екземплярів типу сутності в документі."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Occurrence Type Unspecified",
+          "source": "Occurrence type unspecified",
           "message": "Тип входження не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9DQ1VSUkVOQ0VfVFlQRV9VTlNQRUNJRklFRA.desc": {
@@ -7528,7 +7528,7 @@
           "message": "Невизначений тип входження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.display_name": {
-          "source": "Optional Once",
+          "source": "Optional once",
           "message": "Необов'язковий раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX09OQ0U.desc": {
@@ -7536,7 +7536,7 @@
           "message": "Буде нуль або один екземпляр цього типу сутності. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.display_name": {
-          "source": "Optional Multiple",
+          "source": "Optional multiple",
           "message": "Додатково кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOk9QVElPTkFMX01VTFRJUExF.desc": {
@@ -7544,7 +7544,7 @@
           "message": "Тип сутності з’явиться нуль або декілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.display_name": {
-          "source": "Required Once",
+          "source": "Required once",
           "message": "Потрібний один раз"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX09OQ0U.desc": {
@@ -7552,7 +7552,7 @@
           "message": "Тип сутності з’явиться лише один раз. Той самий екземпляр сутності може згадуватися кілька разів."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.display_name": {
-          "source": "Required Multiple",
+          "source": "Required multiple",
           "message": "Необхідно кілька"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFNjaGVtYUVudGl0eVR5cGVQcm9wZXJ0eSMyYWZlNzYyZWFhZTQ3M2QwNDA4YjBlMTI3NzI4YWNkMTA5ODY0ODIwZmY2ODZlYTkwOTM4YzBkMjkzZGE3ZjUx.field.b2NjdXJyZW5jZVR5cGU.allowed-value.c3RyaW5nOlJFUVVJUkVEX01VTFRJUExF.desc": {
@@ -7572,7 +7572,7 @@
           "message": "Посилання на тип значення властивості. Цей тип підпорядковується тим самим умовам, що й поле `Entity.base_types`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.display_name": {
-          "source": "Inline Document",
+          "source": "Inline document",
           "message": "Документ у тілі запиту"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW5saW5lX2RvY3VtZW50.short_desc": {
@@ -7788,7 +7788,7 @@
           "message": "Розмах сторінки блоку."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.display_name": {
-          "source": "Source block ids",
+          "source": "Source block IDs",
           "message": "Ідентифікатори вихідних блоків"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudENodW5rZWREb2N1bWVudENodW5rIzM4NmYwZmMzYzRkM2U3MmU5YTFlOTIwY2MzYzIzNTRkZTJlZGYzNTExMDk3YzQxY2YwZDJkNTM4MjcxYmU3NjU.field.c291cmNlQmxvY2tJZHM.short_desc": {
@@ -8100,7 +8100,7 @@
           "message": "Визначає спосіб отримання значення сутності."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Method Unspecified",
+          "source": "Method unspecified",
           "message": "Метод не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eSM2YmVhNjdlYmU5Y2M2NWY4MDRhMmI5ZTc1MTZlYjYwMjQ5MjM5NjcwNjEwM2Q1YjllMTA5YjY4MmFhNDFmNjQ1.field.bWV0aG9k.allowed-value.c3RyaW5nOk1FVEhPRF9VTlNQRUNJRklFRA.desc": {
@@ -8196,7 +8196,7 @@
           "message": "Тип елемента макета, на який посилається, якщо такий є."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Layout Type Unspecified",
+          "source": "Layout type unspecified",
           "message": "Тип макета не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkxBWU9VVF9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -8236,7 +8236,7 @@
           "message": "Посилається на елемент Page.tokens."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.display_name": {
-          "source": "Visual Element",
+          "source": "Visual element",
           "message": "Візуальний елемент"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOlZJU1VBTF9FTEVNRU5U.desc": {
@@ -8252,7 +8252,7 @@
           "message": "Повторює елемент Page.tables."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.display_name": {
-          "source": "Form Field",
+          "source": "Form field",
           "message": "Поле форми"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFBhZ2VBbmNob3JQYWdlUmVmI2MwMmM1YWMxNWFjZDU4NzM1NWQ0OGU4ZDQzYjQwYzAzMjk1OWM1NWY4NWU1ZDk2ZmY0ZGZkNjE1OTdmYmVjMDY.field.bGF5b3V0VHlwZQ.allowed-value.c3RyaW5nOkZPUk1fRklFTEQ.desc": {
@@ -8500,7 +8500,7 @@
           "message": "Результат правила перевірки."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Validation Result Type Unspecified",
+          "source": "Validation result type unspecified",
           "message": "Тип результату перевірки не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -8508,7 +8508,7 @@
           "message": "Тип результату перевірки не вказано."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.display_name": {
-          "source": "Validation Result Type Valid",
+          "source": "Validation result type valid",
           "message": "Тип результату перевірки дійсний"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfVkFMSUQ.desc": {
@@ -8516,7 +8516,7 @@
           "message": "Перевірка дійсна."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.display_name": {
-          "source": "Validation Result Type Invalid",
+          "source": "Validation result type invalid",
           "message": "Недійсний тип результату перевірки"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfSU5WQUxJRA.desc": {
@@ -8524,7 +8524,7 @@
           "message": "Перевірка недійсна."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.display_name": {
-          "source": "Validation Result Type Skipped",
+          "source": "Validation result type skipped",
           "message": "Тип результату перевірки пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfU0tJUFBFRA.desc": {
@@ -8532,7 +8532,7 @@
           "message": "Перевірка пропущена."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.display_name": {
-          "source": "Validation Result Type Not Applicable",
+          "source": "Validation result type not applicable",
           "message": "Тип результату перевірки не застосовується"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudEVudGl0eVZhbGlkYXRpb25PdXRwdXRWYWxpZGF0aW9uUmVzdWx0IzEwZGU5NjBkZTA5MTU2OTcyM2RmNWYwNjViYTQwMjY5N2NiODA5MDExNDRmZmQ1MDk5ZTczMDQ3NDM5M2U0ZmQ.field.dmFsaWRhdGlvblJlc3VsdFR5cGU.allowed-value.c3RyaW5nOlZBTElEQVRJT05fUkVTVUxUX1RZUEVfTk9UX0FQUExJQ0FCTEU.desc": {
@@ -9500,7 +9500,7 @@
           "message": "Перегляди, на яких базується цей перегляд. Це може включати один або більше батьків (якщо документи об’єднані). Це поле представляє індекс у полі `revisions`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.display_name": {
-          "source": "Parent ids",
+          "source": "Parent IDs",
           "message": "Ідентифікатори батьків"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFJldmlzaW9uI2NiODQxYWJhNzM0MmRhOTM5MjQzYzI2MTZmZDc2N2ZjNWM3MTJhZDZlMjhjNGZiYTkzMzFmOWJlODBiOGMwZmU.field.cGFyZW50SWRz.short_desc": {
@@ -9632,7 +9632,7 @@
           "message": "Тип операції походження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "Тип операції не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -9672,7 +9672,7 @@
           "message": "На даний момент не використовується. Замініть елемент, ідентифікований `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "Запитано Eval"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -9680,7 +9680,7 @@
           "message": "Застаріле. Надішліть запит на перевірку елемента, ідентифікованого `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "Eval Approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -9688,7 +9688,7 @@
           "message": "Застаріле. Елемент перевірено та схвалено під час перевірки персоналом, достовірність буде встановлено на 1,0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "Eval пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6R29vZ2xlQ2xvdWREb2N1bWVudGFpVjFEb2N1bWVudFByb3ZlbmFuY2UjMzgzMDA5ZDBiYjkzZjA2ZGEyODNiY2YzMTljYjk0MThjMTg1NjVkMTk4NTIzODU1NGY2OWFiYmU5YWQ3YTdhNA.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -9828,7 +9828,7 @@
           "message": "Наразі підтримує Google Cloud Зберігання URI у формі `gs://bucket_name/object_name`. Керування версіями об’єктів не підтримується. Щоб отримати додаткові відомості, зверніться до [Google Cloud URI запитів на зберігання](https://cloud.google.com/storage/docs/reference-uris)."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.display_name": {
-          "source": "Output Field Mask",
+          "source": "Output field mask",
           "message": "Маска поля виводу"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZmllbGRfbWFzaw.short_desc": {
@@ -9840,7 +9840,7 @@
           "message": "Визначає, які поля слід включити до виводу ProcessResponse.document. Підтримує лише документи верхнього рівня та поля сторінок, тому воно має бути у формі `{document_field_name}` або `pages.{page_field_name}`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.display_name": {
-          "source": "Omit Document Images",
+          "source": "Omit document images",
           "message": "Пропустити зображення документа"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.aW1hZ2VsZXNzX21vZGU.short_desc": {
@@ -9864,7 +9864,7 @@
           "message": "Мітки із визначеними користувачем метаданими для запиту. Ключі та значення міток не можуть містити більше 63 символів (кодові точки Unicode) і можуть містити лише малі літери, цифри, символи підкреслення та тире. Міжнародні символи дозволені. Значення міток необов’язкові. Ключі міток повинні починатися з літери."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.display_name": {
-          "source": "Processor Version ID",
+          "source": "Processor version ID",
           "message": "Ідентифікатор версії процесора"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.cHJvY2Vzc29yX3ZlcnNpb25faWQ.short_desc": {
@@ -9920,7 +9920,7 @@
           "message": "Бета (v1beta3)"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.display_name": {
-          "source": "Wait Timeout",
+          "source": "Wait timeout",
           "message": "Час очікування"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.b3BlcmF0aW9uX3RpbWVvdXQ.short_desc": {
@@ -12176,7 +12176,7 @@
           "message": "Тип операції походження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "Тип операції не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -12216,7 +12216,7 @@
           "message": "На даний момент не використовується. Замініть елемент, ідентифікований `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "Запитано Eval"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -12224,7 +12224,7 @@
           "message": "Застаріле. Надішліть запит на перевірку елемента, ідентифікованого `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "Eval Approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -12232,7 +12232,7 @@
           "message": "Застаріле. Елемент перевірено та схвалено під час перевірки персоналом, достовірність буде встановлено на 1,0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "Eval пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -12360,7 +12360,7 @@
           "message": "Виявлено орієнтацію для макета."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
+          "source": "Orientation unspecified",
           "message": "Орієнтація не вказана"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
@@ -12368,7 +12368,7 @@
           "message": "Невизначена орієнтація."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
+          "source": "Page up",
           "message": "Page Up"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
@@ -12376,7 +12376,7 @@
           "message": "Орієнтація вирівняна сторінкою вгору."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
+          "source": "Page right",
           "message": "Сторінка справа"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
@@ -12384,7 +12384,7 @@
           "message": "Орієнтація вирівняна по правому краю сторінки. Поверніть голову на 90 градусів за годинниковою стрілкою, щоб читати."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
+          "source": "Page down",
           "message": "Page Down"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
@@ -12392,7 +12392,7 @@
           "message": "Орієнтація вирівняна сторінкою вниз. Поверніть голову на 180 градусів від вертикального положення, щоб читати."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
+          "source": "Page left",
           "message": "Сторінка зліва"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
@@ -12568,7 +12568,7 @@
           "message": "Виявлений тип зламу."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
+          "source": "Type unspecified",
           "message": "Тип не визначено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -12584,7 +12584,7 @@
           "message": "Один пробіл."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
+          "source": "Wide space",
           "message": "Широкий простір"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGMyTm9aVzFoTFhabGNuTnBiMjQ6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {
@@ -12996,7 +12996,7 @@
           "message": "Формат, у якому має бути резюме."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Format Unspecified",
+          "source": "Format unspecified",
           "message": "Формат не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.Zm9ybWF0.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.desc": {
@@ -13032,7 +13032,7 @@
           "message": "Якої довжини має бути резюме."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Length Unspecified",
+          "source": "Length unspecified",
           "message": "Довжина не вказана"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzExY0dSaGRHVXRaR0YwWVhObGRDMXpZMmhsYldFOipHb29nbGVDbG91ZERvY3VtZW50YWlWMWJldGEzU3VtbWFyeU9wdGlvbnMjODZhMGEwMDVhNTkxOTA3YWExNzEyY2I1MDE3ZTJjNDNkODM1ZDJkNGE0M2M2YTAzNjQ0OGM2N2IzZjg3Yzk2Ng.field.bGVuZ3Ro.allowed-value.c3RyaW5nOkxFTkdUSF9VTlNQRUNJRklFRA.desc": {
@@ -13184,7 +13184,7 @@
           "message": "Префікс URI."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.display_name": {
-          "source": "Document ids",
+          "source": "Document IDs",
           "message": "Ідентифікатори документів"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM0JhdGNoRGF0YXNldERvY3VtZW50c0luZGl2aWR1YWxEb2N1bWVudElkcyNiMWY2ZWI0ZWVjN2YyZTQ3NDVkYmJhNmI4OTI4ZWQ4NjY5ODk5NTgwNmQ0YTVkMzlhM2Q1Y2IxYWM5YmQ0ZTJh.field.ZG9jdW1lbnRJZHM.short_desc": {
@@ -13244,7 +13244,7 @@
           "message": "Читає версію за попередньо визначеним регістром."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Revision Case Unspecified",
+          "source": "Revision case unspecified",
           "message": "Випадок перегляду не визначено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOlJFVklTSU9OX0NBU0VfVU5TUEVDSUZJRUQ.desc": {
@@ -13252,7 +13252,7 @@
           "message": "Невизначений випадок, поверніться до читання `LATEST_HUMAN_REVIEW`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.display_name": {
-          "source": "Latest Human Review",
+          "source": "Latest human review",
           "message": "Останній огляд людини"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9IVU1BTl9SRVZJRVc.desc": {
@@ -13260,7 +13260,7 @@
           "message": "Остання редакція, зроблена людиною."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.display_name": {
-          "source": "Latest Timestamp",
+          "source": "Latest timestamp",
           "message": "Остання позначка часу"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkxBVEVTVF9USU1FU1RBTVA.desc": {
@@ -13268,7 +13268,7 @@
           "message": "Остання версія на основі позначки часу."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.display_name": {
-          "source": "Base OCR Revision",
+          "source": "Base OCR revision",
           "message": "База OCR Версія"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOlltVjBZUzFrWld4bGRHVXRaR0YwWVhObGRDMWtiMk4xYldWdWRITToqR29vZ2xlQ2xvdWREb2N1bWVudGFpVjFiZXRhM1JldmlzaW9uUmVmI2RiM2U2M2U3MjVhNzE1MjkyZjI5OTE2YTdjMDU4YzNhYzRlMDk0MWZiZjVlMmFkYzBlNmY5YTgwYWY0ZGM5NjE.field.cmV2aXNpb25DYXNl.allowed-value.c3RyaW5nOkJBU0VfT0NSX1JFVklTSU9O.desc": {
@@ -14524,7 +14524,7 @@
           "message": "Тип операції походження."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Operation Type Unspecified",
+          "source": "Operation type unspecified",
           "message": "Тип операції не вказано"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOk9QRVJBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.desc": {
@@ -14564,7 +14564,7 @@
           "message": "На даний момент не використовується. Замініть елемент, ідентифікований `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.display_name": {
-          "source": "Eval Requested",
+          "source": "Eval requested",
           "message": "Запитано Eval"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfUkVRVUVTVEVE.desc": {
@@ -14572,7 +14572,7 @@
           "message": "Застаріле. Надішліть запит на перевірку елемента, ідентифікованого `parent`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.display_name": {
-          "source": "Eval Approved",
+          "source": "Eval approved",
           "message": "Eval Approved"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfQVBQUk9WRUQ.desc": {
@@ -14580,7 +14580,7 @@
           "message": "Застаріле. Елемент перевірено та схвалено під час перевірки персоналом, достовірність буде встановлено на 1,0."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.display_name": {
-          "source": "Eval Skipped",
+          "source": "Eval skipped",
           "message": "Eval пропущено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQcm92ZW5hbmNlIzMxNzcyMGI4ZjgzNTY4OGY3MzJmYTdhNjUxYmYzNmM3MjVhNGM2Yzg2ZWEwNjIyYjFlMTk2ZmNhNDI3OTdiOTg.field.dHlwZQ.allowed-value.c3RyaW5nOkVWQUxfU0tJUFBFRA.desc": {
@@ -14708,7 +14708,7 @@
           "message": "Виявлено орієнтацію для макета."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Orientation Unspecified",
+          "source": "Orientation unspecified",
           "message": "Орієнтація не вказана"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOk9SSUVOVEFUSU9OX1VOU1BFQ0lGSUVE.desc": {
@@ -14716,7 +14716,7 @@
           "message": "Невизначена орієнтація."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.display_name": {
-          "source": "Page Up",
+          "source": "Page up",
           "message": "Page Up"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfVVA.desc": {
@@ -14724,7 +14724,7 @@
           "message": "Орієнтація вирівняна сторінкою вгору."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.display_name": {
-          "source": "Page Right",
+          "source": "Page right",
           "message": "Сторінка справа"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfUklHSFQ.desc": {
@@ -14732,7 +14732,7 @@
           "message": "Орієнтація вирівняна по правому краю сторінки. Поверніть голову на 90 градусів за годинниковою стрілкою, щоб читати."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.display_name": {
-          "source": "Page Down",
+          "source": "Page down",
           "message": "Page Down"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfRE9XTg.desc": {
@@ -14740,7 +14740,7 @@
           "message": "Орієнтація вирівняна сторінкою вниз. Поверніть голову на 180 градусів від вертикального положення, щоб читати."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.display_name": {
-          "source": "Page Left",
+          "source": "Page left",
           "message": "Сторінка зліва"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlTGF5b3V0IzFmZTk2ODM0NmZlODlkMmUxZTU3MGYzNzMyNDUwZjRjZDk3ODA2YWExZjFjMzJkNTE4ZWQxZDA5NWJjMTBhMmE.field.b3JpZW50YXRpb24.allowed-value.c3RyaW5nOlBBR0VfTEVGVA.desc": {
@@ -14916,7 +14916,7 @@
           "message": "Виявлений тип зламу."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
-          "source": "Type Unspecified",
+          "source": "Type unspecified",
           "message": "Тип не визначено"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.desc": {
@@ -14932,7 +14932,7 @@
           "message": "Один пробіл."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.display_name": {
-          "source": "Wide Space",
+          "source": "Wide space",
           "message": "Широкий простір"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.type.YWN0aW9uOmNISnZZMlZ6Y3kxa2IyTjFiV1Z1ZEE6Kkdvb2dsZUNsb3VkRG9jdW1lbnRhaVYxRG9jdW1lbnRQYWdlVG9rZW5EZXRlY3RlZEJyZWFrI2NmNDY3MjFkMzQ3NjJlYzZmNTIzNjZjNTI2ZGEyM2M0ZmExYjFjZTU0YjI5MWVlZWMzMWI5YWEwMTdjZTEyNTk.field.dHlwZQ.allowed-value.c3RyaW5nOldJREVfU1BBQ0U.desc": {

@@ -31,14 +31,14 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Insightly data providers
         const BaseConstructorOptions = {
             "insightlyrestclient": <DataProviderOptionInfo>{
-                "display_name": "Insightly REST Client",
+                "display_name": "Insightly REST client",
                 "short_desc": "The InsightlyRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "insightlyrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Insightly REST Client Options",
+                "display_name": "Insightly REST client options",
                 "short_desc": "Options for creating an InsightlyRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an InsightlyRestClientIo object if one is not "
@@ -80,7 +80,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "`X-Total-Count` response header",
             },
             "updated_after_utc": <DataProviderOptionInfo>{
-                "display_name": "Updated After (UTC)",
+                "display_name": "Updated after (UTC)",
                 "short_desc": "Only return records updated after this UTC timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return records that were updated after the given UTC timestamp. "

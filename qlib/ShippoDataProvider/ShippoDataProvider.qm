@@ -181,7 +181,7 @@ module ShippoDataProvider {
             },
             "options": {
                 "object_status": <ActionOptionInfo>{
-                    "display_name": "Label Status",
+                    "display_name": "Label status",
                     "short_desc": "Filter by label status",
                     "desc": "Filter transactions by their creation status",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -194,7 +194,7 @@ module ShippoDataProvider {
                     ),
                 },
                 "tracking_status": <ActionOptionInfo>{
-                    "display_name": "Tracking Status",
+                    "display_name": "Tracking status",
                     "short_desc": "Filter by tracking status",
                     "desc": "Filter transactions by their tracking status",
                     "type": AbstractDataProviderTypeMap."*string",

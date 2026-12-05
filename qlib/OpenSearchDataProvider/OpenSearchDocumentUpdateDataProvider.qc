@@ -140,14 +140,14 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "if_seq_no": {
                 "type": IntOrNothingType,
-                "display_name": "If Seq No",
+                "display_name": "If seq no",
                 "short_desc": "Required sequence number",
                 "desc": "Only perform the operation if the document has this sequence number",
                 "example_value": 1,
             },
             "if_primary_term": {
                 "type": IntOrNothingType,
-                "display_name": "If Primary Term",
+                "display_name": "If primary term",
                 "short_desc": "Required primary term",
                 "desc": "Only perform the operation if the document has this primary term",
                 "example_value": 1,
@@ -161,7 +161,7 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "require_alias": {
                 "type": SoftBoolStringType,
-                "display_name": "Require Alias?",
+                "display_name": "Require alias?",
                 "short_desc": "Destination must be alias",
                 "desc": "If `true` (default `false`), the destination must be an index alias",
                 "example_value": False,
@@ -177,7 +177,7 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "retry_on_conflict": {
                 "type": IntOrNothingType,
-                "display_name": "Retry On Conflict",
+                "display_name": "Retry on conflict",
                 "short_desc": "Conflict retry count",
                 "desc": "Specify how many times should the operation be retried when a conflict occurs (default `0`)",
                 "example_value": 3,
@@ -199,14 +199,14 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "_source_excludes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Excludes",
+                "display_name": "Source excludes",
                 "short_desc": "Fields to exclude",
                 "desc": "Specify the source fields you want to exclude",
                 "example_value": "meta.*",
             },
             "_source_includes": {
                 "type": StringOrNothingType,
-                "display_name": "Source Includes",
+                "display_name": "Source includes",
                 "short_desc": "Fields to include",
                 "desc": "Specify the source fields you want to include",
                 "example_value": "title,content",
@@ -224,7 +224,7 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "wait_for_active_shards": {
                 "type": StringOrNothingType,
-                "display_name": "Wait For Active Shards",
+                "display_name": "Wait for active shards",
                 "short_desc": "Required active shards",
                 "desc": "The number of shard copies that must be active before proceeding with the operation "
                     "(default `1`). Set to `all` or any positive integer up to the total number of shards in the "
@@ -249,14 +249,14 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "detect_noop": {
                 "type": BoolOrNothingType,
-                "display_name": "Detect Noop?",
+                "display_name": "Detect noop?",
                 "short_desc": "Ignore no-op updates",
                 "desc": "Ignore noops",
                 "example_value": True,
             },
             "doc_as_upsert": {
                 "type": BoolOrNothingType,
-                "display_name": "Doc As Upsert?",
+                "display_name": "Doc as upsert?",
                 "short_desc": "Use doc as upsert",
                 "desc": "Instead of sending a partial doc plus an upsert doc, you can set `doc_as_upsert` to `true` "
                     "to use the contents of `doc` as the upsert value",
@@ -264,7 +264,7 @@ public class OpenSearchDocumentUpdateRequestDataType inherits DataProvider::Hash
             },
             "scripted_upsert": {
                 "type": BoolOrNothingType,
-                "display_name": "Scripted Upsert?",
+                "display_name": "Scripted upsert?",
                 "short_desc": "Run script on upsert",
                 "desc": "To run the script whether or not the document exists",
                 "example_value": False,
@@ -337,7 +337,7 @@ public class OpenSearchDocumentUpdateResponseDataType inherits DataProvider::Has
             },
             "_primary_term": {
                 "type": IntType,
-                "display_name": "Primary Term",
+                "display_name": "Primary term",
                 "short_desc": "Primary term",
                 "desc": "The primary term assigned to the document for the indexing operation",
                 "example_value": 1,

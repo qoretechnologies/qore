@@ -73,7 +73,7 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "employment_type": {
                 "type": StringOrNothingType,
-                "display_name": "Employment Type",
+                "display_name": "Employment type",
                 "short_desc": "The type of employment",
                 "desc": "Whether the worker is a contractor or employee "
                     "(e.g., `contractor`, `employee`)",
@@ -113,7 +113,7 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "profile_picture": {
                 "type": StringOrNothingType,
-                "display_name": "Profile Picture",
+                "display_name": "Profile picture",
                 "short_desc": "The worker's profile picture URL",
                 "desc": "URL to the worker's profile picture",
             },

@@ -352,8 +352,8 @@
           "message": "Search for messages in the account"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.short_desc": {
           "source": "The gmail search criteria for retrieving the messages",
@@ -364,8 +364,8 @@
           "message": "The gmail search criteria for retrieving the messages; ex: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.short_desc": {
           "source": "The maximum number of results to return",
@@ -376,8 +376,8 @@
           "message": "The maximum number of results to return"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
-          "message": "Include Spam and Trash?"
+          "source": "Include spam and trash?",
+          "message": "Include spam and trash?"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
           "source": "Include the spam and trash folders in the search?",
@@ -484,8 +484,8 @@
           "message": "React to new emails; when a new email arrives, all the message information including the message body is returned as output data"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.short_desc": {
           "source": "The gmail search criteria for matching messages",
@@ -496,8 +496,8 @@
           "message": "The gmail search criteria for matching messages; ex: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
-          "message": "Delete Messages?"
+          "source": "Delete messages?",
+          "message": "Delete messages?"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
           "source": "Permanently delete each matched message after raising its event?",
@@ -520,8 +520,8 @@
           "message": "How often to check for matching emails in seconds; lower bound 30; lower numbers will set the minimum polling period"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachments?",
-          "message": "Retrieve Attachments?"
+          "source": "Retrieve attachments?",
+          "message": "Retrieve attachments?"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
           "source": "Retrieve attachment data automatically?",
@@ -544,8 +544,8 @@
           "message": "Sets the start date and time for matching messages"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
-          "message": "Latest Message Only?"
+          "source": "Latest message only?",
+          "message": "Latest message only?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.short_desc": {
           "source": "Collapse a backlog to its latest message instead of replaying it?",
@@ -556,8 +556,8 @@
           "message": "Collapse a backlog to its latest message instead of replaying it.\n\nSome feeds are snapshots rather than a log: each message restates the current state, so after an outage only the last one is worth processing. With this option set, each polling cycle raises one event per group (see `snapshot_key`) carrying the newest matching message, and reports the messages it collapsed away in the event's `superseded_count` and `superseded_ids` fields. The collapsed messages are never retrieved in full, so a large backlog costs one message retrieval, not one per message.\n\nLeave this unset for a feed where every message must be processed"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
-          "message": "Snapshot Grouping"
+          "source": "Snapshot grouping",
+          "message": "Snapshot grouping"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.short_desc": {
           "source": "How messages are grouped before the latest one is selected",
@@ -568,24 +568,24 @@
           "message": "How matching messages are grouped before the latest one in each group is selected; ignored unless `snapshot_mode` is set.\n\n- `all`: one global group, so each cycle raises a single event carrying the newest matching message\n- `thread`: group by Gmail thread, so each cycle raises one event per thread carrying that thread's newest message"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
-          "message": "Latest Overall"
+          "source": "Latest overall",
+          "message": "Latest overall"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
           "source": "Retain the single newest matching message",
           "message": "Retain the single newest matching message"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
-          "message": "Latest Per Thread"
+          "source": "Latest per thread",
+          "message": "Latest per thread"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
           "source": "Retain the newest message in each Gmail thread",
           "message": "Retain the newest message in each Gmail thread"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
-          "message": "Superseded Message Action"
+          "source": "Superseded message action",
+          "message": "Superseded message action"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
           "source": "What to do with messages that were collapsed away",
@@ -604,24 +604,24 @@
           "message": "Leave superseded messages in the mailbox"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
-          "message": "Move to Trash"
+          "source": "Move to trash",
+          "message": "Move to trash"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
           "source": "Move superseded messages to the Gmail trash",
           "message": "Move superseded messages to the Gmail trash"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
-          "message": "Delete Permanently"
+          "source": "Delete permanently",
+          "message": "Delete permanently"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
           "source": "Delete superseded messages permanently",
           "message": "Delete superseded messages permanently"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
-          "message": "Maximum Messages Per Cycle"
+          "source": "Maximum messages per cycle",
+          "message": "Maximum messages per cycle"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
           "source": "The maximum number of messages delivered in one polling cycle",
@@ -644,8 +644,8 @@
           "message": "React to new email attachments"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.short_desc": {
           "source": "The gmail search criteria for matching messages",
@@ -656,8 +656,8 @@
           "message": "The gmail search criteria for matching messages; ex: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
-          "message": "Attachment File Pattern"
+          "source": "Attachment file pattern",
+          "message": "Attachment file pattern"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
           "source": "An optional filename pattern (glob) for matching attachments",
@@ -668,8 +668,8 @@
           "message": "An optional filename pattern (glob) for matching attachments; if not set, then all attachments are reported; if set, then only attachments matching the pattern are reported; by default, the glob pattern is case-insensitive; to make it case-sensitive, set the `ignore_case` option to `false`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
-          "message": "Delete Messages?"
+          "source": "Delete messages?",
+          "message": "Delete messages?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
           "source": "Permanently delete each matched message after raising its events?",
@@ -680,8 +680,8 @@
           "message": "Permanently delete each matched message after raising its events? Every matched message is deleted, even one whose attachments all failed the attachment criteria and therefore raised no event at all.\n\n**The message is deleted as soon as its events have been raised, whatever the event consumer then does with them.** A consumer that fails, times out, or is restarted mid-processing has already lost the only copy of the attachment, and a Gmail delete cannot be undone.\n\nFor any workload that must not lose the source message, leave this option unset and use the `delete-message` or `trash-message` action from the consumer once processing has succeeded, with the `message_id` each attachment event carries"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Glob Case?",
-          "message": "Ignore Glob Case?"
+          "source": "Ignore glob case?",
+          "message": "Ignore glob case?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
           "source": "Ignore case in globs",
@@ -716,8 +716,8 @@
           "message": "Sets the start date and time for matching messages"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
-          "message": "Latest Message Only?"
+          "source": "Latest message only?",
+          "message": "Latest message only?"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.short_desc": {
           "source": "Collapse a backlog to its latest message instead of replaying it?",
@@ -728,8 +728,8 @@
           "message": "Collapse a backlog to its latest message instead of replaying it.\n\nSome feeds are snapshots rather than a log: each message restates the current state, so after an outage only the last one is worth processing. With this option set, each polling cycle raises one event per group (see `snapshot_key`) carrying the newest matching message, and reports the messages it collapsed away in the event's `superseded_count` and `superseded_ids` fields. The collapsed messages are never retrieved in full, so a large backlog costs one message retrieval, not one per message.\n\nLeave this unset for a feed where every message must be processed"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
-          "message": "Snapshot Grouping"
+          "source": "Snapshot grouping",
+          "message": "Snapshot grouping"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.short_desc": {
           "source": "How messages are grouped before the latest one is selected",
@@ -740,24 +740,24 @@
           "message": "How matching messages are grouped before the latest one in each group is selected; ignored unless `snapshot_mode` is set.\n\n- `all`: one global group, so each cycle raises a single event carrying the newest matching message\n- `thread`: group by Gmail thread, so each cycle raises one event per thread carrying that thread's newest message"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
-          "message": "Latest Overall"
+          "source": "Latest overall",
+          "message": "Latest overall"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
           "source": "Retain the single newest matching message",
           "message": "Retain the single newest matching message"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
-          "message": "Latest Per Thread"
+          "source": "Latest per thread",
+          "message": "Latest per thread"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
           "source": "Retain the newest message in each Gmail thread",
           "message": "Retain the newest message in each Gmail thread"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
-          "message": "Superseded Message Action"
+          "source": "Superseded message action",
+          "message": "Superseded message action"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
           "source": "What to do with messages that were collapsed away",
@@ -776,24 +776,24 @@
           "message": "Leave superseded messages in the mailbox"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
-          "message": "Move to Trash"
+          "source": "Move to trash",
+          "message": "Move to trash"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
           "source": "Move superseded messages to the Gmail trash",
           "message": "Move superseded messages to the Gmail trash"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
-          "message": "Delete Permanently"
+          "source": "Delete permanently",
+          "message": "Delete permanently"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
           "source": "Delete superseded messages permanently",
           "message": "Delete superseded messages permanently"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
-          "message": "Maximum Messages Per Cycle"
+          "source": "Maximum messages per cycle",
+          "message": "Maximum messages per cycle"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
           "source": "The maximum number of messages delivered in one polling cycle",
@@ -912,8 +912,8 @@
           "message": "The subject for the email"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.display_name": {
-          "source": "Message Body",
-          "message": "Message Body"
+          "source": "Message body",
+          "message": "Message body"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.short_desc": {
           "source": "The message body",
@@ -936,8 +936,8 @@
           "message": "Any attachments for the message"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
-          "message": "Attachment Data"
+          "source": "Attachment data",
+          "message": "Attachment data"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
           "source": "The data, file name, and MIME type for the attachment",
@@ -948,8 +948,8 @@
           "message": "The data, file name, and MIME type for the attachment"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1068,8 +1068,8 @@
           "message": "The filename"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
-          "message": "Attachment Encoding"
+          "source": "Attachment encoding",
+          "message": "Attachment encoding"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
           "source": "The encoding to use for the attachment",
@@ -1104,8 +1104,8 @@
           "message": "No content encoding (not recommended)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
-          "message": "Quoted Printable"
+          "source": "Quoted printable",
+          "message": "Quoted printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
           "source": "Ideal for string data",
@@ -1140,8 +1140,8 @@
           "message": "Optional headers to send with the attachment"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
-          "message": "Plain-Text Alternative"
+          "source": "Plain-text alternative",
+          "message": "Plain-text alternative"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.short_desc": {
           "source": "Plain-text representation of the HTML body",
@@ -1152,8 +1152,8 @@
           "message": "With a nonempty text/html string body, send this nonempty plain text first in a multipart/alternative message. Omit it to send the body by itself."
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
-          "message": "Body Encoding"
+          "source": "Body encoding",
+          "message": "Body encoding"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.short_desc": {
           "source": "The encoding to use for the attachment",
@@ -1188,8 +1188,8 @@
           "message": "No content encoding (not recommended)"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
-          "message": "Quoted Printable"
+          "source": "Quoted printable",
+          "message": "Quoted printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
           "source": "Ideal for string data",
@@ -1212,8 +1212,8 @@
           "message": "Ideal for binary data"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
-          "message": "Body Mime Type"
+          "source": "Body MIME type",
+          "message": "Body MIME type"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.short_desc": {
           "source": "The MIME type of the message body",
@@ -1272,8 +1272,8 @@
           "message": "The ID of the Gmail thread to add the message to; set this to reply within an existing conversation. Gmail only honors it when `subject` matches the thread's subject and `in_reply_to` (or `references`) names a message in the thread. Watch events carry this value as `threadId`"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
-          "message": "In Reply To"
+          "source": "In reply to",
+          "message": "In reply to"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.short_desc": {
           "source": "The Message-ID header value of the message being answered",
@@ -1308,8 +1308,8 @@
           "message": "Search for messages in the account and return each matching message with its metadata, instead of the bare message and thread IDs that `list` returns. Each match is retrieved separately in the requested `format`, so a page of `maxResults` messages costs `maxResults` + 1 API requests; keep `maxResults` small and use `pageToken` to walk further pages"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.short_desc": {
           "source": "The gmail search criteria for retrieving the messages",
@@ -1320,8 +1320,8 @@
           "message": "The gmail search criteria for retrieving the messages; ex: `in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.short_desc": {
           "source": "The maximum number of results to return",
@@ -1332,8 +1332,8 @@
           "message": "The maximum number of results to return; each message returned costs one additional API request"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
-          "message": "Include Spam and Trash?"
+          "source": "Include spam and trash?",
+          "message": "Include spam and trash?"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
           "source": "Include the spam and trash folders in the search?",
@@ -1368,8 +1368,8 @@
           "message": "Page token to retrieve a specific page of results in the list"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
-          "message": "Message Format"
+          "source": "Message format",
+          "message": "Message format"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.short_desc": {
           "source": "How much of each matching message to retrieve",
@@ -1404,8 +1404,8 @@
           "message": "The complete message including all headers and the MIME body parts; attachment data is not included and must be retrieved with `get-attachment`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.display_name": {
-          "source": "Metadata Headers",
-          "message": "Metadata Headers"
+          "source": "Metadata headers",
+          "message": "Metadata headers"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.short_desc": {
           "source": "The message headers to retrieve for each matching message",
@@ -1464,8 +1464,8 @@
           "message": "The ID of the message to relabel; watch events carry this value as `message_id`"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.display_name": {
-          "source": "Labels to Add",
-          "message": "Labels to Add"
+          "source": "Labels to add",
+          "message": "Labels to add"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.short_desc": {
           "source": "The IDs of the labels to add to the message",
@@ -1476,8 +1476,8 @@
           "message": "The IDs of the labels to add to the message; a label is identified by its ID (ex: `INBOX`, `STARRED`, `Label_12`), not its name"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.display_name": {
-          "source": "Labels to Remove",
-          "message": "Labels to Remove"
+          "source": "Labels to remove",
+          "message": "Labels to remove"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.short_desc": {
           "source": "The IDs of the labels to remove from the message",
@@ -1512,8 +1512,8 @@
           "message": "Creates a new user label in the account and returns it with the ID that `modify-message-labels` takes"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.display_name": {
-          "source": "Label Name",
-          "message": "Label Name"
+          "source": "Label name",
+          "message": "Label name"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.short_desc": {
           "source": "The display name of the label",
@@ -1524,8 +1524,8 @@
           "message": "The display name of the label; use `/` to nest a label under another, ex: `Projects/Alpha`"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.display_name": {
-          "source": "Label List Visibility",
-          "message": "Label List Visibility"
+          "source": "Label list visibility",
+          "message": "Label list visibility"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.short_desc": {
           "source": "Whether the label is shown in the label list",
@@ -1544,8 +1544,8 @@
           "message": "Show the label in the label list"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.display_name": {
-          "source": "Show If Unread",
-          "message": "Show If Unread"
+          "source": "Show if unread",
+          "message": "Show if unread"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.desc": {
           "source": "Show the label in the label list only while it has unread messages",
@@ -1560,8 +1560,8 @@
           "message": "Do not show the label in the label list"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.display_name": {
-          "source": "Message List Visibility",
-          "message": "Message List Visibility"
+          "source": "Message list visibility",
+          "message": "Message list visibility"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.short_desc": {
           "source": "Whether messages with the label are shown in the message list",
@@ -1648,8 +1648,8 @@
           "message": "The subject for the email"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.display_name": {
-          "source": "Message Body",
-          "message": "Message Body"
+          "source": "Message body",
+          "message": "Message body"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.short_desc": {
           "source": "The message body",
@@ -1672,8 +1672,8 @@
           "message": "Any attachments for the message"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
-          "message": "Attachment Data"
+          "source": "Attachment data",
+          "message": "Attachment data"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
           "source": "The data, file name, and MIME type for the attachment",
@@ -1684,8 +1684,8 @@
           "message": "The data, file name, and MIME type for the attachment"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1804,8 +1804,8 @@
           "message": "The filename"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
-          "message": "Attachment Encoding"
+          "source": "Attachment encoding",
+          "message": "Attachment encoding"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
           "source": "The encoding to use for the attachment",
@@ -1840,8 +1840,8 @@
           "message": "No content encoding (not recommended)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
-          "message": "Quoted Printable"
+          "source": "Quoted printable",
+          "message": "Quoted printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
           "source": "Ideal for string data",
@@ -1876,8 +1876,8 @@
           "message": "Optional headers to send with the attachment"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
-          "message": "Plain-Text Alternative"
+          "source": "Plain-text alternative",
+          "message": "Plain-text alternative"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.short_desc": {
           "source": "Plain-text representation of the HTML body",
@@ -1888,8 +1888,8 @@
           "message": "With a nonempty text/html string body, send this nonempty plain text first in a multipart/alternative message. Omit it to send the body by itself."
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
-          "message": "Body Encoding"
+          "source": "Body encoding",
+          "message": "Body encoding"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.short_desc": {
           "source": "The encoding to use for the attachment",
@@ -1924,8 +1924,8 @@
           "message": "No content encoding (not recommended)"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
-          "message": "Quoted Printable"
+          "source": "Quoted printable",
+          "message": "Quoted printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
           "source": "Ideal for string data",
@@ -1948,8 +1948,8 @@
           "message": "Ideal for binary data"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
-          "message": "Body Mime Type"
+          "source": "Body MIME type",
+          "message": "Body MIME type"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.short_desc": {
           "source": "The MIME type of the message body",
@@ -2008,8 +2008,8 @@
           "message": "The ID of the Gmail thread to add the message to; set this to reply within an existing conversation. Gmail only honors it when `subject` matches the thread's subject and `in_reply_to` (or `references`) names a message in the thread. Watch events carry this value as `threadId`"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
-          "message": "In Reply To"
+          "source": "In reply to",
+          "message": "In reply to"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.short_desc": {
           "source": "The Message-ID header value of the message being answered",
@@ -2044,8 +2044,8 @@
           "message": "Search for drafts in the account; each draft is returned with its ID and the ID and thread ID of the message it holds. Use `get-draft` to retrieve a draft's content"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.short_desc": {
           "source": "The gmail search criteria for retrieving the drafts",
@@ -2056,8 +2056,8 @@
           "message": "The gmail search criteria for retrieving the drafts; ex: `to:me@gmail.com subject:hello`; if not set, all drafts are returned"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.short_desc": {
           "source": "The maximum number of results to return",
@@ -2068,8 +2068,8 @@
           "message": "The maximum number of results to return"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
-          "message": "Include Spam and Trash?"
+          "source": "Include spam and trash?",
+          "message": "Include spam and trash?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
           "source": "Include the spam and trash folders in the search?",
@@ -2116,8 +2116,8 @@
           "message": "The ID of the draft to retrieve; `list-drafts` and `create-draft` return this value as `id`"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
-          "message": "Message Format"
+          "source": "Message format",
+          "message": "Message format"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.short_desc": {
           "source": "How much of the draft's message to retrieve",

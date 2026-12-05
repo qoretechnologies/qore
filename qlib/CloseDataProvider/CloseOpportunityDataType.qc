@@ -44,7 +44,7 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "lead_name": {
                 "type": StringOrNothingType,
-                "display_name": "Lead Name",
+                "display_name": "Lead name",
                 "short_desc": "The associated lead name",
                 "desc": "The display name of the lead this opportunity belongs to",
             },
@@ -56,7 +56,7 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "status_label": {
                 "type": StringOrNothingType,
-                "display_name": "Status Label",
+                "display_name": "Status label",
                 "short_desc": "The opportunity status label",
                 "desc": "The human-readable label of the opportunity's current status",
             },
@@ -94,13 +94,13 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "value_period": {
                 "type": StringOrNothingType,
-                "display_name": "Value Period",
+                "display_name": "Value period",
                 "short_desc": "The value period",
                 "desc": "The billing period for the opportunity value: `one_time`, `monthly`, or "
                     "`annual`",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "One Time",
+                        "display_name": "One time",
                         "short_desc": "One-time payment",
                         "desc": "One-time billing period",
                         "value": "one_time",
@@ -121,13 +121,13 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "value_formatted": {
                 "type": StringOrNothingType,
-                "display_name": "Value Formatted",
+                "display_name": "Value formatted",
                 "short_desc": "The formatted value string",
                 "desc": "The human-readable formatted value of the opportunity (e.g., '$100.00')",
             },
             "value_currency": {
                 "type": StringOrNothingType,
-                "display_name": "Value Currency",
+                "display_name": "Value currency",
                 "short_desc": "The value currency code",
                 "desc": "The ISO 4217 currency code for the opportunity value (e.g., `USD`)",
             },
@@ -163,13 +163,13 @@ public class CloseOpportunityDataType inherits HashDataType {
             },
             "date_won": {
                 "type": StringOrNothingType,
-                "display_name": "Date Won",
+                "display_name": "Date won",
                 "short_desc": "When the opportunity was won",
                 "desc": "The date when the opportunity was marked as won (YYYY-MM-DD format)",
             },
             "date_lost": {
                 "type": StringOrNothingType,
-                "display_name": "Date Lost",
+                "display_name": "Date lost",
                 "short_desc": "When the opportunity was lost",
                 "desc": "The date when the opportunity was marked as lost (YYYY-MM-DD format)",
             },

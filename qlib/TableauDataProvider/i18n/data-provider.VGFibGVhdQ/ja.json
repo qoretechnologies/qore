@@ -456,7 +456,7 @@
           "message": "データソースの移動先プロジェクトのID"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.display_name": {
-          "source": "Is Certified",
+          "source": "Is certified",
           "message": "認定済み"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "データソースが認定されているかどうか"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.display_name": {
-          "source": "Certification Note",
+          "source": "Certification note",
           "message": "認定メモ"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.short_desc": {
@@ -716,7 +716,7 @@
           "message": "ネストされたプロジェクトを作成する場合の親プロジェクトのID"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "コンテンツパーミッション"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -728,15 +728,15 @@
           "message": "プロジェクトのコンテンツパーミッションモード"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "所有者によって管理"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "プロジェクトにロック"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "ネストなしでプロジェクトにロック"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.display_name": {
@@ -800,7 +800,7 @@
           "message": "プロジェクト移動用の新しい親プロジェクトID"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
+          "source": "Content permissions",
           "message": "コンテンツパーミッション"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
@@ -812,15 +812,15 @@
           "message": "プロジェクトのコンテンツパーミッションモード"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
+          "source": "Managed by owner",
           "message": "所有者によって管理"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
+          "source": "Locked to project",
           "message": "プロジェクトにロック"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
+          "source": "Locked to project without nested",
           "message": "ネストなしでプロジェクトにロック"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXByb2plY3Q.display_name": {
@@ -884,7 +884,7 @@
           "message": "名前でユーザーをフィルタリング"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "サイトロール"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "新しいユーザーのユーザー名"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "サイトロール"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "閲覧者"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "認証設定"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "ユーザーの新しいメールアドレス"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
+          "source": "Site role",
           "message": "サイトロール"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "閲覧者"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
+          "source": "Auth setting",
           "message": "認証設定"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {

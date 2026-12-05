@@ -31,7 +31,7 @@ public class CustomerIoSendTransactionalPushRequestDataType inherits HashDataTyp
         const Fields = {
             "transactional_message_id": {
                 "type": IntType,
-                "display_name": "Transactional Message ID",
+                "display_name": "Transactional message ID",
                 "short_desc": "The transactional message template ID",
                 "desc": "The transactional message template ID to use for the push notification",
                 "required": True,
@@ -47,7 +47,7 @@ public class CustomerIoSendTransactionalPushRequestDataType inherits HashDataTyp
             },
             "message_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Message Data",
+                "display_name": "Message data",
                 "short_desc": "Data for merge tags",
                 "desc": "Data for merge tags in the push notification template",
             },
@@ -59,7 +59,7 @@ public class CustomerIoSendTransactionalPushRequestDataType inherits HashDataTyp
             },
             "body_text": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Override push body text",
                 "desc": "Override the push notification body text",
             },
@@ -83,7 +83,7 @@ public class CustomerIoSendTransactionalPushResponseDataType inherits HashDataTy
             },
             "queued_at": {
                 "type": IntOrNothingType,
-                "display_name": "Queued At",
+                "display_name": "Queued at",
                 "short_desc": "Unix timestamp when queued",
                 "desc": "Unix timestamp when the push notification was queued for delivery",
             },

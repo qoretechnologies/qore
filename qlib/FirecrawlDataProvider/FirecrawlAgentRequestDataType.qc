@@ -57,14 +57,14 @@ public class FirecrawlAgentRequestDataType inherits HashDataType {
                 "type": AutoHashOrNothingType,
             },
             "maxCredits": {
-                "display_name": "Max Credits",
+                "display_name": "Max credits",
                 "short_desc": "Maximum credits to use",
                 "desc": "Maximum number of API credits to use for this agent task. "
                     "Defaults to `2500`",
                 "type": SoftIntOrNothingType,
             },
             "strictConstrainToURLs": {
-                "display_name": "Strict Constrain to URLs",
+                "display_name": "Strict constrain to URLs",
                 "short_desc": "Strictly limit to provided URLs",
                 "desc": "If `True`, the agent is strictly limited to searching only the "
                     "provided URLs and does not follow links to other pages",

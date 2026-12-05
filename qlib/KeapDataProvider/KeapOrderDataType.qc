@@ -81,19 +81,19 @@ public class KeapOrderDataType inherits HashDataType {
             },
             "shipping_information": {
                 "type": new KeapShippingInfoDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Information",
+                "display_name": "Shipping information",
                 "short_desc": "Shipping details",
                 "desc": "The shipping information for the order",
             },
             "creation_date": {
                 "type": DateOrNothingType,
-                "display_name": "Creation Date",
+                "display_name": "Creation date",
                 "short_desc": "When the order was created",
                 "desc": "The timestamp when the order was created",
             },
             "modification_date": {
                 "type": DateOrNothingType,
-                "display_name": "Modification Date",
+                "display_name": "Modification date",
                 "short_desc": "When the order was last modified",
                 "desc": "The timestamp when the order was last modified",
             },

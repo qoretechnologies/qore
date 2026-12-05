@@ -402,7 +402,7 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
 
         const ConstructorOptions = {
             "backend_type": <DataProviderOptionInfo>{
-                "display_name": "Backend Type",
+                "display_name": "Backend type",
                 "short_desc": "Storage backend type for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of storage backend to use: 'filesystem' (default), "
@@ -411,7 +411,7 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
                 "default_value": "filesystem",
             },
             "path": <DataProviderOptionInfo>{
-                "display_name": "Registry Path",
+                "display_name": "Registry path",
                 "short_desc": "Filesystem path for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base directory path for the filesystem-backed model registry; "
@@ -425,7 +425,7 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
                     "required when backend_type is 'database'",
             },
             "table_prefix": <DataProviderOptionInfo>{
-                "display_name": "Table Prefix",
+                "display_name": "Table prefix",
                 "short_desc": "Table name prefix for database backend",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Prefix for database table names (default 'ml_'); "
@@ -446,7 +446,7 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
                     "required when backend_type is 'rest'",
             },
             "rest_options": <DataProviderOptionInfo>{
-                "display_name": "REST Options",
+                "display_name": "REST options",
                 "short_desc": "Additional REST backend options",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "Optional hash with REST backend options: "

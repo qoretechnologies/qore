@@ -37,7 +37,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "bill_number": {
-                "display_name": "Bill Number",
+                "display_name": "Bill number",
                 "short_desc": "Bill number",
                 "desc": "The bill number visible in the system",
                 "type": SoftStringOrNothingType,
@@ -69,7 +69,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 ),
             },
             "date": {
-                "display_name": "Bill Date",
+                "display_name": "Bill date",
                 "short_desc": "Date of the bill",
                 "desc": "The date of the bill (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -141,7 +141,7 @@ public class ZohoBooksBillDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions for the bill",
                 "type": SoftStringOrNothingType,

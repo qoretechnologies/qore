@@ -86,7 +86,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "email_address": <ActionOptionInfo>{
-                    "display_name": "Email Address",
+                    "display_name": "Email address",
                     "short_desc": "Email address object",
                     "type": new ConstantContactEmailAddressDataType(AutoHashOrNothingType),
                     "desc": "Email address object with `address` and optional `permission_to_send`",
@@ -119,7 +119,7 @@ module ConstantContactDataProvider {
                     "desc": "Company name of the contact",
                 },
                 "create_source": <ActionOptionInfo>{
-                    "display_name": "Create Source",
+                    "display_name": "Create source",
                     "short_desc": "Source of the contact creation",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The source of the contact creation",
@@ -137,7 +137,7 @@ module ConstantContactDataProvider {
                     ),
                 },
                 "list_memberships": <ActionOptionInfo>{
-                    "display_name": "List Memberships",
+                    "display_name": "List memberships",
                     "short_desc": "Contact list IDs to add the contact to",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of contact list IDs to add the contact to",
@@ -149,13 +149,13 @@ module ConstantContactDataProvider {
                     "desc": "List of tag IDs to apply to the contact",
                 },
                 "birthday_month": <ActionOptionInfo>{
-                    "display_name": "Birthday Month",
+                    "display_name": "Birthday month",
                     "short_desc": "Birthday month (1-12)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The birthday month of the contact (`1`-`12`)",
                 },
                 "birthday_day": <ActionOptionInfo>{
-                    "display_name": "Birthday Day",
+                    "display_name": "Birthday day",
                     "short_desc": "Birthday day (1-31)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The birthday day of the contact (`1`-`31`)",
@@ -174,14 +174,14 @@ module ConstantContactDataProvider {
                     "desc": "A list of phone number objects for the contact",
                 },
                 "street_addresses": <ActionOptionInfo>{
-                    "display_name": "Street Addresses",
+                    "display_name": "Street addresses",
                     "short_desc": "Contact street addresses",
                     "type": new ListDataType("StreetAddressList",
                         new ConstantContactStreetAddressDataType(), True),
                     "desc": "A list of street address objects for the contact",
                 },
                 "custom_fields": <ActionOptionInfo>{
-                    "display_name": "Custom Fields",
+                    "display_name": "Custom fields",
                     "short_desc": "Custom field values",
                     "type": new ListDataType("CustomFieldValueList",
                         new ConstantContactCustomFieldValueDataType(), True),
@@ -213,7 +213,7 @@ module ConstantContactDataProvider {
                     "ref_data": "contacts",
                 },
                 "email_address": <ActionOptionInfo>{
-                    "display_name": "Email Address",
+                    "display_name": "Email address",
                     "short_desc": "Email address object",
                     "type": new ConstantContactEmailAddressDataType(AutoHashOrNothingType),
                     "desc": "Email address object with `address` and optional `permission_to_send`",
@@ -242,7 +242,7 @@ module ConstantContactDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "update_source": <ActionOptionInfo>{
-                    "display_name": "Update Source",
+                    "display_name": "Update source",
                     "short_desc": "Source of the contact update",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The source of the contact update",
@@ -260,7 +260,7 @@ module ConstantContactDataProvider {
                     ),
                 },
                 "list_memberships": <ActionOptionInfo>{
-                    "display_name": "List Memberships",
+                    "display_name": "List memberships",
                     "short_desc": "Contact list IDs",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of contact list IDs",
@@ -272,13 +272,13 @@ module ConstantContactDataProvider {
                     "desc": "List of tag IDs",
                 },
                 "birthday_month": <ActionOptionInfo>{
-                    "display_name": "Birthday Month",
+                    "display_name": "Birthday month",
                     "short_desc": "Birthday month (1-12)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The birthday month of the contact (`1`-`12`)",
                 },
                 "birthday_day": <ActionOptionInfo>{
-                    "display_name": "Birthday Day",
+                    "display_name": "Birthday day",
                     "short_desc": "Birthday day (1-31)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The birthday day of the contact (`1`-`31`)",
@@ -297,14 +297,14 @@ module ConstantContactDataProvider {
                     "desc": "A list of phone number objects for the contact",
                 },
                 "street_addresses": <ActionOptionInfo>{
-                    "display_name": "Street Addresses",
+                    "display_name": "Street addresses",
                     "short_desc": "Contact street addresses",
                     "type": new ListDataType("StreetAddressList",
                         new ConstantContactStreetAddressDataType(), True),
                     "desc": "A list of street address objects for the contact",
                 },
                 "custom_fields": <ActionOptionInfo>{
-                    "display_name": "Custom Fields",
+                    "display_name": "Custom fields",
                     "short_desc": "Custom field values",
                     "type": new ListDataType("CustomFieldValueList",
                         new ConstantContactCustomFieldValueDataType(), True),
@@ -383,17 +383,17 @@ module ConstantContactDataProvider {
                         },
                         <AllowedValueInfo>{
                             "value": "not_set",
-                            "display_name": "Not Set",
+                            "display_name": "Not set",
                             "desc": "Contacts with no status set",
                         },
                         <AllowedValueInfo>{
                             "value": "pending_confirmation",
-                            "display_name": "Pending Confirmation",
+                            "display_name": "Pending confirmation",
                             "desc": "Contacts pending confirmation",
                         },
                         <AllowedValueInfo>{
                             "value": "temp_hold",
-                            "display_name": "Temporary Hold",
+                            "display_name": "Temporary hold",
                             "desc": "Contacts on temporary hold",
                         },
                         <AllowedValueInfo>{
@@ -411,7 +411,7 @@ module ConstantContactDataProvider {
                     "ref_data": "contact_lists",
                 },
                 "updated_after": <ActionOptionInfo>{
-                    "display_name": "Updated After",
+                    "display_name": "Updated after",
                     "short_desc": "Filter by update date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter contacts updated after this date (ISO-8601)",
@@ -616,7 +616,7 @@ module ConstantContactDataProvider {
                     "desc": "The name of the tag",
                 },
                 "tag_source": <ActionOptionInfo>{
-                    "display_name": "Tag Source",
+                    "display_name": "Tag source",
                     "short_desc": "Source of the tag",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The source of the tag",
@@ -791,7 +791,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "custom_field_id": <ActionOptionInfo>{
-                    "display_name": "Custom Field ID",
+                    "display_name": "Custom field ID",
                     "short_desc": "The custom field to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -820,7 +820,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "custom_field_id": <ActionOptionInfo>{
-                    "display_name": "Custom Field ID",
+                    "display_name": "Custom field ID",
                     "short_desc": "The custom field to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -842,7 +842,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "custom_field_id": <ActionOptionInfo>{
-                    "display_name": "Custom Field ID",
+                    "display_name": "Custom field ID",
                     "short_desc": "Filter by custom field ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "custom_fields",
@@ -870,7 +870,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "options": {
                 "custom_field_id": <ActionOptionInfo>{
-                    "display_name": "Custom Field ID",
+                    "display_name": "Custom field ID",
                     "short_desc": "The custom field ID",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -900,7 +900,7 @@ module ConstantContactDataProvider {
                     "desc": "The name of the segment",
                 },
                 "segment_criteria": <ActionOptionInfo>{
-                    "display_name": "Segment Criteria",
+                    "display_name": "Segment criteria",
                     "short_desc": "Segment criteria expression",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -936,7 +936,7 @@ module ConstantContactDataProvider {
                     "desc": "The new name of the segment",
                 },
                 "segment_criteria": <ActionOptionInfo>{
-                    "display_name": "Segment Criteria",
+                    "display_name": "Segment criteria",
                     "short_desc": "Segment criteria expression",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1004,12 +1004,12 @@ module ConstantContactDataProvider {
                         },
                         <AllowedValueInfo>{
                             "value": "modified_date",
-                            "display_name": "Modified Date",
+                            "display_name": "Modified date",
                             "desc": "Sort by modified date",
                         },
                         <AllowedValueInfo>{
                             "value": "created_date",
-                            "display_name": "Created Date",
+                            "display_name": "Created date",
                             "desc": "Sort by created date",
                         },
                     ),
@@ -1066,7 +1066,7 @@ module ConstantContactDataProvider {
                     "desc": "The name of the email campaign",
                 },
                 "email_campaign_activities": <ActionOptionInfo>{
-                    "display_name": "Campaign Activities",
+                    "display_name": "Campaign activities",
                     "short_desc": "List of campaign activity configurations",
                     "type": new ListDataType("CampaignActivityList",
                         new ConstantContactEmailCampaignActivityDataType(), True),
@@ -1141,13 +1141,13 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "campaign_activity_id": <ActionOptionInfo>{
-                    "display_name": "Campaign Activity ID",
+                    "display_name": "Campaign activity ID",
                     "short_desc": "The campaign activity to schedule",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                 },
                 "scheduled_date": <ActionOptionInfo>{
-                    "display_name": "Scheduled Date",
+                    "display_name": "Scheduled date",
                     "short_desc": "ISO-8601 date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1258,7 +1258,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "import_data": <ActionOptionInfo>{
-                    "display_name": "Import Data",
+                    "display_name": "Import data",
                     "short_desc": "List of contact data to import",
                     "type": AbstractDataProviderTypeMap."list",
                     "required": True,
@@ -1429,7 +1429,7 @@ module ConstantContactDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "organization_name": <ActionOptionInfo>{
-                    "display_name": "Organization Name",
+                    "display_name": "Organization name",
                     "short_desc": "Organization name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The name of the organization",

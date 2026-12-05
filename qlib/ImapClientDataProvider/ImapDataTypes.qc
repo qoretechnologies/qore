@@ -38,7 +38,7 @@ public class ImapSearchRequestDataType inherits DataProvider::HashDataType {
                 "preselected": True,
             },
             "criteria": {
-                "display_name": "Search Criteria",
+                "display_name": "Search criteria",
                 "short_desc": "The IMAP search criteria",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The IMAP search criteria as defined by "
@@ -59,7 +59,7 @@ public class ImapSearchRequestDataType inherits DataProvider::HashDataType {
                 "example_value": "UTF-8",
             },
             "read_only": {
-                "display_name": "Read Only?",
+                "display_name": "Read only?",
                 "short_desc": "Open the mailbox read-only?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Open the mailbox with `EXAMINE` instead of `SELECT`, so that retrieving "
@@ -89,13 +89,13 @@ public class ImapSearchResponseDataType inherits DataProvider::HashDataType {
                     "be stored and used later, unlike message sequence numbers",
             },
             "count": {
-                "display_name": "Match Count",
+                "display_name": "Match count",
                 "short_desc": "The number of matching messages",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The number of messages matching the search criteria",
             },
             "uidvalidity": {
-                "display_name": "UID Validity",
+                "display_name": "UID validity",
                 "short_desc": "The mailbox's UID validity value",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "The mailbox's `uidvalidity` value.\n\n"
@@ -103,7 +103,7 @@ public class ImapSearchResponseDataType inherits DataProvider::HashDataType {
                     "reassigned UIDs and previously-stored UIDs no longer refer to the same messages",
             },
             "message_count": {
-                "display_name": "Mailbox Message Count",
+                "display_name": "Mailbox message count",
                 "short_desc": "The total number of messages in the mailbox",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The total number of messages in the mailbox, matching or not",
@@ -139,7 +139,7 @@ public class ImapGetMessageRequestDataType inherits DataProvider::HashDataType {
                 "example_value": 4392,
             },
             "mark_seen": {
-                "display_name": "Mark as Seen?",
+                "display_name": "Mark as seen?",
                 "short_desc": "Set the \\Seen flag after retrieving?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Set the `\\Seen` flag on the message after retrieving it.\n\n"
@@ -220,7 +220,7 @@ public const ImapMessageFields = {
                     "when they are actually needed",
             },
     "raw": {
-        "display_name": "Raw Message",
+        "display_name": "Raw message",
         "short_desc": "The complete raw message",
         "type": AbstractDataProviderTypeMap."*data",
         "desc": "The complete message exactly as stored on the server, in RFC 822 form",
@@ -262,7 +262,7 @@ public class ImapGetAttachmentRequestDataType inherits DataProvider::HashDataTyp
                 "example_value": 4392,
             },
             "part": {
-                "display_name": "MIME Part",
+                "display_name": "MIME part",
                 "short_desc": "The MIME part specifier to retrieve",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The MIME part specifier to retrieve (ex: `1`, `2.1`, `HEADER`, `TEXT`).\n\n"
@@ -292,7 +292,7 @@ public class ImapAttachmentResponseDataType inherits DataProvider::HashDataType 
                 "desc": "The UID of the message the part came from",
             },
             "part": {
-                "display_name": "MIME Part",
+                "display_name": "MIME part",
                 "short_desc": "The MIME part specifier retrieved",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The MIME part specifier that was retrieved",
@@ -341,7 +341,7 @@ public class ImapListMailboxesRequestDataType inherits DataProvider::HashDataTyp
                 "default_value": "",
             },
             "subscribed_only": {
-                "display_name": "Subscribed Only?",
+                "display_name": "Subscribed only?",
                 "short_desc": "List only subscribed mailboxes?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "List only mailboxes the account is subscribed to, using `LSUB` instead of "
@@ -452,7 +452,7 @@ public class ImapMoveMessagesRequestDataType inherits DataProvider::HashDataType
         #! Field definitions
         const Fields = {
             "mailbox": {
-                "display_name": "Source Mailbox",
+                "display_name": "Source mailbox",
                 "short_desc": "The mailbox holding the messages",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The mailbox holding the messages to move",
@@ -468,7 +468,7 @@ public class ImapMoveMessagesRequestDataType inherits DataProvider::HashDataType
                 "example_value": (4392,),
             },
             "target": {
-                "display_name": "Target Mailbox",
+                "display_name": "Target mailbox",
                 "short_desc": "The mailbox to move the messages to",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The mailbox to move the messages to; it must already exist",
@@ -476,7 +476,7 @@ public class ImapMoveMessagesRequestDataType inherits DataProvider::HashDataType
                 "example_value": "Archive",
             },
             "copy_only": {
-                "display_name": "Copy Only?",
+                "display_name": "Copy only?",
                 "short_desc": "Copy the messages instead of moving them?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Copy the messages instead of moving them, leaving the originals in place",

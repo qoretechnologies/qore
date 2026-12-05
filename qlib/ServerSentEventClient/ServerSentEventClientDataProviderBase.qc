@@ -46,13 +46,13 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         #! Constructor options
         const ConstructorOptions = {
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "Connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Connection timeout to use in milliseconds",
             },
             "data": <DataProviderOptionInfo>{
-                "display_name": "Data Serialization",
+                "display_name": "Data serialization",
                 "short_desc": "Data serialization for string messages",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "data serialization to use:\n"
@@ -123,7 +123,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "desc": "Any logger to use for information about data provider operations",
             },
             "max_redirects": <DataProviderOptionInfo>{
-                "display_name": "Max HTTP Redirects",
+                "display_name": "Max HTTP redirects",
                 "short_desc": "Maximum HTTP redirects to support",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum HTTP redirects to support",
@@ -137,7 +137,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "sensitive": True,
             },
             "proxy": <DataProviderOptionInfo>{
-                "display_name": "HTTP Proxy",
+                "display_name": "HTTP proxy",
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
@@ -150,7 +150,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "default_value": False,
             },
             "method": <DataProviderOptionInfo>{
-                "display_name": "HTTP Method",
+                "display_name": "HTTP method",
                 "short_desc": "HTTP method for the SSE connection request",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP method to use for the SSE connection request; default: "
@@ -168,25 +168,25 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                     "The body is resent on each reconnection attempt",
             },
             "asyncapi": <DataProviderOptionInfo>{
-                "display_name": "AsyncAPI Schema",
+                "display_name": "AsyncAPI schema",
                 "short_desc": "AsyncAPI schema URL or file path",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "AsyncAPI schema URL or file path used to validate received SSE event data",
             },
             "asyncapi_channel": <DataProviderOptionInfo>{
-                "display_name": "AsyncAPI Channel",
+                "display_name": "AsyncAPI channel",
                 "short_desc": "AsyncAPI channel for validation",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "AsyncAPI channel name to use when `asyncapi` is configured",
             },
             "timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "Maximum time a single I/O operation can take in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum time a single I/O operation can take in milliseconds",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Set an authorization token to be included in requests",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any bearer token to use for the connection; will be passed as "
@@ -196,7 +196,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "sensitive": True,
             },
             "token_type": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token Type",
+                "display_name": "Authorization token type",
                 "short_desc": "The type of authorization token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -217,7 +217,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "type": AbstractDataProviderTypeMap."string",
             },
             "sseclient": <DataProviderOptionInfo>{
-                "display_name": "ServerSentEvent Client",
+                "display_name": "ServerSentEvent client",
                 "short_desc": "The ServerSentEventClient object",
                 "type": AbstractDataProviderType::get(new Type("ServerSentEventClient")),
                 "desc": "A `ServerSentEventClient` for the connection; either this or the `url` option must "

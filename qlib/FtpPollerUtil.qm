@@ -78,12 +78,12 @@ public class FtpPollerFileEventInfoDataType inherits HashDataType {
                 "example_value": 915,
             },
             "mtime":  {
-                "display_name": "Modified Timestamp",
+                "display_name": "Modified timestamp",
                 "short_desc": "The last modified date/time of the file",
                 "desc": "The last modified date/time of the file",
             },
             "data":  {
-                "display_name": "File Data",
+                "display_name": "File data",
                 "short_desc": "The file data if present and applicable",
                 "desc": "The file's data if `local_dir` is not set; this will be a string unless the `binary` option is "
                   "set to `True`, in which case this key is assigned to the file's binary data; when `local_dir` is "

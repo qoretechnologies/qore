@@ -102,7 +102,9 @@ ParseOptionMaps& pomaps = pomaps_storage.value;
 
 // the insertions into the value sets of the parse options are not under way when fork() copies the process
 // (issue #6177; see SyncParseOptions)
-std::mutex qore_parse_options_values_mutex;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_parse_options_values_mutex_storage;
+std::mutex& qore_parse_options_values_mutex = qore_parse_options_values_mutex_storage.value;
 static QoreNeverDestroyed<QoreForkStdMutex> parse_options_values_fork_handler(qore_parse_options_values_mutex,
     QFLR_LEAF, "parse_options_values");
 
@@ -478,7 +480,9 @@ ParseOptionMaps::ParseOptionMaps() {
 }
 
 // program serialization magic
-DLLLOCAL std::string ps_magic = "QOREPROG";
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> ps_magic_storage("QOREPROG");
+DLLLOCAL std::string& ps_magic = ps_magic_storage.value;
 
 // program serialization constants
 typedef unsigned char ps_code_t;
@@ -8930,9 +8934,13 @@ struct QoreExitHook {
 };
 
 //! guards the hooks; never held while a hook runs or a reference is released
-std::mutex exit_hook_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> exit_hook_lock_storage;
+std::mutex& exit_hook_lock = exit_hook_lock_storage.value;
 //! the hooks registered, in registration order
-std::vector<QoreExitHook> exit_hooks;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<QoreExitHook>> exit_hooks_storage;
+std::vector<QoreExitHook>& exit_hooks = exit_hooks_storage.value;
 //! the last hook ID assigned
 int64 exit_hook_seq = 0;
 //! set when the hooks of the process have started to run: no hook can be registered afterwards

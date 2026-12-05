@@ -67,14 +67,14 @@ public class JotformFormDataType inherits HashDataType {
             },
             "new": {
                 "type": StringOrNothingType,
-                "display_name": "New Submissions",
+                "display_name": "New submissions",
                 "short_desc": "Number of new/unread submissions",
                 "desc": "The number of new (unread) submissions for this form",
                 "example_value": "5",
             },
             "count": {
                 "type": StringOrNothingType,
-                "display_name": "Submission Count",
+                "display_name": "Submission count",
                 "short_desc": "Total number of submissions",
                 "desc": "The total number of submissions for this form",
                 "example_value": "150",
@@ -123,7 +123,7 @@ public class JotformFormDataType inherits HashDataType {
             },
             "last_submission": {
                 "type": StringOrNothingType,
-                "display_name": "Last Submission",
+                "display_name": "Last submission",
                 "short_desc": "When the last submission was received",
                 "desc": "The date and time of the most recent submission",
                 "example_value": "2025-01-15 16:45:00",
@@ -207,7 +207,7 @@ public class JotformReportDataType inherits HashDataType {
             },
             "isProtected": {
                 "type": StringOrNothingType,
-                "display_name": "Is Protected",
+                "display_name": "Is protected",
                 "short_desc": "Whether the report is password protected",
                 "desc": "Indicates if the report requires a password to access",
                 "example_value": "0",

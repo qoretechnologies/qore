@@ -534,7 +534,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             cast<QoreUnionDataType>(cr.options.body.type).getUnionTypes();
         assertEq(2, branches.size());
         hash<string, AbstractDataField> webhook = branches[0].getFields();
-        assertEq("Signing Secret", webhook.secret.getDisplayName());
+        assertEq("Signing secret", webhook.secret.getDisplayName());
         assertTrue(webhook.secret.getAttributes().sensitive);
         # the email alternative declares no secret, so nothing there was disturbed
         assertEq(NOTHING, branches[1].getFields().url);

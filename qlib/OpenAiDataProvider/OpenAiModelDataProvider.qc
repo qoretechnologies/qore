@@ -147,7 +147,7 @@ public class OpenAiModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the model was created",
                 "desc": "The date and time the model was created",
                 "type": AbstractDataProviderTypeMap."date",

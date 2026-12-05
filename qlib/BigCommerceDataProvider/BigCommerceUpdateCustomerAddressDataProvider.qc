@@ -68,7 +68,7 @@ public class BigCommerceUpdateCustomerAddressRequestDataType inherits HashDataTy
                 "desc": "City name",
             },
             "state_or_province": {
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province",
                 "type": StringOrNothingType,
                 "desc": "State or province name",

@@ -40,7 +40,7 @@ public class AwsRestClientDataProvider inherits AwsRestClientDataProviderBase {
         #! Constructor arguments
         const ConstructorOptions = RestClientDataProvider::ConstructorOptions + {
             "data": <DataProviderOptionInfo>{
-                "display_name": "Data Serialization",
+                "display_name": "Data serialization",
                 "short_desc": "The data serialization to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Data serialization options are limited to `json` with this object",
@@ -53,26 +53,26 @@ public class AwsRestClientDataProvider inherits AwsRestClientDataProviderBase {
                 "default_value": "json",
             },
             "aws_keyid": <DataProviderOptionInfo>{
-                "display_name": "AWS Key ID",
+                "display_name": "AWS key ID",
                 "short_desc": "The AWS key ID",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "AWS key ID",
             },
             "aws_secret": <DataProviderOptionInfo>{
-                "display_name": "AWS Secret",
+                "display_name": "AWS secret",
                 "short_desc": "The AWS secret access key value",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The AWS secret access key value",
                 "sensitive": True,
             },
             "aws_region": <DataProviderOptionInfo>{
-                "display_name": "AWS Region",
+                "display_name": "AWS region",
                 "short_desc": "The AWS region to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The AWS region to use (ex: `us-east-1`)",
             },
             "aws_service": <DataProviderOptionInfo>{
-                "display_name": "AWS Service",
+                "display_name": "AWS service",
                 "short_desc": "The AWS service to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The AWS service to use (ex: `iam`)",
@@ -87,7 +87,7 @@ public class AwsRestClientDataProvider inherits AwsRestClientDataProviderBase {
                 "default_value": False,
             },
             "aws_token": <DataProviderOptionInfo>{
-                "display_name": "AWS Token",
+                "display_name": "AWS token",
                 "short_desc": "A temporary session token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A temporary session token from AWS Security Token Service for this HTTP session",

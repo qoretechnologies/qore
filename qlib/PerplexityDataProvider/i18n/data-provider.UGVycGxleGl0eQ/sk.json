@@ -484,7 +484,7 @@
           "message": "Autorom správy je asistent"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Režim vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Prehľadávať regulačné podania americkej SEC"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filter vyhľadávania podľa aktuálnosti"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Filtrovať výsledky vyhľadávania tak, aby zahŕňali iba zdroje z určitého časového obdobia"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Posledná hodina"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Zahrnúť iba zdroje za poslednú hodinu"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Zahrnúť iba zdroje za posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Zahrnúť iba zdroje za posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "Minulý mesiac"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Zahrnúť iba zdroje za posledný mesiac"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Posledný rok"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Maximálny počet tokenov, ktoré je možné vygenerovať pri doplnení chatu. Podporovaných je až 128 000 tokenov"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Teplota vzorkovania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Ak je nastavené na `True`, čiastkové prírastky správ sa budú odosielať ako udalosti odosielané serverom (Server-Sent Events) iba s údajmi hneď, ako budú k dispozícii, pričom stream sa ukončí správou `data: [DONE]`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "Zakázať vyhľadávanie?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ak je nastavené na `True`, model nebude vyhľadávať na webe a na vygenerovanie odpovede použije iba svoje trénovacie údaje"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "Vrátiť obrázky?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Ak je nastavené na `True`, do odpovede budú zahrnuté výsledky obrázkov z vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "Vrátiť súvisiace otázky?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Ak je nastavené na `True`, odpoveď bude obsahovať navrhované doplňujúce otázky"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filter vyhľadávania podľa domény"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Zoznam domén, ktoré sa majú zahrnúť alebo vylúčiť z výsledkov vyhľadávania. Pre vylúčenie použite predponu `-`. Maximálne 20 domén"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filter vyhľadávania podľa jazyka"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Definícia JSON schémy, keď je `type` nastavené na `json_schema`. Definuje štruktúru, ktorú musí výstup modelu dodržiavať"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Názov schémy"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Objekt JSON schémy definujúci štruktúru výstupu. Toto dodržiava štandardný špecifikáciu JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Typ formátu"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Výstup bezformátového textu (predvolené správanie)"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Možnosti vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Pokročilé možnosti konfigurácie vyhľadávania na webe, ako napríklad veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Maximálny webový kontext pre komplexné odpovede"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Až 4 sekvencie, pri ktorých API prestane generovať ďalšie tokeny"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Úsilie uvažovania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Maximálne úsilie uvažovania pre dôkladnú analýzu"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Režim streamovania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Poskytuje samostatné udalosti uvažovania počas streamovania"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Vyhľadať po dátume"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Zahrnúť iba zdroje publikované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Vyhľadať pred dátumom"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Zahrnúť iba zdroje publikované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Naposledy aktualizované po"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Naposledy aktualizované pred"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "Povoliť klasifikátor vyhľadávania?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Ak je nastavené na `True`, použije klasifikátor na určenie, či je pre dopyt potrebné vyhľadávanie na webe pred jeho vykonaním"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filter formátov obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Zoznam formátov obrázkov, ktoré sa majú zahrnúť do výsledkov obrázkov (napr. `png`, `jpg`). Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filter domén obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Zoznam domén, na ktoré sa majú obmedziť výsledky vyhľadávania obrázkov. Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Jazyková preferencia"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Obsah správy"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Režim vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Prehľadávať regulačné podania americkej SEC"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filter vyhľadávania podľa aktuálnosti"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Filtrovať výsledky vyhľadávania tak, aby zahŕňali iba zdroje z určitého časového obdobia"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Posledná hodina"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Zahrnúť iba zdroje za poslednú hodinu"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Zahrnúť iba zdroje za posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Zahrnúť iba zdroje za posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "Minulý mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Zahrnúť iba zdroje za posledný mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Posledný rok"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Maximálny počet tokenov, ktoré je možné vygenerovať pri doplnení chatu. Podporovaných je až 128 000 tokenov"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Teplota vzorkovania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Ak je nastavené na `True`, čiastkové prírastky správ sa budú odosielať ako udalosti odosielané serverom (Server-Sent Events) iba s údajmi hneď, ako budú k dispozícii, pričom stream sa ukončí správou `data: [DONE]`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "Zakázať vyhľadávanie?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Ak je nastavené na `True`, model nebude vyhľadávať na webe a na vygenerovanie odpovede použije iba svoje trénovacie údaje"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "Vrátiť obrázky?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Ak je nastavené na `True`, do odpovede budú zahrnuté výsledky obrázkov z vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "Vrátiť súvisiace otázky?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Ak je nastavené na `True`, odpoveď bude obsahovať navrhované doplňujúce otázky"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filter vyhľadávania podľa domény"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Zoznam domén, ktoré sa majú zahrnúť alebo vylúčiť z výsledkov vyhľadávania. Pre vylúčenie použite predponu `-`. Maximálne 20 domén"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filter vyhľadávania podľa jazyka"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Definícia JSON schémy, keď je `type` nastavené na `json_schema`. Definuje štruktúru, ktorú musí výstup modelu dodržiavať"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Názov schémy"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Objekt JSON schémy definujúci štruktúru výstupu. Toto dodržiava štandardný špecifikáciu JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Typ formátu"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Výstup bezformátového textu (predvolené správanie)"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Možnosti vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Pokročilé možnosti konfigurácie vyhľadávania na webe, ako napríklad veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Maximálny webový kontext pre komplexné odpovede"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Až 4 sekvencie, pri ktorých API prestane generovať ďalšie tokeny"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Úsilie uvažovania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Maximálne úsilie uvažovania pre dôkladnú analýzu"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Režim streamovania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Poskytuje samostatné udalosti uvažovania počas streamovania"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Vyhľadať po dátume"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Zahrnúť iba zdroje publikované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Vyhľadať pred dátumom"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Zahrnúť iba zdroje publikované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Naposledy aktualizované po"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Naposledy aktualizované pred"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "Povoliť klasifikátor vyhľadávania?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Ak je nastavené na `True`, použije klasifikátor na určenie, či je pre dopyt potrebné vyhľadávanie na webe pred jeho vykonaním"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filter formátov obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Zoznam formátov obrázkov, ktoré sa majú zahrnúť do výsledkov obrázkov (napr. `png`, `jpg`). Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filter domén obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "Zoznam domén, na ktoré sa majú obmedziť výsledky vyhľadávania obrázkov. Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Jazyková preferencia"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Autorom správy je asistent"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Režim vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Prehľadávať regulačné podania americkej SEC"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filter vyhľadávania podľa aktuálnosti"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Filtrovať výsledky vyhľadávania tak, aby zahŕňali iba zdroje z určitého časového obdobia"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Posledná hodina"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Zahrnúť iba zdroje za poslednú hodinu"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Zahrnúť iba zdroje za posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Zahrnúť iba zdroje za posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "Minulý mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Zahrnúť iba zdroje za posledný mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Posledný rok"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Maximálny počet tokenov, ktoré je možné vygenerovať pri doplnení chatu. Podporovaných je až 128 000 tokenov"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Teplota vzorkovania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Alternatíva k vzorkovaniu s teplotou, nazývaná jadrové vzorkovanie (nucleus sampling), kde model zvažuje výsledky tokenov s pravdepodobnostnou hmotou `top_p`. Teda `0.1` znamená, že sa berú do úvahy iba tokeny tvoriace horných 10 % pravdepodobnostnej hmoty"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "Zakázať vyhľadávanie?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Ak je nastavené na `True`, model nebude vyhľadávať na webe a na vygenerovanie odpovede použije iba svoje trénovacie údaje"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "Vrátiť obrázky?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Ak je nastavené na `True`, do odpovede budú zahrnuté výsledky obrázkov z vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "Vrátiť súvisiace otázky?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Ak je nastavené na `True`, odpoveď bude obsahovať navrhované doplňujúce otázky"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filter vyhľadávania podľa domény"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Zoznam domén, ktoré sa majú zahrnúť alebo vylúčiť z výsledkov vyhľadávania. Pre vylúčenie použite predponu `-`. Maximálne 20 domén"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filter vyhľadávania podľa jazyka"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "Definícia JSON schémy, keď je `type` nastavené na `json_schema`. Definuje štruktúru, ktorú musí výstup modelu dodržiavať"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Názov schémy"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Objekt JSON schémy definujúci štruktúru výstupu. Toto dodržiava štandardný špecifikáciu JSON Schema"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Typ formátu"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Výstup bezformátového textu (predvolené správanie)"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "Možnosti vyhľadávania na webe"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Pokročilé možnosti konfigurácie vyhľadávania na webe, ako napríklad veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Veľkosť kontextu vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Maximálny webový kontext pre komplexné odpovede"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Až 4 sekvencie, pri ktorých API prestane generovať ďalšie tokeny"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Úsilie uvažovania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Maximálne úsilie uvažovania pre dôkladnú analýzu"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "Režim streamovania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "Poskytuje samostatné udalosti uvažovania počas streamovania"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "Vyhľadať po dátume"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "Zahrnúť iba zdroje publikované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "Vyhľadať pred dátumom"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "Zahrnúť iba zdroje publikované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "Naposledy aktualizované po"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované po tomto dátume. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "Naposledy aktualizované pred"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "Zahrnúť iba zdroje, ktoré boli naposledy aktualizované pred týmto dátumom. Formát: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "Povoliť klasifikátor vyhľadávania?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Ak je nastavené na `True`, použije klasifikátor na určenie, či je pre dopyt potrebné vyhľadávanie na webe pred jeho vykonaním"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "Filter formátov obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "Zoznam formátov obrázkov, ktoré sa majú zahrnúť do výsledkov obrázkov (napr. `png`, `jpg`). Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "Filter domén obrázkov"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Zoznam domén, na ktoré sa majú obmedziť výsledky vyhľadávania obrázkov. Platí len vtedy, keď je `return_images` nastavené na `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "Jazyková preferencia"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "Reťazec vyhľadávacieho dopytu; pre API sa automaticky zabalí do poľa"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "Maximálny počet výsledkov"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Maximálny počet tokenov na odpoveď vyhľadávania. Predvolené: 10 000, maximum: 1 000 000"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.display_name": {
-          "source": "Max Tokens Per Page",
+          "source": "Max tokens per page",
           "message": "Maximálny počet tokenov na stránku"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "Kód krajiny ISO na lokalizáciu výsledkov vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "Filter vyhľadávania podľa domény"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "Zoznam domén, ktoré sa majú zahrnúť alebo vylúčiť z výsledkov vyhľadávania. Pre vylúčenie pridajte predponu `-`"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "Filter vyhľadávania podľa jazyka"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "Zoznam kódov jazykov ISO 639-1 na filtrovanie výsledkov vyhľadávania"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "Filter vyhľadávania podľa aktuálnosti"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "Filtrovať výsledky vyhľadávania tak, aby zahŕňali iba zdroje z určitého časového obdobia"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "Posledná hodina"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Zahrnúť iba zdroje za poslednú hodinu"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "Posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "Zahrnúť iba zdroje za posledný deň"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "Posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Zahrnúť iba zdroje za posledný týždeň"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "Minulý mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "Zahrnúť iba zdroje za posledný mesiac"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "Posledný rok"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {

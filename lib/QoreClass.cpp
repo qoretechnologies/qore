@@ -777,7 +777,9 @@ uint64_t qore_class_next_allocation_id() {
     return seq.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
-QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreClassDataLock[QoreClassDataLockCount]> qore_class_data_locks_storage;
+QoreClassDataLock (&qore_class_data_locks)[QoreClassDataLockCount] = qore_class_data_locks_storage.value;
 
 namespace {
 //! the fork handler of the class data locks, which are never held together (see QoreForkHandlers.h)
@@ -9548,7 +9550,9 @@ static const QoreClass* getStackClass() {
 }
 
 //! serializes the API's member additions with the marking of classes as reachable (issue #6422)
-static std::mutex qore_class_member_add_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_class_member_add_lock_storage;
+static std::mutex& qore_class_member_add_lock = qore_class_member_add_lock_storage.value;
 //! a child of fork() gets the lock free (qore#7554); its holders add a member, which takes leaf locks
 static QoreNeverDestroyed<QoreForkStdMutex> qore_class_member_add_fork_handler(qore_class_member_add_lock,
     QFLR_CLASS_MEMBER_ADD, "class_member_add");

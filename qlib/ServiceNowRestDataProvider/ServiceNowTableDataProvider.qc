@@ -94,7 +94,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
                     "desc": "Fields to order the query result by; the `ORDERBY` argument for the query expression",
                 },
                 "orderbydesc": <DataProviderOptionInfo>{
-                    "display_name": "Order By Descending",
+                    "display_name": "Order by descending",
                     "short_desc": "Fields to order the query result in descending order by",
                     "type": new QoreListDataType(new Type("softlist<string>")),
                     "desc": "Fields to order the query result in descending order by; the `ORDERBYDESC` argument for "

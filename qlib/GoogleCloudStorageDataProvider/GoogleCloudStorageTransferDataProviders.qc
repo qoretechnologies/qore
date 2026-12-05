@@ -46,7 +46,7 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "required": True,
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object name to write",
                 "desc": "The name to store the object under, used verbatim: `/` is an ordinary "
                     "character in a Google Cloud Storage object name, so `reports/2026/q1.csv` is a "
@@ -64,21 +64,21 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "example_value": "text/csv",
             },
             "cache_control": {
-                "display_name": "Cache Control",
+                "display_name": "Cache control",
                 "short_desc": "The Cache-Control header to store",
                 "desc": "The `Cache-Control` header to serve the object's content with",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "public, max-age=3600",
             },
             "content_disposition": {
-                "display_name": "Content Disposition",
+                "display_name": "Content disposition",
                 "short_desc": "The Content-Disposition header to store",
                 "desc": "The `Content-Disposition` header to serve the object's content with",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "attachment; filename=\"q1.csv\"",
             },
             "content_encoding": {
-                "display_name": "Content Encoding",
+                "display_name": "Content encoding",
                 "short_desc": "The Content-Encoding header to store",
                 "desc": "The `Content-Encoding` header to serve the object's content with (e.g. "
                     "`gzip`).  This declares how the bytes being uploaded are already encoded; it "
@@ -87,14 +87,14 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "example_value": "gzip",
             },
             "content_language": {
-                "display_name": "Content Language",
+                "display_name": "Content language",
                 "short_desc": "The Content-Language header to store",
                 "desc": "The `Content-Language` header to serve the object's content with",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "en-US",
             },
             "storage_class": {
-                "display_name": "Storage Class",
+                "display_name": "Storage class",
                 "short_desc": "The storage class to store the object with",
                 "desc": "The storage class for the new object: `STANDARD`, `NEARLINE`, `COLDLINE` or "
                     "`ARCHIVE`.  When omitted the bucket's default is used",
@@ -102,7 +102,7 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "example_value": "NEARLINE",
             },
             "metadata": {
-                "display_name": "Custom Metadata",
+                "display_name": "Custom metadata",
                 "short_desc": "User-defined metadata to store",
                 "desc": "User-defined metadata to store on the object as key/value pairs",
                 "type": AbstractDataProviderTypeMap."*hash",
@@ -114,7 +114,7 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "type": DateOrNothingType,
             },
             "if_generation_match": {
-                "display_name": "If Generation Match",
+                "display_name": "If generation match",
                 "short_desc": "Only write if the live generation matches",
                 "desc": "Only perform the write if the object's current generation matches this "
                     "value; pass `0` to write only if the object does not exist yet, which makes the "
@@ -367,7 +367,7 @@ public class GoogleCloudStorageDownloadObjectRequestDataType inherits HashDataTy
                 "ref_data": "buckets",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object to download, used verbatim: `/` is an ordinary "
                     "character in a Google Cloud Storage object name, so the value is not split or "

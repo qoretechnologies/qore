@@ -32,7 +32,7 @@ public class BitlyQrCodeDataType inherits HashDataType {
         const Fields = {
             "qrcode_id": {
                 "type": StringType,
-                "display_name": "QR Code ID",
+                "display_name": "QR code ID",
                 "short_desc": "The QR code identifier",
                 "desc": "The unique identifier of the QR code",
             },
@@ -62,7 +62,7 @@ public class BitlyQrCodeDataType inherits HashDataType {
             },
             "render_customizations": {
                 "type": new BitlyRenderCustomizationsDataType(AutoHashOrNothingType),
-                "display_name": "Render Customizations",
+                "display_name": "Render customizations",
                 "short_desc": "QR code appearance settings",
                 "desc": "The appearance customization settings of the QR code",
             },

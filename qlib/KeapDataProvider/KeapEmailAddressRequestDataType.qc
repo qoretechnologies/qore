@@ -50,7 +50,7 @@ public class KeapEmailAddressRequestDataType inherits HashDataType {
             },
             "opt_in_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Opt-In Reason",
+                "display_name": "Opt-in reason",
                 "short_desc": "Reason for opting in",
                 "desc": "The reason the contact opted in to receive emails",
             },

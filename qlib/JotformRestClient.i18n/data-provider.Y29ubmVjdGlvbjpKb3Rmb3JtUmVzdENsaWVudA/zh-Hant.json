@@ -8,7 +8,7 @@
           "message": "連接到 JotForm REST API 以管理表單與提交資料。\n\n**取得您的 API 金鑰：**\n1. 登入您的 JotForm 帳戶\n2. 前往 設定 > API\n3. 點選『建立新金鑰』或複製您現有的金鑰\n\n**域名選擇：**\n- **標準**：適用於全球使用者（api.jotform.com）\n- **歐盟**：適用於歐盟資料存放與 GDPR 合規（eu-api.jotform.com）\n- **HIPAA**：適用於符合 HIPAA 規範的醫療資料（hipaa-api.jotform.com）"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "JotForm REST Connection",
+          "source": "JotForm REST connection",
           "message": "JotForm REST 連線"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "適用於全球使用者的標準 JotForm API - api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "Standard (Global)",
+          "source": "Standard (global)",
           "message": "標準（全球）"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "符合 HIPAA 的 API，適用於醫療數據 - hipaa-api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "HIPAA Compliant",
+          "source": "HIPAA compliant",
           "message": "符合 HIPAA"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.short_desc": {

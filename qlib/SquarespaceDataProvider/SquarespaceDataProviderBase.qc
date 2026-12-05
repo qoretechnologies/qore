@@ -39,14 +39,14 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for Squarespace data providers
         const BaseConstructorOptions = {
             "squarespacerestclient": <DataProviderOptionInfo>{
-                "display_name": "Squarespace REST Client",
+                "display_name": "Squarespace REST client",
                 "short_desc": "The SquarespaceRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("SquarespaceRestClient::SquarespaceRestClientIo")),
                 "desc": "The `SquarespaceRestClientIo` object to use for API calls",
             },
             "squarespacerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Squarespace REST Client Options",
+                "display_name": "Squarespace REST client options",
                 "short_desc": "Options for creating a SquarespaceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `SquarespaceRestClientIo` object if one is not provided "

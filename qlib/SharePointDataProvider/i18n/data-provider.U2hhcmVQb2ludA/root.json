@@ -436,8 +436,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -472,8 +472,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -496,8 +496,8 @@
           "message": "The ID of the folder to list items from. If omitted, lists items from the root of the library"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
           "source": "Search query string",
@@ -556,8 +556,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -580,8 +580,8 @@
           "message": "The unique identifier of the item to retrieve. Provide either `id` or `path`"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
-          "message": "Item Path"
+          "source": "Item path",
+          "message": "Item path"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
           "source": "The item path to retrieve",
@@ -616,8 +616,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -628,8 +628,8 @@
           "message": "The document library to address. Use the `list-drives` action to list the libraries in a site"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
-          "message": "Folder Name"
+          "source": "Folder name",
+          "message": "Folder name"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
           "source": "The name of the folder to create",
@@ -652,8 +652,8 @@
           "message": "An optional description of the folder"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -664,8 +664,8 @@
           "message": "The ID of the parent folder. If omitted, the folder is created in the drive root"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -724,8 +724,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -748,8 +748,8 @@
           "message": "The file to upload to OneDrive, including file name, content, and MIME type. For files larger than 4 MB, use the `create-upload-session` action instead"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -868,8 +868,8 @@
           "message": "The filename"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -904,8 +904,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -928,8 +928,8 @@
           "message": "The name of the file to upload (e.g., `large-file.zip`)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
-          "message": "Parent Folder ID"
+          "source": "Parent folder ID",
+          "message": "Parent folder ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
           "source": "The parent folder ID",
@@ -940,8 +940,8 @@
           "message": "The ID of the parent folder. If omitted, the file is uploaded to the drive root"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -1000,8 +1000,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -1048,8 +1048,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -1096,8 +1096,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -1120,8 +1120,8 @@
           "message": "The unique identifier of the item to update"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
           "source": "The new name for the item",
@@ -1144,8 +1144,8 @@
           "message": "Provides a user-visible description of the item"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
-          "message": "New Parent Folder ID"
+          "source": "New parent folder ID",
+          "message": "New parent folder ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
           "source": "The destination folder ID for moving",
@@ -1180,8 +1180,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -1204,8 +1204,8 @@
           "message": "The unique identifier of the file or folder to copy"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
-          "message": "New Name"
+          "source": "New name",
+          "message": "New name"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
           "source": "New name for the copy",
@@ -1216,8 +1216,8 @@
           "message": "The new name for the copied item. If not provided, the same name as the original is used"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
-          "message": "Destination Folder ID"
+          "source": "Destination folder ID",
+          "message": "Destination folder ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
           "source": "Target folder ID for the copy",
@@ -1228,8 +1228,8 @@
           "message": "The ID of the destination folder. If omitted, the item is copied to the drive root"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
-          "message": "Destination Drive ID"
+          "source": "Destination drive ID",
+          "message": "Destination drive ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
           "source": "Target drive ID for the copy",
@@ -1240,8 +1240,8 @@
           "message": "The unique identifier of the destination drive. Required when copying to a different drive"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
-          "message": "Conflict Behavior"
+          "source": "Conflict behavior",
+          "message": "Conflict behavior"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
           "source": "How to handle naming conflicts",
@@ -1300,8 +1300,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
           "source": "The document library (drive)",
@@ -1324,8 +1324,8 @@
           "message": "The unique identifier of the item to create a sharing link for"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
-          "message": "Link Type"
+          "source": "Link type",
+          "message": "Link type"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
           "source": "The type of sharing link",
@@ -1360,8 +1360,8 @@
           "message": "Embeddable link"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
-          "message": "Link Scope"
+          "source": "Link scope",
+          "message": "Link scope"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
           "source": "The scope of the sharing link",
@@ -1436,8 +1436,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
-          "message": "Include System Lists"
+          "source": "Include system lists",
+          "message": "Include system lists"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
           "source": "Include SharePoint's own internal lists",
@@ -1448,8 +1448,8 @@
           "message": "Include the lists SharePoint maintains for its own bookkeeping"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
-          "message": "Include Document Libraries"
+          "source": "Include document libraries",
+          "message": "Include document libraries"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
           "source": "Include document libraries as well as record lists",
@@ -1520,8 +1520,8 @@
           "message": "The SharePoint site to address. Use the `list-sites` action to discover the sites available; the tenant's root site is always offered"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
-          "message": "List Name"
+          "source": "List name",
+          "message": "List name"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
           "source": "The name of the new list",
@@ -1556,16 +1556,16 @@
           "message": "The SharePoint template the list is based on; `genericList` is an ordinary list of records and `documentLibrary` holds files"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
-          "message": "Generic List"
+          "source": "Generic list",
+          "message": "Generic list"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
           "source": "An ordinary list of records",
           "message": "An ordinary list of records"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
-          "message": "Document Library"
+          "source": "Document library",
+          "message": "Document library"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
           "source": "A library of files, reached with the file actions",
@@ -1672,8 +1672,8 @@
           "message": "The list to address. Use the `list-lists` action to list the lists in a site"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
-          "message": "Writable Only"
+          "source": "Writable only",
+          "message": "Writable only"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
           "source": "Return only columns that can be written",
@@ -1840,8 +1840,8 @@
           "message": "The list to address. Use the `list-lists` action to list the lists in a site"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
-          "message": "Column Values"
+          "source": "Column values",
+          "message": "Column values"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
           "source": "The values to set for the item's columns",
@@ -1900,8 +1900,8 @@
           "message": "The list item to address"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
-          "message": "Column Values"
+          "source": "Column values",
+          "message": "Column values"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
           "source": "The values to set for the item's columns",

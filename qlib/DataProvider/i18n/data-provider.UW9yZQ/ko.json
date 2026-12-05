@@ -28,7 +28,7 @@
           "message": "구조화된 `where_cond` 표현식 또는 `dpql_where` 문자열을 사용하여 파이프라인 레코드를 필터링합니다. 일치하는 레코드는 통과하고 일치하지 않는 레코드는 삭제됩니다"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "필터 표현식"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "레코드를 필터링하기 위한 불리언 표현식입니다. 일치하는 레코드는 통과하고 일치하지 않는 레코드는 삭제됩니다"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "DPQL 필터"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "각 레코드에서 특정 필드를 선택하고 선택적으로 이름을 변경합니다. 선택한 필드만 출력에 나타납니다.\n\n필드를 그대로 유지하려면 `name`(을)를 사용하고, 이름을 바꾸려면 `new_name=old_name`(을)를 사용하세요"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "필드 목록"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "파이프라인을 통과하는 각 레코드에서 하나 이상의 필드를 제거합니다. 제거 목록에 없는 필드는 변경되지 않고 그대로 전달됩니다"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "제거할 필드"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "찾기 및 바꾸기 작업을 적용할 레코드 필드의 이름입니다. 해당 필드는 문자열 값을 포함해야 합니다. 중첩 필드에 대한 점 표기법을 지원합니다(예: `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "검색 패턴"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "필드 값에서 찾을 검색 문자열 또는 정규식 패턴입니다. 정규식 모드가 활성화된 경우 완전한 Qore 정규식 구문을 지원합니다"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "대체 문자열"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "일치하는 항목을 대체할 문자열"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "정규식 사용"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "`True`인 경우 검색 패턴이 정규식으로 처리됩니다. `False`인 경우 리터럴 문자열로 처리됩니다"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "정규식 옵션"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "정규식 일치 검색을 수행할 때 적용할 정규식 옵션 이름 목록 (예: `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "점(Dot)을 줄바꿈과 일치?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "점 `.` 문자가 줄바꿈 문자에도 일치하도록 합니다"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "확장 정규식?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "전체 유니코드 문자 집합과 일치하도록 검색합니다"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "대소문자 무시?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "파이프라인을 통과하는 레코드 수를 제한합니다. 처음 N개의 레코드는 통과하고 이후의 모든 레코드는 삭제됩니다"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "레코드 제한"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "구성된 각 숫자 필드에 대해 레코드의 슬라이딩 윈도우에서 누적 통계를 계산합니다. 각 윈도우가 가득 차면 필드당 하나의 분석 이벤트를 생성합니다.\n\n계산되는 통계:\n- `count`, `sum`, `avg` (평균)\n- `min_val`, `max_val`\n- `stddev` (표준편차), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "구성된 각 숫자 필드에 대해 단순 이동 평균(`SMA`) 및 지수 이동 평균(`EMA`)을 계산합니다. 현재 `SMA` 및 `EMA` 값이 포함된 입력 레코드당 하나의 분석 이벤트를 생성합니다"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "EMA 평활화 계수"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "구성된 각 숫자 필드에 대해 레코드 윈도우에서 선형 회귀 추세 분석(`slope`, `intercept`, `r_squared`, `direction`)을 계산합니다. 각 윈도우가 가득 차면 추세 방향(`rising`, `falling` 또는 `flat`)과 함께 필드당 하나의 분석 이벤트를 생성합니다"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "방향 임계값"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "슬라이딩 윈도우 기반 z-score 분석을 사용하여 구성된 각 숫자 필드의 이상값을 감지합니다. 값이 구성된 `threshold`을(를) 초과하는지 여부를 나타내는 분석 이벤트를 입력 레코드당 하나씩 발행합니다."
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "이상 임계값"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "백분위수(중앙값, 사분위수 및 사용자 지정 값), 사분위수 범위(`iqr`), 왜도(데이터가 왼쪽 또는 오른쪽으로 치우쳐 있는지 여부), 첨도(값이 조밀하게 모여 있는지 분산되어 있는지 여부)를 계산하여 각 윈도우의 숫자 값 분포를 분석합니다.\n\n예를 들어 거래 금액의 경우 50%가 $100 미만이고 90%가 $500 미만이며 25번째 백분위수와 75번째 백분위수 사이의 스프레드가 $200임을 보여줄 수 있습니다."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "백분위수 값"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "구성된 모든 숫자 필드 쌍 간의 피어슨 상관계수를 계산하여 서로 얼마나 밀접하게 연관되어 변동하는지 측정합니다. 값의 범위는 `-1.0`(완전한 역의 상관관계)부터 `1.0`(완전한 양의 상관관계)까지이며, `0.0`는 선형 관계가 없음을 의미합니다.\n\n예를 들어, 기온과 아이스크림 매출은 강한 상관관계(`0.92`)를 보이지만 습도와 매출은 약한 상관관계(`-0.15`)를 보인다는 것을 확인할 수 있습니다."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "두 필드 간의 시간 지연 교차 상관관계를 계산하여 한 필드의 변화가 일정 지연 후 다른 필드의 변화를 예측하는지 알아냅니다.\n\n예를 들어 마케팅 비용 급증이 3주기 후의 매출 증가와 상관관계가 있음(`lag = 3`, `correlation = 0.85`)을 보여줄 수 있습니다."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "첫 번째 필드"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "교차 상관관계 분석을 위한 첫 번째 숫자 필드입니다. 중첩 필드에 대한 점 표기법(예: `sensor.temperature`)을 지원합니다."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "두 번째 필드"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "교차 상관관계를 계산하기 전에 누적할 레코드 수입니다.\n\n**크기 설정 가이드**: 기본 시차 감지에는 최소 `50`개, 신뢰할 수 있는 결과에는 `200`개 이상을 사용하십시오. 윈도우는 찾고자 하는 최대 시차의 최소 4배 이상이어야 합니다."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "최대 시차(Lag)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "값의 범위를 구간으로 나누고 각 구간에 속하는 값의 개수를 세어 도수분포를 생성합니다. `uniform`(동일 너비) 및 `quantile`(동일 개수) 구간화를 지원합니다.\n\n예를 들어 응답 시간의 경우 80%의 요청이 0-100ms 내에 완료되고, 15%가 100-200ms 내에 완료되며, 5%는 200ms를 초과하여 소요됨을 보여줄 수 있습니다."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "구간 수"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "값 범위를 나눌 구간의 수입니다. 구간이 많을수록 더 세부적인 정보를 표시하지만 의미가 있으려면 더 많은 데이터가 필요합니다. 기본값: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "구간화 방법"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "슬라이딩 윈도우 이력을 기준으로 각 레코드의 `rate_of_change`(1차 도함수), `acceleration`(2차 도함수) 및 `percent_change`(을)를 계산합니다.\n\n예를 들어 수익이 주기당 $1,000씩 증가하고 있으며 가속화되고 있음(성장률 자체가 증가함)을 보여줄 수 있습니다."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "평활화 적용"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "지수 가중 이동 평균(EWMA) 관리도를 사용하여 프로세스를 모니터링하고 값이 정상 작동 범위를 벗어나는 시점을 감지합니다. EWMA는 노이즈를 완화하면서 지속적인 변화를 감지합니다. 각 레코드는 `normal`, `upper_violation` 또는 `lower_violation`(으)로 분류됩니다.\n\n예를 들어 서버의 평균 응답 시간이 정상 범위를 벗어나 점진적으로 증가하는 경우를 감지할 수 있습니다."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "평활화 계수"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "EWMA가 변화에 반응하는 속도입니다. 값이 클수록(`1.0`에 가까울수록) 더 빠르게 반응하지만 노이즈에 더 민감하며, 값이 작을수록 더 매끄러운 추세를 생성합니다.\n\n**일반적인 값**: `0.1`(느리고 매끄러움 — 작고 지속적인 변화를 감지하는 데 가장 적합), `0.2`(표준), `0.4`(반응 빠름 — 원시 신호에 가까움); `0`(제외)와 `1`(포함) 사이의 값이어야 함; 기본값: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "관리 한계 너비"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "표준 편차의 배수로 표현되는 관리 한계의 너비입니다. 값이 클수록 오경보가 줄어들지만 실제 변화 감지가 느려집니다.\n\n**일반적인 값**: `2.0`(민감함 — 작은 변화를 빠르게 포착), `3.0`(표준 — 민감도와 오경보 간의 균형이 양호함); 기본값: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "목표 값"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "자기상관 분석을 사용하여 데이터에서 반복되는 주기적 패턴을 감지합니다. 사용자가 미리 지정할 필요 없이 지배적인 주기를 자동으로 식별합니다.\n\n예를 들어 매출 데이터에 상관관계가 `0.85`인 주간 패턴(`period = 7`)이 있음을 발견하거나, 온도 센서가 일간 패턴(`period = 24`)과 연간 패턴을 모두 나타냄을 발견할 수 있습니다."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "필드 이름"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "각 분석 윈도우에 누적할 레코드 수입니다. 윈도우 수준 프로세서의 경우 윈도우가 가득 차면 이벤트가 발행되며, 레코드 수준 프로세서의 경우 슬라이딩 윈도우 크기를 제어합니다.\n\n**크기 설정 가이드**: 빠른 응답이 중요한 실시간 알림에는 `20`–`50`개, 일반적인 추세 및 통계 분석에는 `100`–`500`개, 안정적인 장기 통계가 필요한 고주파 데이터에는 `1000`개 이상을 사용하십시오. 윈도우는 감지하려는 패턴의 최소 1회 전체 주기를 캡처할 수 있을 만큼 커야 합니다."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "최대 주기"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "검색할 최대 주기(레코드 수)입니다. `window_size / 3`을(를) 자동으로 사용하려면 `0`(으)로 설정하십시오. 윈도우 크기는 예상 최대 주기의 3배 이상이어야 합니다. 기본값: `0`(자동)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "최소 상관관계"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "하나 이상의 필드 값을 기준으로 레코드를 그룹화하고 그룹별로 집계 함수를 계산합니다. 플러시 시 그룹 필드 값 및 계산된 집계와 함께 그룹당 하나의 출력 레코드를 발행합니다.\n\n지원되는 집계 함수: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "집계 표현식"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "`name=op(field)` 또는 `op(field)` 형식의 쉼표로 구분된 집계 표현식입니다.\n\n지원되는 연산: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\n출력 필드 이름의 기본값은 `op_field`(또는 `count()`의 경우 `count`)입니다. 예: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "그룹화 기준 필드"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

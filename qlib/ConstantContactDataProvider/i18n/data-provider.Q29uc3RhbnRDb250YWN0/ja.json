@@ -352,7 +352,7 @@
           "message": "Constant Contact で新しい連絡先を作成します"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "メールアドレス"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -388,7 +388,7 @@
           "message": "メールアドレスが追加されたタイムスタンプ（ISO-8601形式）。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "オプトイン日付"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -400,7 +400,7 @@
           "message": "連絡先がオプトインした日付（ISO-8601形式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "オプトイン元"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "メールアドレスのオプトインを生成した元"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "送信許可"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -440,7 +440,7 @@
           "message": "明示的な許可"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -448,7 +448,7 @@
           "message": "権限はまだ設定されていません"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "確認待ち"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -456,7 +456,7 @@
           "message": "確認待ち"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "一時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -532,7 +532,7 @@
           "message": "連絡先の会社名"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.display_name": {
-          "source": "Create Source",
+          "source": "Create source",
           "message": "作成ソース"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "連絡先本人によって作成"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "リストメンバーシップ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "連絡先に適用するタグ ID のリスト"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "誕生月"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -596,7 +596,7 @@
           "message": "連絡先の誕生月 (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "誕生日の日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -688,7 +688,7 @@
           "message": "電話番号の文字列"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "住所"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "住所の行。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "カスタムフィールド"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -852,7 +852,7 @@
           "message": "更新する連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "メールアドレス"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "メールアドレスが追加されたタイムスタンプ（ISO-8601形式）。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "オプトイン日付"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -900,7 +900,7 @@
           "message": "連絡先がオプトインした日付（ISO-8601形式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "オプトイン元"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "メールアドレスのオプトインを生成した元"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "送信許可"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -940,7 +940,7 @@
           "message": "明示的な許可"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -948,7 +948,7 @@
           "message": "権限はまだ設定されていません"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "確認待ち"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -956,7 +956,7 @@
           "message": "確認待ち"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "一時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1016,7 +1016,7 @@
           "message": "連絡先の会社名"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.display_name": {
-          "source": "Update Source",
+          "source": "Update source",
           "message": "更新元"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "連絡先本人によって更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "リストメンバーシップ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "タグIDのリスト"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "誕生月"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "連絡先の誕生月 (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "誕生日の日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "電話番号の文字列"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "住所"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "住所の行。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "カスタムフィールド"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "削除済みの連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -1412,7 +1412,7 @@
           "message": "ステータスが未設定の連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "確認待ち"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -1420,7 +1420,7 @@
           "message": "確認待ちの連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "一時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1448,7 +1448,7 @@
           "message": "連絡先リストのメンバーシップで連絡先をフィルター"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "指定日時以降に更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "タグの名前"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.display_name": {
-          "source": "Tag Source",
+          "source": "Tag source",
           "message": "タグソース"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Constant Contactの既存のカスタムフィールドを更新します"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "カスタムフィールド ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1920,7 +1920,7 @@
           "message": "Constant Contact からカスタムフィールドを削除"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "カスタムフィールド ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Constant Contactのカスタムフィールドを一覧表示"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "カスタムフィールド ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Constant Contact から ID で単一のカスタムフィールドを取得"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "カスタムフィールド ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "セグメントの名前"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "セグメント条件"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "セグメントの新しい名前"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "セグメント条件"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "日付で並べ替え"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.display_name": {
-          "source": "Modified Date",
+          "source": "Modified date",
           "message": "更新日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.desc": {
@@ -2136,7 +2136,7 @@
           "message": "更新日で並べ替え"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.display_name": {
-          "source": "Created Date",
+          "source": "Created date",
           "message": "作成日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.desc": {
@@ -2200,7 +2200,7 @@
           "message": "メールキャンペーンの名前"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.display_name": {
-          "source": "Campaign Activities",
+          "source": "Campaign activities",
           "message": "キャンペーンアクティビティ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "送信者、件名、HTML コンテンツ、ターゲットリストを含むキャンペーンアクティビティ設定のリスト"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.display_name": {
-          "source": "Contact List IDs",
+          "source": "Contact list IDs",
           "message": "連絡先リストID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "ニュースレター"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjI.display_name": {
-          "source": "Product Update",
+          "source": "Product update",
           "message": "製品の更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjM.display_name": {
@@ -2248,11 +2248,11 @@
           "message": "お知らせ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjQ.display_name": {
-          "source": "Birthday/Anniversary",
+          "source": "Birthday/anniversary",
           "message": "誕生日/記念日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjU.display_name": {
-          "source": "Custom Code Email",
+          "source": "Custom code email",
           "message": "カスタムコードメール"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.ZnJvbV9lbWFpbA.display_name": {
@@ -2280,7 +2280,7 @@
           "message": "送信者の表示名"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.display_name": {
-          "source": "HTML Content",
+          "source": "HTML content",
           "message": "HTMLコンテンツ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "メール本文のHTMLコンテンツ（フォーマットタイプ `1` および `5` のみ）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.display_name": {
-          "source": "Physical Address in Footer",
+          "source": "Physical address in footer",
           "message": "フッター内の物理住所"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "2行目の住所"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.display_name": {
-          "source": "Address Line 3",
+          "source": "Address line 3",
           "message": "住所行3"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "3行目の住所。"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.display_name": {
-          "source": "Address Optional",
+          "source": "Address optional",
           "message": "住所（オプション）"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "メールクライアントで件名行の後に表示されるプレビュー本文（フォーマットタイプ `3`、`4`、および `5` のみ）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.display_name": {
-          "source": "Reply-To Email",
+          "source": "Reply-To email",
           "message": "返信先メールアドレス"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "Constant Contactで送信するメールキャンペーンアクティビティをスケジュールします"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.display_name": {
-          "source": "Campaign Activity ID",
+          "source": "Campaign activity ID",
           "message": "キャンペーンアクティビティID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "スケジュールするキャンペーンアクティビティ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.display_name": {
-          "source": "Scheduled Date",
+          "source": "Scheduled date",
           "message": "スケジュール日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "Constant Contactに連絡先を一括インポート"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.display_name": {
-          "source": "Import Data",
+          "source": "Import data",
           "message": "インポートデータ"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "リストに追加する連絡先のソース。相互排他的なフィールド（`contact_ids`、`list_ids`、`tag_ids`、`segment_id`、`all_active_contacts`、`new_subscriber`、または `engagement_level`）のいずれかを使用してください"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "すべてのアクティブな連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "アクティビティに含める連絡先IDのリスト（最大500件）。他のソースフィールドと排他的です。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "エンゲージメントレベル"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "`all_active_contacts` または `list_ids` を使用する際に特定の連絡先を除外するためのオプションの除外オブジェクト"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "連絡先IDを除外"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "アクティビティから除外する連絡先IDのリスト"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "ソースリストID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "アクティビティにメンバーを含める連絡先リストIDのリスト。他のソースフィールドと排他的です。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "新規サブスクライバー"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -2952,7 +2952,7 @@
           "message": "リストから削除する連絡先のソース。排他的なフィールドのいずれか1つを使用してください: `contact_ids`、`list_ids`、`tag_ids`、`all_active_contacts`、または `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "すべてのアクティブな連絡先"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "アクティビティに含める連絡先IDのリスト（最大500件）。他のソースフィールドと排他的です。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "エンゲージメントレベル"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "`all_active_contacts` または `list_ids` を使用する際に特定の連絡先を除外するためのオプションの除外オブジェクト"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "連絡先IDを除外"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.short_desc": {
@@ -3044,7 +3044,7 @@
           "message": "アクティビティから除外する連絡先IDのリスト"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "ソースリストID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -3056,7 +3056,7 @@
           "message": "アクティビティにメンバーを含める連絡先リストIDのリスト。他のソースフィールドと排他的です。"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "新規サブスクライバー"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "Constant Contactのアカウント情報を更新します。\n\n**重要**: これはPUTセマンティクス（完全置換）を使用します。リクエストに含まれていないフィールドはすべてデフォルト値にクリアされます。保持したいすべてのフィールドを含めてください"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "組織名"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {

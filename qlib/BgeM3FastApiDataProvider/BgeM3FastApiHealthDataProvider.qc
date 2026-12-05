@@ -30,17 +30,17 @@ public class BgeM3FastApiHealthMemoryDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "total_bytes": {
-                "display_name": "Total Memory (bytes)",
+                "display_name": "Total memory (bytes)",
                 "desc": "Total host memory in bytes.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "available_bytes": {
-                "display_name": "Available Memory (bytes)",
+                "display_name": "Available memory (bytes)",
                 "desc": "Currently available host memory in bytes.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "available_fraction": {
-                "display_name": "Available Memory Fraction",
+                "display_name": "Available memory fraction",
                 "desc": "Currently available host memory as a fraction in `[0.0, 1.0]`.",
                 "type": AbstractDataProviderTypeMap."*float",
             },
@@ -74,7 +74,7 @@ public class BgeM3FastApiHealthResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "memory": {
-                "display_name": "Memory Pressure",
+                "display_name": "Memory pressure",
                 "desc": "Host memory pressure information used by upstream routers to "
                     "drive backoff escalation.",
                 "type": new BgeM3FastApiHealthMemoryDataType(),

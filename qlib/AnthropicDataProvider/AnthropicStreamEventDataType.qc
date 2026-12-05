@@ -40,7 +40,7 @@ public class AnthropicDeltaDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Delta Type",
+                "display_name": "Delta type",
                 "short_desc": "The type of delta content",
                 "desc": "The type of delta: `text_delta`, `input_json_delta`, `thinking_delta`, "
                     "`signature_delta`, or `citations_delta`",
@@ -71,13 +71,13 @@ public class AnthropicDeltaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "stop_reason": {
-                "display_name": "Stop Reason",
+                "display_name": "Stop reason",
                 "short_desc": "Why the model stopped generating",
                 "desc": "The reason the model stopped. Present in `message_delta` events",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "stop_sequence": {
-                "display_name": "Stop Sequence",
+                "display_name": "Stop sequence",
                 "short_desc": "Which stop sequence matched",
                 "desc": "Which custom stop sequence was generated. Present in `message_delta` events when "
                     "`stop_reason` is `stop_sequence`",
@@ -110,7 +110,7 @@ public class AnthropicStreamEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "index": {
-                "display_name": "Content Block Index",
+                "display_name": "Content block index",
                 "short_desc": "Index of the content block",
                 "desc": "Index of the content block (present in `content_block_start`, `content_block_delta`, "
                     "and `content_block_stop` events)",
@@ -124,7 +124,7 @@ public class AnthropicStreamEventDataType inherits HashDataType {
                 "type": new AnthropicMessageResponseDataType(AutoHashOrNothingType),
             },
             "content_block": {
-                "display_name": "Content Block",
+                "display_name": "Content block",
                 "short_desc": "Content block info (on content_block_start)",
                 "desc": "Content block information, present on `content_block_start` events. Contains `type` "
                     "and type-specific fields (e.g. `text` for text blocks, `id`/`name`/`input` for tool_use)",
@@ -145,7 +145,7 @@ public class AnthropicStreamEventDataType inherits HashDataType {
                 "type": new AnthropicUsageDataType(AutoHashOrNothingType),
             },
             "event": {
-                "display_name": "Event Name",
+                "display_name": "Event name",
                 "short_desc": "SSE event name",
                 "desc": "SSE event name from the server",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -157,7 +157,7 @@ public class AnthropicStreamEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "raw_data": {
-                "display_name": "Raw Data",
+                "display_name": "Raw data",
                 "short_desc": "Raw event data",
                 "desc": "Raw event data when JSON parsing is not possible",
                 "type": AbstractDataProviderTypeMap."*string",

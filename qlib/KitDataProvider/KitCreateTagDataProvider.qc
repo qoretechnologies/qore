@@ -32,7 +32,7 @@ public class KitCreateTagRequestDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "short_desc": "The tag name",
                 "desc": "The name of the tag to create",
                 "required": True,

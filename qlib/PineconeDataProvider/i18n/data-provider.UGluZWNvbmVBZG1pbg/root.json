@@ -376,24 +376,24 @@
           "message": "The name of the new project."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.display_name": {
-          "source": "Max Pods",
-          "message": "Max Pods"
+          "source": "Max pods",
+          "message": "Max pods"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.short_desc": {
-          "source": "Max Pods",
-          "message": "Max Pods"
+          "source": "Max pods",
+          "message": "Max pods"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.desc": {
           "source": "The maximum number of Pods that can be created in the project. Default is `0` (serverless only).",
           "message": "The maximum number of Pods that can be created in the project. Default is `0` (serverless only)."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.display_name": {
-          "source": "Force Encryption With CMEK",
-          "message": "Force Encryption With CMEK"
+          "source": "Force encryption with CMEK",
+          "message": "Force encryption with CMEK"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.short_desc": {
-          "source": "Force Encryption With CMEK",
-          "message": "Force Encryption With CMEK"
+          "source": "Force encryption with CMEK",
+          "message": "Force encryption with CMEK"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.desc": {
           "source": "Whether to force encryption with a customer-managed encryption key (CMEK). Default is `false`.",
@@ -496,24 +496,24 @@
           "message": "The name of the new project."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.display_name": {
-          "source": "Max Pods",
-          "message": "Max Pods"
+          "source": "Max pods",
+          "message": "Max pods"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.short_desc": {
-          "source": "Max Pods",
-          "message": "Max Pods"
+          "source": "Max pods",
+          "message": "Max pods"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.desc": {
           "source": "The maximum number of Pods that can be created in the project.",
           "message": "The maximum number of Pods that can be created in the project."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.display_name": {
-          "source": "Force Encryption With CMEK",
-          "message": "Force Encryption With CMEK"
+          "source": "Force encryption with CMEK",
+          "message": "Force encryption with CMEK"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.short_desc": {
-          "source": "Force Encryption With CMEK",
-          "message": "Force Encryption With CMEK"
+          "source": "Force encryption with CMEK",
+          "message": "Force encryption with CMEK"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.desc": {
           "source": "Whether to force encryption with a customer-managed encryption key (CMEK). Once enabled, CMEK encryption cannot be disabled.",
@@ -676,28 +676,28 @@
           "message": "The roles to create the API key with. Default is `[\"ProjectEditor\"]`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.display_name": {
           "source": "Get API key",
@@ -796,28 +796,28 @@
           "message": "A new set of roles for the API key. Existing roles will be removed if not included.\nIf this field is omitted, the roles will not be updated."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.display_name": {
           "source": "List users",
@@ -856,12 +856,12 @@
           "message": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.desc": {
           "source": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
@@ -940,12 +940,12 @@
           "message": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.desc": {
           "source": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
@@ -976,12 +976,12 @@
           "message": "The email address to invite."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.display_name": {
-          "source": "Role Bindings",
-          "message": "Role Bindings"
+          "source": "Role bindings",
+          "message": "Role bindings"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.short_desc": {
-          "source": "Role Bindings",
-          "message": "Role Bindings"
+          "source": "Role bindings",
+          "message": "Role bindings"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.desc": {
           "source": "Role bindings for the invitee. Must include at least one `organization`-scoped binding that grants organization membership (`OrgOwner`, `OrgManager`, `OrgBillingAdmin`, or `OrgMember`); `project`-scoped bindings are optional. Not returned in the response.",
@@ -1032,56 +1032,56 @@
           "message": "A role assigned to a principal at a resource scope."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
-          "message": "Organization Owner"
+          "source": "Organization owner",
+          "message": "Organization owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
-          "message": "Organization Manager"
+          "source": "Organization manager",
+          "message": "Organization manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
-          "message": "Organization Member"
+          "source": "Organization member",
+          "message": "Organization member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
-          "message": "Organization Billing Admin"
+          "source": "Organization billing admin",
+          "message": "Organization billing admin"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
-          "message": "Project Owner"
+          "source": "Project owner",
+          "message": "Project owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
-          "message": "Project Manager"
+          "source": "Project manager",
+          "message": "Project manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
-          "message": "Project Member"
+          "source": "Project member",
+          "message": "Project member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWludml0ZQ.display_name": {
           "source": "Get invite",
@@ -1180,12 +1180,12 @@
           "message": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.desc": {
           "source": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
@@ -1216,12 +1216,12 @@
           "message": "The human-readable name of the service account."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.display_name": {
-          "source": "Role Bindings",
-          "message": "Role Bindings"
+          "source": "Role bindings",
+          "message": "Role bindings"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.short_desc": {
-          "source": "Role Bindings",
-          "message": "Role Bindings"
+          "source": "Role bindings",
+          "message": "Role bindings"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.desc": {
           "source": "Optional initial role bindings. Omitting the field or passing an empty array creates the service account with no role bindings; roles can be added later via the role binding endpoints. A service account may be granted any organization- or project-scoped role. Not returned in the response.",
@@ -1272,56 +1272,56 @@
           "message": "A role assigned to a principal at a resource scope."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
-          "message": "Organization Owner"
+          "source": "Organization owner",
+          "message": "Organization owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
-          "message": "Organization Manager"
+          "source": "Organization manager",
+          "message": "Organization manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
-          "message": "Organization Member"
+          "source": "Organization member",
+          "message": "Organization member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
-          "message": "Organization Billing Admin"
+          "source": "Organization billing admin",
+          "message": "Organization billing admin"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
-          "message": "Project Owner"
+          "source": "Project owner",
+          "message": "Project owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
-          "message": "Project Manager"
+          "source": "Project manager",
+          "message": "Project manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
-          "message": "Project Member"
+          "source": "Project member",
+          "message": "Project member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.display_name": {
           "source": "Get service account",
@@ -1444,12 +1444,12 @@
           "message": "List role bindings in the caller's organization, optionally filtered by principal, resource, and role."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.display_name": {
-          "source": "Principal Type",
-          "message": "Principal Type"
+          "source": "Principal type",
+          "message": "Principal type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.short_desc": {
-          "source": "Principal Type",
-          "message": "Principal Type"
+          "source": "Principal type",
+          "message": "Principal type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.desc": {
           "source": "Filter by principal type. Required when `principal_id` is set.",
@@ -1460,8 +1460,8 @@
           "message": "User"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOnNlcnZpY2VfYWNjb3VudA.display_name": {
-          "source": "Service Account",
-          "message": "Service Account"
+          "source": "Service account",
+          "message": "Service account"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOmFwaV9rZXk.display_name": {
           "source": "API Key",
@@ -1528,56 +1528,56 @@
           "message": "Filter by role."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
-          "message": "Organization Owner"
+          "source": "Organization owner",
+          "message": "Organization owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
-          "message": "Organization Manager"
+          "source": "Organization manager",
+          "message": "Organization manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
-          "message": "Organization Member"
+          "source": "Organization member",
+          "message": "Organization member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
-          "message": "Organization Billing Admin"
+          "source": "Organization billing admin",
+          "message": "Organization billing admin"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
-          "message": "Project Owner"
+          "source": "Project owner",
+          "message": "Project owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
-          "message": "Project Manager"
+          "source": "Project manager",
+          "message": "Project manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
-          "message": "Project Member"
+          "source": "Project member",
+          "message": "Project member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1592,12 +1592,12 @@
           "message": "The number of results to return per page. When omitted, the server defaults to 100. Out-of-range values return `400 OUT_OF_RANGE`."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.desc": {
           "source": "Cursor from `pagination.next` of a prior response. Must be reused with the same query context (path parameters, filters, and `limit`).",
@@ -1616,12 +1616,12 @@
           "message": "Grant a user or service account the role it needs at organization or project scope."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.display_name": {
-          "source": "Principal Type",
-          "message": "Principal Type"
+          "source": "Principal type",
+          "message": "Principal type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.short_desc": {
-          "source": "Principal Type",
-          "message": "Principal Type"
+          "source": "Principal type",
+          "message": "Principal type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.desc": {
           "source": "The kind of principal that receives permissions from a role binding.\nPossible values: `user`, `service_account`, `api_key`, `invite`.",
@@ -1632,8 +1632,8 @@
           "message": "User"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOnNlcnZpY2VfYWNjb3VudA.display_name": {
-          "source": "Service Account",
-          "message": "Service Account"
+          "source": "Service account",
+          "message": "Service account"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOmFwaV9rZXk.display_name": {
           "source": "API Key",
@@ -1700,56 +1700,56 @@
           "message": "A role assigned to a principal at a resource scope."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
-          "message": "Organization Owner"
+          "source": "Organization owner",
+          "message": "Organization owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
-          "message": "Organization Manager"
+          "source": "Organization manager",
+          "message": "Organization manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
-          "message": "Organization Member"
+          "source": "Organization member",
+          "message": "Organization member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
-          "message": "Organization Billing Admin"
+          "source": "Organization billing admin",
+          "message": "Organization billing admin"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
-          "message": "Project Owner"
+          "source": "Project owner",
+          "message": "Project owner"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
-          "message": "Project Manager"
+          "source": "Project manager",
+          "message": "Project manager"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
-          "message": "Project Member"
+          "source": "Project member",
+          "message": "Project member"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
-          "message": "Project Editor"
+          "source": "Project editor",
+          "message": "Project editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
-          "message": "Project Viewer"
+          "source": "Project viewer",
+          "message": "Project viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
-          "message": "Control Plane Editor"
+          "source": "Control plane editor",
+          "message": "Control plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
-          "message": "Control Plane Viewer"
+          "source": "Control plane viewer",
+          "message": "Control plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
-          "message": "Data Plane Editor"
+          "source": "Data plane editor",
+          "message": "Data plane editor"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
-          "message": "Data Plane Viewer"
+          "source": "Data plane viewer",
+          "message": "Data plane viewer"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.display_name": {
           "source": "Get role binding",
@@ -1764,12 +1764,12 @@
           "message": "Read a role assignment to check which principal has access to the selected resource."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.display_name": {
-          "source": "Role Binding ID",
-          "message": "Role Binding ID"
+          "source": "Role binding ID",
+          "message": "Role binding ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.short_desc": {
-          "source": "Role Binding ID",
-          "message": "Role Binding ID"
+          "source": "Role binding ID",
+          "message": "Role binding ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.desc": {
           "source": "Role binding ID",
@@ -1788,12 +1788,12 @@
           "message": "Remove a role assignment when access is no longer needed. Permissions are revoked when deletion completes."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.display_name": {
-          "source": "Role Binding ID",
-          "message": "Role Binding ID"
+          "source": "Role binding ID",
+          "message": "Role binding ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.short_desc": {
-          "source": "Role Binding ID",
-          "message": "Role Binding ID"
+          "source": "Role binding ID",
+          "message": "Role binding ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.desc": {
           "source": "Role binding ID",

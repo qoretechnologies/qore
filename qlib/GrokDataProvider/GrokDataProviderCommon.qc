@@ -111,7 +111,7 @@ public class GrokDataProviderCommon inherits DataProvider::AbstractDataProvider 
                 "default_value": DefaultGrokApiVersion,
             },
             "conversation_context_store": <DataProviderOptionInfo>{
-                "display_name": "Conversation Context Store",
+                "display_name": "Conversation context store",
                 "short_desc": "Optional store for persisting response conversation context",
                 "type": AbstractDataProviderType::get(new Type("GrokConversationContextStore"), NOTHING, {
                     DTT_ClientOnly: True,

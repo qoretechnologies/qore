@@ -84,7 +84,7 @@ public class KeapContactDataType inherits HashDataType {
             },
             "preferred_name": {
                 "type": StringOrNothingType,
-                "display_name": "Preferred Name",
+                "display_name": "Preferred name",
                 "short_desc": "The contact's preferred name",
                 "desc": "The preferred display name of the contact",
             },
@@ -126,7 +126,7 @@ public class KeapContactDataType inherits HashDataType {
             },
             "spouse_name": {
                 "type": StringOrNothingType,
-                "display_name": "Spouse Name",
+                "display_name": "Spouse name",
                 "short_desc": "The contact's spouse name",
                 "desc": "The name of the contact's spouse",
             },
@@ -168,13 +168,13 @@ public class KeapContactDataType inherits HashDataType {
             },
             "lead_source_id": {
                 "type": IntOrNothingType,
-                "display_name": "Lead Source ID",
+                "display_name": "Lead source ID",
                 "short_desc": "The lead source ID",
                 "desc": "The ID of the lead source for this contact",
             },
             "opt_in_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Opt-In Reason",
+                "display_name": "Opt-in reason",
                 "short_desc": "The opt-in reason",
                 "desc": "The reason the contact opted in to communications",
             },

@@ -160,13 +160,13 @@ public class Cin7CoreAddSaleShipmentRequestDataType inherits HashDataType {
             },
             "ShippingNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Shipping Notes",
+                "display_name": "Shipping notes",
                 "short_desc": "Shipping notes",
                 "desc": "Notes about the shipment",
             },
             "RequireBy": {
                 "type": DateOrNothingType,
-                "display_name": "Required By",
+                "display_name": "Required by",
                 "short_desc": "Required by date",
                 "desc": "Date by which shipment is required",
             },

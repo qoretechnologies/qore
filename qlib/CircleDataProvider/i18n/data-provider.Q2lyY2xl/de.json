@@ -488,7 +488,7 @@
           "message": "Geplant"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "Ist angeheftet"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Gibt an, ob der Beitrag oben in seinem Space angeheftet werden soll"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "Kommentare aktiviert"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Gibt an, ob Kommentare für den Beitrag aktiviert werden sollen. Standard: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "„Gefällt mir“-Angaben aktiviert"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Datum und Uhrzeit der Veröffentlichung des Beitrags im ISO-8601-Format. Verwenden Sie dies zusammen mit `status` festgelegt auf `scheduled`, um einen Beitrag für eine spätere Veröffentlichung zu planen. Beispiel: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Benachrichtigungen überspringen"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Geplant"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "Ist angeheftet"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Gibt an, ob der Beitrag oben in seinem Space angeheftet werden soll"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "Kommentare aktiviert"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Gibt an, ob Kommentare für den Beitrag aktiviert werden sollen"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.display_name": {
-          "source": "Comments Closed",
+          "source": "Comments closed",
           "message": "Kommentare geschlossen"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Gibt an, ob Kommentare für den Beitrag geschlossen werden sollen"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "„Gefällt mir“-Angaben aktiviert"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Datum und Uhrzeit für die Veröffentlichung des Beitrags im ISO-8601-Format. Beispiel: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "Benachrichtigungen überspringen"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -932,7 +932,7 @@
           "message": "Die Überschrift oder der Slogan für das Profil des Mitglieds"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.display_name": {
-          "source": "Skip Invitation",
+          "source": "Skip invitation",
           "message": "Einladung überspringen"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "Alphabetisch"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmxhdGVzdF91cGRhdGVk.display_name": {
-          "source": "Latest Updated",
+          "source": "Latest updated",
           "message": "Zuletzt aktualisiert"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.bGltaXQ.display_name": {
@@ -1148,7 +1148,7 @@
           "message": "Der Name des Space"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "Ist privat"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Gibt an, ob der Space privat sein soll. Standard: `False`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "Vor Nicht-Mitgliedern ausgeblendet"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Gibt an, ob der Space für Benutzer ausgeblendet ist, die keine Mitglieder davon sind"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "Ist ausgeblendet"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Ein Emoji, das als Space-Symbol verwendet werden soll"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
+          "source": "Space type",
           "message": "Bereichstyp"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "Bild"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "Beiträge deaktiviert"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Der Name des Space"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "Ist privat"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Gibt an, ob der Space privat sein soll"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "Vor Nicht-Mitgliedern ausgeblendet"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Gibt an, ob der Space für Benutzer ausgeblendet ist, die keine Mitglieder davon sind"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "Ist ausgeblendet"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Ein Emoji, das als Space-Symbol verwendet werden soll"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "Beiträge deaktiviert"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Gibt an, ob das Posten für Mitglieder in diesem Space deaktiviert ist"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.display_name": {
-          "source": "Hide Post Settings",
+          "source": "Hide post settings",
           "message": "Beitragseinstellungen ausblenden"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Gibt an, ob Beitragseinstellungen in diesem Space ausgeblendet werden sollen"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.display_name": {
-          "source": "Hide from Featured Areas",
+          "source": "Hide from featured areas",
           "message": "In hervorgehobenen Bereichen ausblenden"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "Fügt ein Mitglied zu einer bestimmten Space-Gruppe in Circle hinzu"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "Space-Gruppen-ID"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "Entfernt ein Mitglied aus einer Space-Gruppe in Circle"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "Space-Gruppen-ID"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {

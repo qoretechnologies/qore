@@ -44,7 +44,7 @@ public class InstantlyPatchLeadLabelRequestDataType inherits HashDataType {
             },
             "interest_status_label": {
                 "type": StringOrNothingType,
-                "display_name": "Interest Status Label",
+                "display_name": "Interest status label",
                 "short_desc": "Interest status for this label",
                 "desc": "The interest status associated with this label (e.g., `positive`, "
                     "`negative`, `neutral`)",

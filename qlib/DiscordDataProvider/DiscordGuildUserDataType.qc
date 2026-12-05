@@ -30,7 +30,7 @@ public class DiscordGuildUserDataType inherits DiscordUserDataType {
         #! Field descriptions
         const Fields = {
             "member": {
-                "display_name": "Guild Member",
+                "display_name": "Guild member",
                 "short_desc": "Member properties for this message's author",
                 "desc": "Member properties for this message's author. Missing for ephemeral messages and messages "
                     "from webhooks",

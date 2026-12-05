@@ -99,7 +99,7 @@ public class DeelCreateTimeOffRequestRequestDataType inherits HashDataType {
             },
             "type_id": {
                 "type": StringType,
-                "display_name": "Time-Off Type ID",
+                "display_name": "Time-off type ID",
                 "ref_data": "time_off_types",
                 "short_desc": "The time-off type ID",
                 "desc": "The ID of the time-off type (entitlement) to use for this request",

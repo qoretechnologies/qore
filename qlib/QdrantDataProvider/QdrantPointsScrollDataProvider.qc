@@ -140,7 +140,7 @@ public class QdrantPointsScrollRequestDataType inherits DataProvider::HashDataTy
             },
             "with_payload": {
                 "type": AutoType,
-                "display_name": "With Payload",
+                "display_name": "With payload",
                 "short_desc": "Payload selector",
                 "desc": "Select which payload fields to return: `true` for all, `false` for none, a list of payload "
                     "keys, or a hash with an `include` or `exclude` list of keys; selecting only the keys needed "
@@ -149,7 +149,7 @@ public class QdrantPointsScrollRequestDataType inherits DataProvider::HashDataTy
             },
             "with_vector": {
                 "type": AutoType,
-                "display_name": "With Vector",
+                "display_name": "With vector",
                 "short_desc": "Vector selector",
                 "desc": "Select which vectors to return: `true` for all, `false` for none, or a list of the names "
                     "of the named vectors to return",

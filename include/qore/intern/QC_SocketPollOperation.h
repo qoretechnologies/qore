@@ -1116,8 +1116,8 @@ public:
             endRateWaitOnRelease();
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream && claim_tid >= 0) {
+                input_stream->unassignThreadOf(claim_tid, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -1155,8 +1155,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream && claim_tid >= 0) {
+            input_stream->unassignThreadOf(claim_tid, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -1195,6 +1195,9 @@ private:
     bool eof = false;
     bool is_pollable;
     bool need_reassign = true;
+    //! the thread that the operation assigned the InputStream to, or -1: the operation is aborted or released also
+    //! from other threads, which release the stream for that thread (qore#8496)
+    int claim_tid = -1;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
     //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
@@ -2973,8 +2976,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream && claim_tid >= 0) {
+                input_stream->unassignThreadOf(claim_tid, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -3013,8 +3016,8 @@ public:
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         // Release InputStream thread affinity and references
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream && claim_tid >= 0) {
+            input_stream->unassignThreadOf(claim_tid, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -3053,6 +3056,9 @@ private:
     bool eof = false;
     bool is_pollable;
     bool need_reassign = true;
+    //! the thread that the operation assigned the InputStream to, or -1: the operation is aborted or released also
+    //! from other threads, which release the stream for that thread (qore#8496)
+    int claim_tid = -1;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
     //! the bytes read from the InputStream

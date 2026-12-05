@@ -106,7 +106,7 @@ public class ElevenLabsListDubbingRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "dubbing_status": {
-                "display_name": "Dubbing Status",
+                "display_name": "Dubbing status",
                 "short_desc": "Filter by dubbing status",
                 "desc": "Filter dubbing projects by their processing status",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -129,7 +129,7 @@ public class ElevenLabsListDubbingRequestType inherits HashDataType {
                 ),
             },
             "filter_by_creator": {
-                "display_name": "Filter by Creator",
+                "display_name": "Filter by creator",
                 "short_desc": "Filter by who created the dubbing project",
                 "desc": "Filter dubbing projects by creator",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -182,7 +182,7 @@ public class ElevenLabsDubbingSummaryDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "target_languages": {
-                "display_name": "Target Languages",
+                "display_name": "Target languages",
                 "short_desc": "List of target languages",
                 "desc": "The list of target languages for the dubbing project",
                 "type": new SoftListDataType(AbstractDataProviderTypeMap."string", False),
@@ -206,13 +206,13 @@ public class ElevenLabsListDubbingResponseType inherits HashDataType {
                 "type": new SoftListDataType("DubbingProjects", new ElevenLabsDubbingSummaryDataType(), False),
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "Whether more results are available",
                 "desc": "Indicates whether more dubbing projects are available",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "next_cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "Cursor for the next page",
                 "desc": "Cursor to use for fetching the next page of results",
                 "type": AbstractDataProviderTypeMap."*string",

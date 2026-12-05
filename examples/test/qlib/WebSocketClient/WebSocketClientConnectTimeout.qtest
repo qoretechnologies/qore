@@ -8,6 +8,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires Logger
+%requires AsyncSocketIo
 %requires FsUtil
 %requires HttpClientIo
 %requires WebSocketClient
@@ -18,6 +20,27 @@
 %endtry
 
 %exec-class WebSocketClientConnectTimeoutTest
+
+#! Holds the warnings from the manager and controller until the connect's outcome is known.
+class ConnectTimeoutWarnings inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("connect-timeout", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    synchronized processEventImpl(int type, auto message) {
+        if (type == EVENT_LOG) {
+            push messages, message;
+        }
+    }
+
+    synchronized list<string> getMessages() {
+        return messages;
+    }
+}
 
 #! the I/O timeout of a WebSocketClient bounds the connection of a connect, including its retries (qore#6850)
 /** A connect to a server that does not answer ends when the \c timeout option runs out, with \c HTTPCLIENT-TIMEOUT,
@@ -166,9 +189,49 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         int timeout_ms = 1000;
         foreach string scheme in (Schemes) {
             # the connect timeout (30 s by default) is longer than the timeout: there is one attempt
+            ConnectTimeoutWarnings warnings();
+            Logger logger("connect-timeout", LoggerLevel::getLevelWarn());
+            logger.addAppender(warnings);
+            AsyncSocketIoController controller = getGlobalAsyncIoController();
+            *LoggerInterfaceBase previous = Qore::AsyncIoController::getLogger();
+            on_exit Qore::AsyncIoController::setLogger(previous);
+            controller.setLogger(logger);
+            on_exit controller.setLogger();
+
+            *hash<ExceptionInfo> err;
+            *int constructed_us;
+            *int returned_us;
+            *int elapsed_us;
+            *int wall_us;
+            bool checked = False;
+            int wall_start = get_epoch_microseconds(now_us());
             int start = clock_get_monotonic_us();
-            WebSocketClient ws = getClient(scheme, {"timeout": timeout_ms});
-            hash<ExceptionInfo> err = checkTimeout(scheme, connect(ws), "connect");
+            on_exit {
+                # An exception can end the case before it reaches the original elapsed-time check.
+                elapsed_us = elapsed_us ?? clock_get_monotonic_us() - start;
+                wall_us = wall_us ?? get_epoch_microseconds(now_us()) - wall_start;
+                # The old 20 s upper bound is only a diagnostic trigger (#6535, #7694).
+                if (!checked || elapsed_us >= 20000000 || wall_us >= 20000000) {
+                    stderr.printf("#7694 %s timeout: monotonic_start_us=%d constructed_after_us=%y "
+                        "connect_returned_after_us=%y elapsed_us=%d realtime_elapsed_us=%d "
+                        "error=%y description=%y stages=%y race_total_ms=%y\n", scheme, start, constructed_us,
+                        returned_us, elapsed_us, wall_us, err.err, err.desc, err.arg.stages, err.arg.total_ms);
+                    foreach string message in (warnings.getMessages()) {
+                        stderr.printf("#7694 %s\n", message);
+                        # The backstop can return before the controller's usual timing warning.
+                        *list<string> owner = regex_extract(message, "(notifier-wait-[0-9]+-[0-9]+)");
+                        if (Option::HAVE_LIBRARY_DEBUGGING && owner) {
+                            stderr.printf("#7694 %s completion timing at inspection: %y\n", owner[0],
+                                call_function("dbg_get_async_io_completion_timing", owner[0]));
+                        }
+                    }
+                }
+            }
+            WebSocketClient ws = getClient(scheme, {"timeout": timeout_ms, "logger": logger});
+            constructed_us = clock_get_monotonic_us() - start;
+            err = connect(ws);
+            returned_us = clock_get_monotonic_us() - start;
+            checkTimeout(scheme, err, "connect");
             if (scheme == "wss") {
                 # Each notifier wait is bounded by the request's remaining time (qore#7694).
                 # The previous wait had ended before this budget was chosen. The current wait's start_ms is
@@ -187,9 +250,11 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             # the timeout, not the connect timeout of 30 s, ended it, as the description that checkTimeout() checks says
             # (no upper bound on the time: qore#6535); the monotonic clock, which a step of the wall clock does not
             # move, shows that the connect waited for its timeout
-            int elapsed_us = clock_get_monotonic_us() - start;
+            elapsed_us = clock_get_monotonic_us() - start;
+            wall_us = get_epoch_microseconds(now_us()) - wall_start;
             assertGe(900000, elapsed_us, scheme + ": the connect waited for its timeout");
             assertFalse(ws.isOpen(), scheme + ": the client is not connected");
+            checked = True;
         }
     }
 

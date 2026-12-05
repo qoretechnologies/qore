@@ -54,7 +54,7 @@ public class UnbounceSubAccountDataType inherits HashDataType {
                 "type": SoftDateOrNothingType,
             },
             "domains_count": {
-                "display_name": "Domains Count",
+                "display_name": "Domains count",
                 "short_desc": "Number of domains",
                 "desc": "The number of domains associated with this sub-account",
                 "type": SoftIntOrNothingType,

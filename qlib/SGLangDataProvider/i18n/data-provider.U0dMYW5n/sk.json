@@ -416,7 +416,7 @@
           "message": "Nástroj – výsledok volania nástroja"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID volania nástroja"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Vyžadované, keď je `role` nastavené na `tool` — identifikuje, ktoré z predchádzajúcich správ asistenta s `tool_calls` je táto správa vrátením výsledku."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Volania nástrojov"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Zoznam volaní nástrojov vydaných asistentom. Prítomné len v správach asistenta, ktoré si vybrali vykonať nástroj."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Volanie funkcie"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Haš s `name` (reťazec) a `arguments` (JSON-zašifrovaný reťazec), ktorý opisuje funkciu, ktorú model chce zavolať."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID volania nástroja"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Obmedziť vzorkovanie na K najpravdepodobnejších nasledujúcich tokenov. Rozšírenie špecifické pre SGLang k API OpenAI chat; užitočné na zníženie šumu tokenov s nízkou pravdepodobnosťou. Nastavte na `-1` alebo vynechajte pre deaktiváciu."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Penalizácia frekvencie"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Penalizuje tokeny na základe toho, ako často sa už objavili vo výstupe. Rozsah `-2.0` až `2.0`. Kladné hodnoty znižujú doslovné opakovanie."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Penalizácia prítomnosti"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Penalizuje tokeny, ktoré sa už objavili vo výstupe, bez ohľadu na frekvenciu. Rozsah `-2.0` až `2.0`. Kladné hodnoty podporujú tematickú rozmanitosť."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Zoznam definícií nástrojov, ktoré môže model vyvolať. Každá položka je haš s poľom `type` (`function`) a hašom `function` obsahujúcim `name`, `description` a objekt `parameters` typu JSON schema.\n\n**Príklad**:\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Výber nástroja"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Konvertuje textové vstupy na vkladacie vektory (embeddingy) pomocou lokálneho modelu SGLang prostredníctvom koncového bodu `/v1/embeddings` kompatibilného s OpenAI.\n\nServer SGLang musí byť nakonfigurovaný s modelom vkladania (napr. `bge-m3`).\n\n**Príklady použitia**:\n- Napĺňanie vektorového indexu RAG pomocou lokálnej inferencie\n- On-premise sémantické vyhľadávanie bez závislosti od cloudu"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Vstupný text"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Používa natívny koncový bod `/generate` služby SGLang s obmedzeným dekódovaním – je zaručené, že model vygeneruje výstup zodpovedajúci schéme JSON, vzoru regex alebo gramatike EBNF.\n\nTým sa eliminujú slučky opakovaných pokusov bežné pri vynucovaní schém v štýle OpenAI, pretože obmedzenia sa uplatňujú v kroku vzorkovania tokenov, nie dodatočne.\n\n**Príklady použitia**:\n- Extrakcia typovaných polí (faktúry, účtenky, zmluvy) so zaručenou zhodou so schémou\n- Klasifikačné úlohy, kde výstup musí byť presne jeden z N štítkov\n- Generovanie argumentov volania nástrojov, kde argumenty musia zodpovedať presnej štruktúre\n\nZadajte presne jedno z `json_schema`, `regex` alebo `ebnf` na obmedzenie výstupu."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "Text promptu"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Nespracovaný prompt (alebo prompty), ktorý sa má odoslať modelu. Môže to byť jeden reťazec alebo zoznam reťazcov pre dávkové dokončenie.\n\nNa rozdiel od koncového bodu chatu, `/generate` nepoužíva šablónu chatu – text sa tokenizuje a posiela priamo do modelu. Všetky značky rolí alebo formátovanie, ktoré model očakáva, uveďte sami.\n\n**Príklad**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "Obmedzenie schémou JSON"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Praktické pole zlúčené do `sampling_params.json_schema`.\n\nSchéma JSON, serializovaná ako reťazec, ktorej výstup zaručene zodpovedá. SGLang vynucuje schému na úrovni vzorkovania tokenov, takže výstup je **vždy** platný JSON zodpovedajúci schéme – žiadne chyby pri analýze, žiadne opakované pokusy.\n\n**Príklad** (extrakcia celkovej sumy faktúry):\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\nVzájomne sa vylučuje s `regex`, `ebnf` a `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "Obmedzenie regulárnym výrazom"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Praktické pole zlúčené do `sampling_params.regex`.\n\nRegulárny výraz, ktorému generovaný výstup zaručene zodpovedá. Užitočné pre presnú extrakciu jednotlivých hodnôt (dátumy, identifikátory, klasifikácie).\n\n**Príklad** (klasifikovať presne ako jeden z troch štítkov):\n`\"^(positive|negative|neutral)$\"`\n\nVzájomne sa vylučuje s `json_schema`, `ebnf` a `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "Obmedzenie gramatikou EBNF"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Praktické pole zlúčené do `sampling_params.temperature`.\n\n- `0.0` — deterministické (greedy dekódovanie; odporúčané pre extrakčné úlohy)\n- `0.7` — vyvážené\n- `1.0`+ — rôznorodejší výstup"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "Maximálny počet nových tokenov"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Praktické pole zlúčené do `sampling_params.max_new_tokens`. Maximálny počet tokenov na vygenerovanie. Zvýšte pre dlhší výstup; znížte pre obmedzenie nákladov."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "Vstupné ID tokenov"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Alternatíva k `text` – odovzdajte priamo predtokenizovaný zoznam celočíselných ID tokenov. Užitočné, keď ste už tokenizér spustili sami a chcete preskočiť opätovnú tokenizáciu. Zadajte presne jedno z `text` alebo `input_ids`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "Parametre vzorkovania"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Keď je nastavené `True`, server streamuje čiastočný výstup ako Server-Sent Events namiesto vrátenia jedinej odpovede. Väčšina tokov akcií očakáva nestreamovanú odpoveď; povoľte len pri pripájaní ku konzumentovi streamovania."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "Vrátiť logaritmické pravdepodobnosti"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Keď je nastavené `True`, pole `meta_info` odpovede obsahuje logaritmické pravdepodobnosti jednotlivých tokenov. Užitočné na kalibráciu a odhad istoty; zväčšuje veľkosť odpovede."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "Počiatočná dĺžka logaritmickej pravdepodobnosti"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Offset tokenu, od ktorého sa začína hlásenie logaritmických pravdepodobností. Použite `-1` na hlásenie od prvého vygenerovaného tokenu ďalej (typické). Nemá žiadny účinok, pokiaľ `return_logprob` nie je `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "Počet najlepších logaritmických pravdepodobností"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Pre každý vygenerovaný token zahrnúť N najlepších alternatívnych tokenov a ich logaritmické pravdepodobnosti. Nemá žiadny účinok, pokiaľ `return_logprob` nie je `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "Vrátiť text v logaritmických pravdepodobnostiach"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

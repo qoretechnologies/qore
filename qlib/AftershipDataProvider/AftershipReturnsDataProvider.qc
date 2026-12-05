@@ -27,7 +27,7 @@ public namespace AftershipDataProvider {
 #! Search options for listing returns
 public const AftershipReturnsSearchOptions = {
     "approval_status": <DataProviderOptionInfo>{
-        "display_name": "Approval Status",
+        "display_name": "Approval status",
         "short_desc": "Filter by approval status",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Filter returns by approval status",
@@ -55,23 +55,23 @@ public const AftershipReturnsSearchOptions = {
             <AllowedValueInfo>{"value": "exchange", "display_name": "Exchange"},
             <AllowedValueInfo>{"value": "refund", "display_name": "Refund"},
             <AllowedValueInfo>{"value": "upsell", "display_name": "Upsell"},
-            <AllowedValueInfo>{"value": "store_credit", "display_name": "Store Credit"},
+            <AllowedValueInfo>{"value": "store_credit", "display_name": "Store credit"},
         ),
     },
     "return_method": <DataProviderOptionInfo>{
-        "display_name": "Return Method",
+        "display_name": "Return method",
         "short_desc": "Filter by return method",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Filter returns by shipping method",
         "allowed_values": (
             <AllowedValueInfo>{"value": "happy_returns", "display_name": "Happy Returns"},
-            <AllowedValueInfo>{"value": "retail_reworks", "display_name": "Retail Reworks"},
-            <AllowedValueInfo>{"value": "retailer_label", "display_name": "Retailer Label"},
-            <AllowedValueInfo>{"value": "carrier_pickup", "display_name": "Carrier Pickup"},
-            <AllowedValueInfo>{"value": "customer_courier", "display_name": "Customer Courier"},
-            <AllowedValueInfo>{"value": "in_store", "display_name": "In Store"},
-            <AllowedValueInfo>{"value": "green_return", "display_name": "Green Return"},
-            <AllowedValueInfo>{"value": "carrier_dropoff", "display_name": "Carrier Dropoff"},
+            <AllowedValueInfo>{"value": "retail_reworks", "display_name": "Retail reworks"},
+            <AllowedValueInfo>{"value": "retailer_label", "display_name": "Retailer label"},
+            <AllowedValueInfo>{"value": "carrier_pickup", "display_name": "Carrier pickup"},
+            <AllowedValueInfo>{"value": "customer_courier", "display_name": "Customer courier"},
+            <AllowedValueInfo>{"value": "in_store", "display_name": "In store"},
+            <AllowedValueInfo>{"value": "green_return", "display_name": "Green return"},
+            <AllowedValueInfo>{"value": "carrier_dropoff", "display_name": "Carrier dropoff"},
         ),
     },
     "order_name": <DataProviderOptionInfo>{
@@ -81,13 +81,13 @@ public const AftershipReturnsSearchOptions = {
         "desc": "Filter by order name (e.g., `#1001`)",
     },
     "created_at_min": <DataProviderOptionInfo>{
-        "display_name": "Created After",
+        "display_name": "Created after",
         "short_desc": "Filter by minimum creation date",
         "type": AbstractDataProviderType::get(DateOrNothingType),
         "desc": "Filter returns created after this date",
     },
     "created_at_max": <DataProviderOptionInfo>{
-        "display_name": "Created Before",
+        "display_name": "Created before",
         "short_desc": "Filter by maximum creation date",
         "type": AbstractDataProviderType::get(DateOrNothingType),
         "desc": "Filter returns created before this date",

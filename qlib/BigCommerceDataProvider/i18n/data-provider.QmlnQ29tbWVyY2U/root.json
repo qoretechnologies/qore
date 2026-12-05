@@ -620,8 +620,8 @@
           "message": "Filter by company name"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.Y3VzdG9tZXJfZ3JvdXBfaWQ.display_name": {
-          "source": "Customer Group ID",
-          "message": "Customer Group ID"
+          "source": "Customer group ID",
+          "message": "Customer group ID"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.Y3VzdG9tZXJfZ3JvdXBfaWQ.short_desc": {
           "source": "Filter by customer group",
@@ -644,24 +644,24 @@
           "message": "Filter by exact name"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.bmFtZV9saWtl.display_name": {
-          "source": "Name (Like)",
-          "message": "Name (Like)"
+          "source": "Name (like)",
+          "message": "Name (like)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.bmFtZV9saWtl.short_desc": {
           "source": "Filter by partial name",
           "message": "Filter by partial name"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9jcmVhdGVkX21pbg.display_name": {
-          "source": "Date Created (Min)",
-          "message": "Date Created (Min)"
+          "source": "Date created (min)",
+          "message": "Date created (min)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9jcmVhdGVkX21pbg.short_desc": {
           "source": "Minimum creation date",
           "message": "Minimum creation date"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9tb2RpZmllZF9taW4.display_name": {
-          "source": "Date Modified (Min)",
-          "message": "Date Modified (Min)"
+          "source": "Date modified (min)",
+          "message": "Date modified (min)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9tb2RpZmllZF9taW4.short_desc": {
           "source": "Minimum modification date",
@@ -788,8 +788,8 @@
           "message": "City name"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.short_desc": {
           "source": "State or province",
@@ -1024,8 +1024,8 @@
           "message": "City name"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.display_name": {
-          "source": "State/Province",
-          "message": "State/Province"
+          "source": "State/province",
+          "message": "State/province"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.short_desc": {
           "source": "State or province",
@@ -1244,8 +1244,8 @@
           "message": "ID of the product brand"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
-          "message": "Is Visible"
+          "source": "Is visible",
+          "message": "Is visible"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.short_desc": {
           "source": "Storefront visibility",
@@ -1256,8 +1256,8 @@
           "message": "Whether the product is visible on the storefront"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.display_name": {
-          "source": "Inventory Level",
-          "message": "Inventory Level"
+          "source": "Inventory level",
+          "message": "Inventory level"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.short_desc": {
           "source": "Inventory level",
@@ -1268,8 +1268,8 @@
           "message": "Current inventory level"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.display_name": {
-          "source": "Inventory Tracking",
-          "message": "Inventory Tracking"
+          "source": "Inventory tracking",
+          "message": "Inventory tracking"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.short_desc": {
           "source": "Inventory tracking method",
@@ -1316,8 +1316,8 @@
           "message": "Refurbished product"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.display_name": {
-          "source": "Cost Price",
-          "message": "Cost Price"
+          "source": "Cost price",
+          "message": "Cost price"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.short_desc": {
           "source": "Cost price",
@@ -1328,8 +1328,8 @@
           "message": "Cost price of the product"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.display_name": {
-          "source": "Retail Price",
-          "message": "Retail Price"
+          "source": "Retail price",
+          "message": "Retail price"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.short_desc": {
           "source": "Retail price (MSRP)",
@@ -1480,8 +1480,8 @@
           "message": "ID of the product brand"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
-          "message": "Is Visible"
+          "source": "Is visible",
+          "message": "Is visible"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.short_desc": {
           "source": "Storefront visibility",
@@ -1492,8 +1492,8 @@
           "message": "Whether the product is visible on the storefront"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.display_name": {
-          "source": "Inventory Level",
-          "message": "Inventory Level"
+          "source": "Inventory level",
+          "message": "Inventory level"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.short_desc": {
           "source": "Inventory level",
@@ -1528,8 +1528,8 @@
           "message": "Refurbished product"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.display_name": {
-          "source": "Inventory Tracking",
-          "message": "Inventory Tracking"
+          "source": "Inventory tracking",
+          "message": "Inventory tracking"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.short_desc": {
           "source": "Inventory tracking method",
@@ -1576,8 +1576,8 @@
           "message": "Available for pre-order"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfZmVhdHVyZWQ.display_name": {
-          "source": "Is Featured",
-          "message": "Is Featured"
+          "source": "Is featured",
+          "message": "Is featured"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfZmVhdHVyZWQ.short_desc": {
           "source": "Featured product",
@@ -1588,8 +1588,8 @@
           "message": "Whether the product is featured"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.display_name": {
-          "source": "Cost Price",
-          "message": "Cost Price"
+          "source": "Cost price",
+          "message": "Cost price"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.short_desc": {
           "source": "Cost price",
@@ -1600,8 +1600,8 @@
           "message": "Cost price of the product"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.display_name": {
-          "source": "Retail Price",
-          "message": "Retail Price"
+          "source": "Retail price",
+          "message": "Retail price"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.short_desc": {
           "source": "Retail price (MSRP)",
@@ -1700,8 +1700,8 @@
           "message": "Filter by exact name"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.bmFtZV9saWtl.display_name": {
-          "source": "Name (Like)",
-          "message": "Name (Like)"
+          "source": "Name (like)",
+          "message": "Name (like)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.bmFtZV9saWtl.short_desc": {
           "source": "Filter by partial name",
@@ -1760,16 +1760,16 @@
           "message": "Filter by category IDs"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
-          "message": "Is Visible"
+          "source": "Is visible",
+          "message": "Is visible"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.aXNfdmlzaWJsZQ.short_desc": {
           "source": "Filter by visibility",
           "message": "Filter by visibility"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.ZGF0ZV9tb2RpZmllZF9taW4.display_name": {
-          "source": "Date Modified (Min)",
-          "message": "Date Modified (Min)"
+          "source": "Date modified (min)",
+          "message": "Date modified (min)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.ZGF0ZV9tb2RpZmllZF9taW4.short_desc": {
           "source": "Minimum modification date",
@@ -1916,8 +1916,8 @@
           "message": "Array of tag strings for categorization"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
-          "message": "Is Published"
+          "source": "Is published",
+          "message": "Is published"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.short_desc": {
           "source": "Publish the post",
@@ -1952,8 +1952,8 @@
           "message": "Author name of the blog post"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.display_name": {
-          "source": "Thumbnail Path",
-          "message": "Thumbnail Path"
+          "source": "Thumbnail path",
+          "message": "Thumbnail path"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.short_desc": {
           "source": "Thumbnail image path",
@@ -1964,8 +1964,8 @@
           "message": "Path to the thumbnail image"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Meta Description",
-          "message": "Meta Description"
+          "source": "Meta description",
+          "message": "Meta description"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.short_desc": {
           "source": "SEO description",
@@ -1976,8 +1976,8 @@
           "message": "SEO meta description"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.display_name": {
-          "source": "Meta Keywords",
-          "message": "Meta Keywords"
+          "source": "Meta keywords",
+          "message": "Meta keywords"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.short_desc": {
           "source": "SEO keywords",
@@ -2000,8 +2000,8 @@
           "message": "Retrieve a single blog post by ID from BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.Z2V0LWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
-          "message": "Blog Post ID"
+          "source": "Blog post ID",
+          "message": "Blog post ID"
         },
         "app.QmlnQ29tbWVyY2U.action.Z2V0LWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
           "source": "The blog post to retrieve",
@@ -2024,8 +2024,8 @@
           "message": "Update an existing blog post in BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
-          "message": "Blog Post ID"
+          "source": "Blog post ID",
+          "message": "Blog post ID"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
           "source": "The blog post to update",
@@ -2084,8 +2084,8 @@
           "message": "Array of tag strings for categorization"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
-          "message": "Is Published"
+          "source": "Is published",
+          "message": "Is published"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.short_desc": {
           "source": "Publish the post",
@@ -2120,8 +2120,8 @@
           "message": "Author name of the blog post"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.display_name": {
-          "source": "Thumbnail Path",
-          "message": "Thumbnail Path"
+          "source": "Thumbnail path",
+          "message": "Thumbnail path"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.short_desc": {
           "source": "Thumbnail image path",
@@ -2132,8 +2132,8 @@
           "message": "Path to the thumbnail image"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Meta Description",
-          "message": "Meta Description"
+          "source": "Meta description",
+          "message": "Meta description"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.short_desc": {
           "source": "SEO description",
@@ -2144,8 +2144,8 @@
           "message": "SEO meta description"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.display_name": {
-          "source": "Meta Keywords",
-          "message": "Meta Keywords"
+          "source": "Meta keywords",
+          "message": "Meta keywords"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.short_desc": {
           "source": "SEO keywords",
@@ -2168,8 +2168,8 @@
           "message": "Delete a blog post from BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.ZGVsZXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
-          "message": "Blog Post ID"
+          "source": "Blog post ID",
+          "message": "Blog post ID"
         },
         "app.QmlnQ29tbWVyY2U.action.ZGVsZXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
           "source": "The blog post to delete",
@@ -2192,8 +2192,8 @@
           "message": "Search for specific blog posts or list all blog posts in BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWJsb2ctcG9zdHM.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
-          "message": "Is Published"
+          "source": "Is published",
+          "message": "Is published"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWJsb2ctcG9zdHM.option.aXNfcHVibGlzaGVk.short_desc": {
           "source": "Filter by published status",
@@ -2344,8 +2344,8 @@
           "message": "Partially Refunded"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c3RhZmZfbm90ZXM.display_name": {
-          "source": "Staff Notes",
-          "message": "Staff Notes"
+          "source": "Staff notes",
+          "message": "Staff notes"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c3RhZmZfbm90ZXM.short_desc": {
           "source": "Internal staff notes",
@@ -2356,8 +2356,8 @@
           "message": "Internal staff notes for the order"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbWVzc2FnZQ.display_name": {
-          "source": "Customer Message",
-          "message": "Customer Message"
+          "source": "Customer message",
+          "message": "Customer message"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbWVzc2FnZQ.short_desc": {
           "source": "Customer message",
@@ -2480,48 +2480,48 @@
           "message": "Partially Refunded"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfY3JlYXRlZA.display_name": {
-          "source": "Min Date Created",
-          "message": "Min Date Created"
+          "source": "Min date created",
+          "message": "Min date created"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfY3JlYXRlZA.short_desc": {
           "source": "Minimum creation date",
           "message": "Minimum creation date"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X2RhdGVfY3JlYXRlZA.display_name": {
-          "source": "Max Date Created",
-          "message": "Max Date Created"
+          "source": "Max date created",
+          "message": "Max date created"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X2RhdGVfY3JlYXRlZA.short_desc": {
           "source": "Maximum creation date",
           "message": "Maximum creation date"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfbW9kaWZpZWQ.display_name": {
-          "source": "Min Date Modified",
-          "message": "Min Date Modified"
+          "source": "Min date modified",
+          "message": "Min date modified"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfbW9kaWZpZWQ.short_desc": {
           "source": "Minimum modification date",
           "message": "Minimum modification date"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX3RvdGFs.display_name": {
-          "source": "Min Total",
-          "message": "Min Total"
+          "source": "Min total",
+          "message": "Min total"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX3RvdGFs.short_desc": {
           "source": "Minimum order total",
           "message": "Minimum order total"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X3RvdGFs.display_name": {
-          "source": "Max Total",
-          "message": "Max Total"
+          "source": "Max total",
+          "message": "Max total"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X3RvdGFs.short_desc": {
           "source": "Maximum order total",
           "message": "Maximum order total"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.aXNfZGVsZXRlZA.display_name": {
-          "source": "Is Deleted",
-          "message": "Is Deleted"
+          "source": "Is deleted",
+          "message": "Is deleted"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.aXNfZGVsZXRlZA.short_desc": {
           "source": "Filter by deletion status",
@@ -2636,8 +2636,8 @@
           "message": "Tracking number for the shipment"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
-          "message": "Shipping Method"
+          "source": "Shipping method",
+          "message": "Shipping method"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
           "source": "Shipping method",
@@ -2648,8 +2648,8 @@
           "message": "Name of the shipping method"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
-          "message": "Shipping Provider"
+          "source": "Shipping provider",
+          "message": "Shipping provider"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
           "source": "Shipping provider",
@@ -2660,8 +2660,8 @@
           "message": "Name of the shipping provider"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.display_name": {
-          "source": "Tracking Carrier",
-          "message": "Tracking Carrier"
+          "source": "Tracking carrier",
+          "message": "Tracking carrier"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.short_desc": {
           "source": "Tracking carrier",
@@ -2768,8 +2768,8 @@
           "message": "Tracking number for the shipment"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
-          "message": "Shipping Method"
+          "source": "Shipping method",
+          "message": "Shipping method"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
           "source": "Shipping method",
@@ -2780,8 +2780,8 @@
           "message": "Name of the shipping method"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
-          "message": "Shipping Provider"
+          "source": "Shipping provider",
+          "message": "Shipping provider"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
           "source": "Shipping provider",
@@ -2792,8 +2792,8 @@
           "message": "Name of the shipping provider"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.display_name": {
-          "source": "Tracking Carrier",
-          "message": "Tracking Carrier"
+          "source": "Tracking carrier",
+          "message": "Tracking carrier"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.short_desc": {
           "source": "Tracking carrier",

@@ -43,7 +43,7 @@ public class MemcachedCasRequestDataType inherits DataProvider::HashDataType {
             },
             "cas": {
                 "type": IntType,
-                "display_name": "CAS Token",
+                "display_name": "CAS token",
                 "short_desc": "Expected CAS token",
                 "desc": "The CAS token from a previous gets operation. The update only succeeds "
                     "if this matches the current CAS token on the server (optimistic locking)",
@@ -59,7 +59,7 @@ public class MemcachedCasRequestDataType inherits DataProvider::HashDataType {
             },
             "exptime": {
                 "type": IntOrNothingType,
-                "display_name": "Expiration Time",
+                "display_name": "Expiration time",
                 "short_desc": "TTL in seconds",
                 "desc": "Expiration time in seconds",
                 "example_value": 3600,

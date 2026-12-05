@@ -93,7 +93,7 @@ public class PineconeRecordTables {
 
         #! Index-scoped schedule listings with project-wide identities
         const BackupSchedules = <RestSchemaRecordTableInfo>{
-            "name": "backup-schedules", "display_name": "Backup Schedules",
+            "name": "backup-schedules", "display_name": "Backup schedules",
             "short_desc": "Pinecone scheduled backups",
             "desc": "Manage an index's scheduled backups, including frequency and retention. "
                 "Reads and writes by `schedule_id` use its project-wide identity.",
@@ -106,7 +106,7 @@ public class PineconeRecordTables {
 
         #! Read-only restore job status
         const RestoreJobs = <RestSchemaRecordTableInfo>{
-            "name": "restore-jobs", "display_name": "Restore Jobs", "short_desc": "Pinecone restore jobs",
+            "name": "restore-jobs", "display_name": "Restore jobs", "short_desc": "Pinecone restore jobs",
             "desc": "Read the progress and outcome of restores. Start a restore with **Create Index from Backup**.",
             "list_action": "list-restore-jobs", "get_action": "describe-restore-job", "id_field": "restore_job_id",
             "id_option": "job_id",
@@ -303,9 +303,9 @@ public const PineconeSparseVectorType = new PineconeSparseVectorDataType();
 public class PineconeVectorFieldsDataType inherits HashDataType {
     private {
         const Fields = {
-            "values": {"display_name": "Vector Values", "desc": "The dense vector components.",
+            "values": {"display_name": "Vector values", "desc": "The dense vector components.",
                 "type": AbstractDataProviderType::get(new Type("*list<float>")), "example_value": (0.1, 0.2)},
-            "sparseValues": {"display_name": "Sparse Values", "desc": "Sparse vector indices and values.",
+            "sparseValues": {"display_name": "Sparse values", "desc": "Sparse vector indices and values.",
                 "type": PineconeSparseVectorType.getOrNothingType()},
             "metadata": {"display_name": "Metadata", "desc": "User metadata for filtering, such as "
                 "`metadata.category` or `metadata.year`.", "type": AutoHashOrNothingType,
@@ -324,7 +324,7 @@ public const PineconeVectorFieldsType = new PineconeVectorFieldsDataType();
 public class PineconeDocumentFieldsDataType inherits HashDataType {
     public {
         const Fields = {
-            "fields": {"display_name": "Document Fields", "short_desc": "User-defined document fields",
+            "fields": {"display_name": "Document fields", "short_desc": "User-defined document fields",
                 "desc": "The document's schema fields and metadata, keyed by field name. "
                     "Use paths such as `fields.title` in searches.",
                 "type": AutoHashOrNothingType, "example_value": {"title": "Quarterly report", "category": "finance"}},

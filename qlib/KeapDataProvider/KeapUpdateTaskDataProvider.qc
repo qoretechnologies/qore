@@ -38,7 +38,7 @@ public class KeapUpdateTaskRequestDataType inherits HashDataType {
             },
             "assigned_to_user_id": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned User ID",
+                "display_name": "Assigned user ID",
                 "short_desc": "The assigned user",
                 "desc": "The new assigned user ID for the task",
             },
@@ -97,7 +97,7 @@ public class KeapUpdateTaskRequestDataType inherits HashDataType {
             },
             "remind_time_mins": {
                 "type": IntOrNothingType,
-                "display_name": "Reminder Minutes",
+                "display_name": "Reminder minutes",
                 "short_desc": "Minutes before reminder",
                 "desc": "Number of minutes before the start time to send a reminder",
                 "allowed_values": (

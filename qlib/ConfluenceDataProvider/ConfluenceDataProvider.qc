@@ -71,7 +71,7 @@ public class ConfluenceDataProvider inherits RestSchemaActions::RestSchemaAction
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "An OAuth2 access token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An OAuth2 access token, sent as a bearer token",
@@ -96,7 +96,7 @@ public class ConfluenceDataProvider inherits RestSchemaActions::RestSchemaAction
                 "desc": "The Atlassian account email address to use with an API token",
             },
             "password": <DataProviderOptionInfo>{
-                "display_name": "API Token",
+                "display_name": "API token",
                 "short_desc": "An API token, used with the account email",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "An API token created at **id.atlassian.com > Security > API tokens**",

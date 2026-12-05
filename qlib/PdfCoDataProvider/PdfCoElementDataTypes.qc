@@ -38,14 +38,14 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
             },
             "x": {
                 "type": SoftFloatType,
-                "display_name": "X Position",
+                "display_name": "X position",
                 "short_desc": "Horizontal position in points",
                 "desc": "Horizontal position in points from the left edge",
                 "required": True,
             },
             "y": {
                 "type": SoftFloatType,
-                "display_name": "Y Position",
+                "display_name": "Y position",
                 "short_desc": "Vertical position in points",
                 "desc": "Vertical position in points from the top edge",
                 "required": True,
@@ -64,13 +64,13 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
             },
             "size": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Font Size",
+                "display_name": "Font size",
                 "short_desc": "Font size in points",
                 "desc": "Font size in points (default: `12`)",
             },
             "fontName": {
                 "type": StringOrNothingType,
-                "display_name": "Font Name",
+                "display_name": "Font name",
                 "short_desc": "Font name",
                 "desc": "Font name (default: `Arial`)",
             },
@@ -129,7 +129,7 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
             },
             "RotationAngle": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Rotation Angle",
+                "display_name": "Rotation angle",
                 "short_desc": "Rotation in degrees",
                 "desc": "Rotation angle in degrees (default: `0`)",
             },
@@ -141,7 +141,7 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
             },
             "type": {
                 "type": StringOrNothingType,
-                "display_name": "Annotation Type",
+                "display_name": "Annotation type",
                 "short_desc": "Type of annotation",
                 "desc": "Type of annotation to add",
                 "allowed_values": (
@@ -150,11 +150,11 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
                         "desc": "Plain text",
                     },
                     <AllowedValueInfo>{
-                        "value": "TextField", "display_name": "Text Field",
+                        "value": "TextField", "display_name": "Text field",
                         "desc": "Single-line text input field",
                     },
                     <AllowedValueInfo>{
-                        "value": "TextFieldMultiline", "display_name": "Multi-line Text Field",
+                        "value": "TextFieldMultiline", "display_name": "Multi-line text field",
                         "desc": "Multi-line text input field",
                     },
                     <AllowedValueInfo>{
@@ -162,7 +162,7 @@ public class PdfCoTextAnnotationDataType inherits HashDataType {
                         "desc": "Unchecked checkbox",
                     },
                     <AllowedValueInfo>{
-                        "value": "CheckboxChecked", "display_name": "Checked Checkbox",
+                        "value": "CheckboxChecked", "display_name": "Checked checkbox",
                         "desc": "Pre-checked checkbox",
                     },
                 ),
@@ -188,14 +188,14 @@ public class PdfCoImageAnnotationDataType inherits HashDataType {
             },
             "x": {
                 "type": SoftFloatType,
-                "display_name": "X Position",
+                "display_name": "X position",
                 "short_desc": "Horizontal position in points",
                 "desc": "Horizontal position in points from the left edge",
                 "required": True,
             },
             "y": {
                 "type": SoftFloatType,
-                "display_name": "Y Position",
+                "display_name": "Y position",
                 "short_desc": "Vertical position in points",
                 "desc": "Vertical position in points from the top edge",
                 "required": True,
@@ -268,32 +268,32 @@ public class PdfCoFormFieldTitleDataType inherits HashDataType {
         const Fields = {
             "text": {
                 "type": StringType,
-                "display_name": "Title Text",
+                "display_name": "Title text",
                 "short_desc": "Label text to display",
                 "desc": "Label text to display above the form field",
                 "required": True,
             },
             "x": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "X Position",
+                "display_name": "X position",
                 "short_desc": "Custom horizontal position",
                 "desc": "Custom horizontal position in points (default: same as the field)",
             },
             "y": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Y Position",
+                "display_name": "Y position",
                 "short_desc": "Custom vertical position",
                 "desc": "Custom vertical position in points (default: above the field)",
             },
             "size": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Font Size",
+                "display_name": "Font size",
                 "short_desc": "Font size in points",
                 "desc": "Font size in points (default: `12`)",
             },
             "fontName": {
                 "type": StringOrNothingType,
-                "display_name": "Font Name",
+                "display_name": "Font name",
                 "short_desc": "Font name",
                 "desc": "Font name (default: `Arial`)",
             },
@@ -341,17 +341,17 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": StringType,
-                "display_name": "Field Type",
+                "display_name": "Field type",
                 "short_desc": "Type of form field",
                 "desc": "Type of form field to create",
                 "required": True,
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "value": "TextField", "display_name": "Text Field",
+                        "value": "TextField", "display_name": "Text field",
                         "desc": "Single-line text input",
                     },
                     <AllowedValueInfo>{
-                        "value": "TextFieldMultiline", "display_name": "Multi-line Text Field",
+                        "value": "TextFieldMultiline", "display_name": "Multi-line text field",
                         "desc": "Multi-line text input",
                     },
                     <AllowedValueInfo>{
@@ -359,7 +359,7 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
                         "desc": "Unchecked checkbox",
                     },
                     <AllowedValueInfo>{
-                        "value": "CheckboxChecked", "display_name": "Checked Checkbox",
+                        "value": "CheckboxChecked", "display_name": "Checked checkbox",
                         "desc": "Pre-checked checkbox",
                     },
                 ),
@@ -373,14 +373,14 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
             },
             "x": {
                 "type": SoftFloatType,
-                "display_name": "X Position",
+                "display_name": "X position",
                 "short_desc": "Horizontal position in points",
                 "desc": "Horizontal position in points from the left edge",
                 "required": True,
             },
             "y": {
                 "type": SoftFloatType,
-                "display_name": "Y Position",
+                "display_name": "Y position",
                 "short_desc": "Vertical position in points",
                 "desc": "Vertical position in points from the top edge",
                 "required": True,
@@ -407,7 +407,7 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
             },
             "title": {
                 "type": (new PdfCoFormFieldTitleDataType()).getOrNothingType(),
-                "display_name": "Title / Label",
+                "display_name": "Title / label",
                 "short_desc": "Optional text label for the field",
                 "desc": "Optional text label displayed above the form field. "
                     "The label is automatically positioned above the field unless "
@@ -415,13 +415,13 @@ public class PdfCoFormFieldDefinitionDataType inherits HashDataType {
             },
             "size": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Font Size",
+                "display_name": "Font size",
                 "short_desc": "Font size in points",
                 "desc": "Font size in points (default: `12`)",
             },
             "fontName": {
                 "type": StringOrNothingType,
-                "display_name": "Font Name",
+                "display_name": "Font name",
                 "short_desc": "Font name",
                 "desc": "Font name (default: `Arial`)",
             },

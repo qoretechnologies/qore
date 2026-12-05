@@ -480,15 +480,15 @@
           "message": "ID"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.c29ydA.field.ZmllbGQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbnMuZW1haWwubWFya2V0aW5nLnN1cHByZXNzaW9uLnRpbWVzdGFtcA.display_name": {
-          "source": "E-mail Suppression Timestamp",
+          "source": "E-mail suppression timestamp",
           "message": "이메일 차단 타임스탬프"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.c29ydA.field.ZmllbGQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbnMuZW1haWwubWFya2V0aW5nLmxpc3Rfc3VwcHJlc3Npb25zLnRpbWVzdGFtcA.display_name": {
-          "source": "E-mail List Suppression Timestamp",
+          "source": "E-mail list suppression timestamp",
           "message": "이메일 목록 차단 타임스탬프"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "추가 필드"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "검색할 프로필"
         },
         "app.S2xhdml5bw.action.Z2V0X3Byb2ZpbGU.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "추가 필드"
         },
         "app.S2xhdml5bw.action.Z2V0X3Byb2ZpbGU.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "이 사람에 대한 고유 식별자(이메일 대신 시스템 ID로 프로필을 찾을 수 있도록 함)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "사용자 지정 속성"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "표준 시간대 이름입니다. IANA 표준 시간대 데이터베이스의 표준 시간대를 사용하는 것을 권장합니다."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "IP 주소"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.aXA.short_desc": {
@@ -976,7 +976,7 @@
           "message": "이 사람에 대한 고유 식별자(이메일 대신 시스템 ID로 프로필을 찾을 수 있도록 함)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "사용자 지정 속성"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "프로필에 저장할 자체 속성(이름/값 쌍 형태).\n\nKlaviyo는 `$`(으)로 시작하는 속성 이름을 예약해 두고 있습니다."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bWV0YQ.display_name": {
-          "source": "Patch Operations",
+          "source": "Patch operations",
           "message": "패치 작업"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bWV0YQ.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "표준 시간대 이름입니다. IANA 표준 시간대 데이터베이스의 표준 시간대를 사용하는 것을 권장합니다."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "IP 주소"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.aXA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "이 사람에 대한 고유 식별자(이메일 대신 시스템 ID로 프로필을 찾을 수 있도록 함)"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "사용자 지정 속성"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "프로필에 저장할 자체 속성(이름/값 쌍 형태).\n\nKlaviyo는 `$`(으)로 시작하는 속성 이름을 예약해 두고 있습니다."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bWV0YQ.display_name": {
-          "source": "Patch Operations",
+          "source": "Patch operations",
           "message": "패치 작업"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bWV0YQ.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "표준 시간대 이름입니다. IANA 표준 시간대 데이터베이스의 표준 시간대를 사용하는 것을 권장합니다."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "IP 주소"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.aXA.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "목록을 식별할 유용한 이름"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.display_name": {
-          "source": "Opt-in Process",
+          "source": "Opt-in process",
           "message": "수신 동의 절차"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "이 목록을 고유하게 식별하는 기본 키입니다. Klaviyo에서 생성됩니다."
         },
         "app.S2xhdml5bw.action.Z2V0X2xpc3Q.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "추가 필드"
         },
         "app.S2xhdml5bw.action.Z2V0X2xpc3Q.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "목록을 식별할 유용한 이름"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.display_name": {
-          "source": "Opt-in Process",
+          "source": "Opt-in process",
           "message": "수신 동의 절차"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "작업할 세그먼트"
         },
         "app.S2xhdml5bw.action.Z2V0X3NlZ21lbnQ.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "추가 필드"
         },
         "app.S2xhdml5bw.action.Z2V0X3NlZ21lbnQ.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "조건"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "그룹 ID"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.aXNfbWVtYmVy.display_name": {
@@ -2176,7 +2176,7 @@
           "message": "프로필 그룹 구성원"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "그룹 ID"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.aXNfbWVtYmVy.display_name": {
@@ -4832,7 +4832,7 @@
           "message": "조건"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "그룹 ID"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.aXNfbWVtYmVy.display_name": {
@@ -5036,7 +5036,7 @@
           "message": "프로필 그룹 구성원"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "그룹 ID"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.aXNfbWVtYmVy.display_name": {
@@ -8748,7 +8748,7 @@
           "message": "캠페인 메시지"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.display_name": {
-          "source": "Send Strategy",
+          "source": "Send strategy",
           "message": "전송 전략"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.short_desc": {
@@ -8944,7 +8944,7 @@
           "message": "스마트 전송 시간"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.display_name": {
-          "source": "Send Options",
+          "source": "Send options",
           "message": "전송 옵션"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.short_desc": {
@@ -8992,7 +8992,7 @@
           "message": "스마트 전송 사용."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.display_name": {
-          "source": "Tracking Options",
+          "source": "Tracking options",
           "message": "추적 옵션"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.short_desc": {
@@ -9276,7 +9276,7 @@
           "message": "선택적 포함 대상 목록, 기존 포함 대상 오버라이드"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.display_name": {
-          "source": "Send Strategy",
+          "source": "Send strategy",
           "message": "전송 전략"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.short_desc": {
@@ -9472,7 +9472,7 @@
           "message": "스마트 전송 시간"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.display_name": {
-          "source": "Send Options",
+          "source": "Send options",
           "message": "전송 옵션"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.short_desc": {
@@ -9520,7 +9520,7 @@
           "message": "스마트 전송 사용."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.display_name": {
-          "source": "Tracking Options",
+          "source": "Tracking options",
           "message": "추적 옵션"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.short_desc": {
@@ -10384,7 +10384,7 @@
           "message": "이 이벤트에 대한 고유 식별자입니다.\n\nKlaviyo는 이미 확인된 ID가 포함된 두 번째 이벤트를 삭제하므로 안전하게 재시도할 수 있습니다."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2V2ZW50.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "사용자 지정 속성"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2V2ZW50.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -10456,7 +10456,7 @@
           "message": "E.164 형식의 동의 전화번호입니다(예: `+15005550006`).\n\n`profileId`이(가) 이미 전화번호를 보유한 프로필을 지정하지 않는 한 SMS 채널에 필수입니다."
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.display_name": {
-          "source": "SMS Subscription Type",
+          "source": "SMS subscription type",
           "message": "SMS 구독 유형"
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.short_desc": {
@@ -10516,7 +10516,7 @@
           "message": "E.164 형식의 구독 취소 전화번호입니다.\n\n제공 시 SMS 동의가 철회됩니다."
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.display_name": {
-          "source": "SMS Subscription Type",
+          "source": "SMS subscription type",
           "message": "SMS 구독 유형"
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.short_desc": {
