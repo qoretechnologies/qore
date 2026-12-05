@@ -5405,7 +5405,14 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return the token response hash (with @c token_type and @c access_token fields)
 
-            @throw REST-TOKEN-ERROR if the response body is missing or the wrong type
+            @throw REST-TOKEN-ERROR if the custom token endpoint returns a non-2xx HTTP status or if the response
+            body is missing or the wrong type. On a non-2xx HTTP response, \c ex.arg is a hash with keys:
+            - \c status_code (int): the HTTP status code
+            - \c headers (*hash<auto>): the response headers with sensitive headers redacted
+            - \c content_type (*string): the response \c Content-Type header value, if present
+            - \c body (*string): the raw response body text, if present
+            - \c response_body_raw (*data): the raw response body data, if present
+            - \c deserialized_body (auto): present only when \c content_type is JSON and the body parsed as JSON
         */
         private hash<auto> customGetTokenIntern() {
             *string c_method;
@@ -5464,13 +5471,62 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Direct HTTP request via connection manager — no restDoRequest recursion,
             # no OAuth2 auth injection, no REST schema validation
+            hash<string, bool> extra = getSensitiveHeaderSet();
+            on_error {
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
             log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method, get_masked_url(url), c_path);
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True,
                 getCookieRequestOptions());
             if (raw.status_code < 200 || raw.status_code >= 300) {
-                throw "REST-TOKEN-ERROR",
-                    sprintf("HTTP %d returned from custom token refresh %s %s",
-                        raw.status_code, c_method, c_path);
+                *string content_type = RestClient::getSingleHeaderValue(raw.headers."content-type");
+                *string raw_str;
+                auto deserialized_body;
+                bool has_deserialized = False;
+                *string body_msg;
+                if (raw.body.val()) {
+                    raw_str = raw.body.typeCode() == NT_BINARY
+                        ? raw.body.toString("UTF-8")
+                        : string(raw.body);
+                    string media_type = content_type ? trim(content_type.split(";")[0]).lwr() : "";
+                    bool is_json = media_type == MimeTypeJson || media_type == "text/json"
+                        || media_type =~ /^application\/[^\s\/;]+\+json$/;
+                    if (is_json) {
+                        try {
+                            deserialized_body = parse_json(raw_str);
+                            has_deserialized = True;
+                            if (deserialized_body.typeCode() == NT_HASH
+                                    && deserialized_body.message.typeCode() == NT_STRING
+                                    && deserialized_body.message.val()) {
+                                body_msg = deserialized_body.message;
+                            } else if (deserialized_body.typeCode() == NT_STRING && deserialized_body.val()) {
+                                body_msg = deserialized_body;
+                            }
+                        } catch () {
+                            # leave deserialized_body unset when JSON parsing fails
+                        }
+                    }
+                    if (!body_msg.val()) {
+                        body_msg = trim(raw_str);
+                    }
+                }
+                string err_desc = sprintf("HTTP %d returned from custom token refresh %s %s",
+                    raw.status_code, c_method, c_path);
+                if (body_msg.val()) {
+                    err_desc += sprintf(": %s", body_msg);
+                }
+                hash<auto> err_arg = {
+                    "status_code": raw.status_code,
+                    "headers": raw.headers,
+                    "content_type": content_type,
+                    "body": raw_str,
+                    "response_body_raw": raw.body,
+                };
+                if (has_deserialized) {
+                    err_arg.deserialized_body = deserialized_body;
+                }
+                throw "REST-TOKEN-ERROR", err_desc, err_arg;
             }
 
             string token_text;
