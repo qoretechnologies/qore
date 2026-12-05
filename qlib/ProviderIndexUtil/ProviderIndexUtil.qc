@@ -5255,7 +5255,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             return;
         }
         # a file name of the index, with no directory separator
-        string name = path.substr(prefix.size());
+        string name = path.substr(prefix.length());
         if (name =~ /^qore-[-A-Za-z0-9_.]+\.(yaml|msgpack)$/) {
             return name;
         }
