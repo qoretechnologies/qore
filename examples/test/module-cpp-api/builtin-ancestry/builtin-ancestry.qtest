@@ -88,6 +88,10 @@ class BuiltinAncestryTest inherits QUnit::Test {
             \abstractResolveSharedTest());
         addTestCase("a class that a published subclass reaches resolved again after it is complete",
             \abstractResolveSharedDeferredTest());
+        addTestCase("a class added to an open class after its subclass was published resolved when it is registered",
+            \abstractBaseLaterSharedTest());
+        addTestCase("a class added to the open parent class of a published class resolved when it is registered",
+            \abstractBaseLaterSharedParentTest());
         addTestCase("a later abstract method implemented with the access of its declaration",
             \lateAbstractAccessTest());
         set_return_value(main());
@@ -1128,6 +1132,42 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertEq("ABSTRACT-CLASS-ERROR", h.a_error);
         assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
         assertEq("RUNTIME-OVERLOAD-ERROR", h.b_m);
+    }
+
+    #! Q, added to the open A after the subclass B of A was published, and resolved before it got Impl, which
+    #! implements the abstract method m() of its first parent class I, is resolved again when it is registered, before
+    #! A: B reaches Q through A, so its methods are not changed (qore#7702)
+    abstractBaseLaterSharedTest() {
+        *hash<auto> h = AncestryProbe::abstractBaseLaterShared(False);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        checkBaseLaterShared(h);
+    }
+
+    #! as above, with Q added to the open parent class P of A, which is published with its subclass B (qore#7702)
+    abstractBaseLaterSharedParentTest() {
+        *hash<auto> h = AncestryProbe::abstractBaseLaterShared(True);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        checkBaseLaterShared(h);
+    }
+
+    private checkBaseLaterShared(hash<auto> h) {
+        assertFalse(h.q_own_m_before);
+        # Q is resolved once, in a copy of its map: only a method created in Q would reach Impl::m()
+        assertEq(1, h.resolutions);
+        assertEq(0, h.writes);
+        assertEq(0, h.refused);
+        assertGt(0, h.unreached);
+        assertFalse(h.q_own_m_after);
+        # Q is abstract, as its lookup of m() finds the abstract declaration of I first
+        assertEq("ABSTRACT-CLASS-ERROR", h.q_error);
+        assertEq("RUNTIME-OVERLOAD-ERROR", h.q_m);
+        # the call of m() on an object of B reaches Impl::m() without a method of Q, and B is concrete accordingly
+        assertEq("", h.b_error);
+        assertEq(42, h.b_m);
     }
 
     #! the abstract method m() that A gets with the later interface I is declared private:internal, and J, which B

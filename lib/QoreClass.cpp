@@ -4032,10 +4032,11 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
     // a class that QoreClass::runtimeResolveAbstractMethods() resolved before it or its ancestors changed (a method
     // added, its relaxed matching set) is resolved again now, before its registered subclasses are completed with its
     // map of abstract methods below, and while the registry still links it to them: a class that a published subclass
-    // reaches is resolved in a copy of its map, without a change to its methods; any other class is resolved
-    // completely, as it is not published yet (qore#7702).  A class that still merges the abstract methods of parent
-    // classes (abstract_deferred) is resolved by its completion instead, which is made before its subclasses are
-    // completed, now or when those parent classes are complete (completeBuiltinData())
+    // reaches (also through a class that it was added to after the subclass was published: subclass_shared, see
+    // markBaseClassShared()) is resolved in a copy of its map, without a change to its methods; any other class is
+    // resolved completely, as it is not published yet (qore#7702).  A class that still merges the abstract methods of
+    // parent classes (abstract_deferred) is resolved by its completion instead, which is made before its subclasses
+    // are completed, now or when those parent classes are complete (completeBuiltinData())
     if (abstract_deferred.empty() && runtimeAbstractResolved()
             && abstract_resolved_gen.load(std::memory_order_acquire) != abstractGenerationSum()) {
         cls->runtimeResolveAbstractMethods();
@@ -9463,7 +9464,7 @@ struct DataRegistry {
             // before the flags are set, which leaves the subclasses registered.  It is made once for each class with
             // registered subclasses, when its data are complete: a chain of n open classes costs O(n^2) once
             if (x->methodsShared()) {
-                x->subclass_shared.store(true, std::memory_order_relaxed);
+                x->setSubclassShared();
                 x->markAncestorsShared();
             }
             std::vector<qore_class_private*>& cl = i->second;
@@ -10273,6 +10274,7 @@ void qore_class_private::addBaseClass(QoreClass* qc, bool virt) {
     //printd(5, "adding %s as base class to %s (virt: %d)\n", qc->priv->name.c_str(), priv->name.c_str(), virt);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, virt));
+    markBaseClassShared(*qc->priv);
 }
 
 void qore_class_private::addBaseClass(QoreClass* qc, ClassAccess access, bool virt) {
@@ -10280,6 +10282,46 @@ void qore_class_private::addBaseClass(QoreClass* qc, ClassAccess access, bool vi
     //printd(5, "adding %s as base class to %s (virt: %d access: %d)\n", qc->priv->name.c_str(), name.c_str(), virt, access);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, access, virt));
+    markBaseClassShared(*qc->priv);
+}
+
+void qore_class_private::markBaseClassShared(qore_class_private& base) {
+    // the conditions of methodsShared(), read without the lock first: a class whose base classes are being added is
+    // used by the thread that builds it only (qore#7703), so the flags of a class that is neither reachable nor
+    // reached through the registry cannot be set meanwhile by another thread, and most classes (all those created
+    // while the library and the modules are initialized) take no lock here
+    if (!isReachable() && !data_parent.load(std::memory_order_acquire)
+            && !subclass_shared.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (&base == this) {
+        return;
+    }
+    DataRegistry& r = data_registry();
+    DataRegistryLock rl(r);
+    bool shared;
+    try {
+        shared = methodsShared();
+    } catch (const std::bad_alloc&) {
+        // the walk of the registered subclasses failed: the base class is already added, so the flags are set as if
+        // a published subclass reached it, which only makes its later resolutions staged (no method is created)
+        shared = true;
+    }
+    if (!shared) {
+        return;
+    }
+    base.setSubclassShared();
+    base.markAncestorsShared();
+}
+
+void qore_class_private::setSubclassShared() noexcept {
+    assert(data_registry_held);
+    // a class is published or completed far more often than the flag changes: it is written only if it is not set,
+    // so that the cache line that it shares with the flags that method lookups read without a lock is not written
+    // again; a relaxed load is enough, as the flag is only written and read with the lock of the registry held
+    if (!subclass_shared.load(std::memory_order_relaxed)) {
+        subclass_shared.store(true, std::memory_order_relaxed);
+    }
 }
 
 void qore_class_private::parseCheckAbstractNew(const QoreProgramLocation* loc) const {
@@ -11141,7 +11183,7 @@ void qore_class_private::markAncestorsShared() noexcept {
     for (auto& i : scl->sml.view()) {
         qore_class_private* p = qore_class_private::get(*i.first);
         if (p != this) {
-            p->subclass_shared.store(true, std::memory_order_relaxed);
+            p->setSubclassShared();
         }
     }
 }

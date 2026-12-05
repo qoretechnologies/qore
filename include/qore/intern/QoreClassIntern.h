@@ -4211,10 +4211,12 @@ public:
     //! in its padding, so that the size of the class's data does not change (#7048)
     mutable std::atomic<int8_t> runtime_all_members_public{-1};
     //! Set when code in other threads can look up and call the methods of the class through a subclass (qore#7702)
-    /** Set for the ancestors of a class when it is published (markReachable()), and for a class whose methods are
-        shared (methodsShared(): the class or one of its registered subclasses is reachable) and for its ancestors when
-        the links of the registry to its subclasses are dropped because its data are complete (DataRegistry::
-        complete()): a published subclass is no longer found in the registry then.  Read by methodsShared(); written
+    /** Set for the ancestors of a class when it is published (markReachable()), for a base class and its ancestors
+        when the base class is added to a class whose methods are shared (markBaseClassShared()), and for a class
+        whose methods are shared (methodsShared(): the class or one of its registered subclasses is reachable) and for
+        its ancestors when the links of the registry to its subclasses are dropped because its data are complete
+        (DataRegistry::complete()): a published subclass is no longer found in the registry then.  Written only when
+        not set (setSubclassShared()).  Read by methodsShared(); written
         and read with the lock of the registry of the data held; in the padding after the flags above, so that the size
         of the class's data does not change
     */
@@ -4298,6 +4300,21 @@ public:
     //! (subclass_shared), as the class is reachable or a published subclass reaches it; the lock of the registry of the
     //! data is held (qore#7702)
     DLLLOCAL void markAncestorsShared() noexcept;
+
+    //! sets subclass_shared if it is not set; the lock of the registry of the data is held (qore#7702)
+    DLLLOCAL void setSubclassShared() noexcept;
+
+    //! records that code in other threads can look up and call the methods of \a base and of its ancestors
+    //! (subclass_shared) if they can do so for this class (methodsShared()), after \a base was added to its base
+    //! classes (qore#7702)
+    /** A base class added to a class whose base classes are not all added, after a subclass of the class was
+        published, is not among the ancestors that markReachable() marked for the subclass, and is not registered with
+        the class in the registry of the data until the class is finalized: it is marked here, so that its resolution
+        when it is registered, or a later one, is staged as well.  Takes the lock of the registry of the data, after
+        the lock of the registry of ancestries is released; the base classes added to \a base later are marked when
+        they are added, as \a base is then shared.
+    */
+    DLLLOCAL void markBaseClassShared(qore_class_private& base);
 
     //! called when a builtin class is committed into a namespace: marks it reachable now, or when the module whose
     //! initialization is running returns from it (issue #6422)
