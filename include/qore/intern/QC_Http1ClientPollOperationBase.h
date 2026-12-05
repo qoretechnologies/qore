@@ -779,6 +779,14 @@ private:
     //! Stream ID of the completed raw streaming action
     int completed_sid = 0;
 
+    //! True while the I/O thread delivers a part of the active request's response that does not end it outside
+    //! stream_lock (qore#8552)
+    bool io_dispatching = false;
+
+    //! The end of the active request (a cancel or a failure of the connection) handed to the I/O thread while it
+    //! delivers a part of the request's response, which it delivers after the part (see endIoDispatch(); qore#8552)
+    QoreHandedOffEnd io_handed_off_end;
+
     //! Active request method (for HEAD / 1xx / 204 / 304 handling)
     std::string active_method;
 
@@ -1138,6 +1146,18 @@ private:
     //! Delivers the response headers to the stream; returns true if they were delivered (a stream is active, and no
     //! exception was raised)
     DLLLOCAL bool dispatchStreamingHeaders(ExceptionSink* xsink);
+    //! Takes the active request's action for a delivery of the I/O thread that does not end its response
+    /** The caller holds stream_lock.  While the delivery is made, a cancel or a failure of the connection that ends the
+        request hands its end to the I/O thread, which delivers it after the delivery with endIoDispatch() (qore#8552).
+
+        @return the action with a reference for the delivery, or nullptr if no request is active
+    */
+    DLLLOCAL AbstractAsyncAction* takeIoDispatchActionLocked();
+    //! Ends a delivery of the I/O thread made with takeIoDispatchActionLocked(), and delivers the end of the request
+    //! that was handed to it during the delivery, if any (qore#8552)
+    /** @return true if an end of the request was handed to the delivery (and delivered now)
+    */
+    DLLLOCAL bool endIoDispatch(ExceptionSink* xsink);
     DLLLOCAL void dispatchStreamingData(const BinaryNode* data, ExceptionSink* xsink);
     //! Delivers the end of the stream after the 101 response to a streamed request that asked for an upgrade
     /** A 101 response has no content (RFC 9110 section 15.2), and what follows it on the connection is the data of

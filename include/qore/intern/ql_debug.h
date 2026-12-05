@@ -650,6 +650,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
     //! thread; armed for the server operation's object; qore#8496)
     ServerAbortInner,
+    //! an HTTP/1.1 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header, a part of its body, or the end of the response of a protocol switch) and
+    //! released its lock, before it delivers it; armed for the operation's object (qore#8552)
+    Http1IoDispatch,
+    //! an HTTP/2 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
+    //! the operation's object (qore#8552)
+    Http2IoDispatch,
     //! the number of hold points
     Count,
 };
