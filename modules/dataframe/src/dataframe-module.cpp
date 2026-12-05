@@ -94,8 +94,11 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     DFNS.addSystemClass(initGroupedDataFrameClass(DFNS));
 
 #ifdef DEBUG
+    // Debug-only test hook that mutates process-wide state to simulate an unavailable Arrow Parquet codec;
+    // restricted to QDOM_PROCESS | QDOM_UNCONTROLLED_API so sandboxed Programs cannot reach it (qore#8537)
     DFNS.addBuiltinVariant("dbg_parquet_set_disabled_codec", QoreDataFrameNS::f_dbg_parquet_set_disabled_codec,
-        QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1, stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "codec");
+        QCF_NO_FLAGS, QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 1, stringOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "codec");
 #endif
 
     registerDataFramePluginTypes(ctx, xsink);

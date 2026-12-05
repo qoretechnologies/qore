@@ -444,6 +444,19 @@ static bool qoreParquetCompressionFromName(const std::string& name,
     return true;
 }
 
+//! Returns the canonical Parquet compression codec name for an Arrow compression enum (qore#8537)
+static const char* qoreParquetCanonicalCodecName(parquet::Compression::type compression) {
+    switch (compression) {
+        case parquet::Compression::UNCOMPRESSED: return "none";
+        case parquet::Compression::SNAPPY:       return "snappy";
+        case parquet::Compression::GZIP:         return "gzip";
+        case parquet::Compression::BROTLI:       return "brotli";
+        case parquet::Compression::ZSTD:         return "zstd";
+        case parquet::Compression::LZ4:          return "lz4";
+        default:                                 return "unknown";
+    }
+}
+
 #ifdef DEBUG
 //! Debug hook: simulates a Parquet compression codec being unavailable in Arrow (-1 = none disabled; qore#8537)
 static std::atomic<int> g_disabled_parquet_codec{-1};
@@ -491,9 +504,16 @@ static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWrit
             return false;
         }
         if (!qoreParquetCodecIsAvailable(parsed.compression)) {
-            xsink->raiseException("DATAFRAME-IO-ERROR",
-                "Parquet compression codec '%s' is not available in the linked Apache Arrow library",
-                codec.c_str());
+            const char* canonical = qoreParquetCanonicalCodecName(parsed.compression);
+            if (codec != canonical) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "Parquet compression codec '%s' (%s) is not available in the linked Apache Arrow library",
+                    codec.c_str(), canonical);
+            } else {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "Parquet compression codec '%s' is not available in the linked Apache Arrow library",
+                    codec.c_str());
+            }
             return false;
         }
     }

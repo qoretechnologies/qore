@@ -5,5 +5,9 @@
     @tableofcontents
 
     @section dataframe_3_0 dataframe Module Version 3.0
+    - added @ref DataFrame::DataFrame::getParquetCompressionCodecs() to report the Parquet compression codecs
+      compiled into the linked Apache Arrow library and raised @c DATAFRAME-IO-ERROR before opening output files
+      when an unavailable codec is requested
+      (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>)
     - initial release
 */

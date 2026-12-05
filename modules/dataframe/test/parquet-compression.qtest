@@ -95,8 +95,10 @@ class ParquetCompressionTest inherits QUnit::Test {
         foreach string codec in (DocumentedCompression) {
             if (!inlist(codec, available_codecs)) {
                 string path = tmp.path + DirSep + sprintf("unavail-%s.parquet", codec);
-                assertThrows("DATAFRAME-IO-ERROR",
-                    "^Parquet compression codec '" + codec + "' is not available in the linked Apache Arrow library$",
+                string expected = codec == "lz4_raw"
+                    ? "^Parquet compression codec 'lz4_raw' \\(lz4\\) is not available in the linked Apache Arrow library$"
+                    : "^Parquet compression codec '" + codec + "' is not available in the linked Apache Arrow library$";
+                assertThrows("DATAFRAME-IO-ERROR", expected,
                     \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": codec}),
                     sprintf("unavailable codec %y raises DATAFRAME-IO-ERROR", codec));
                 assertFalse(is_file(path), sprintf("unavailable codec %y writes no file", codec));
@@ -106,8 +108,10 @@ class ParquetCompressionTest inherits QUnit::Test {
         foreach hash<auto> it in (CompressionAliasMap.pairIterator()) {
             if (!inlist(it.value, available_codecs)) {
                 string path = tmp.path + DirSep + sprintf("unavail-alias-%s.parquet", it.key);
+                string arrow_canonical = it.value == "lz4_raw" ? "lz4" : it.value;
                 assertThrows("DATAFRAME-IO-ERROR",
-                    "^Parquet compression codec '" + it.key + "' is not available in the linked Apache Arrow library$",
+                    "^Parquet compression codec '" + it.key + "' \\(" + arrow_canonical
+                        + "\\) is not available in the linked Apache Arrow library$",
                     \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": it.key}),
                     sprintf("unavailable alias %y raises DATAFRAME-IO-ERROR", it.key));
                 assertFalse(is_file(path), sprintf("unavailable alias %y writes no file", it.key));
@@ -116,19 +120,22 @@ class ParquetCompressionTest inherits QUnit::Test {
         }
 
         # On hosts where all codecs are built (e.g. Arrow 23), exercise the same unavailable-codec error path
-        # deterministically via the debug hook
-        if (Option::HAVE_LIBRARY_DEBUGGING && inlist("brotli", available_codecs)) {
+        # deterministically via the debug hook (detected by function existence, not libqore debug flag, so a
+        # debug libqore + release dataframe module skips cleanly rather than throwing NO-FUNCTION)
+        if (exists_function("DataFrame::dbg_parquet_set_disabled_codec") && inlist("brotli", available_codecs)) {
             on_exit call_function("DataFrame::dbg_parquet_set_disabled_codec", NOTHING);
             call_function("DataFrame::dbg_parquet_set_disabled_codec", "brotli");
             list<string> reduced = DataFrame::DataFrame::getParquetCompressionCodecs();
             assertFalse(inlist("brotli", reduced), "disabled codec is omitted from getParquetCompressionCodecs()");
-            foreach string name in (("brotli", "br")) {
-                string path = tmp.path + DirSep + sprintf("sim-%s.parquet", name);
-                assertThrows("DATAFRAME-IO-ERROR",
-                    "^Parquet compression codec '" + name + "' is not available in the linked Apache Arrow library$",
-                    \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": name}),
-                    sprintf("simulated unavailable codec %y raises DATAFRAME-IO-ERROR", name));
-                assertFalse(is_file(path), sprintf("simulated unavailable codec %y writes no file", name));
+            foreach hash<auto> tc in ((
+                {"name": "brotli", "expected": "^Parquet compression codec 'brotli' is not available in the linked Apache Arrow library$"},
+                {"name": "br", "expected": "^Parquet compression codec 'br' \\(brotli\\) is not available in the linked Apache Arrow library$"},
+            )) {
+                string path = tmp.path + DirSep + sprintf("sim-%s.parquet", tc.name);
+                assertThrows("DATAFRAME-IO-ERROR", tc.expected,
+                    \frame.writeParquet(), (path, <DataFrame::ParquetWriteOptions>{"compression": tc.name}),
+                    sprintf("simulated unavailable codec %y raises DATAFRAME-IO-ERROR", tc.name));
+                assertFalse(is_file(path), sprintf("simulated unavailable codec %y writes no file", tc.name));
             }
             tested_any = True;
         }
