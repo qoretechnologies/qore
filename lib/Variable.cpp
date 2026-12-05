@@ -1577,11 +1577,11 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         read_only_resolution(o.read_only_resolution), read_value_only(o.read_value_only),
         weak_target_view(o.weak_target_view), unchanged_lvalue(o.unchanged_lvalue),
         unchanged_lvalue_scan(o.unchanged_lvalue_scan), weak_source_resolution(o.weak_source_resolution),
+        write_rejected(o.write_rejected), member_lvalue_modified(o.member_lvalue_modified),
 #ifdef DEBUG
         removal_path(o.removal_path),
 #endif
-        write_rejected(o.write_rejected),
-        member_lvalue_modified(o.member_lvalue_modified), removal_objects(std::move(o.removal_objects)),
+        removal_objects(std::move(o.removal_objects)),
         removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
         member_lvalue(std::move(o.member_lvalue)),
         registered_write((o.cold_flags & ColdRegisteredWrite) ? o.registered_write : nullptr),
