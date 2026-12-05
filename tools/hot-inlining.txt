@@ -99,6 +99,9 @@ thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
 # the ast rows)
 StatementBlock::execImpl LVListInstantiator::LVListInstantiator
 StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
+# the instantiation of a block's locals (LocalVar::instantiateBlockLocal()), which GCC stopped inlining
+# LocalVarValue::set() into when the unit grew (qore#8470)
+StatementBlock::execImpl LocalVarValue::setInline
 # the source Program of the class of a method that the IR interpreter calls inline, on the path of a recursion of a
 # method or a static method: called out of line, the holder is put in the caller's frame (qore#8170: the growth of
 # the unit made GCC call QoreSourceProgramHolder::set() out of line, 16 bytes more in each of those frames, about 19

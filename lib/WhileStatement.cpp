@@ -80,7 +80,7 @@ WhileStatement::~WhileStatement() {
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE int WhileStatement::execCommon(QoreValue& return_value, ExceptionSink *xsink) {
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     int rc = 0;
 
@@ -117,7 +117,7 @@ QORE_INTERN_ALWAYS_INLINE int WhileStatement::execCommon(QoreValue& return_value
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE int WhileStatement::execCommon(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink) {
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     int rc_state = 0;
 
