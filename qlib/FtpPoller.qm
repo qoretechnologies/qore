@@ -1462,6 +1462,9 @@ public class FtpPoller {
         ++pollcnt;
         bool ret = False;
         foreach string subdir in (path) {
+            if (isStopDisconnect()) {
+                break;
+            }
             get_files = True;
             in_event = False;
             # each poll changes to the absolute directory of the path, so that a relative path is resolved once
@@ -1477,6 +1480,9 @@ public class FtpPoller {
 
                 if (fileEvent(files)) {
                     foreach hash<FtpPollerFileEventInfo> event in (files) {
+                        if (isStopDisconnect()) {
+                            break;
+                        }
                         get_files = True;
                         # remote paths use "/" on every platform
                         event.filepath = subdir == "." ? event.name
