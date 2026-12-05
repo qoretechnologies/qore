@@ -113,7 +113,8 @@ class OperatorRootEffectTest(unittest.TestCase):
         self.assertEqual('PASS: 449 operator effect checks\n', run.stdout)
         self.assertEqual('', run.stderr)
         if os.environ.get('QORE_TEST_VALGRIND') == '1':
-            vg = self.invoke('fixed-valgrind', ['valgrind', '--error-exitcode=99', '--leak-check=full',
+            vg = self.invoke('fixed-valgrind', ['valgrind', '--fair-sched=yes', '--error-exitcode=99',
+                '--leak-check=full',
                 '--show-leak-kinds=definite,indirect,possible', '--errors-for-leak-kinds=definite,indirect,possible',
                 str(binary)])
             self.assertEqual(0, vg.returncode, vg.stderr)
