@@ -5377,10 +5377,18 @@ public:
     DbgAttachFrameTable() : fork_handler(m, QFLR_LEAF, "debug_attach_frames") {
     }
 
-    //! returns the records of the data, which the thread has recorded (the entry is made if it has none)
-    DbgAttachFrames& get(const ThreadLocalProgramData* tlpd) {
+    //! returns the records of the data, with the entry made if it has none: for the thread that records the frames
+    DbgAttachFrames& create(const ThreadLocalProgramData* tlpd) {
         std::lock_guard<std::mutex> g(m);
         return frames[tlpd];
+    }
+
+    //! returns the records of the data, whose entry must exist (create() made it, and remove() has not removed it)
+    DbgAttachFrames& get(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        auto i = frames.find(tlpd);
+        assert(i != frames.end());
+        return i->second;
     }
 
     //! removes the entry of the data
@@ -5438,7 +5446,7 @@ void ThreadLocalProgramData::dbgRecordAttachFrames() {
     if (!recorded.empty()) {
         std::reverse(recorded.begin(), recorded.end());
         // the entry is made before the thread's count changes, so that nothing is left to undo if it cannot be made
-        DbgAttachFrames& frames = dbgAttachFrameTable().get(this);
+        DbgAttachFrames& frames = dbgAttachFrameTable().create(this);
         dbg_attach_frames_registered = true;
         frames = std::move(recorded);
         dbg_attach_frame_count = frames.size();
@@ -5467,11 +5475,13 @@ void ThreadLocalProgramData::dbgReleaseAttachFrames() {
     }
 }
 
-size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
+ThreadLocalProgramData::DbgAttachFlushResult ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink,
+        const QoreStackLocation* match) {
     // the innermost recorded frame still on the call stack; the recorded frames inside it have returned
     size_t live = 0;
+    DbgAttachFlushResult result;
     if (!dbg_attach_frame_count) {
-        return 0;
+        return result;
     }
     // the records stay at their address while this function runs: the entry is removed only with the data
     DbgAttachFrames& frames = dbgAttachFrameTable().get(this);
@@ -5494,7 +5504,15 @@ size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
             dbgFunctionExitIntern(block, rv, xsink);
         }
     }
-    return live;
+    result.live = live;
+    // a frame that is left is compared with the location while the records are at hand: an exit event of the loop
+    // above can detach the debugger, which drops the records
+    if (match && live && frames.size() == live) {
+        const DbgAttachFrame& top = frames.back();
+        result.top_matches = dbgIsAttachFrame(top, match);
+        result.top_block = top.block;
+    }
+    return result;
 }
 
 void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, const StatementBlock* block,
@@ -5508,12 +5526,13 @@ void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, 
         dbgDropAttachFrames(0);
         return;
     }
-    size_t live = dbgFlushReturnedFrames(xsink);
-    if (live && dbgIsAttachFrame(dbgAttachFrameTable().get(this).back(), top)) {
+    // one visit of the table: the flush compares the innermost frame that is left with \a top
+    DbgAttachFlushResult flushed = dbgFlushReturnedFrames(xsink, top);
+    if (flushed.top_matches) {
         if (!block) {
-            block = dbgAttachFrameTable().get(this).back().block;
+            block = flushed.top_block;
         }
-        dbgDropAttachFrames(live - 1);
+        dbgDropAttachFrames(flushed.live - 1);
         if (block) {
             // the debugger gets a copy: the frame's result cannot be changed
             QoreValue rv = val.refSelf();
@@ -5682,9 +5701,9 @@ void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, Qo
         // the exit events of the frames that were running when the debugger attached and ended with an exception
         // since, which are inside this one; a frame of the AST or IR interpreter that was running then makes its own
         // exit event now, also with an exception pending: its record is removed (#6602)
-        size_t live = dbgFlushReturnedFrames(xsink);
-        if (live && dbgIsAttachFrame(dbgAttachFrameTable().get(this).back(), get_runtime_stack_location())) {
-            dbgDropAttachFrames(live - 1);
+        DbgAttachFlushResult flushed = dbgFlushReturnedFrames(xsink, get_runtime_stack_location());
+        if (flushed.top_matches) {
+            dbgDropAttachFrames(flushed.live - 1);
         }
     }
     qore_program_private* pp = pgm->priv;

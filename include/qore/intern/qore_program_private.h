@@ -449,10 +449,24 @@ private:
         }
     }
 
+    //! the result of dbgFlushReturnedFrames()
+    struct DbgAttachFlushResult {
+        //! the number of the recorded frames that are still on the call stack
+        size_t live = 0;
+        //! true if the innermost of them is the location asked about
+        bool top_matches = false;
+        //! the block of the innermost of them, if known, when it is the location asked about
+        const StatementBlock* top_block = nullptr;
+    };
+
     //! makes the exit events of the recorded frames that are no longer on the call stack, innermost first
-    /** @return the number of the recorded frames that are still on the call stack
+    /** The innermost frame that is left is compared with \a match while the records are at hand, so that the caller
+        does not take the table of the records again
+
+        @param match the location that the innermost recorded frame that is left is compared with, if any
     */
-    DLLLOCAL size_t dbgFlushReturnedFrames(ExceptionSink* xsink);
+    DLLLOCAL DbgAttachFlushResult dbgFlushReturnedFrames(ExceptionSink* xsink,
+            const QoreStackLocation* match = nullptr);
 
     //! removes the records after the first \a keep ones and updates the thread's count
     DLLLOCAL void dbgDropAttachFrames(size_t keep);
