@@ -368,6 +368,11 @@ class ModuleIsolationTest inherits QUnit::Test {
         check.
     */
     private requireStandardStreamCopiesOnly(string program) {
+        # the premise is that of isolation, which Qore has only with glibc: with musl a host program has other copy
+        # relocations (ex: __stack_chk_guard on aarch64) and modules are not isolated in any process
+        if (linux_no_glibc) {
+            testSkip("the C library of this system is not glibc, so modules are not isolated in any process");
+        }
         int rc;
         string out = backquote(sprintf("readelf -rW %s 2>&1", quote(program)), \rc);
         if (rc && !TestBuildTools::find_command("readelf")) {

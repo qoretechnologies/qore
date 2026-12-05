@@ -35,6 +35,8 @@
 
 // Public API — SocketPollOperationBase class definition
 #include "qore/SocketPollOperationBase.h"
+#include "qore/QoreThreadLock.h"
+#include "qore/QoreCondition.h"
 
 // Internal-only: QPP class init function
 DLLLOCAL QoreClass* initSocketPollOperationBaseClass(QoreNamespace& qorens);
@@ -90,6 +92,59 @@ DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op,
     aborted operation has ended and is not continued again.
 */
 DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
+
+//! The aborts of the inner operations of a server poll operation (Http2PollOperation, Http3ServerPollOperation;
+//! qore#8496)
+/** The first abort of the operation takes its inner operations under the operation's lock and aborts them once it has
+    released the lock, as their aborts wait for the I/O thread of the socket, which takes the lock when it continues
+    the operation.  Another abort that comes meanwhile returns only once they are aborted (as when the first abort held
+    the lock while it aborted them), unless it runs on an I/O thread of the asynchronous I/O controller, which the
+    first abort can be waiting for: it then returns at once, and the first abort ends the abort of the inner
+    operations.
+*/
+class ServerInnerAbortGate {
+public:
+    //! Ends the aborts of the inner operations that the caller took, whatever happens
+    class End {
+    public:
+        //! @p lock is the server operation's lock, not held by the caller
+        DLLLOCAL End(ServerInnerAbortGate& gate, QoreThreadLock& lock) : gate(gate), lock(lock) {
+        }
+
+        DLLLOCAL ~End() {
+            AutoLocker al(lock);
+            gate.running = false;
+            gate.cond.broadcast();
+        }
+
+    private:
+        ServerInnerAbortGate& gate;
+        QoreThreadLock& lock;
+    };
+
+    //! Records that the caller took the inner operations to abort them; must be called with the operation's lock held
+    DLLLOCAL void startLocked() {
+        assert(!running);
+        running = true;
+    }
+
+    //! Returns true while another caller aborts the inner operations; must be called with the operation's lock held
+    DLLLOCAL bool runningLocked() const {
+        return running;
+    }
+
+    //! Waits until the inner operations that another caller took are aborted, unless the current thread is an I/O
+    //! thread of the asynchronous I/O controller; must be called without @p lock, the operation's lock
+    /** @param lock the server operation's lock
+        @param self the server operation (for the \c "server-abort-wait" debug hold point)
+    */
+    DLLLOCAL void wait(QoreThreadLock& lock, const void* self);
+
+private:
+    QoreCondition cond;
+    //! true while a caller aborts the inner operations that it took
+    bool running = false;
+};
 
 //! Reports the refusal of a nested step to the caller of the outer step (qore_socket_poll_op_continue()), for a wrapper
 //! that makes the nested step with a refusal report of its own; \a terminal tells whether the refusal is terminal (the

@@ -179,6 +179,7 @@ string sub remove_slice(string key) {
         addTestCase("a debugger event in the marking walk of a hash merge", \markWalkHashMergeTest());
         addTestCase("a debugger event in the marking walk of an object merge", \markWalkObjectMergeTest());
         addTestCase("a debugger event after the marking walk of a merge", \markHookHashMergeTest());
+        addTestCase("a debugger event in the wait of the marking walk of an lvalue write", \markWaitLValueTest());
         addTestCase("a debugger event in the read of a pending object for a governed write",
             \governedPendingWriteTest());
         addTestCase("a debugger event in the read of a pending object for a governed merge",
@@ -415,8 +416,9 @@ string sub remove_slice(string key) {
     #! the marking walk of what the host stores in a registered object runs between the note of a watched write and
     #! the store with no lock held; a debugger event of the writing thread there (here: code that the walk runs with
     #! each object that it marks, or that a merge runs after the walk) consumes the note before the value is stored,
-    #! so the write is noted again after the walk.  The write of an lvalue walks with the object's lock held, where no
-    #! code runs
+    #! so the write is noted again after the walk.  The write of an lvalue walks with the object's lock held, where its
+    #! walk runs no code (it releases no value before the store); it runs code only while it waits for the lock of an
+    #! object that the walk reads, with the object's lock released, and notes the write again after the wait
     markWalkSetValueTest() {
         markWalkCase("setvalue", False, sub (HostBox b) {
             # a member write with the C++ API (QoreObject::setValue(), setValueIntern())
@@ -440,6 +442,38 @@ string sub remove_slice(string key) {
             src.v = b;
             w_mark += src;
         });
+    }
+
+    #! the assignment of a member (an lvalue: LValueHelper) whose walk finds the lock of an object that it reads held
+    #! by another thread waits for it with the object's lock released; a debugger event of the writing thread in the
+    #! wait (here: a test's hook) consumes the note before the value is stored, so the write is noted again after it
+    markWaitLValueTest() {
+%ifdef QoreDebug
+        string k = key("mark-lvalue-wait");
+        w_mark = new HostHolder();
+        set_app_registry(k, w_mark);
+        int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "w_mark", "path": ("v",)});
+        on_exit dbg.removeDataBreakpoint(pgm, id);
+        int ran = 0;
+        # the walk takes the lock of the first object that it reads as held by another thread, once
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            int n = 1;
+            n++;
+            ++ran;
+        });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        # an object with members: the walk takes its lock to read them (an empty object has none to read); the test
+        # holds the object: the old value that the debugger gets is a weak reference
+        HostHolder b();
+        w_mark.v = b;
+        assertEq(1, ran, "the code ran in the wait");
+        assertEq(b, w_mark.v);
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked");
+        assertEq(("stop w_mark.v: null -> <HostHolder>",), events(), "noted after the store");
+%else
+        testSkip("debug builds only (dbg_registration_walk_busy(), dbg_registered_write_wait_hook())");
+%endif
     }
 
     markHookHashMergeTest() {

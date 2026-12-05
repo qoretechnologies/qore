@@ -102,6 +102,22 @@ auto sub matches(object o, string m) {
     return o.matches(m + "");
 }
 
+# a method that the IR interpreter's call sites do not run inline (the local of its on_exit handler): a call site that
+# looks it up by name makes the call itself, and records the method found in its dispatch cache (qore#8395, qore#8163)
+class Resolved {
+    string label() {
+        on_exit {
+            string done = "done";
+            done += "";
+        }
+        return "resolved";
+    }
+}
+
+string sub resolved_label(object o) {
+    return o.label();
+}
+
 string sub poly_label(object o) {
     return o.label();
 }
@@ -262,8 +278,12 @@ if (ENV.OMC_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
         }
         return call_function("dbg_get_method_eval_lookup_count") - before;
     };
-    # a method found: no lookup
+    # a method found: no lookup; in the jit and tiered modes, the first call of found_label() runs on the IR tier,
+    # whose call site makes the call that its lookup resolved (A::label() has native code, which it does not run
+    # inline), and the next ones run its native code, which calls the method that the lookup recorded
     printf("lookups: %d\n", count(\found_label(), (new A(),)));
+    # a method that the IR interpreter does not run inline, in every mode: the call site records the method found
+    printf("resolved lookups: %d\n", count(\resolved_label(), (new Resolved(),)));
     # three classes, which the cache holds: no lookup
     printf("polymorphic lookups: %d\n", count(\poly_label(), (new P0(), new P1(), new P2())));
     # six classes, more than the cache holds: the calls of the four classes that it holds make no lookup, those of the

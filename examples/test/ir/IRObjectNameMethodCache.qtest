@@ -114,6 +114,7 @@ class IRObjectNameMethodCacheTest inherits QUnit::Test {
     */
     private checkCounts(string out, string label, int megamorphic = 40) {
         assertRegex("\nlookups: 0\n", out, label);
+        assertRegex("\nresolved lookups: 0\n", out, label);
         assertRegex("\npolymorphic lookups: 0\n", out, label);
         assertRegex("\nmegamorphic lookups: " + megamorphic + "\n", out, label);
         assertRegex("\nstatic lookups: 0\n", out, label);

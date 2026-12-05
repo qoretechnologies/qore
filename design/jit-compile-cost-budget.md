@@ -123,6 +123,17 @@ budget without a second lowering if either of these holds:
 - its cost with the most instructions that the step events save, all added to its largest function, is within the
   limit. The cost is convex in a function's size, so that is the worst case.
 
+Otherwise the code is lowered a second time, in the size reference mode, into a module of its own that is only
+measured and then discarded. The second lowering is the lowering alone: it is not optimized or compiled, so it adds
+the time of a lowering to the compile, not that of a compile. The cut of the PHI operand budget of the exits (below)
+takes it: the closure and method call arguments of `ir/ExitCleanupPhiInputs.qtest` (450 and 150 nested calls) take
+about 0.1 s each for it, against more than 1 s for the native compile of the method's.
+
+`QORE_IR_OPT_STATS` prints the lines of the LLVM lowering of the second lowering with the prefix
+`IR-OPT-LLVM-REFERENCE:` (`IR-OPT-JIT-REFERENCE-LOWERING:` for the `IR-OPT-JIT-LOWERING:` lines;
+`QoreIRToLLVM::llvmStatsPrefix()`), so that the `IR-OPT-LLVM:` lines of a function in one compile are those of the
+code that compiles (`ir/ExitCleanupPhiInputs.qtest`, `ir/JITCleanupFrameCost.qtest`; qore#8143).
+
 The slot simplification below records the instructions that it removes exactly, for each function
 (`SizeReductions::slot_saved`). They are added to the size of each function before its cost is taken, so they do
 not force a second lowering by themselves: with only those reductions, the lowered module with them is the reference;
@@ -132,6 +143,29 @@ that is not defined in the module still lower the code again. `QORE_JIT_CHECK_SI
 lowering for every compile with reductions and, with `QORE_JIT_TIMING`, reports whether each function's reference size
 is its lowered size plus its recorded reductions; debug builds assert it whenever the second lowering is made for a
 module whose reductions are only those of the slots and step events.
+
+## The PHI operands of the exits
+
+A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their number.
+The exit of a function is reached from each of its calls that can raise an exception, and the temporaries, locals and
+iterators that its exits release inline are merged there with one operand for each edge. So the size of a function
+that the budget compares includes these operands over the PHI operand budget of the exits
+(`QORE_JIT_EXIT_CLEANUP_PHI_INPUTS`, 16384 by default; Refs qore#8143): the functions that the cost model was fitted
+on have up to about as many operands, which their measured compile times include. The lowering counts them
+(`exit_phi_inputs`) and gives those over the budget to the JIT's budget with the function attribute
+`QoreIRToLLVM::ExitPhiInputsAttr`, which `qore_jit_module_sizes()` adds to the instructions of the function:
+- the temporaries released inline at the exits (`inlineExitCleanupCalls()`): each times the edges into the exit of its
+  call, once at an exit where several calls release it;
+- the locals and the iterators that the exits release inline (`prepareBoxedExitCleanupArray()`,
+  `prepareIteratorCleanupArray()`): their number times the edges into the exits.
+
+The size reference mode releases inline what the PHI operand budget of the exits
+leaves to calls, so the budget counts the operands of the inline form. The 450
+nested closure call arguments of `qore/stack/CallStackGuard-3.qtest` lower to 51040 instructions (qore#8411 made them
+about 1700 smaller than the 52759 before it, under the level-3 cap of 52000) and have 72032 PHI operands in that form
+(32 temporaries x 2248 edges, and the return), 55648 over the budget: with them, 106694, they stay on the IR tier,
+as they did before qore#8411. Their native compilation took 5.7 s with the operands and over 60 s on a CI runner. The
+functions of the perf rows have at most 2480 operands (`pv`, `pl`, `pt`), and their sizes are as they were.
 
 ## Slot simplification
 

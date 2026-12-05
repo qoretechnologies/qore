@@ -773,8 +773,16 @@ test-perf:
 
 # The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
 # with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
-# (examples/test/runner)
+# (examples/test/runner). Each image runs three required jobs with the same build artifact and 30-minute limit.
+# The Callgrind allocation matrix runs separately so its growth does not consume the CMake and runner budget (#8514).
+# pipeline-passed needs the entire matrix on both images.
+.cmake-test-suites:
+  parallel:
+    matrix:
+      - QORE_CI_CMAKE_SUITE: [cmake, runner, call-allocations]
+
 test-cmake-ubuntu-amd64:
+  extends: .cmake-test-suites
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
@@ -793,6 +801,7 @@ test-cmake-ubuntu-amd64:
     - test/docker_test/test-cmake.sh
 
 test-cmake-alpine-amd64:
+  extends: .cmake-test-suites
   stage: test
   timeout: 30 minutes
   needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]

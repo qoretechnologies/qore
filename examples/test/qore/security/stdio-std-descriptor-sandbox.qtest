@@ -34,8 +34,9 @@
       the standard stream and are refused the methods that act on it
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
-    0, 1 or 2 once the sandbox is set up, in each execution mode and sandbox context.  The cases that create unnamed files are
-    skipped where the file system of the temporary directory cannot create them, as in qore/files/file-unnamed.qtest.
+    0, 1 or 2 once the sandbox is set up, in each execution mode and sandbox context.  The cases that create unnamed
+    files are skipped where the file system of the temporary directory cannot create them, as in
+    qore/files/file-unnamed.qtest.
 */
 class StdioStdDescriptorSandboxTest inherits QUnit::Test {
     public {

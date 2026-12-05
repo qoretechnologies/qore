@@ -894,6 +894,12 @@ public:
     */
     DLLLOCAL uint64_t getBytesInFlight() const;
 
+#ifdef DEBUG
+    //! Returns true when the session has no pending writes, no unsent/unacked streaming body data,
+    //! and no bytes in flight (for dbg_quic_wait_idle(); qore#8513)
+    DLLLOCAL bool isSendIdle() const;
+#endif
+
     //! true for a server session, false for a client session
     DLLLOCAL bool isServer() const {
         return is_server_;
@@ -2983,12 +2989,14 @@ public:
     quiet.  The sends counted include those to peers outside the process, so a connection that retransmits on its
     real-time loss detection timers can keep passes from being quiet (up to the limit of 100 passes).  Then the
     operations are woken again, so that they handle the timers that are due on the new clock at once (see
-    AsyncIoControllerPriv::dbgWakeAllSockets()).  Advances are serialized: one caller at a time parks the threads.
+    AsyncIoControllerPriv::dbgWakeAllSockets()).  Advances are serialized: one caller at a time parks the threads; a
+    process must not fork while an advance runs (the lock that serializes them has no fork handler).
     A test must make sure that no peer still sends packets that it does not want processed after the advance (a killed
     peer has exited, for example).  A DBG-QUIC-CLOCK-ERROR exception is raised, and the clock is not advanced, if the
     worker threads are not idle within 30 seconds, if the I/O threads do not park within 30 seconds (a step that a
     test holds), if a datagram sent to a socket of the process is not delivered
-    within 30 seconds, or if the connections still process packets after 100 passes.
+    within 30 seconds, or if the connections still process packets, or the worker threads are still busy, after 100
+    passes.
 
     @return the total advance in milliseconds
 */

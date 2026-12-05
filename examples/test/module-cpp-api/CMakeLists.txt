@@ -43,7 +43,10 @@ target_include_directories(cppapiuser PRIVATE
     ${CMAKE_BINARY_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/include)
+    ${CMAKE_SOURCE_DIR}/include
+    # ql_cppapiuser.qpp includes <qore/QoreSocketObject.h>, which includes OpenSSL's headers (not in a default
+    # include path on macOS)
+    ${OPENSSL_INCLUDE_DIR})
 target_compile_definitions(cppapiuser PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H

@@ -213,6 +213,8 @@ DLLLOCAL void qore_dbg_arm_data_watch_note_gate();
 DLLLOCAL bool qore_dbg_wait_data_watch_note_gate(int64 timeout_ms);
 //! Debug-only: lets the write stopped at the note gate go on, and disarms the gate
 DLLLOCAL void qore_dbg_release_data_watch_note_gate();
+//! Debug-only: returns the number of records of writes for the other Programs made so far in the process (tests)
+DLLLOCAL int64 qore_dbg_data_watch_foreign_records();
 #endif
 
 #endif
