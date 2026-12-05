@@ -3512,6 +3512,8 @@ void UserSignature::setupFromAOTMetadata(
 
     typeList = std::move(paramTypes);
     names = std::move(paramNames);
+    // the variant can outlive its Program (issue #6419)
+    refSignatureTypes();
 
     // Take ownership of default-arg references (caller's vector is moved-from,
     // so no refSelf/discard round-trip is needed).
@@ -3674,6 +3676,10 @@ int UserSignature::resolveTypes() {
             }
         }
     }
+    // the variant can outlive its Program: the types read through the signature then are kept (issue #6419)
+    refSignatureTypes();
+    type_refs.add(type_param_default_types);
+    type_refs.add(type_param_bound_types);
     types_err = err;
     return err;
 }
@@ -11315,8 +11321,9 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     return rv;
 }
 
-void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(v.specializedIRMutex());
     for (auto i = v.specialized_ir_cache.begin(), e = v.specialized_ir_cache.end(); i != e;) {
         bool is_dead = dead.count(i->first.receiver);
@@ -11328,6 +11335,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             if (!release.add(i->second.getEntry(), [] (void* p) {
                     qore_release_specialized_ir(static_cast<QoreSpecializedIR*>(p));
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -11337,6 +11345,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             ++i;
         }
     }
+    return complete;
 }
 
 QORE_INTERN_ALWAYS_INLINE void QoreConstructorCompletion::capture(ExceptionSink* xsink) const {

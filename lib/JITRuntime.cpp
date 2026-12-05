@@ -7119,6 +7119,13 @@ static bool qore_rt_aot_path_cache_receiver_serial(const QoreTypeInfo* ti, uint6
         }
     }
     if (const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(ti)) {
+        // a mortal parameterized class type (Box<Foo> with a deleted Program's Foo) is freed with its bases, and a
+        // later type can be made at its address with the same base class (a module's class): it is identified by its
+        // own serial (issue #6419)
+        if (uint64_t s = pti->getIdentitySerial()) {
+            serial = s;
+            return true;
+        }
         const QoreClass* base = pti->getBaseClass();
         if (!base) {
             return false;
@@ -7902,6 +7909,11 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
     const QoreTypeInfo* type_info = qore_rt_resolve_ctx_type_path(ctx, type_path, receiver_type_info, op, xsink);
     if (!type_info) {
         return nullptr;
+    }
+    // a retired mortal derived type is not cached: it can be freed after the next bump of the epoch (the epoch was
+    // loaded before it was resolved; issue #6419)
+    if (type_info->isRetiredDerived()) {
+        return type_info;
     }
 
     {
@@ -9419,6 +9431,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
         const char* type_path = nullptr;
         qore_program_id_t pgm_id = 0;
         const QoreTypeInfo* ti = nullptr;
+        //! the derived type free epoch when the entry was made: a mortal derived type is freed only after a bump of
+        //! it, so an entry of an earlier epoch is a miss, which does not read its type (issue #6419)
+        uint64_t epoch = 0;
         //! true if the path has a type parameter of a signature: it is resolved on every evaluation
         bool per_call = false;
     };
@@ -9440,10 +9455,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
     }
 #endif
     InstanceOfTypeCacheEntry* ways = cache[set_index];
-    // the most recently used way first: the usual hit checks one way (its path and Program id)
-    if (ways[0].type_path != type_path || ways[0].pgm_id != pgm_id) {
+    // loaded before a type is resolved and tested for retirement (issue #6419); not the method dispatch epoch, which
+    // every class destroyed bumps
+    const uint64_t epoch = qore_derived_type_free_epoch.load(std::memory_order_acquire);
+    auto matches = [type_path, pgm_id, epoch](const InstanceOfTypeCacheEntry& e) -> bool {
+        return e.type_path == type_path && e.pgm_id == pgm_id && e.epoch == epoch;
+    };
+    // the most recently used way first: the usual hit checks one way (its path, Program id and epoch)
+    if (!matches(ways[0])) {
         unsigned i = 1;
-        while (i < INSTANCEOF_TYPE_CACHE_WAYS && (ways[i].type_path != type_path || ways[i].pgm_id != pgm_id)) {
+        while (i < INSTANCEOF_TYPE_CACHE_WAYS && !matches(ways[i])) {
             ++i;
         }
         InstanceOfTypeCacheEntry found;
@@ -9454,13 +9475,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
             // only when its entry is made
             i = INSTANCEOF_TYPE_CACHE_WAYS - 1;
             if (qore_aot_type_path_has_signature_type_param(type_path)) {
-                found = {type_path, pgm_id, nullptr, true};
+                found = {type_path, pgm_id, nullptr, epoch, true};
             } else {
                 const QoreTypeInfo* ti = resolve(false);
                 if (!ti) {
                     return toBits(QoreValue(false));
                 }
-                found = {type_path, pgm_id, ti, false};
+                // a retired mortal derived type is not cached: it can be freed after the next bump of the epoch
+                if (ti->isRetiredDerived()) {
+                    return qore_rt_instanceof(val_bits, ti);
+                }
+                found = {type_path, pgm_id, ti, epoch, false};
             }
         }
         // the entry becomes the most recently used
@@ -28683,6 +28708,16 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     if (!cache || !receiver_class || (!method && !by_name) || (!variant && !pseudo && !by_name && !found)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
         return;
+    }
+    // no entry is made with a retired mortal derived type, which can be freed after the next bump of the epoch; the
+    // types are those of the receiver and the arguments of the call, which keep them (issue #6419)
+    if (receiver_type_info && receiver_type_info->isRetiredDerived()) {
+        return;
+    }
+    for (int i = 0; i < nargs; ++i) {
+        if (arg_types[static_cast<size_t>(i)] && arg_types[static_cast<size_t>(i)]->isRetiredDerived()) {
+            return;
+        }
     }
     if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
             receiver_type_info, class_ctx, caller_program_id, object_program_id,

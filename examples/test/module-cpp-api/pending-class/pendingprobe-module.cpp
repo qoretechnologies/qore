@@ -795,6 +795,26 @@ QoreValue f_local_make_unions(const QoreListNode* args, RuntimeConfig&, Exceptio
     return static_cast<int64>(made.size());
 }
 
+//! localMakeForeignUnion(object o): makes the union of the or-nothing type of the pending class of the calling Program
+//! with the type of the class of \a o, which can belong to another Program, so that the union can be freed with that
+//! class while the pending class is not bound (issue #6419); the union is not kept (localChecks() does not read it);
+//! returns 1
+QoreValue f_local_make_foreign_union(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreObject* o = get_param_value(args, 0).get<const QoreObject>();
+    const QoreTypeInfo* oti;
+    {
+        std::lock_guard<std::mutex> al(local_lock);
+        LocalScope* sc = find_local(xsink);
+        if (!sc) {
+            return QoreValue();
+        }
+        oti = sc->pending->getTypeInfo(true);
+    }
+    type_vec_t members = {oti, o->getClass()->getTypeInfo()};
+    qore_get_union_type(members);
+    return static_cast<int64>(1);
+}
+
 //! localChecks(): the comparisons of the types of the pending class of the calling Program and of the compound types
 //! made from them before (softlist, union-or-nothing) and now with those of its Target; the number of the unions of
 //! localMakeUnions() that take Target
@@ -1083,6 +1103,8 @@ static void pendingprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& 
         bigIntOrNothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "check");
     module_ns->addBuiltinVariant("localMakeUnions", f_local_make_unions, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    module_ns->addBuiltinVariant("localMakeForeignUnion", f_local_make_foreign_union, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "o");
     module_ns->addBuiltinVariant("localChecks", f_local_checks, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
 

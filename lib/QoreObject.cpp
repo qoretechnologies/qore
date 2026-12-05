@@ -3416,7 +3416,7 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     // the type of the declaration whose storage the access uses (issue #6670)
     const QoreTypeInfo* mti = qore_substitute_type_params_if_needed(
         info.getStorageTypeInfo(key, member_class_ctx),
-        instantiated_type ? instantiated_type : theclass->getTypeInfo());
+        instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
 
     qore_object_lock_handoff_helper qolhh(this, lvh.vl);
     if (status == OS_DELETED) {
@@ -3459,7 +3459,7 @@ int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
     }
     const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(
         info.getStorageTypeInfo(key, member_class_ctx),
-        instantiated_type ? instantiated_type : theclass->getTypeInfo());
+        instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
     if (QoreTypeInfo::parseReturns(member_type, expected_type) != QTI_IDENT) {
         return 0;
     }

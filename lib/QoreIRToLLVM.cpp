@@ -1997,10 +1997,20 @@ bool QoreIRToLLVM::isSelfRecursiveVariant(const AbstractQoreFunctionVariant* var
     return variant == current_ir_func->source_variant;
 }
 
+thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
+
 llvm::Value* QoreIRToLLVM::getTypeInfoPointerArg(const QoreTypeInfo* ti) {
     ti = specializeType(ti);
     if (!ti) {
         return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
+    }
+    // the code unit made from the module keeps the mortal derived types that its code embeds (issue #6419)
+    if (!aot_mode && qore_jit_unit_type_refs && QoreTypeInfo::isMortal(ti)) {
+        std::unique_ptr<QoreTypeRefSet>& refs = *qore_jit_unit_type_refs;
+        if (!refs) {
+            refs.reset(new QoreTypeRefSet);
+        }
+        refs->add(ti);
     }
     llvm::Value* ti_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(ti));
     return builder->CreateIntToPtr(ti_ptr, ptr_type);

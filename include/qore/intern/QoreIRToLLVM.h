@@ -142,6 +142,12 @@ inline llvm::Instruction* qoreGetTerminator(llvm::BasicBlock& block) {
     return qoreGetTerminator(&block);
 }
 
+//! The mortal derived types that the JIT code being compiled in this thread embeds (issue #6419): the set that the
+//! innermost compile scope of the thread owns (QoreJITUnitTypeRefsScope in QoreJIT.cpp), which the code unit made from
+//! the module takes (QoreJIT::addCodeUnitLocked()); nullptr outside a compile, where no type is collected.  A pointer,
+//! so that no thread-local object has a destructor (qore#8424)
+DLLLOCAL extern thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
+
 class QoreIRToLLVM {
 public:
     explicit QoreIRToLLVM(llvm::LLVMContext& context) : ctx(context) {

@@ -147,12 +147,7 @@ public:
                 names(n_names), varargs(varargs) {
     }
 
-    DLLLOCAL virtual ~AbstractFunctionSignature() {
-        // delete all default argument expressions
-        for (arg_vec_t::iterator i = defaultArgList.begin(), e = defaultArgList.end(); i != e; ++i) {
-            (*i).discard(nullptr);
-        }
-    }
+    DLLLOCAL virtual ~AbstractFunctionSignature();
 
     // called at parse time to include optional type resolution
     DLLLOCAL const QoreTypeInfo* parseGetReturnTypeInfo() const {
@@ -347,8 +342,18 @@ protected:
 
     bool declares_type_parameters = false;
     mutable std::atomic<signed char> type_param_substitution_cache {-1};
-    //! the typed callable type of the signature; see getRuntimeCodeTypeInfo()
-    mutable std::atomic<const QoreTypeInfo*> runtime_code_type_cache {nullptr};
+    //! the typed callable type of the signature; see getRuntimeCodeTypeInfo(); the low bit is set if the slot holds
+    //! a reference to it, a mortal derived type (issue #6419); set once, released with the signature
+    mutable std::atomic<uintptr_t> runtime_code_type_cache {0};
+    //! the references to the mortal derived types of the signature: it lives with its variant, which can outlive its
+    //! Program (a closure, an imported function), and its types are read then (issue #6419)
+    QoreTypeRefSet type_refs;
+
+    //! Takes references to the mortal derived types of the return and parameter types, once they are set
+    DLLLOCAL void refSignatureTypes() {
+        type_refs.add(returnTypeInfo);
+        type_refs.add(typeList);
+    }
 
     DLLLOCAL QORE_INTERN_NOINLINE bool computeTypeParameterSubstitution() const;
 };
@@ -1987,7 +1992,7 @@ protected:
         DLLLOCAL SpecializedIRCache(const UserVariantBase& v) : v(v) {
         }
 
-        DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+        DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
                 qore_generic_cache_release_list_t& release);
 
     private:

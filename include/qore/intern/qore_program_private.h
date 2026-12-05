@@ -2933,6 +2933,16 @@ public:
     //! (atomic: the threads that already run a container Program's code read it while the loader sets it)
     std::atomic<bool> module_program{false};
 
+    //! set for a Program created with Program::constructor(), which can be deleted before library cleanup: the
+    //! declarations made in it are mortal bases of the types derived from them (issue #6419); not set for the main
+    //! Program of an application or a module's Program, which live until cleanup
+    std::atomic<bool> deletable_decls{false};
+
+    //! references to the mortal derived types looked up or made while the Program is parsed, which its parse tree,
+    //! local variables and code can hold: released when the Program is deleted at its last dependency release, as
+    //! surviving variants and closures read their parse trees until then (issue #6419); guarded by the type lock
+    QoreTypeRefSet parse_type_refs;
+
     //! set for the Program of a module that is library code (see QoreModuleManager::isTrustedModulePath())
     /** What such a Program has is library code's own (its parse defines, its module path directives) or was
         filtered when it was created, so the library modules that it loads inherit it whoever loads it first

@@ -40,11 +40,13 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QorePendingClassIntern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -799,9 +801,11 @@ void qore_pending_class_track_copied_specs(const QoreTypeInfo* ti) {
     }
 }
 
-void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& types) {
+//! Removes the copies made by the compound types for which \a is_removed returns true from the pending classes
+template <typename F>
+static void qore_pending_class_untrack_copies_if(F is_removed) noexcept {
     QorePendingClassRegistry& r = pending_class_registry();
-    if (types.empty() || !r.copy_count.load(std::memory_order_relaxed)) {
+    if (!r.copy_count.load(std::memory_order_relaxed)) {
         return;
     }
     std::lock_guard<std::mutex> lock(r.m);
@@ -809,11 +813,26 @@ void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& t
         auto& copies = i.second->copies;
         size_t before = copies.size();
         copies.erase(std::remove_if(copies.begin(), copies.end(),
-            [&types](const std::pair<const QoreTypeInfo*, const QoreTypeSpec*>& c) {
-                return std::find(types.begin(), types.end(), c.first) != types.end();
+            [&is_removed](const std::pair<const QoreTypeInfo*, const QoreTypeSpec*>& c) {
+                return is_removed(c.first);
             }), copies.end());
         r.copy_count -= before - copies.size();
     }
+}
+
+void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& types) {
+    if (types.empty()) {
+        return;
+    }
+    qore_pending_class_untrack_copies_if([&types](const QoreTypeInfo* ti) {
+        return std::find(types.begin(), types.end(), ti) != types.end();
+    });
+}
+
+void qore_pending_class_untrack_copied_type(const QoreTypeInfo* ti) noexcept {
+    qore_pending_class_untrack_copies_if([ti](const QoreTypeInfo* t) {
+        return t == ti;
+    });
 }
 
 void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<const QoreTypeInfo*>& named,
@@ -879,7 +898,7 @@ const char* qore_type_unbound_pending_class_path(const QoreTypeInfo* ti) {
 
 #ifdef DEBUG
 namespace {
-constexpr int QORE_DBG_PENDING_HOLD_POINTS = 2;
+constexpr int QORE_DBG_PENDING_HOLD_POINTS = 3;
 
 //! The holds of qore_dbg_pending_placeholder_hold_arm(), by point (QoreDbgPendingHoldPoint)
 struct QoreDbgPendingPlaceholderHolds {
@@ -887,9 +906,11 @@ struct QoreDbgPendingPlaceholderHolds {
     std::condition_variable cond;
     //! the retiring point is armed: read without the lock by every retirement in a debug build
     std::atomic<bool> retiring_armed{false};
-    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    //! a thread waits in qore_dbg_pending_placeholder_wait_held() for the point (quiescent: see its caller)
+    bool waiting[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
 };
 
 QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
@@ -934,8 +955,18 @@ bool qore_dbg_pending_placeholder_wait_held(int point) {
     assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
     QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::unique_lock<std::mutex> lock(h.m);
+    h.waiting[point] = true;
+    h.cond.notify_all();
     h.cond.wait(lock, [&h, point] () { return h.held[point] || !h.armed[point]; });
+    h.waiting[point] = false;
     return h.held[point];
+}
+
+bool qore_dbg_pending_placeholder_wait_waiter(int point, int timeout_ms) {
+    assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
+    std::unique_lock<std::mutex> lock(h.m);
+    return h.cond.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&h, point] () { return h.waiting[point]; });
 }
 
 void qore_dbg_pending_placeholder_release(int point) {
@@ -970,6 +1001,13 @@ void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
     if (placeholder) {
         qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_RETIRING);
     }
+}
+#endif
+
+#ifdef DEBUG
+void qore_dbg_pending_orphaning_hold() {
+    QoreTypeQuiescentWaitHelper qwh;
+    qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_ORPHANING);
 }
 #endif
 
@@ -1067,10 +1105,12 @@ void qore_free_pending_classes() {
     }
 }
 
-void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped) {
+void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped,
+        int64& copies) {
     QorePendingClassRegistry& r = pending_class_registry();
     placeholders = r.placeholders.load();
     scoped = r.scoped.load();
     collected = r.collected.load();
     skipped = r.skipped.load();
+    copies = static_cast<int64>(r.copy_count.load());
 }

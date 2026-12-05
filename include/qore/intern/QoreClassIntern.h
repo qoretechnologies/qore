@@ -1623,9 +1623,16 @@ protected:
     LexicalSemanticPolicy initializer_policy;
     bool instance_initializer = false;
 
+public:
+    //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
+    //! as the expression can run after its Program is deleted (issue #6419)
+    std::vector<QoreTypeOwner*> init_base_owners;
+
+protected:
     DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old, bool copy_initializer = true) : typeInfo(old.typeInfo),
             initializer_type_info(old.initializer_type_info), initializer_filter(old.initializer_filter),
             initializer_policy(old.initializer_policy), instance_initializer(old.instance_initializer),
+            init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
                 ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
