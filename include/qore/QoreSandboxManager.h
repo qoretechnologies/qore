@@ -540,7 +540,10 @@ enum QoreSandboxEnforcementLevel : int {
     sm.setMaxThreads(4);
 
     QoreProgram* pgm = new QoreProgram(PO_NEW_STYLE);
-    pgm->setSandboxManager(&sm);
+    // reports an error (and sets no manager) if a closed standard descriptor cannot be reopened on the null device
+    if (pgm->setSandboxManager(&sm, xsink)) {
+        // the exception is in xsink; do not run the Program's code
+    }
     @endcode
 
     @since Qore 3.0

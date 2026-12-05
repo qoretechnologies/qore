@@ -1,0 +1,455 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class ExitCleanupPhiInputsTest
+
+#! The budget of the PHI operands of the inline releases of the temporaries at the exits of a native function
+#! (Refs qore#8143)
+/** The exits of a JIT or AOT function release its first temporaries inline (qore#8350); each such temporary is an SSA
+    value merged at the exit with one PHI operand for each edge into it.  The exit of a function with deeply nested
+    calls is reached from each call that can raise an exception: the closure call arguments of
+    qore/stack/CallStackGuard-3.qtest (450 nested calls) had 32 PHIs of 2247 operands each, whose PHI elimination and
+    register allocation made its native compilation about 2.5 times as long as that of the same function without
+    them.  The inline releases are now bounded by QORE_JIT_EXIT_CLEANUP_PHI_INPUTS PHI operands, each release
+    weighted with the edges into the exit of its call.
+
+    This test checks, with the statistics of QORE_IR_OPT_STATS:
+    - that the nested closure and method call arguments of CallStackGuard-3 keep their inline releases within the
+      budget, releasing the other temporaries with calls, while without a budget (0) they have the 32 inline
+      releases of before, and that the size reference mode, which the JIT's size budget is measured on, makes the
+      inline releases of before;
+    - that a function with few edges into its exits keeps all of its inline releases;
+    - that every function keeps its inline releases within each budget;
+    - that a value that is not a number is ignored;
+    - that the statistics of a function that the JIT lowers again in the size reference mode, whose code its size
+      budget is measured on, are labeled as those of that mode (IR-OPT-LLVM-REFERENCE);
+    - that the JIT's size budget counts the PHI operands of the inline releases of the size reference mode: the
+      nested closure call arguments (about 51000 LLVM instructions and 72000 PHI operands, 56000 over the budget of
+      the exits) stay on the IR tier with the default budget, as they did before qore#8411 made them smaller, while
+      the functions with few exit edges are compiled;
+    - the results, exceptions and destruction order of the functions with each budget, in every execution mode and in
+      AOT executables, against the AST interpreter.
+*/
+class ExitCleanupPhiInputsTest inherits QUnit::Test {
+    public {
+        #! the default budget (QoreIRToLLVM::DefaultExitCleanupPhiInputs)
+        const DefaultBudget = 16384;
+        #! the temporaries released inline at the exits without the budget (QORE_JIT_TEMP_RELEASE_INLINE_TEMPS)
+        const InlineTemps = 32;
+        #! the nesting of the closure call arguments (as in qore/stack/CallStackGuard.qc)
+        const ClosureDepth = 450;
+        #! the nesting of the method call arguments (as in qore/stack/CallStackGuard.qc)
+        const MethodDepth = 150;
+        #! the functions of the fixture with deeply nested calls, and their nesting
+        const Nested = {
+            "closure_args": ClosureDepth,
+            "method_args": MethodDepth,
+        };
+        #! the budgets that put the split in the range of the functions of the fixture
+        const Budgets = (1, 100, 1000, DefaultBudget);
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        TmpDir dir("qore-exit-phi-inputs-");
+        *string fixture;
+        *string expected;
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    constructor() : Test("exit cleanup PHI inputs", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("nested calls keep their inline releases within the budget", \nested());
+        addTestCase("a function with few exit edges keeps its inline releases", \ordinary());
+        addTestCase("every function keeps its inline releases within the budget", \bounded());
+        addTestCase("a value that is not a number is ignored", \invalid());
+        addTestCase("the JIT's size budget counts the PHI operands", \sizeBudget());
+        addTestCase("the statistics of the size reference lowering are labeled", \referenceLabel());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("AOT executables match the interpreter", \aot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command; its output on stdout, and on stderr apart from the module loader's warnings (qore#7805)
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args, string prefix = "") {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + timeout_prefix
+            + (map ExitCleanupPhiInputsTest::quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    #! runs a tool (qcc) and returns its output on stdout and stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! runs a fixture with qore or as an executable: it ends normally and writes nothing on stderr; returns its output
+    private string runFixture(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr");
+        # apart from the functions that the size budget keeps on the IR tier (the nested closure call arguments)
+        assertEq((), (select r.trace, $1 =~ /failed to compile/ && $1 !~ /too large for native compilation/),
+            "native compilation errors");
+        return r.stdout;
+    }
+
+    #! runs the fixture in JIT mode with the statistics and without native compilation (the budget of 1 LLVM
+    #! instruction keeps every function on the IR tier after its lowering); returns the result
+    private hash<ExecModeHarness::ModeRunResult> runStats(string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=jit", getFixture()),
+            prefix + "QORE_IR_OPT_STATS=1 QORE_JIT_MAX_LLVM_INSTRUCTIONS=1 ");
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, prefix + "output");
+        return r;
+    }
+
+    #! the statistics of the functions of the fixture in \a out, by function name (with "_fast" for a fast entry):
+    #! jit: the lowering of the compile (IR-OPT-LLVM:); ref: the lowering in the size reference mode, if any
+    #! (IR-OPT-LLVM-REFERENCE:, no PHI operand budget)
+    /** Each has fan_in, budget, cut and phi_inputs (temp-exit-phi), and split, inline and kept (temp-exit-cleanup,
+        the line before it with the same prefix).  A function lowered again (as a callee of a batch, or by the size
+        reference lowering of another compile) has the same statistics.
+    */
+    private hash<string, hash<string, hash<auto>>> getStats(string out) {
+        hash<string, hash<string, hash<auto>>> rv = {};
+        *hash<auto> cleanup;
+        foreach string line in (out.split("\n")) {
+            # the functions of the fixture, not their outlined blocks (_obe_<n>)
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: temp-exit-cleanup "
+                "function=([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+(_fast)? .* inline=([0-9]+) split=([0-9]+) "
+                "seq-inline=[0-9]+ seq-table=[0-9]+(?: kept=([a-z-]+))?");
+            if (m) {
+                cleanup = {
+                    "name": m[1] + (m[2] ?? ""),
+                    "kind": m[0] ? "ref" : "jit",
+                    "inline": m[3].toInt(),
+                    "split": m[4].toInt(),
+                    "kept": m[5],
+                };
+                continue;
+            }
+            m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: temp-exit-phi function=([A-Za-z_][A-Za-z0-9_]*)"
+                "@[0-9]+_[0-9]+(_fast)? fan-in=([0-9]+) phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$");
+            if (!m) {
+                continue;
+            }
+            string name = m[1] + (m[2] ?? "");
+            string kind = m[0] ? "ref" : "jit";
+            # the temp-exit-cleanup line of the same lowering of the function is printed before it
+            assertEq(name, cleanup.name, "temp-exit-cleanup before temp-exit-phi");
+            assertEq(kind, cleanup.kind, name + " temp-exit-cleanup of the same lowering");
+            hash<auto> st = cleanup - ("name", "kind") + {
+                "fan_in": m[3].toInt(),
+                "budget": m[4].toInt(),
+                "cut": m[5].toInt(),
+                "phi_inputs": m[6].toInt(),
+            };
+            remove cleanup;
+            if (kind == "ref") {
+                # the size reference mode has no PHI operand budget
+                assertEq(0, st.budget, name + " reference budget");
+            }
+            if (exists rv{name}{kind}) {
+                assertEq(rv{name}{kind}, st, name + " " + kind + " lowered again");
+                continue;
+            }
+            rv{name}{kind} = st;
+        }
+        return rv;
+    }
+
+    #! returns the statistics of the run with \a prefix, checking that each function of the fixture has them
+    private hash<string, hash<string, hash<auto>>> getRunStats(string prefix) {
+        hash<string, hash<string, hash<auto>>> st = getStats(runStats(prefix).stderr);
+        foreach string name in ((keys Nested) + ("ordinary", "objects")) {
+            assertTrue(exists st{name}.jit, prefix + name + " statistics");
+        }
+        return st;
+    }
+
+    #! returns the fixture: the nested calls of CallStackGuard-3, a function with few exit edges, and a function whose
+    #! temporaries hold objects, released at its exits on an exception too
+    private string getFixture() {
+        if (fixture) {
+            return fixture;
+        }
+        string src = "%modern\n"
+            "class C { public auto id(auto x) { return x; } }\n"
+            "class D {\n"
+            "    private { string n; }\n"
+            "    public constructor(string n) { self.n = n; }\n"
+            "    public destructor() { printf(\"del %s\\n\", n); }\n"
+            "    public string name() { return n; }\n"
+            "}\n"
+            "our code cid = auto sub (auto x) { return x; };\n"
+            "our C o();\n"
+            "auto sub closure_args(int x) { return " + strmul("cid(", ClosureDepth) + "x" + strmul(")", ClosureDepth)
+                + "; }\n"
+            "auto sub method_args(int x) { return " + strmul("o.id(", MethodDepth) + "x" + strmul(")", MethodDepth)
+                + "; }\n"
+            "string sub check(int x, string s) { if (x < 0) { throw \"NEG\", s; } return s; }\n"
+            "string sub pick(string a, string b) { return a + \"/\" + b; }\n"
+            "string sub ordinary(int x) {\n"
+            "    if (!x) { return \"zero\"; }\n"
+            "    string s = sprintf(\"%d\", x) + \"-\" + string(x * 2);\n"
+            "    if (x == 1) { return s + \"-one\"; }\n"
+            "    s += pick(string(x), sprintf(\"%d\", x + 1));\n"
+            "    if (x == 2) { return s + \"-two\"; }\n"
+            "    return pick(s, string(x * 3));\n"
+            "}\n"
+            "string sub objects(int x) {\n"
+            "    if (x == 0) { return pick(new D(\"z\").name(), \"zero\"); }\n"
+            "    return pick(new D(\"a\" + x).name(), pick(new D(\"b\" + x).name(),\n"
+            "        check(x, new D(\"c\" + x).name())));\n"
+            "}\n"
+            "printf(\"%y\\n\", closure_args(1));\n"
+            "printf(\"%y\\n\", method_args(2));\n"
+            "for (int i = 0; i < 4; ++i) { printf(\"%s\\n\", ordinary(i)); }\n"
+            "for (int i = 0; i < 2; ++i) { printf(\"%s\\n\", objects(i)); }\n"
+            "try { printf(\"%s\\n\", objects(-1)); } catch (hash<ExceptionInfo> ex) {\n"
+            "    printf(\"%s: %s\\n\", ex.err, ex.desc);\n"
+            "}\n";
+        fixture = dir.path + "/fixture.q";
+        File f();
+        f.open2(fixture, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(src);
+        f.close();
+        return fixture;
+    }
+
+    #! returns the output of the fixture in the AST interpreter
+    private string getExpected() {
+        if (!expected) {
+            expected = runFixture((qore, "--exec-mode=ast", getFixture()));
+            assertRegex("^1\n2\nzero\n", expected, "expected output");
+            assertRegex("NEG: c-1\n$", expected, "expected exception");
+        }
+        return expected;
+    }
+
+    nested() {
+        hash<string, hash<string, hash<auto>>> def = getRunStats("");
+        hash<string, hash<string, hash<auto>>> nb = getRunStats("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 ");
+        foreach hash<auto> i in (Nested.pairIterator()) {
+            foreach string name in ((i.key, i.key + "_fast")) {
+                # a fast entry is made when compiled code calls the function
+                if (!def{name}) {
+                    continue;
+                }
+                hash<auto> d = def{name}.jit;
+                hash<auto> n = nb{name}.jit;
+                # each nested call can raise an exception and branches to the exit of the function
+                assertGe(i.value, d.fan_in, name + " fan-in");
+                assertEq(d.fan_in, n.fan_in, name + " fan-in without a budget");
+                # without a budget: the inline releases of before, each with a PHI operand for each edge
+                assertEq(0, n.budget, name + " no budget");
+                assertEq(0, n.cut, name + " no cut without a budget");
+                assertEq(InlineTemps, n.split, name + " split without a budget");
+                assertGe(InlineTemps * d.fan_in, n.phi_inputs, name + " PHI operands without a budget");
+                # with the default budget: those within it, the others released with calls
+                assertEq(DefaultBudget, d.budget, name + " default budget");
+                assertGt(0, d.cut, name + " cut");
+                assertEq(n.split, d.split + d.cut, name + " split and cut");
+                assertLe(DefaultBudget, d.phi_inputs, name + " PHI operands within the budget");
+                assertGt(d.phi_inputs, n.phi_inputs, name + " fewer PHI operands");
+                # the size reference mode makes the inline releases of before
+                if (def{name}.ref) {
+                    hash<auto> r = def{name}.ref;
+                    assertEq(0, r.cut, name + " reference cut");
+                    assertEq(n.split, r.split, name + " reference split");
+                    assertEq(n.phi_inputs, r.phi_inputs, name + " reference PHI operands");
+                }
+            }
+            # the budget of 1 LLVM instruction makes the size reference mode lower the function again, as its code
+            # is reduced
+            assertTrue(exists def{i.key}.ref, i.key + " reference lowering");
+        }
+    }
+
+    ordinary() {
+        hash<string, hash<string, hash<auto>>> def = getRunStats("");
+        hash<string, hash<string, hash<auto>>> nb = getRunStats("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 ");
+        foreach string name in (("ordinary", "objects")) {
+            hash<auto> d = def{name}.jit;
+            assertEq(0, d.cut, name + " cut");
+            assertEq(nb{name}.jit.split, d.split, name + " split");
+            assertEq(nb{name}.jit.phi_inputs, d.phi_inputs, name + " PHI operands");
+            # the size reference mode, if a compile lowers it again in that mode, has the same split
+            if (def{name}.ref) {
+                assertEq(d.split, def{name}.ref.split, name + " reference split");
+                assertEq(d.phi_inputs, def{name}.ref.phi_inputs, name + " reference PHI operands");
+            }
+        }
+        # its temporaries are released inline at its exits
+        assertGt(0, def.objects.jit.phi_inputs, "objects PHI operands");
+        assertGt(0, def.objects.jit.inline, "objects inline releases");
+    }
+
+    bounded() {
+        hash<string, hash<string, hash<auto>>> nb = getRunStats("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 ");
+        foreach int budget in (Budgets) {
+            hash<string, hash<string, hash<auto>>> st = getRunStats(sprintf("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=%d ",
+                budget));
+            foreach hash<auto> i in (st.pairIterator()) {
+                hash<auto> s = i.value.jit;
+                string label = sprintf("%s at %d", i.key, budget);
+                assertEq(budget, s.budget, label + " budget");
+                assertLe(budget, s.phi_inputs, label + " PHI operands");
+                assertEq(nb{i.key}.jit.split, s.split + s.cut, label + " split and cut");
+                assertEq(nb{i.key}.jit.fan_in, s.fan_in, label + " fan-in");
+                if (!s.split) {
+                    # no inline release: the calls stay for all their releases
+                    assertEq(0, s.inline, label + " no inline releases");
+                }
+            }
+        }
+        # a budget below the edges into the exit of the nested calls leaves all of their temporaries to the calls
+        hash<string, hash<string, hash<auto>>> st = getRunStats("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=100 ");
+        foreach string name in (keys Nested) {
+            assertGt(100, st{name}.jit.fan_in, name + " fan-in");
+            assertEq(0, st{name}.jit.split, name + " split at 100");
+            assertEq(0, st{name}.jit.phi_inputs, name + " PHI operands at 100");
+            assertEq("gated", st{name}.jit.kept, name + " kept at 100");
+        }
+    }
+
+    sizeBudget() {
+        # the size of each function of the fixture that the size reference mode lowered, with the budget of 1 LLVM
+        # instruction: its instructions and the PHI operands of its inline releases
+        hash<ExecModeHarness::ModeRunResult> r = runStats("");
+        hash<string, hash<string, hash<auto>>> st = getStats(r.stderr);
+        hash<string, int> ref_sizes;
+        foreach string line in (r.trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] size reference lowering of '([A-Za-z_][A-Za-z0-9_]*)@"
+                "[0-9_]+': ([0-9]+) LLVM instructions");
+            if (m) {
+                ref_sizes{m[0]} = m[1].toInt();
+            }
+        }
+        foreach string name in (keys Nested) {
+            assertTrue(exists ref_sizes{name}, name + " size reference lowering");
+            # the PHI operands of the inline form over the budget of the exits
+            assertGt(DefaultBudget, st{name}.ref.phi_inputs, name + " reference PHI operands over the budget");
+        }
+        # the size of the nested closure call arguments (about 51000 LLVM instructions) has the operands over the
+        # budget (about 56000)
+        assertGe(st.closure_args.ref.phi_inputs - DefaultBudget, ref_sizes.closure_args,
+            "closure_args reference size with the PHI operands");
+        # with the default budget: the nested closure call arguments stay on the IR tier, the others are compiled
+        r = runResult((qore, "--exec-mode=jit", getFixture()));
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, "output");
+        list<string> skipped = select r.trace, $1 =~ /skipped native compilation of '[A-Za-z_]/;
+        list<string> closure = select skipped, $1 =~ /'closure_args@/;
+        assertGt(0, closure.size(), "closure_args stays on the IR tier: " + skipped.join("; "));
+        *list<*string> m = closure ? closure[0].regexExtract("LLVM budget exceeded; (?:at least )?([0-9]+) LLVM "
+            "instructions; limit ([0-9]+)\\)") : NOTHING;
+        assertTrue(exists m, "closure_args over the budget: " + skipped.join("; "));
+        if (m) {
+            int size = m[0].toInt();
+            int limit = m[1].toInt();
+            assertGt(limit, size, "closure_args over the budget");
+        }
+        foreach string name in (("ordinary", "objects")) {
+            assertEq((), (select skipped, $1.find("'" + name + "@") >= 0), name + " compiled");
+        }
+    }
+
+    #! the lines of a lowering in the size reference mode have a prefix of their own (qore#8143)
+    /** The cut of the PHI operand budget is a reduction of the size of the code, so a compile of a function that it
+        cuts lowers the function again in the size reference mode, whose code the JIT's size budget is measured on and
+        which is then discarded: the IR-OPT-LLVM lines of the function are those of the code that compiles, and the
+        lines of the second lowering are IR-OPT-LLVM-REFERENCE lines.
+    */
+    referenceLabel() {
+        # the native compile of the nested method call arguments, with the default budgets
+        hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=jit", getFixture()),
+            "QORE_IR_OPT_STATS=1 ");
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, "output");
+        assertEq((), (select r.trace, $1 =~ /'method_args@/ && $1 =~ /skipped native compilation|failed to compile/),
+            "method_args compiled");
+        assertGt(0, (select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'method_args@/).size(),
+            "method_args size reference lowering");
+        list<string> lines = r.stderr.split("\n");
+        foreach string prefix in (("IR-OPT-LLVM", "IR-OPT-LLVM-REFERENCE")) {
+            bool ref = prefix == "IR-OPT-LLVM-REFERENCE";
+            # the standard entry of the function, not a fast entry (_fast)
+            string fn = "function=method_args@[0-9]+_[0-9]+ ";
+            list<list<*string>> phi = map $1.regexExtract("^" + prefix + ": temp-exit-phi " + fn
+                + ".*phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$"), lines,
+                $1.regex("^" + prefix + ": temp-exit-phi " + fn);
+            int frames = (select lines, $1.regex("^" + prefix + ": cleanup-frame " + fn)).size();
+            assertGt(0, phi.size(), prefix + " temp-exit-phi lines");
+            # each lowering prints one line of each
+            assertEq(phi.size(), frames, prefix + " cleanup-frame lines");
+            foreach list<*string> m in (phi) {
+                if (ref) {
+                    # the code before the cut: no PHI operand budget, all of the inline releases
+                    assertEq(0, m[0].toInt(), prefix + " phi-budget");
+                    assertEq(0, m[1].toInt(), prefix + " cut");
+                    assertGt(DefaultBudget, m[2].toInt(), prefix + " phi-inputs");
+                } else {
+                    # the code that compiles: cut to the budget
+                    assertEq(DefaultBudget, m[0].toInt(), prefix + " phi-budget");
+                    assertGt(0, m[1].toInt(), prefix + " cut");
+                    assertLe(DefaultBudget, m[2].toInt(), prefix + " phi-inputs");
+                }
+            }
+        }
+    }
+
+    invalid() {
+        hash<string, hash<string, hash<auto>>> def = getRunStats("");
+        # a number out of the range of size_t (ERANGE) too
+        foreach string value in (("x12", "12x", "-1", " ", "+5", "99999999999999999999999")) {
+            assertEq(def, getRunStats("QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=" + quote(value) + " "), value);
+        }
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string prefix in (("", "QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=1 ", "QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=100 ",
+                "QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 ")) {
+            foreach string mode in (("ir", "jit", "tiered")) {
+                assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture()), prefix), prefix + mode);
+            }
+        }
+    }
+
+    aot() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string ast = getExpected();
+        string executable = dir.path + "/fixture";
+        foreach string prefix in (("", "QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                string out = run((qcc, level, "-o", executable, getFixture()), prefix);
+                assertNRegex("cannot serialize function|slot map walk did not assign", out, label);
+                assertEq(ast, runFixture((executable,)), label);
+            }
+        }
+    }
+}

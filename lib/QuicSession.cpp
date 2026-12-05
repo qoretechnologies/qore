@@ -530,6 +530,9 @@ static std::atomic<int64_t> quic_test_send_count{0};
 
 //! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
 //! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+/** It has no fork handler: a process must not fork while an advance runs, or the child finds it locked (and the I/O
+    threads of the parent parked), and its own advances wait forever
+*/
 static std::mutex quic_test_advance_m;
 
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
@@ -696,8 +699,8 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             }
         }
     }
-    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
-        "QUIC test clock was not advanced");
+    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets, or the worker threads of "
+        "the asynchronous I/O controller were still busy, after 100 passes; the QUIC test clock was not advanced");
     return -1;
 }
 
@@ -5680,6 +5683,24 @@ uint64_t QuicSession::getBytesInFlight() const {
 }
 
 #ifdef DEBUG
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {

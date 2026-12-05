@@ -2158,10 +2158,26 @@ static qore_jit_cost_t qore_jit_sizes_cost(const std::vector<uint64_t>& sizes, u
     return cost;
 }
 
+//! The PHI operands of the inline releases at the exits of \a f that its lowering gives
+//! (QoreIRToLLVM::ExitPhiInputsAttr, qore#8143), 0 if none
+/** A PHI is one instruction, but the compile time of its operands grows with their number: they are the size of
+    the PHIs for the JIT's size budget.
+*/
+static uint64_t qore_jit_exit_phi_inputs(const llvm::Function& f) {
+    const llvm::Attribute attr = f.getFnAttribute(QoreIRToLLVM::ExitPhiInputsAttr);
+    uint64_t value = 0;
+    if (!attr.isStringAttribute() || attr.getValueAsString().getAsInteger(10, value)) {
+        return 0;
+    }
+    return value;
+}
+
 //! The sizes of the defined functions of a module (qore#8296)
 /** \a added gives the instructions to add to each function by name, exactly
-    (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  Sets \a coordinator to the size of the largest
-    function (with \a added) that is not a helper of a split function (named <function>_outline_<n>), if not null
+    (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  The size of a function includes the PHI
+    operands of the inline releases at its exits that its lowering gives (qore_jit_exit_phi_inputs(), qore#8143).
+    Sets \a coordinator to the size of the largest function (with \a added) that is not a helper of a split function
+    (named <function>_outline_<n>), if not null
 */
 static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, size_t* coordinator_ptr = nullptr,
         const std::map<std::string, size_t>* added = nullptr) {
@@ -2173,11 +2189,17 @@ static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, s
             continue;
         }
         uint64_t count = static_cast<uint64_t>(f.getInstructionCount());
+        // saturating: a size that no budget admits
+        const uint64_t phi_inputs = qore_jit_exit_phi_inputs(f);
+        count = phi_inputs > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
+            : count + phi_inputs;
         if (added) {
             auto it = added->find(f.getName().str());
             if (it != added->end()) {
                 // the instructions that a lowering removed from a function: not more than it made
-                count += static_cast<uint64_t>(it->second);
+                const uint64_t n = static_cast<uint64_t>(it->second);
+                count = n > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
+                    : count + n;
             }
         }
         sizes.push_back(count);

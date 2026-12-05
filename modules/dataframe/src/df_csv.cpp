@@ -273,6 +273,22 @@ static bool tryParseCsvDate(const std::string& s, int64_t& out) {
     return true;
 }
 
+//! Parses the text that writeCSV() writes for a boolean: \c true or \c false, in lower case and with nothing around it
+//! (qore#8506)
+/** inference and reading use it, so that a field is a boolean value in the one if and only if it is in the other
+*/
+static bool tryParseCsvBool(const std::string& s, bool& out) {
+    if (s == "true") {
+        out = true;
+        return true;
+    }
+    if (s == "false") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
 //! Parses a duration in seconds, as writeCSV() writes it: \c [-]PT<seconds>[.ffffff]S (qore#8502)
 static bool tryParseCsvDuration(const std::string& s, int64_t& out) {
     const char* p = s.c_str();
@@ -516,7 +532,8 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         if (all_duration && !tryParseCsvDuration(v, ival)) {
             all_duration = false;
         }
-        if (all_bool && v != "true" && v != "false") {
+        bool bval;
+        if (all_bool && !tryParseCsvBool(v, bval)) {
             all_bool = false;
         }
 
@@ -621,13 +638,11 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
             break;
         case ColumnType::BOOL: {
             // only the texts that writeCSV() writes are boolean values: any other field is null (qore#8506)
-            uint8_t val = 0;
-            if (field == "true") {
-                val = 1;
-            } else if (field != "false") {
+            bool bval = false;
+            if (!tryParseCsvBool(field, bval)) {
                 cd.null_mask[idx] = 1;
             }
-            cd.bool_data.push_back(val);
+            cd.bool_data.push_back(bval ? 1 : 0);
             break;
         }
         case ColumnType::DATE: {

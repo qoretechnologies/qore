@@ -47,16 +47,38 @@ fi
 
 # the tests take the build's tools from these variables (a qpp in the PATH would be the image's)
 cd ${QORE_SRC_DIR}
-# both suites run, also when the first fails, and the job ends with the summary of the failing ones (see ci-suites.sh)
+# Local runs discover all runner tests, including allocations. CI assigns allocations to their own job.
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
-qore_ci_suite "build-system tests (examples/test/cmake)" gosu qore env \
-    QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
-    QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" \
-    QORE_BINARY="${BUILD_DIR}/qore" \
-    QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
-    python3 -B -W error -m unittest discover -s examples/test/cmake -v
-qore_ci_suite "runner checks (examples/test/runner)" \
-    gosu qore python3 -B -W error -m unittest discover -s examples/test/runner -p "test_*.py" -v
+set -- "${QORE_CI_CMAKE_SUITE:-all}"
+if [ "$1" = all ]; then
+    set -- cmake runner
+fi
+for suite do
+    case "$suite" in
+        cmake)
+            qore_ci_suite "build-system tests (examples/test/cmake)" gosu qore env \
+                QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
+                QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" \
+                QORE_BINARY="${BUILD_DIR}/qore" \
+                QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
+                python3 -B -W error -m unittest discover -s examples/test/cmake -v
+            ;;
+        runner)
+            qore_ci_suite "runner checks (examples/test/runner)" \
+                gosu qore python3 -B -W error -m unittest discover -s examples/test/runner -p "test_*.py" -v
+            ;;
+        call-allocations)
+            test -x "${BUILD_DIR}/qore"
+            # Ubuntu provides Valgrind. Alpine retains the normal skips when it is unavailable.
+            if [ ! -f /etc/alpine-release ]; then
+                command -v valgrind
+            fi
+            qore_ci_suite "Callgrind allocation checks" gosu qore env QORE_BINARY="${BUILD_DIR}/qore" \
+                python3 -B -W error examples/test/runner/test_call_allocations.py -v
+            ;;
+        *) echo "unknown QORE_CI_CMAKE_SUITE: $suite" >&2; exit 1 ;;
+    esac
+done
 TEST_RC=0
 qore_ci_suites_summary || TEST_RC=1
 
