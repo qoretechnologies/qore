@@ -351,6 +351,17 @@ namespace {
 
 //! Buffered RFC 4180 CSV record reader that preserves LF, CR, and CRLF inside quoted fields
 //! and reports unterminated quotes with their starting line and record number (qore#8507).
+
+//! Returns true if a read of a CSV file that returned no data failed, false at the end of the file
+/** libstdc++ sets badbit when the read() of the file fails (ex: \c EISDIR for a directory, \c EIO), but libc++ (the
+    library of macOS) reports a failed read() as the end of the file (eofbit and failbit) and keeps its \c errno, so a
+    read error is found by the \c errno of the read too; the caller sets \c errno to 0 before the read, and a read
+    at the end of the file does not set it
+*/
+static bool csvReadFailed(const std::istream& stream, int read_errno) {
+    return stream.bad() || read_errno;
+}
+
 class CsvRecordReader {
 public:
     static constexpr size_t BufSize = 65536;
@@ -400,7 +411,7 @@ public:
                 len += static_cast<size_t>(n);
                 continue;
             }
-            if (stream->bad()) {
+            if (csvReadFailed(*stream, saved_errno)) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
                     "error reading CSV file '%s': %s", path.c_str(),
                     saved_errno ? strerror(saved_errno) : "I/O error");
@@ -614,7 +625,7 @@ private:
             len = static_cast<size_t>(n);
             return true;
         }
-        if (stream->bad()) {
+        if (csvReadFailed(*stream, saved_errno)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "error reading CSV file '%s': %s", path.c_str(),
                 saved_errno ? strerror(saved_errno) : "I/O error");
