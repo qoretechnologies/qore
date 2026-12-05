@@ -151,16 +151,16 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
 
         list<hash<auto>> chunks();
         # Convert the document to UTF-8 bytes once for all chunks (HFTokenizer offset_mapping uses UTF-8 byte offsets)
-        binary utf8_bytes = toUtf8Bytes(text);
+        binary utf8_bytes = convert_encoding(text, "UTF-8").toBinary();
 
         # First chunk
-        push chunks, buildChunk(enc, text, utf8_bytes, 0);
+        push chunks, buildChunk(enc, utf8_bytes, 0);
 
         # Overflow chunks (from sliding window)
         if (exists enc.overflowing) {
             int idx = 1;
             foreach hash<auto> overflow in (enc.overflowing) {
-                push chunks, buildChunk(overflow, text, utf8_bytes, idx);
+                push chunks, buildChunk(overflow, utf8_bytes, idx);
                 ++idx;
             }
         }
@@ -182,13 +182,8 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
         return chunk_overlap;
     }
 
-    #! Converts document text to UTF-8 bytes once for offset_mapping slicing
-    private binary toUtf8Bytes(string text) {
-        return convert_encoding(text, "UTF-8").toBinary();
-    }
-
-    #! Builds a chunk hash from an encoding result
-    private hash<auto> buildChunk(hash<auto> encoding, string original_text, binary utf8_bytes, int idx) {
+    #! Builds a chunk hash from an encoding result using pre-converted UTF-8 bytes
+    private hash<auto> buildChunk(hash<auto> encoding, binary utf8_bytes, int idx) {
         list<int> input_ids = encoding.input_ids;
         int token_count = input_ids.size();
 
@@ -219,7 +214,7 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
         if (end_offset > start_offset && end_offset <= utf8_bytes.size()) {
             chunk_text = utf8_bytes.substr(start_offset, end_offset - start_offset).toString("UTF-8");
         } else {
-            chunk_text = original_text;
+            chunk_text = utf8_bytes.toString("UTF-8");
         }
 
         return {

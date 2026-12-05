@@ -28,6 +28,7 @@
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 %requires QoreTokenizerUtils
+%requires reflection
 
 %try-module sqlite3
 %define NoSqlite3
@@ -109,18 +110,13 @@ class TestSseStartOp inherits RestClientIo::RestClientIoSseObservableStartOperat
 }
 
 %ifndef NoTokenizer
-class CountingDocumentChunker inherits QoreTokenizerUtils::DocumentChunker {
-    public {
-        int utf8_conv_calls = 0;
-    }
-
+class TestDocumentChunker inherits QoreTokenizerUtils::DocumentChunker {
     constructor(auto tokenizer_config, *hash<auto> opts)
             : QoreTokenizerUtils::DocumentChunker(tokenizer_config, opts) {
     }
 
-    private binary toUtf8Bytes(string text) {
-        ++utf8_conv_calls;
-        return QoreTokenizerUtils::DocumentChunker::toUtf8Bytes(text);
+    hash<auto> testBuildChunk(hash<auto> encoding, binary utf8_bytes, int idx) {
+        return buildChunk(encoding, utf8_bytes, idx);
     }
 }
 %endif
@@ -445,6 +441,79 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         string utf8_4b_fit = client.testAppendSseErrorBody(strmul("a", cap - 4), "😀");
         assertEq(cap, utf8_4b_fit.size(), "exact 4-byte UTF-8 boundary keeps complete character");
 
+        # Over-budget cuts landing right after a complete multi-byte character (exercises cut logic, not early return):
+        # kills walk-back limit 3 -> 2 (K5d), trim max_bytes - 1 (K3c), and orphan-continuation removal (K11)
+        bool cut_capped = False;
+        string cut_4b_str = client.testAppendSseErrorBody(strmul("a", cap - 5), "a😀b😀", \cut_capped);
+        assertEq(cap, cut_4b_str.size(), "over-budget string cut after 4-byte char keeps full 5 bytes (kills K5d)");
+        assertEq("a😀", cut_4b_str.substr(-2), "over-budget string cut ends cleanly on 4-byte emoji");
+        assertTrue(cut_capped, "over-budget 4-byte string cut reports cap reached");
+        assertEq(cut_4b_str, convert_encoding(convert_encoding(cut_4b_str, "UTF-16"), "UTF-8"),
+            "over-budget 4-byte string cut produces valid UTF-8");
+
+        cut_capped = False;
+        string cut_4b_bin = client.testAppendSseErrorBody(strmul("a", cap - 4), ("😀x").toBinary(), \cut_capped);
+        assertEq(cap, cut_4b_bin.size(), "over-budget binary cut after 4-byte char keeps full 4 bytes (kills K5d)");
+        assertEq("😀", cut_4b_bin.substr(-1), "over-budget binary cut ends cleanly on 4-byte emoji");
+        assertTrue(cut_capped, "over-budget 4-byte binary cut reports cap reached");
+
+        string cut_3b_str = client.testAppendSseErrorBody(strmul("a", cap - 3), "éaé");
+        assertEq(cap, cut_3b_str.size(), "over-budget UTF-8 string trim keeps exact 3 bytes (kills K3c)");
+        assertEq("éa", cut_3b_str.substr(-2), "over-budget UTF-8 string trim keeps 'éa'");
+
+        string cut_2b_str = client.testAppendSseErrorBody(strmul("a", cap - 2), "éé");
+        assertEq(cap, cut_2b_str.size(), "over-budget UTF-8 string trim keeps exact 2 bytes (kills K3c)");
+        assertEq("é", cut_2b_str.substr(-1), "over-budget UTF-8 string trim keeps 'é'");
+
+        cut_capped = False;
+        string cut_orphan_only = client.testAppendSseErrorBody(strmul("a", cap - 4), <8080808080>, \cut_capped);
+        assertEq(cap - 4, cut_orphan_only.size(),
+            "over-budget 4+ orphan continuation bytes are dropped (kills K11a)");
+        assertTrue(cut_capped, "over-budget orphan continuation chunk reports cap reached");
+
+        string cut_orphan_after_ascii = client.testAppendSseErrorBody(strmul("a", cap - 3),
+            ("a").toBinary() + <808080>);
+        assertEq(cap - 2, cut_orphan_after_ascii.size(),
+            "over-budget orphan continuation bytes after ASCII are dropped (kills K11b)");
+        assertEq("aa", cut_orphan_after_ascii.substr(-2),
+            "over-budget orphan continuation bytes after ASCII keep only valid prefix");
+
+        # Cross-chunk UTF-8 straddle at the cap (4-byte emoji split 2+2 across two network chunks):
+        # Case A: split emoji does NOT fit in cap (cap - 3 ASCII + <f09f> = cap - 1; next chunk <9880> + "tail")
+        # Must strip the dangling <f09f> from the buffer so the stored body is valid UTF-8 of length cap - 3.
+        {
+            binary split_c1 = strmul("a", cap - 3).toBinary() + <f09f>;
+            binary split_c2 = <9880> + ("tail").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle A: chunk 1 under cap is not capped yet");
+            assertEq(cap - 1, sbuf.size(), "Site 1 straddle A: chunk 1 stored at cap - 1");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle A: chunk 2 reaching cap sets capped");
+            assertEq(cap - 3, sbuf.size(),
+                "Site 1 straddle A: dangling <f09f> stripped across chunk boundary");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle A: resulting body is valid UTF-8");
+        }
+        # Case B: split emoji DOES fit exactly at cap (cap - 4 ASCII + <f09f> = cap - 2; next chunk <9880> + "tail")
+        # Must keep the completed 4-byte emoji at cap bytes (valid UTF-8).
+        {
+            binary split_c1 = strmul("a", cap - 4).toBinary() + <f09f>;
+            binary split_c2 = <9880> + ("tail").toBinary();
+            bool sc1 = False;
+            string sbuf = client.testAppendSseErrorBody("", split_c1, \sc1);
+            assertFalse(sc1, "Site 1 straddle B: chunk 1 under cap is not capped yet");
+            bool sc2 = False;
+            sbuf = client.testAppendSseErrorBody(sbuf, split_c2, \sc2);
+            assertTrue(sc2, "Site 1 straddle B: chunk 2 reaching cap sets capped");
+            assertEq(cap, sbuf.size(),
+                "Site 1 straddle B: split 4-byte emoji completed cleanly at exact cap");
+            assertEq("😀", sbuf.substr(-1), "Site 1 straddle B: ends with completed 4-byte emoji");
+            assertEq(sbuf, convert_encoding(convert_encoding(sbuf, "UTF-16"), "UTF-8"),
+                "Site 1 straddle B: resulting body is valid UTF-8");
+        }
+
         # Binary chunk cut mid-character beyond the remaining budget must NOT throw INVALID-ENCODING
         binary mid_cut_bin = strmul("é", 32768).toBinary().substr(0, 65535);
         assertEq(65535, mid_cut_bin.size(), "premise: binary chunk ends mid-character on 0xC3 lead byte");
@@ -567,6 +636,27 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "captureErrorBody() handles binary chunk cut mid-character beyond cap without throwing");
         assertEq(cap, op.getErrorBody().size(),
             "captureErrorBody() fills exact cap from mid-character binary chunk");
+
+        # Site 2 cross-chunk UTF-8 straddle at the cap (4-byte emoji split 2+2 across chunks):
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 3).toBinary() + <f09f>),
+            "Site 2 straddle A: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<9880> + ("tail").toBinary()),
+            "Site 2 straddle A: chunk 2 at cap returns True");
+        assertEq(cap - 3, op.getErrorBody().size(),
+            "Site 2 straddle A: dangling <f09f> stripped across chunk boundary");
+        assertEq(op.getErrorBody(), convert_encoding(convert_encoding(op.getErrorBody(), "UTF-16"), "UTF-8"),
+            "Site 2 straddle A: resulting body is valid UTF-8");
+
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 4).toBinary() + <f09f>),
+            "Site 2 straddle B: chunk 1 under cap returns False");
+        assertTrue(op.testCaptureErrorBody(<9880> + ("tail").toBinary()),
+            "Site 2 straddle B: chunk 2 at cap returns True");
+        assertEq(cap, op.getErrorBody().size(),
+            "Site 2 straddle B: split 4-byte emoji completed cleanly at exact cap");
+        assertEq("😀", op.getErrorBody().substr(-1),
+            "Site 2 straddle B: ends with completed 4-byte emoji");
     }
 
     documentChunkerUtf8Test() {
@@ -599,15 +689,27 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
         assertEq("résumé naïve", chunks[1].text, "second chunk slices UTF-8 bytes accurately without right-shift");
 
-        # Deterministic check: UTF-8 byte conversion is hoisted once in chunkText(), not repeated per chunk
-        CountingDocumentChunker counting_chunker(tok_cfg, {
+        # Structural check: buildChunk() receives only pre-converted UTF-8 binary bytes (no original_text string),
+        # so per-chunk O(n^2) convert_encoding(original_text, "UTF-8") is structurally impossible.
+        Reflection::Class dc_cls = Reflection::Class::forName("QoreTokenizerUtils::DocumentChunker");
+        list<Reflection::AbstractMethodVariant> variants = dc_cls.getMethod("buildChunk").getVariants();
+        assertEq(1, variants.size(), "DocumentChunker::buildChunk() has a single variant");
+        list<string> param_types = map $1.getName(), variants[0].getParamTypes();
+        assertEq(("hash<auto>", "binary", "int"), param_types,
+            "DocumentChunker::buildChunk() takes only (hash<auto>, binary, int) with no string original_text");
+
+        # Verify fallback path (empty offset_mapping) decodes utf8_bytes cleanly as UTF-8
+        TestDocumentChunker test_chunker(tok_cfg, {
             "chunk_size": 2,
             "chunk_overlap": 0,
         });
-        list<hash<auto>> counted_chunks = counting_chunker.chunkText("café résumé naïve world");
-        assertTrue(counted_chunks.size() >= 2, "CountingDocumentChunker produces multiple chunks");
-        assertEq(1, counting_chunker.utf8_conv_calls,
-            "DocumentChunker::chunkText() converts text to UTF-8 bytes once across all chunks");
+        hash<auto> fallback_chunk = test_chunker.testBuildChunk(
+            {"input_ids": (1, 2), "offset_mapping": ()},
+            convert_encoding("café résumé", "UTF-8").toBinary(),
+            0,
+        );
+        assertEq("café résumé", fallback_chunk.text,
+            "DocumentChunker::buildChunk() fallback decodes pre-converted utf8_bytes as UTF-8");
 %endif
     }
 }
