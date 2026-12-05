@@ -448,7 +448,9 @@ class ModuleIsolationTest inherits QUnit::Test {
         assertIsolatedInHost(res, "an executable with canonical PLT entries of the C library's allocation functions");
         if (linux && !linux_no_glibc && PlatformCPU == "aarch64" && TestBuildTools::find_command("readelf")) {
             # glibc on aarch64 keeps the guard in a global variable of the dynamic linker, and the host is built with
-            # the stack protector: the case must be exercised there
+            # the stack protector: the case must be exercised there; the assertion relies on the host programs being
+            # built with -fstack-protector-strong, which examples/test/module-cpp-api/CMakeLists.txt applies only when
+            # the compiler accepts the flag (QORE_ISOHOST_STACK_PROTECTOR); GCC and Clang do
             assertTrue(guard_copy, "the non-PIE host has a copy relocation of the guard of the stack protector");
         }
         if (guard_copy) {
