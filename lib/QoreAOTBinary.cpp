@@ -1300,6 +1300,46 @@ static std::string qoreAOTDescribeClassRef(const char* class_ref) {
     return rv;
 }
 
+//! Returns the path by which an AOT image records a base class: the path of the namespace that holds it and its name
+/** The path of a class (qore_class_private::path) is, for a builtin class, the one that its module gave to the
+    QoreClass constructor; a module can give the path of the namespace instead, which then names every class of the
+    namespace, or the path of another class, and a class copied under a new name keeps the path of the class that it
+    copies.  The loader finds a base class by where it is, so that is what is recorded; a class whose path is where it
+    is keeps its path as spelled, so that the value recorded only differs for a class whose path does not name it
+    (qore#8648)
+*/
+static std::string qoreAOTClassLocationPath(const qore_class_private& priv) {
+    if (!priv.ns || !priv.cls) {
+        return priv.path;
+    }
+    std::string location = priv.cls->getNamespacePath(true);
+    assert(!location.compare(0, 2, "::"));
+    const char* path = priv.path.c_str();
+    if (!strncmp(path, "::", 2)) {
+        path += 2;
+    }
+    if (!location.compare(2, std::string::npos, path)) {
+        return priv.path;
+    }
+    return location;
+}
+
+//! Returns true if the last component of the path of a class reference is the name of the class (qore#8648)
+/** A path that the loader resolves to a class of another name does not name that class: it is the path of a
+    namespace or of another class, which a binary module gave to the constructor of the class
+*/
+static bool qoreAOTClassRefNamesClass(const char* class_ref, const QoreClass& qc) {
+    const char* path = qoreAOTClassRefPath(class_ref);
+    if (!path) {
+        return false;
+    }
+    const char* last = path;
+    for (const char* p = strstr(path, "::"); p; p = strstr(p + 2, "::")) {
+        last = p + 2;
+    }
+    return !strcmp(last, qc.getName());
+}
+
 static const QoreClass* qoreAOTFindClassInMap(
         const std::unordered_map<std::string, QoreClass*>* class_map,
         const char* class_ref) {
@@ -8556,8 +8596,9 @@ static std::string aotClassDeclHash(const AOTSerializeState::ClassInfo& ci) {
     };
     if (priv && priv->scl) {
         for (auto* base : *priv->scl) {
+            // the base class as the CLASSES record names it (qore#8648)
             parts.push_back(base && base->sclass
-                ? aotStripLeadingColons(qore_class_private::get(*base->sclass)->path) : "");
+                ? aotStripLeadingColons(qoreAOTClassLocationPath(*qore_class_private::get(*base->sclass))) : "");
             parts.push_back(base ? aotVisibility(base->access) : "");
             parts.push_back(base && base->is_virtual ? "virtual" : "non-virtual");
         }
@@ -12071,10 +12112,10 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             uint32_t num_bases = static_cast<uint32_t>(priv->scl->size());
             writer.writeU32(num_bases);
             for (auto* bcn : *priv->scl) {
-                // base class path
+                // base class path: where the class is, not the path that a builtin class was given (qore#8648)
                 if (bcn->sclass) {
                     const qore_class_private* bp = qore_class_private::get(*bcn->sclass);
-                    writer.writeStringRef(bp->path.c_str());
+                    writer.writeStringRef(qoreAOTClassLocationPath(*bp).c_str());
                 } else {
                     writer.writeStringRef("");
                 }
@@ -19052,6 +19093,15 @@ bool QoreAOTBinaryDeserializer::resolveClassBases(std::string& error) {
 
         for (auto& pbc : pending_bases[idx]) {
             const QoreClass* base = resolveClassRefForSession(pbc.base_path.c_str());
+            // a path that names a namespace or another class does not name the class that it was resolved to
+            // (qore#8648)
+            if (base && !qoreAOTClassRefNamesClass(pbc.base_path.c_str(), *base)) {
+                error = "cannot resolve base class '" + std::string(pbc.base_path.c_str()) + "' for class '"
+                    + std::string(qc->getName()) + "': the path names the class '" + base->getNamespacePath(true)
+                    + "'";
+                pending_bases.clear();
+                return false;
+            }
             if (base) {
                 // Add base class to this class with proper access level
                 qc->addBaseClass(const_cast<QoreClass*>(base),

@@ -2359,13 +2359,20 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
         if (req_path[0] == ':' && req_path[1] == ':') {
             req_path += 2;
         }
+        // the class that the path names has the last component of the path as its name: the path given to the
+        // constructor of a builtin class can be the path of its namespace or of another class, which does not name
+        // it (qore#8648)
+        const char* class_name = req_path;
+        for (const char* p = strstr(req_path, "::"); p; p = strstr(p + 2, "::")) {
+            class_name = p + 2;
+        }
         QorePrivateNamespaceIterator nsi(qore_ns_private::get(*pp->RootNS));
         while (nsi.next()) {
             ConstClassListIterator cli(nsi.get()->classList);
             while (cli.next()) {
                 const QoreClass* c = cli.get();
                 const char* cpath = c ? c->getPath() : nullptr;
-                if (!cpath || !*cpath) {
+                if (!cpath || !*cpath || strcmp(c->getName(), class_name)) {
                     continue;
                 }
                 if (!strcmp(cpath, class_path)) {
