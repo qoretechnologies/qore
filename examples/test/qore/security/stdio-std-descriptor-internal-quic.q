@@ -3,11 +3,12 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # A child process of stdio-std-descriptor-internal.qtest (qore#8533, qore#8540): the parent starts this process with
-# its standard descriptors on /dev/null.  A sandbox is activated, an HTTP/3 client connects to a local HTTP/3 server
+# its standard descriptors on /dev/null.  A sandbox is activated (unless the second argument is "no-sandbox"), an
+# HTTP/3 client connects to a local HTTP/3 server
 # and makes a request, native code (the cppapiuser test module) closes standard descriptor 1, and the client migrates
 # its connection to a new UDP socket, which the async I/O thread of the connection creates.  The descriptor of the
 # client's socket after the migration, and what descriptor 1 is afterwards, are written to the results file as
-# "<key> <value>" lines.  Argument: the results file.
+# "<key> <value>" lines.  Arguments: the results file, and optionally "no-sandbox".
 
 %modern
 %no-child-restrictions
@@ -41,12 +42,15 @@ string sub stdout_is() {
 }
 
 try {
-    # a sandbox is activated in the process
-    SandboxManager sm();
-    sm.setFilesystemDefaultPolicy(True);
-    sm.setNetworkDefaultPolicy(True);
-    Program p(PO_NO_CHILD_PO_RESTRICTIONS);
-    p.setSandboxManager(sm);
+    # a sandbox is activated in the process, unless the migration is checked without one: the socket of a migration
+    # is the library's own, which never takes a standard descriptor number in either case (qore#8540)
+    if (ARGV[1] != "no-sandbox") {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+    }
 
     HttpServer server(<HttpServerOptionInfo>{});
     on_exit server.stopNoWait();

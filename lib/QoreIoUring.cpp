@@ -43,6 +43,7 @@
 std::atomic<unsigned> QoreIoUring::debug_submit_count{0};
 std::atomic<unsigned> QoreIoUring::debug_completion_count{0};
 std::atomic<unsigned> QoreIoUring::debug_active_count{0};
+thread_local int QoreIoUring::dbg_close_after_eventfd = -1;
 #endif
 
 QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
@@ -54,6 +55,12 @@ QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
             "failed to create eventfd for io_uring");
         return;
     }
+#ifdef DEBUG
+    if (dbg_close_after_eventfd >= 0) {
+        ::close(dbg_close_after_eventfd);
+        dbg_close_after_eventfd = -1;
+    }
+#endif
 
     // Initialize io_uring
     int rv = io_uring_queue_init(queue_depth, &ring, 0);
@@ -68,6 +75,10 @@ QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
         rv = io_uring_queue_init(queue_depth, &ring, 0);
     }
     for (int i = 0; i < nkept; ++i) {
+        // the standard number of a kept ring is released as a moved descriptor's is: once a sandbox was activated,
+        // the null device is put on it (see q_move_from_standard_descriptor_intern()); the ring is then released
+        // with the duplicate, or without a descriptor if none could be made (the number was closed then)
+        kept[i].ring_fd = qore_move_internal_descriptor(kept[i].ring_fd);
         io_uring_queue_exit(&kept[i]);
     }
     if (rv < 0) {

@@ -29982,8 +29982,10 @@ static QoreValue f_dbg_std_descriptor_move_last(const QoreListNode* params, Runt
 
 //! Creates the descriptors that the library creates for itself in an object, and returns their numbers (qore#8540)
 /** \a what is \c "event-loop": the descriptors of a new event loop of the async I/O controller (its epoll or kqueue
-    descriptor, and the eventfd and the ring of its io_uring, if it has one); the object is destroyed before the
-    function returns
+    descriptor, and the eventfd and the ring of its io_uring, if it has one), or \c "io-uring": the eventfd and the
+    ring of an io_uring alone (Linux; an empty list if io_uring cannot be used), or \c "io-uring-race": the same,
+    with descriptor 2 closed after the eventfd is created and before the ring is set up, as another thread can; the
+    object is destroyed before the function returns
 */
 static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringDataHelper what(get_param_value(params, 0));
@@ -30001,6 +30003,25 @@ static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeC
             rv->push(u->getRingFd(), xsink);
         }
 #endif
+        return rv.release();
+    }
+#endif
+#if defined(__linux__) && defined(HAVE_IO_URING)
+    if (what && (!strcmp(what.c_str(), "io-uring") || !strcmp(what.c_str(), "io-uring-race"))) {
+        // an io_uring alone: its eventfd and its ring; an empty list if io_uring cannot be used; with "io-uring-race",
+        // descriptor 2 is closed after the eventfd is created, as another thread can, so that the ring takes it
+        if (what.c_str()[8]) {
+            QoreIoUring::dbg_close_after_eventfd = 2;
+        }
+        ExceptionSink uring_xsink;
+        QoreIoUring u(8, &uring_xsink);
+        QoreIoUring::dbg_close_after_eventfd = -1;
+        if (uring_xsink) {
+            uring_xsink.clear();
+            return rv.release();
+        }
+        rv->push(u.getEventFd(), xsink);
+        rv->push(u.getRingFd(), xsink);
         return rv.release();
     }
 #endif

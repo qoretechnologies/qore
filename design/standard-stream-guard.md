@@ -98,10 +98,11 @@ measures cover that case:
     and so are the host's own sockets.  The callers are the socket helpers of
     `include/qore/intern/qore_socket_private.h` (`qore_socket_cloexec()`, `qore_socket_cloexec_nonblock()`,
     `qore_accept_cloexec()`, `qore_accept_nonblock()`), through which every socket of the library is created or
-    accepted: TCP, UDP and UNIX sockets, connect, bind and the port probes and reservations of a bind, `accept()` and
-    the accept poll operation, the HTTP/2 connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC; the socket
-    of a QUIC connection migration (`lib/QuicPollOperations.cpp`) calls it directly; the sockets of the resolver
-    (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`) are internal descriptors (below).
+    accepted: TCP, UDP and UNIX sockets, connect, bind, `accept()` and the accept poll operation, the HTTP/2
+    connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC.  The sockets that the library makes for itself
+    are internal descriptors (below): those of the resolver (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`),
+    of a QUIC connection migration (`lib/QuicPollOperations.cpp`), and the probes of a port and the sockets that hold
+    ports for a bind (`qore_socket_cloexec_internal()`).
   - Files: `qore_qf_private::moveFromStandardDescriptor()` moves the descriptor only when the caller is restricted, as
     Files are opened in the thread of their caller.  `qore_qf_private::openFd()` (every policy-checked open:
     File::open(), open2(), the reopening methods, the file streams, named pipes, `q_open_policy_checked()`),
@@ -118,10 +119,14 @@ measures cover that case:
     descriptor that the library creates for itself whenever it is numbered 0-2, whether a sandbox was activated or
     not, as no such descriptor is ever meant to be a standard stream (qore#8540): the cancellation wakeup channels of
     threads (`lib/thread.cpp`), the event notifiers (`lib/QoreEventNotifier.cpp`), the event loops' epoll and kqueue
-    descriptors (`lib/QoreEventLoop.cpp`), the eventfd and the ring of io_uring (`lib/QoreIoUring.cpp`, which points the
-    ring at the moved descriptor), the pipes that `qore_pipe_cloexec()` creates (the commands of `backquote()`, the
-    notification pipes of named-pipe waits on macOS, the wakeup pipes elsewhere), the resolver's sockets
-    (`QoreCaresSockets::asocket()`), the inert socket of a UNIX socket path check, and the descriptors that the library
+    descriptors (`lib/QoreEventLoop.cpp`), the eventfd and the ring of io_uring (`lib/QoreIoUring.cpp`: liburing
+    cannot give a ring another descriptor, so a ring created on a standard number is kept while another one is set up,
+    which then takes a higher number, and the kept ring's number is released as a moved descriptor's is; if no other
+    ring can be set up, io_uring is not used), the pipes that `qore_pipe_cloexec()` creates (the commands of
+    `backquote()`, the wakeup pipes of the systems without eventfd and kqueue), the resolver's sockets
+    (`QoreCaresSockets::asocket()`), the socket of a QUIC connection migration, the probes of a port and the sockets
+    that hold ports for a bind (`qore_socket_cloexec_internal()`), the inert socket of a UNIX socket path check, and
+    the descriptors that the library
     opens and closes again while it works: time zone files and directories, the descriptors with which a sandbox
     policy pins or checks a path (`lib/QoreSandboxManager.cpp`, `q_path_is_readable()`, `is_writable()`, the UNIX socket
     and DBI path pins), the files and directories of module loading, the certificate and key files, the AOT and
@@ -177,7 +182,11 @@ and can be disabled.
   naming of another thread, the processor count; the library names its threads only from the threads themselves,
   which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
   configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
-  example; the vendored line editor of the linenoise module is one).  Such a descriptor can still take a closed
+  example; the vendored line editor of the linenoise module is one).  The files that the dataframe module (CSV
+  reading and writing) and the astparser module (reading a source file, writing a tree) open with the C++ standard
+  library's file streams (`std::ifstream`, `std::ofstream`) are in this class as well, as the descriptor of such a
+  stream can be neither reached nor moved; they are left for a planned change that opens them with a moved
+  descriptor.  Such a descriptor can still take a closed
   standard number, and hold it across an activation; the reopening at activation and the host descriptor table rule
   cover them.
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the

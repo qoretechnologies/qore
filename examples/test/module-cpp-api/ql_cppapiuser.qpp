@@ -1601,6 +1601,31 @@ hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data, *int ref
     return rv.release();
 }
 
+//! puts the file of a descriptor on another descriptor number with dup2(), as native code of a host could
+/** Lets tests put a file on a standard descriptor number without the number ever being free: dup2() replaces what is
+    open on \a target in one step, so that no other thread of the process can take the number meanwhile.
+
+    @param fd an open descriptor
+    @param target the descriptor number to put the file of \a fd on
+
+    @return \a target
+
+    @throw DUP2-ERROR the descriptor could not be duplicated
+*/
+int cpp_api_fd_dup2(int fd, int target) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX || target < 0 || target > INT_MAX) {
+        return xsink->raiseException("DUP2-ERROR", "cannot duplicate descriptor %lld to %lld: not a valid descriptor "
+            "number", fd, target);
+    }
+    int rc;
+    while ((rc = ::dup2(static_cast<int>(fd), static_cast<int>(target))) < 0 && errno == EINTR) {
+    }
+    if (rc < 0) {
+        return xsink->raiseErrnoException("DUP2-ERROR", errno, "dup2(%lld, %lld) failed", fd, target);
+    }
+    return rc;
+}
+
 //! returns the descriptor of a Socket object (QoreSocketObject::getPollableDescriptor()), which Qore code cannot get
 /** Lets tests check the number of the descriptor that a socket was given
 
@@ -1713,7 +1738,8 @@ int cpp_api_wakeup_fd() {
 
     @return a hash with \c rc: 0 if the move succeeded, -1 if it failed; \c fd: the descriptor after the move
     (\c "socket"), \c err: the name of the error of a failed move (\c EINVAL, \c EMFILE or the number), and
-    \c original_open: True if the descriptor that was created is still open after a failed move (\c "fail")
+    \c original_open: True if the descriptor that was created is still open after a failed move, and
+    \c valgrind: True if the process runs under valgrind (\c "fail")
 
     @throw CPP-API-ERROR the socket or the limit of descriptors could not be changed
 */
@@ -1752,6 +1778,11 @@ hash<auto> cpp_api_std_move(string what) [dom=NETWORK,PROCESS] {
         rv->setKeyValue("err", name ? new QoreStringNode(name) : new QoreStringNodeMaker("%d", err), xsink);
         // the descriptor was created on a standard number, which no other descriptor has taken since
         rv->setKeyValue("original_open", created <= 2 && ::fcntl(created, F_GETFD) >= 0, xsink);
+        // fcntl(F_DUPFD) fails with EINVAL when its minimum is not below the limit of descriptors; valgrind, which runs
+        // the call for the program, checks the minimum against the limit itself and fails it with EMFILE (its
+        // preload library is in LD_PRELOAD then)
+        QoreEnvironmentValue preload("LD_PRELOAD");
+        rv->setKeyValue("valgrind", preload && strstr(preload.c_str(), "vgpreload"), xsink);
     } else {
         rv->setKeyValue("fd", nfd, xsink);
         ::close(nfd);

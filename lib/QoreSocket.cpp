@@ -15601,7 +15601,7 @@ static bool qore_socket_ipv4_port_used(int socktype, uint32_t address, int port,
     if (!qore_socket_bind_check_allowed(sandbox_manager, sin, socktype)) {
         return false;
     }
-    int fd = qore_socket_cloexec(AF_INET, socktype, 0);
+    int fd = qore_socket_cloexec_internal(AF_INET, socktype, 0);
     if (fd == QORE_INVALID_SOCKET) {
         return false;
     }
@@ -15663,7 +15663,7 @@ static int qore_socket_bind_ipv4_free_port(int sock, const struct sockaddr* addr
         }
     } holders;
     for (unsigned n = 0; n < QORE_BIND_RESERVATION_MAX_PORTS; ++n) {
-        int fd = qore_socket_cloexec(AF_INET, socktype, 0);
+        int fd = qore_socket_cloexec_internal(AF_INET, socktype, 0);
         if (fd == QORE_INVALID_SOCKET) {
             break;
         }
@@ -16415,7 +16415,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     if (::listen(lfd, 1) == QORE_SOCKET_ERROR) {
         return -1;
     }
-    int cfd = qore_socket_cloexec(family, SOCK_STREAM, 0);
+    int cfd = qore_socket_cloexec_internal(family, SOCK_STREAM, 0);
     if (cfd == QORE_INVALID_SOCKET) {
         return -1;
     }
@@ -16465,7 +16465,7 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
 */
 static int qore_socket_bind_reservation(const SocketResolvedAddrInfo& ai, const struct sockaddr_storage& addr,
         int& err) {
-    int fd = qore_socket_cloexec(ai.family, ai.socktype, ai.protocol);
+    int fd = qore_socket_cloexec_internal(ai.family, ai.socktype, ai.protocol);
     if (fd == QORE_INVALID_SOCKET) {
         err = sock_get_raw_error();
         return QORE_INVALID_SOCKET;

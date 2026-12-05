@@ -80,6 +80,14 @@ sub need_debug_build() {
 #! the number of moves of descriptors off descriptor 1 in the process when it was closed (debug builds)
 *int moves_at_close;
 
+#! closes a standard descriptor, as native code of the host could; the parent opened it on /dev/null
+sub close_fd(int fd) {
+    hash<auto> c = cpp_api_fd_write_and_close(fd, "/dev/null", "");
+    if (!c.same_file || c.close_rc) {
+        exit(2);
+    }
+}
+
 #! closes standard descriptor 1, as native code of the host could; the parent opened it on /dev/null
 sub close_stdout() {
     hash<auto> c = cpp_api_fd_write_and_close(1, "/dev/null", "");
@@ -93,11 +101,16 @@ sub close_stdout() {
 
 #! returns "null" if descriptor 1 is open on the null device, "closed" if it is closed, otherwise "other"
 string sub stdout_is() {
-    if (cpp_api_fd_flags(1) < 0) {
+    return fd_is(1);
+}
+
+#! returns what a descriptor is: "closed", "null" (the null device) or "other"
+string sub fd_is(int fd) {
+    if (cpp_api_fd_flags(fd) < 0) {
         return "closed";
     }
     hash<StatInfo> null_info = hstat("/dev/null");
-    *hash<auto> h = cpp_api_fd_stat(1);
+    *hash<auto> h = cpp_api_fd_stat(fd);
     return (h && h.dev == null_info.dev && h.inode == null_info.inode) ? "null" : "other";
 }
 
@@ -241,6 +254,22 @@ try {
             break;
         }
 
+        case "heal-io-uring": {
+            need_debug_build();
+            SandboxManager sm = new_manager();
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(CaseCode, "cases");
+            p.setSandboxManager(sm);
+            # descriptor 1 is freed after the activation: the eventfd of the io_uring takes it and is moved, and the
+            # null device is put on it; then descriptor 2 is freed (by the debug hook, as another thread can), and the
+            # ring takes it: liburing cannot move a ring, so it is kept while another ring is set up, and released
+            close_fd(1);
+            list<int> fds = call_function("dbg_internal_descriptors", "io-uring-race");
+            lines += sprintf("fds %s", fds ? (map $1.toString(), fds).join(" ") : "-");
+            lines += sprintf("fd2 %s", fd_is(2));
+            break;
+        }
+
         case "heal-socket": {
             SandboxManager sm = new_manager();
             Program p(PO_NO_CHILD_PO_RESTRICTIONS);
@@ -292,6 +321,57 @@ try {
             break;
         }
 
+        case "bind-reservation": {
+            need_debug_build();
+            # a name of the test's own with an address in each family: a TCP socket bound to it holds the port on
+            # the other address with a socket of the library (a bind reservation)
+            string hosts = dir + "/hosts";
+            {
+                File f();
+                f.open2(hosts, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write("127.0.0.1 dual.qore-test\n::1 dual.qore-test\n");
+            }
+            string prev = call_function("dbg_cares_set_hosts_file", hosts);
+            on_exit call_function("dbg_cares_set_hosts_file", prev);
+            # the async I/O controller's and the resolver's descriptors are created before the descriptors are closed
+            {
+                Socket w();
+                w.bind("dual.qore-test:0");
+            }
+            # the socket's own descriptor takes descriptor 1 (no sandbox is active, see stdio-std-descriptor-sandbox),
+            # so that a socket of the library would take descriptor 2
+            close_fd(1);
+            close_fd(2);
+            Socket s();
+            s.bind("dual.qore-test:0");
+            held += s;
+            int port = s.getSocketInfo().port;
+            lines += sprintf("own %d", cpp_api_socket_descriptor(s));
+            list<int> fds = select range(0, 1024), (cpp_api_fd_socket_ports($1).local ?? -1) == port;
+            lines += sprintf("port-fds %s", fds ? (map $1.toString(), fds).join(" ") : "-");
+            break;
+        }
+
+        case "bind-probe": {
+            need_debug_build();
+            # on macOS, a socket bound to the IPv6 wildcard address on port 0 first finds a port that is free in IPv4
+            # as well, with IPv4 sockets of the library that hold the ports tried while the bind runs
+            {
+                Socket w();
+                w.bind("[::]:0");
+            }
+            close_fd(1);
+            close_fd(2);
+            int before = call_function("dbg_std_descriptor_move_counts")[2];
+            Socket s();
+            s.bind("[::]:0");
+            held += s;
+            lines += sprintf("own %d", cpp_api_socket_descriptor(s));
+            lines += sprintf("moves-2 %d", call_function("dbg_std_descriptor_move_counts")[2] - before);
+            lines += sprintf("darwin %y", PlatformOS == "Darwin");
+            break;
+        }
+
         case "module-api": {
             close_stdout();
             hash<auto> r = call_function("cpp_api_std_move", "socket");
@@ -305,6 +385,7 @@ try {
             hash<auto> r = call_function("cpp_api_std_move", "fail");
             lines += sprintf("rc %d", r.rc);
             lines += sprintf("errno %s", r.err);
+            lines += sprintf("valgrind %y", r.valgrind);
             lines += sprintf("original %s", r.original_open ? "open" : "closed");
             break;
         }

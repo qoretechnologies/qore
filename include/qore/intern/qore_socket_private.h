@@ -508,6 +508,26 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
     return qore_move_from_standard_descriptor(fd2);
 }
 
+//! Creates a socket that the library uses for itself, close-on-exec; returns QORE_INVALID_SOCKET on error (errno set)
+/** As qore_socket_cloexec(), for a socket that is never given to Qore code (a probe of a port, a socket that holds a
+    port for a bind): it never takes a standard descriptor number, whether a sandbox was activated or not
+    (qore_move_internal_descriptor(); qore#8540)
+*/
+DLLLOCAL inline int qore_socket_cloexec_internal(int family, int type, int protocol) {
+#ifdef SOCK_CLOEXEC
+    int fd = socket(family, type | SOCK_CLOEXEC, protocol);
+    if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
+        return qore_move_internal_descriptor(fd);
+    }
+    // a kernel without SOCK_CLOEXEC
+#endif
+    int fd2 = socket(family, type, protocol);
+    if (fd2 != QORE_INVALID_SOCKET) {
+        qore_set_cloexec(fd2);
+    }
+    return qore_move_internal_descriptor(fd2);
+}
+
 //! Creates a socket that is close-on-exec and non-blocking; returns QORE_INVALID_SOCKET on error (errno set)
 /** The sockets of the library are always non-blocking: every operation on them is a step of a poll operation, which
     handles \c EAGAIN, and the async I/O threads expect it (design/async-socket-io.md, "Sync I/O on Born-Non-Blocking

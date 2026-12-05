@@ -37,6 +37,9 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
 
         #! the cases whose checks need a debug build of the library
         const DebugCases = {
+            "bind-reservation": True,
+            "heal-io-uring": True,
+            "bind-probe": True,
             "event-loop": True,
             "tz": True,
             "policy-pin": True,
@@ -56,8 +59,12 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         addTestCase("descriptors that the library opens and closes", \transientTest());
         addTestCase("a descriptor held across the activation of a sandbox", \enablerTest());
         addTestCase("the null device on a standard descriptor freed after the activation", \healTest());
+        addTestCase("the null device on the number of a kept io_uring ring", \healIoUringTest());
         addTestCase("the resolver's socket", \caresTest());
         addTestCase("the socket of a QUIC connection migration", \quicMigrationTest());
+        addTestCase("the socket of a QUIC connection migration without a sandbox", \quicMigrationNoSandboxTest());
+        addTestCase("the sockets that hold the port of a bind", \bindReservationTest());
+        addTestCase("the sockets that probe ports for a bind", \bindProbeTest());
         addTestCase("the module API", \moduleApiTest());
         addTestCase("the cases checked the null device", \healedCountTest());
         set_return_value(main());
@@ -81,8 +88,9 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         string out = dir.path + "/result.txt";
         # the standard descriptors are /dev/null (the child closes descriptor 1): no case can reach a terminal
         # the QUIC case has a child of its own, which loads the HTTP/3 modules
-        string args = run_case == "quic-migration"
-            ? sprintf("'%s/stdio-std-descriptor-internal-quic.q' '%s'", get_script_dir(), out)
+        string args = run_case =~ /^quic-migration/
+            ? sprintf("'%s/stdio-std-descriptor-internal-quic.q' '%s' %s", get_script_dir(), out,
+                run_case == "quic-migration-no-sandbox" ? "no-sandbox" : "")
             : sprintf("'%s/stdio-std-descriptor-internal-child.q' '%s' %s '%s'", get_script_dir(), out, run_case,
                 dir.path);
         string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
@@ -237,6 +245,79 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         }
     }
 
+    #! the number of an io_uring ring created on a standard descriptor after the activation (Linux; debug builds)
+    /** liburing cannot give a ring another descriptor: a ring on a standard number is kept while another one is set
+        up, and the kept ring's number is then released as a moved descriptor's is, with the null device put on it
+    */
+    healIoUringTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("heal-io-uring/%s", mode);
+            *hash<string, string> r = runChild("heal-io-uring", mode);
+            if (!r) {
+                continue;
+            }
+            if (r.fds == "-") {
+                # no io_uring here (another system, or a kernel or container that refuses it)
+                continue;
+            }
+            assertNotStandard(label, r.fds);
+            assertEq("null", r.stdout, label + ": descriptor 1 is the null device (the eventfd was moved)");
+            assertEq("null", r.fd2, label + ": descriptor 2 is the null device (the kept ring was released)");
+        }
+    }
+
+    #! the socket that a QUIC connection migrates to never takes a standard descriptor without a sandbox either
+    quicMigrationNoSandboxTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("quic-migration-no-sandbox/%s", mode);
+            *hash<string, string> r = runChild("quic-migration-no-sandbox", mode);
+            assertEq("200", r.status, label + ": the request before the migration was answered");
+            assertEq("done", r.migration, label + ": the connection migrated");
+            assertNotStandard(label, r.fds);
+            # no sandbox was activated: the number that the move frees stays closed
+            assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+        }
+    }
+
+    #! the sockets that hold the port of a socket bound to a name on its other addresses (debug builds: a hosts file)
+    /** No sandbox is activated: the socket's own descriptor takes descriptor 1, so that a socket of the library would
+        take descriptor 2.
+    */
+    bindReservationTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("bind-reservation/%s", mode);
+            *hash<string, string> r = runChild("bind-reservation", mode);
+            if (!r) {
+                continue;
+            }
+            assertEq("1", r.own, label + ": the socket of the code takes descriptor 1");
+            list<string> fds = r."port-fds" == "-" ? () : r."port-fds".split(" ");
+            assertTrue(inlist(r.own, fds), sprintf("%s: the socket holds the port: %y", label, fds));
+            list<string> others = select fds, $1 != r.own;
+            assertGt(0, others.size(), sprintf("%s: the port is held on the other address: %y", label, fds));
+            assertNotStandard(label, others.join(" "));
+        }
+    }
+
+    #! the IPv4 sockets with which a bind of the IPv6 wildcard address finds a free port (macOS; debug builds)
+    bindProbeTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("bind-probe/%s", mode);
+            *hash<string, string> r = runChild("bind-probe", mode);
+            if (!r) {
+                continue;
+            }
+            assertEq("1", r.own, label + ": the socket of the code takes descriptor 1");
+            if (r.darwin == "True") {
+                # the probe sockets are created while descriptor 2 is closed: each is moved off it
+                assertGt(0, r."moves-2".toInt(), label + ": the probe sockets are moved off descriptor 2");
+            } else {
+                # no probe is made elsewhere
+                assertEq("0", r."moves-2", label + ": no descriptor is moved off descriptor 2");
+            }
+        }
+    }
+
     #! a binary module moves its own descriptor with q_move_from_standard_descriptor(); the move fails closed
     moduleApiTest() {
         foreach string mode in (Modes) {
@@ -248,8 +329,9 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
             label = sprintf("module-api-fail/%s", mode);
             r = runChild("module-api-fail", mode);
             assertEq("-1", r.rc, label + ": the move fails");
-            # F_DUPFD fails with EINVAL when its minimum is not below the limit of descriptors
-            assertEq("EINVAL", r.errno, label + ": the error of the duplication");
+            # F_DUPFD fails with EINVAL when its minimum is not below the limit of descriptors; under valgrind, which
+            # checks the minimum against the limit itself, with EMFILE
+            assertEq(r.valgrind == "True" ? "EMFILE" : "EINVAL", r.errno, label + ": the error of the duplication");
             assertEq("closed", r.original, label + ": the descriptor is closed");
             assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
         }

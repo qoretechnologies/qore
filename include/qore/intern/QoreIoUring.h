@@ -153,6 +153,10 @@ public:
         debug_submit_count.store(0, std::memory_order_relaxed);
         debug_completion_count.store(0, std::memory_order_relaxed);
     }
+
+    //! test hook (qore#8540): a descriptor that the next io_uring created by this thread closes after creating its
+    //! eventfd and before setting up its ring, as another thread can; -1: none
+    static thread_local int dbg_close_after_eventfd;
 #endif
 
 private:
