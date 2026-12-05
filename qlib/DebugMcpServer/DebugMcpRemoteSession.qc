@@ -167,8 +167,13 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
     }
 
     #! Sends a command to the debug server; a command that resumes a thread returns when a thread pauses again
+    /** @throw DEBUG-MCP-ERROR the debug server closed the connection, before the command was sent or before its
+        answer, or did not answer in time
+    */
     public *hash<auto> doCommandImpl(hash<auto> data) {
-        if (closed) {
+        # the end of the connection ends the delivery of the answers first, before the session notes it (see
+        # wscEvent())
+        if (closed || sync.isClosed()) {
             throw "DEBUG-MCP-ERROR", sprintf("the debug server at %y closed the connection", url);
         }
         bool resumes = resumesWithWait(data);
@@ -187,7 +192,17 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
             cmd.uid = pendingUid;
             sync.prepare();
             on_error sync.cancel();
-            wsc.send(make_yaml(cmd));
+            try {
+                wsc.send(make_yaml(cmd));
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection ended after the check above: the client releases it before it calls wscEvent(), so
+                # the end can be known to the client only
+                if (ex.err == "WEBSOCKET-NOT-CONNECTED-ERROR" || ex.err == "WEBSOCKET-CLOSING-ERROR") {
+                    throw "DEBUG-MCP-ERROR", sprintf("the debug server at %y closed the connection before the "
+                        "command %y was sent", url, data.cmd);
+                }
+                rethrow;
+            }
             ret = sync.waitForResponse(responseTimeout);
         }
         if (!exists ret) {
