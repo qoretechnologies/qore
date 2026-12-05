@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/enum-import-identity"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires EnumIdentityB
+
+%exec-class EnumImportIdentityTest
+
+#! === of an enum member is true for the same member of the same enum whichever Program the values come from (qore#8633)
+/** A Program that imports an enum from a module gets a copy of the enum declaration with members of its own, so the
+    same member was not === to itself when one value came from the module and the other from the importing Program
+    (== was True).
+*/
+class EnumImportIdentityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EnumImportIdentity", "1.0") {
+        addTestCase("same member, different Programs", \sameMember());
+        addTestCase("different members", \differentMembers());
+        addTestCase("negative", \negative());
+        addTestCase("containers and switch", \containers());
+        set_return_value(main());
+    }
+
+    sameMember() {
+        # the module that declares the enum, the module that re-exports it, a hashdecl default in the latter
+        assertTrue(EnumIdentity::get_a() === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::get_b_a() === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::get_a() === EnumIdentity::get_b_a());
+        hash<EnumIdentity::HB> h();
+        assertTrue(h.e === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === h.e);
+        assertFalse(h.e !== EnumIdentity::E::A);
+        assertFalse(EnumIdentity::get_a() !== EnumIdentity::get_b_a());
+        assertEq(EnumIdentity::E::A, h.e);
+        assertEq(EnumIdentity::get_a(), EnumIdentity::get_b_a());
+    }
+
+    differentMembers() {
+        assertFalse(EnumIdentity::get_a() === EnumIdentity::get_b());
+        assertFalse(EnumIdentity::get_b_a() === EnumIdentity::E::B);
+        assertTrue(EnumIdentity::get_a() !== EnumIdentity::get_b());
+        hash<EnumIdentity::HB> h();
+        assertFalse(h.e === EnumIdentity::E::B);
+        assertTrue(h.e !== EnumIdentity::E::B);
+    }
+
+    negative() {
+        # an enum member is not === to its base value, and enums of the same shape in other places are not the same
+        assertFalse(EnumIdentity::get_a() === "a");
+        assertFalse("a" === EnumIdentity::get_b_a());
+        assertFalse(EnumIdentity::get_a() === NOTHING);
+        assertFalse(EnumIdentity::get_a() === 1);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("public enum E : string { A = \"a\", B = \"b\" } E sub get_a() { return E::A; }", "other");
+        # the declaration of another source is another enum: the members have the same names and values, but are
+        # not the same members
+        assertFalse(EnumIdentity::get_a() === p.callFunction("get_a"));
+        assertTrue(EnumIdentity::get_a() == p.callFunction("get_a"));
+    }
+
+    containers() {
+        list<auto> l = (EnumIdentity::get_a(), EnumIdentity::get_b_a());
+        assertTrue(l[0] === l[1]);
+        hash<auto> h = {"a": EnumIdentity::get_a()};
+        assertTrue(h.a === EnumIdentity::get_b_a());
+        assertTrue((EnumIdentity::get_a(),) === (EnumIdentity::get_b_a(),));
+        switch (EnumIdentity::get_a()) {
+            case EnumIdentity::E::A:
+                assertTrue(True);
+                break;
+            default:
+                assertTrue(False, "switch on the enum member of the module");
+        }
+    }
+}

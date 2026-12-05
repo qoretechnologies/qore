@@ -1,0 +1,24 @@
+%modern
+
+module EnumIdentityA {
+    version = "1.0";
+    desc = "qore#8633 test module: declares an enum";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace EnumIdentity {
+    public enum E : string {
+        A = "a",
+        B = "b",
+    }
+
+    public E sub get_a() {
+        return E::A;
+    }
+
+    public E sub get_b() {
+        return E::B;
+    }
+}

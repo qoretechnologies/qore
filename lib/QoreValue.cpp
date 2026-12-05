@@ -773,7 +773,19 @@ bool qore_value_ops::isEqualHardInternImpl(QoreValue* b, const QoreValue& other,
     // TAG_ENUM hard comparison: enums are only === to the same enum member
     if (b->isEnum() || other.isEnum()) {
         if (b->isEnum() && other.isEnum()) {
-            return b->getEnumMember() == other.getEnumMember();
+            const QoreEnumMember* ma = b->getEnumMember();
+            const QoreEnumMember* mb = other.getEnumMember();
+            if (ma == mb) {
+                return true;
+            }
+            // a Program that imports an enum from a module has a copy of the declaration with members of its own
+            // (qore#8633): the same member of the same enum, the copy of which keeps the process-unique declaration
+            // number of the original, is the same member whichever Program it comes from
+            const QoreEnumDecl* da = ma->getEnumDecl();
+            const QoreEnumDecl* db = mb->getEnumDecl();
+            return da && db && qore_enum_decl_private::get(*da)->getDeclSeq()
+                    == qore_enum_decl_private::get(*db)->getDeclSeq()
+                && !strcmp(ma->getName(), mb->getName());
         }
         // enum !== non-enum (strict type safety)
         return false;
