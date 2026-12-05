@@ -15297,7 +15297,7 @@ DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const 
 #ifdef __APPLE__
 #ifdef DEBUG
 //! debug builds: true if the per-thread working directory is not used, so that the fallback is tested (qore#7518)
-std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd{false};
+DLLLOCAL std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd{false};
 #endif
 
 int (*qore_pthread_fchdir_np())(int) {
