@@ -10813,8 +10813,9 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         if (!linked) {
             // the parent classes are complete (the class was completed while it was copied, or was not registered yet):
             // the copy is completed now, as finalizeBuiltinData() completes a class, and its data are final then
-            // (qore#7702: its data are not final while its abstract methods are completed)
-            data_final.store(false, std::memory_order_release);
+            // (qore#7702: its data are not final while its abstract methods are completed); with setDataFinal(), so
+            // that the accessor check of the copy says that its data are not final as well (qore#7701)
+            setDataFinal(false);
             completeBuiltinData();
             r.complete(this);
         }
