@@ -28819,7 +28819,9 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
                 // the body's context and native entry are checked in the read section, which keeps the entry
                 // alive for the clearing of its admission
                 QoreAOTContext* body_ctx = entry_uvb->getCachedAOTContext();
-                if (!body_ctx) {
+                // a debugger keeps the body from publishing its native entry (its calls run another entry): no miss
+                // is counted while it is attached, and the call is made by the runtime
+                if (!body_ctx || qore_rt_debugger_attached(entry_uvb)) {
                     break;
                 }
                 // a body that uses self or argv publishes no native entry (qore_rt_bind_method_int_unary_v1())
@@ -28856,7 +28858,7 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
             }
         }
     }
-    if (!uvb || qore_rt_debugger_attached(uvb)) {
+    if (!uvb) {
         return 0;
     }
     // the native entry that the body published (qore_rt_bind_method_int_unary_v1()), which is never unpublished
