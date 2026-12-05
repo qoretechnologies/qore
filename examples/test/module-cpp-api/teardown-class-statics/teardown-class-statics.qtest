@@ -14,6 +14,11 @@
 
 %exec-class TeardownClassStaticsTest
 
+hashdecl HostRunResult {
+    int rc;
+    string output;
+}
+
 #! Verifies that libqore's class static data members remain live in an atexit() handler that runs AFTER
 #! libqore's __cxa_atexit static destructors (qore#8518)
 class TeardownClassStaticsTest inherits QUnit::Test {
@@ -33,12 +38,12 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         probe_lib = build_dir + "/modules/teardownclassstatics/libteardownclassstaticsprobe" + ext;
 
         addTestCase("class static data members remain usable after libqore static destructors", \atexitTest());
-        addTestCase("invalid QORE_TEARDOWN_ONLY_SECTION fails instead of skipping all checks",
-            \invalidSectionEnvTest());
+        addTestCase("QORE_TEARDOWN_ONLY_SECTION accepts 1-4, rejects invalid values, and is cleared on normal run",
+            \sectionEnvTest());
         set_return_value(main());
     }
 
-    private hash<auto> runHost(*string only_section) {
+    private hash<HostRunResult> runHost(*string only_section) {
         string out_file = tmp_dir.path + "/out.log";
         on_exit unlink(out_file);
         string sec_val = only_section ?? "";
@@ -46,7 +51,7 @@ class TeardownClassStaticsTest inherits QUnit::Test {
             libqore_dir, libqore_dir, sec_val);
         int rc = system(sprintf("%s '%s' '%s' >'%s' 2>&1", env, host_exe, probe_lib, out_file));
         string output = File::readTextFile(out_file);
-        return {"rc": rc, "output": output};
+        return <HostRunResult>{"rc": rc, "output": output};
     }
 
     atexitTest() {
@@ -55,7 +60,7 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         assertTrue(is_file(probe_lib), sprintf("probe library exists: %s (build target teardownclassstaticsprobe)",
             probe_lib));
 
-        hash<auto> res = runHost();
+        hash<HostRunResult> res = runHost();
         if (res.rc != 0) {
             printf("--- host exited with rc=%d ---\n%s--- end ---\n", res.rc, res.output);
         }
@@ -63,10 +68,18 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         assertRegex("teardown-class-statics: all checks passed", res.output, "all class static checks passed at exit");
     }
 
-    invalidSectionEnvTest() {
+    sectionEnvTest() {
+        # Valid single-section values 1-4 must all pass.
+        foreach string sec in ("1", "2", "3", "4") {
+            hash<HostRunResult> res = runHost(sec);
+            assertEq(0, res.rc, sprintf("valid QORE_TEARDOWN_ONLY_SECTION=%y passes (output: %s)", sec, res.output));
+            assertRegex("teardown-class-statics: all checks passed", res.output,
+                sprintf("valid QORE_TEARDOWN_ONLY_SECTION=%y reports pass", sec));
+        }
+
         # Invalid QORE_TEARDOWN_ONLY_SECTION values must fail rather than silently disabling every section.
         foreach string bad in ("0", "5", "99", "abc", "1x") {
-            hash<auto> res = runHost(bad);
+            hash<HostRunResult> res = runHost(bad);
             assertNeq(0, res.rc, sprintf("invalid QORE_TEARDOWN_ONLY_SECTION=%y must fail", bad));
             assertRegex("invalid QORE_TEARDOWN_ONLY_SECTION", res.output,
                 sprintf("invalid QORE_TEARDOWN_ONLY_SECTION=%y reports diagnostic", bad));
@@ -74,19 +87,20 @@ class TeardownClassStaticsTest inherits QUnit::Test {
                 sprintf("invalid QORE_TEARDOWN_ONLY_SECTION=%y must not report pass", bad));
         }
 
-        # An inherited invalid QORE_TEARDOWN_ONLY_SECTION must be cleared by the normal run.
-        *string prev = ENV.QORE_TEARDOWN_ONLY_SECTION;
-        ENV.QORE_TEARDOWN_ONLY_SECTION = "99";
+        # An inherited process-environment QORE_TEARDOWN_ONLY_SECTION (set via setenv() so system() children
+        # actually inherit it) must be cleared by the normal run.
+        *string prev = getenv("QORE_TEARDOWN_ONLY_SECTION");
+        setenv("QORE_TEARDOWN_ONLY_SECTION", "99");
         on_exit {
             if (exists prev) {
-                ENV.QORE_TEARDOWN_ONLY_SECTION = prev;
+                setenv("QORE_TEARDOWN_ONLY_SECTION", prev);
             } else {
-                delete ENV.QORE_TEARDOWN_ONLY_SECTION;
+                unsetenv("QORE_TEARDOWN_ONLY_SECTION");
             }
         }
-        hash<auto> res = runHost();
-        assertEq(0, res.rc, "normal run clears inherited QORE_TEARDOWN_ONLY_SECTION");
+        hash<HostRunResult> res = runHost();
+        assertEq(0, res.rc, "normal run clears inherited process-env QORE_TEARDOWN_ONLY_SECTION");
         assertRegex("teardown-class-statics: all checks passed", res.output,
-            "normal run with inherited env passes all checks");
+            "normal run with inherited process env passes all checks");
     }
 }

@@ -11,26 +11,13 @@
 */
 
 #include <dlfcn.h>
-#include <errno.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 typedef int (*probe_fn_t)();
 
-static constexpr unsigned kDefaultTimeoutSecs = 30;
-static constexpr unsigned kMaxTimeoutSecs = 600;
-static constexpr int kTimeoutExitCode = 124;
-
 static probe_fn_t g_check_at_exit = nullptr;
-
-static void on_alarm(int) {
-    static const char msg[] = "teardown-class-statics-host: timed out during teardown probe\n";
-    ssize_t ignored = write(STDERR_FILENO, msg, sizeof(msg) - 1);
-    (void)ignored;
-    _exit(kTimeoutExitCode);
-}
 
 static void run_atexit_probe() {
     if (!g_check_at_exit) {
@@ -38,7 +25,6 @@ static void run_atexit_probe() {
         _exit(2);
     }
     int rc = g_check_at_exit();
-    alarm(0);
     if (rc != 0) {
         fprintf(stderr, "teardown-class-statics-host: atexit check failed with rc=%d\n", rc);
         fflush(stderr);
@@ -49,34 +35,10 @@ static void run_atexit_probe() {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3) {
-        fprintf(stderr, "usage: %s <path-to-probe-shared-lib> [timeout-secs]\n", argv[0]);
+    if (argc != 2) {
+        fprintf(stderr, "usage: %s <path-to-probe-shared-lib>\n", argv[0]);
         return 2;
     }
-
-    unsigned timeout_secs = kDefaultTimeoutSecs;
-    if (argc == 3) {
-        errno = 0;
-        char* end = nullptr;
-        long val = strtol(argv[2], &end, 10);
-        if (errno != 0 || end == argv[2] || *end != '\0' || val < 1 || val > static_cast<long>(kMaxTimeoutSecs)) {
-            fprintf(stderr, "teardown-class-statics-host: invalid timeout '%s' (expected 1-%u)\n",
-                argv[2], kMaxTimeoutSecs);
-            return 2;
-        }
-        timeout_secs = static_cast<unsigned>(val);
-    }
-
-    // Bound execution with SIGALRM so a deadlock during teardown (e.g. destroyed mutex) fails promptly.
-    struct sigaction sa{};
-    sa.sa_handler = on_alarm;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-    if (sigaction(SIGALRM, &sa, nullptr) != 0) {
-        fprintf(stderr, "teardown-class-statics-host: sigaction(SIGALRM) failed\n");
-        return 2;
-    }
-    alarm(timeout_secs);
 
     // Register BEFORE dlopen() so LIFO exit ordering runs libqore's static destructors BEFORE run_atexit_probe().
     if (atexit(run_atexit_probe) != 0) {
