@@ -1709,6 +1709,47 @@ at once in the JIT and in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints
 frame. The compile cost and the LLVM limits that matter here are in
 [`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-cleanup-frame).
 
+**The slots that a large merged exit reads are in the frame (qore#8382).** Every
+exception check of a function branches to its merged exit: the error return
+(`error_return_block`), with the exception exit (`exception_exit_tail`), the
+shared return (`return_tail`) and the common cleanup of the landing pads
+(`function_common_cleanup`), which SimplifyCFG merges further. That exit releases
+the temporaries that the exits release inline (the first
+`getTempReleaseInlineTemps()` registered, `inlineExitCleanupCalls()`), the
+boxed-local cleanup values (`box_cleanup`, `trackBoxedTempCleanup()`) and the
+locals released inline. As allocas, SROA promotes them, and the value of each at
+the merged exit becomes a PHI with an incoming value for each of its edges, nearly
+all the constant 0: 2063 to 8063 incoming values in functions of 200 to 800
+statements. On x86-64, PHI elimination puts a copy of the constant in each
+predecessor, and the register coalescer rematerializes each and then walks every
+def and use of the PHI's register (`reMaterializeTrivialDef()` ->
+`updateRegDefsUses()`, LLVM 21), which is quadratic: up to 45% of llc. So when
+the heads of the merged exit have more than `getExitFrameSlotEdges()` predecessor
+edges in all (`DefaultExitFrameSlotEdges`, 256; `QORE_JIT_EXIT_FRAME_SLOT_EDGES`,
+0 turns it off), `finalizeExitFrameSlots()` makes every alloca that a block
+reachable from those heads loads a slot of the cleanup frame (an alloca of the
+entry block of at most 8 bytes, `isCleanupFrameSlotCandidate()`), as the
+table-released temporaries are: the optimizer does not promote frame slots, so
+no PHI with an incoming value per edge forms, and the loads, stores and inline
+releases stay as they are, through constant GEPs of the frame. It runs after the
+slot simplification (`simplifyLocalSlots()`), whose work on these allocas it
+keeps, from the one site of every mode (JIT, the size reference mode and qcc), so
+the code is the same in all of them; it removes the lifetime markers of the
+allocas that it moves, adds their slots after the others (the frame is resized,
+or made for them if the function had none) and drops their stores of zero before
+anything else uses them, as `finalizeCleanupFrame()` does. A function under the
+threshold is unchanged. Each moved slot keeps its loads and stores in memory on
+the hot path, as the table-released temporaries do, which only functions with
+such a large exit pay; qcc's functions of 200 blocks or more are `optnone` and
+promote nothing, so for them the change only moves allocas. `QORE_IR_OPT_STATS`
+ends the `cleanup-frame` line with `exit-edges=<E> exit-slots=<K>`, and the line
+counts the moved slots and their uses with the others;
+`ir/JITCleanupFrameExitSlots.qtest` checks the threshold and that the final
+module of a function above it has no PHI over it, and
+`ir/JITCleanupFrameExitSlotsUnwind.qtest` the exits of such a function in every
+mode and with qcc. The measurements are in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-merged-exit).
+
 Two details matter for correctness. The runtime helper releases slots in LIFO
 order, so the slots are recorded in order and the values are released in
 exactly the order the inline sequence used; destruction order of locals is

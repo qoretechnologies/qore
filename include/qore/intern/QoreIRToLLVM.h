@@ -1097,6 +1097,73 @@ private:
     //! Makes the constant array of the entries of \a table and replaces its placeholder with it, giving each slot an
     //! index in the frame; false if a slot of the table is not a candidate (isCleanupFrameSlotCandidate())
     bool finalizeCleanupFrameTable(llvm::Function* llvm_func, CleanupFrameTable& table, const char* name);
+    //! Makes \a frame, an alloca that getCleanupFrame() made, the cleanup frame of \a count slots at the start of the
+    //! entry block of \a llvm_func: a call of qore.frame.new that replaces it (qore#8380), or the alloca itself with
+    //! QORE_JIT_DISABLE_FRAME_INTRINSIC; returns the frame
+    llvm::Instruction* makeCleanupFrameBase(llvm::Function* llvm_func, llvm::AllocaInst* frame, size_t count);
+    //! Gives the cleanup frame \a base (makeCleanupFrameBase()) and the memset \a clear that clears it \a count slots
+    void setCleanupFrameSize(llvm::Instruction* base, llvm::CallInst* clear, size_t count);
+    //! Removes the stores of zero to the slots \a slots (the address of each, with its index in \a count slots) that
+    //! come after the memset \a clear of the frame \a base in the entry block, before anything else uses the slot
+    /** The scan stops at the first call given the frame or the address of one of its slots, which could write any
+        slot, and at the first use of the address of a slot of \a slots by anything but a load or a store to it.
+    */
+    void removeClearedSlotStores(llvm::BasicBlock& entry, llvm::Instruction* base, llvm::CallInst* clear,
+            const std::unordered_map<const llvm::Value*, uint32_t>& slots, size_t count);
+
+    //! The cleanup frame that finalizeCleanupFrame() made, until finalizeExitFrameSlots() is done with it
+    struct MadeCleanupFrame {
+        //! the frame: the call of qore.frame.new, or the alloca (QORE_JIT_DISABLE_FRAME_INTRINSIC); null if the
+        //! function has no frame
+        llvm::Instruction* base = nullptr;
+        //! the memset that clears the frame in the entry block
+        llvm::CallInst* clear = nullptr;
+        //! the slots of the frame
+        size_t slots = 0;
+        //! the users of the frame as made, for QORE_IR_OPT_STATS
+        size_t frame_users = 0;
+        //! the uses of the addresses of the slots as made, for QORE_IR_OPT_STATS
+        size_t slot_uses = 0;
+    };
+    //! the frame that finalizeCleanupFrame() made for finalizeExitFrameSlots()
+    MadeCleanupFrame made_cleanup_frame;
+
+    //! The default of getExitFrameSlotEdges()
+    /** The rtstack and calls functions of 200 to 800 statements of qore#8317 have 999 to 8063 edges into their
+        merged exit; the threshold is lower, so that a function has no PHI of more incoming values than it from that
+        exit, and tuned with the perf rows, whose functions have fewer edges (their code is not changed)
+    */
+    static constexpr size_t DefaultExitFrameSlotEdges = 256;
+    //! Returns the most edges into the merged exit of a function (exitEdges()) whose allocas that the exit reads are
+    //! not made slots of the cleanup frame (finalizeExitFrameSlots()): QORE_JIT_EXIT_FRAME_SLOT_EDGES, or
+    //! DefaultExitFrameSlotEdges by default; 0 turns the move off (qore#8382)
+    /** The same in every mode (JIT, the size reference mode and AOT), so that the code does not depend on the mode
+    */
+    static size_t getExitFrameSlotEdges();
+    //! Returns the predecessor edges of the heads of the merged exit of the function being lowered: the error return
+    //! (error_return_block), the exception exit (exception_exit_tail), the shared return (return_tail) and the common
+    //! cleanup of the landing pads (function_common_cleanup), which the optimizer merges into one exit
+    size_t exitEdges() const;
+    //! Makes the allocas that the merged exit of \a llvm_func reads slots of its cleanup frame when the exit has more
+    //! edges than getExitFrameSlotEdges() (qore#8382); prints the cleanup-frame line of QORE_IR_OPT_STATS
+    /** Every exception check of a function branches to its merged exit, which releases the temporaries that the exits
+        release inline (the first getTempReleaseInlineTemps()), the boxed-local cleanup values and the locals that
+        are released inline; as allocas, SROA promotes them, and the value of each at the merged exit becomes a PHI
+        node with an incoming value for each edge, nearly all the constant 0.  With thousands of edges, x86-64's
+        register coalescer is quadratic in those PHIs (reMaterializeTrivialDef() walks every def and use of the PHI's
+        register for each copy of the constant).  As slots of the frame, which the optimizer does not promote, they
+        keep their loads, stores and inline releases, through constant GEPs of the frame, as the table-released
+        temporaries do, and no such PHI forms.
+
+        Every alloca of the entry block of at most 8 bytes (isCleanupFrameSlotCandidate()) that an instruction of a
+        block reachable from a head of the merged exit loads moves: its lifetime markers are removed, its slot comes
+        after the others (the frame is resized, or made for these slots if the function has none) and its stores of
+        zero before anything else uses it are removed (removeClearedSlotStores()).  Called after simplifyLocalSlots(),
+        whose work on these allocas it keeps, in every mode; a cancelled walk of the exit moves nothing, which is
+        correct.  A function whose merged exit has at most getExitFrameSlotEdges() edges is unchanged.
+        @return the number of allocas moved
+    */
+    size_t finalizeExitFrameSlots(llvm::Function* llvm_func, const std::string& fn_name);
     //! Returns the index of \a slot in the cleanup frame, giving it the next one if it has none
     uint32_t getCleanupFrameIndex(llvm::Value* slot);
     //! the slots of the cleanup frame, in the order of their indexes (finalizeCleanupFrame())

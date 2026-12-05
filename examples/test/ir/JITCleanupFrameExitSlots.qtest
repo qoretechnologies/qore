@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc in child processes that set their own execution modes
+# test-platform: macos - the slots of the JIT's and qcc's cleanup frame that the merged exit of a large function reads, and the PHI nodes of the optimized code
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITCleanupFrameExitSlotsTest
+
+#! the allocas that the merged exit of a large function reads are slots of its cleanup frame (qore#8382)
+/** Every exception check of a function branches to its merged exit (the error return, with the exception exit, the
+    shared return and the common cleanup of the landing pads), which releases the temporaries released inline at the
+    exits and the boxed-local cleanup values.  As allocas, SROA promotes them, and their values at the merged exit
+    become PHI nodes with an incoming value for each of its edges, thousands in a large function, which made x86-64's
+    register coalescer quadratic.  Above QoreIRToLLVM::DefaultExitFrameSlotEdges edges, the allocas that the merged
+    exit reads are slots of the cleanup frame instead, which the optimizer does not promote
+    (QoreIRToLLVM::finalizeExitFrameSlots(); \c QORE_JIT_EXIT_FRAME_SLOT_EDGES sets the threshold, 0 turns it off).
+    \c QORE_IR_OPT_STATS gives the edges and the slots moved on the \c cleanup-frame line.
+*/
+class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
+    public {
+        #! the line of QORE_IR_OPT_STATS for the cleanup frame of a function
+        const StatsPattern = "^IR-OPT-LLVM: cleanup-frame function=([^ ]+) slots=([0-9]+) frame-users=([0-9]+) "
+            "slot-uses=([0-9]+) frame=([a-z]+) exit-edges=([0-9]+) exit-slots=([0-9]+)$";
+
+        #! the default threshold of the edges of the merged exit (QoreIRToLLVM::DefaultExitFrameSlotEdges)
+        const Threshold = 256;
+
+        #! the statements of a function whose merged exit has more edges than the threshold
+        const Large = 40;
+
+        #! the statements of a function whose merged exit has fewer edges than the threshold
+        const Small = 8;
+
+        #! the environment of every JIT run: big() is compiled to native code whatever its size
+        const JitEnv = "QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 ";
+
+        #! the environment that makes the exits of big() release all of its temporaries and locals inline, without
+        #! tables, so that it has no cleanup frame of its own
+        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=100000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=100000 "
+            "QORE_JIT_TEMP_CODE_BUDGET=0 QORE_JIT_CLEANUP_PHI_BUDGET=0";
+    }
+
+    private {
+        string qore_bin;
+        string qore;
+        string libdir;
+        #! qcc for the selected interpreter, if there is one
+        *string qcc;
+    }
+
+    constructor() : QUnit::Test("JIT cleanup frame exit slots", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qore = realpath(qore_bin);
+        libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        qcc = TestInterpreter::qcc_compiler();
+        addTestCase("above the threshold the exit slots are frame slots and no PHI has more incoming values",
+            \testAbove());
+        addTestCase("the form changes exactly above the threshold", \testBoundary());
+        addTestCase("the default threshold", \testDefaultThreshold());
+        addTestCase("a function under the threshold is unchanged", \testUnder());
+        addTestCase("a function without a frame gets one for the slots of its merged exit", \testNewFrame());
+        addTestCase("AOT: qcc moves the exit slots of a function above the threshold", \testAot());
+        set_return_value(main());
+    }
+
+    #! big() of Large statements: its exit slots are in the frame, and its optimized code has no PHI over the threshold
+    testAbove() {
+        string code = getCode(Large);
+        string ast = runAst(code);
+        hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1");
+        assertEq(ast, r.stdout, "the output of the AST");
+        int phi = getLargestPhi(r.stderr);
+        assertLe(Threshold, phi, "no PHI over the threshold in the final module");
+        hash<auto> s = getStats(r.stderr);
+        assertGt(Threshold, s.exit_edges, "the merged exit has more edges than the threshold: " + s.line);
+        assertGt(0, s.exit_slots, "slots moved to the frame: " + s.line);
+        assertGt(s.exit_slots, s.slots, "the moved slots are slots of the frame: " + s.line);
+
+        # negative: with the move turned off, the same function has PHIs of an incoming value for each edge of the
+        # merged exit, and its frame has no exit slots
+        hash<auto> off = runJit(code, "QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
+        assertEq(ast, off.stdout, "turned off: the output of the AST");
+        hash<auto> soff = getStats(off.stderr);
+        assertEq(s.exit_edges, soff.exit_edges, "turned off: the same edges: " + soff.line);
+        assertEq(0, soff.exit_slots, "turned off: no slot moved: " + soff.line);
+        assertEq(s.slots - s.exit_slots, soff.slots, "turned off: the frame has the other slots: " + soff.line);
+        assertGt(Threshold, getLargestPhi(off.stderr), "turned off: a PHI over the threshold");
+    }
+
+    #! with the threshold set to the edges of big(), its slots stay; one less, and they move
+    testBoundary() {
+        string code = getCode(Large);
+        hash<auto> s = getStats(runJit(code, "").stderr);
+        int edges = s.exit_edges;
+        assertGt(1, edges, "big() has a merged exit: " + s.line);
+        hash<auto> at = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", edges)).stderr);
+        assertEq(edges, at.exit_edges, "T = E: the same edges: " + at.line);
+        assertEq(0, at.exit_slots, "T = E: no slot moved: " + at.line);
+        hash<auto> below = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", edges - 1)).stderr);
+        assertEq(edges, below.exit_edges, "T = E - 1: the same edges: " + below.line);
+        assertGt(0, below.exit_slots, "T = E - 1: slots moved: " + below.line);
+        assertEq(at.slots + below.exit_slots, below.slots, "T = E - 1: the frame grew by the moved slots: "
+            + below.line);
+    }
+
+    #! the default threshold: the functions of the sizes around it move their slots exactly when they have more
+    #! edges than it
+    testDefaultThreshold() {
+        # the edges grow with the statements: the sizes next to each other whose edges are around the threshold, by
+        # bisection; each size checked follows the rule
+        int under = Small;
+        int above = Large;
+        hash<auto> su = checkDefault(under);
+        hash<auto> sa = checkDefault(above);
+        assertLe(Threshold, su.exit_edges, "Small is not above the threshold: " + su.line);
+        assertGt(Threshold, sa.exit_edges, "Large is above the threshold: " + sa.line);
+        while (above - under > 1) {
+            int mid = (under + above) / 2;
+            hash<auto> s = checkDefault(mid);
+            if (s.exit_edges > Threshold) {
+                above = mid;
+                sa = s;
+            } else {
+                under = mid;
+                su = s;
+            }
+        }
+        # one statement more takes the function over the threshold
+        assertLe(Threshold, su.exit_edges, sprintf("%d statements: %s", under, su.line));
+        assertGt(Threshold, sa.exit_edges, sprintf("%d statements: %s", above, sa.line));
+    }
+
+    #! returns the statistics of big() of \a stmts statements, checking that its slots moved exactly if its merged
+    #! exit has more edges than the default threshold
+    private hash<auto> checkDefault(int stmts) {
+        hash<auto> s = getStats(runJit(getCode(stmts), "").stderr);
+        if (s.exit_edges > Threshold) {
+            assertGt(0, s.exit_slots, sprintf("%d statements: above the threshold: %s", stmts, s.line));
+        } else {
+            assertEq(0, s.exit_slots, sprintf("%d statements: not above the threshold: %s", stmts, s.line));
+        }
+        return s;
+    }
+
+    #! big() of Small statements: no slot moved, and its code is that of a run with the move turned off
+    testUnder() {
+        string code = getCode(Small);
+        hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1");
+        hash<auto> s = getStats(r.stderr);
+        assertLe(Threshold, s.exit_edges, "not above the threshold: " + s.line);
+        assertEq(0, s.exit_slots, "no slot moved: " + s.line);
+        hash<auto> off = runJit(code, "QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
+        hash<auto> soff = getStats(off.stderr);
+        assertEq(s - "line", soff - "line", "the same frame turned off: " + soff.line);
+        string code_on = normalize(getBigDefine(r.stderr));
+        assertRegex("cleanup_frame", code_on, "big() has its frame");
+        assertEq(normalize(getBigDefine(off.stderr)), code_on, "the same final code");
+    }
+
+    #! a function above the threshold whose exits release everything inline has no frame of its own: one is made
+    #! for the slots of its merged exit, with the intrinsic and as an alloca
+    testNewFrame() {
+        string code = getCode(Large);
+        string ast = runAst(code);
+        foreach bool intrinsic in ((True, False)) {
+            string lbl = intrinsic ? "intrinsic" : "alloca";
+            hash<auto> r = runJit(code, InlineEnv + " QORE_DUMP_LLVM_IR=1"
+                + (intrinsic ? "" : " QORE_JIT_DISABLE_FRAME_INTRINSIC=1"));
+            assertEq(ast, r.stdout, lbl + ": the output of the AST");
+            hash<auto> s = getStats(r.stderr);
+            assertEq(lbl, s.frame, lbl + ": the form of the frame: " + s.line);
+            assertGt(Threshold, s.exit_edges, lbl + ": above the threshold: " + s.line);
+            assertGt(0, s.exit_slots, lbl + ": slots moved: " + s.line);
+            assertEq(s.exit_slots, s.slots, lbl + ": the frame has the moved slots only: " + s.line);
+            # a slot address for each slot and the memset
+            assertEq(s.slots + 1, s.frame_users, lbl + ": the users of the frame: " + s.line);
+            assertLe(Threshold, getLargestPhi(r.stderr), lbl + ": no PHI over the threshold in the final module");
+        }
+        # negative: turned off, the function has no frame and PHIs over the threshold
+        hash<auto> off = runJit(code, InlineEnv + " QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
+        assertEq(ast, off.stdout, "turned off: the output of the AST");
+        assertEq((), getAllStats(off.stderr, "big@"), "turned off: no frame");
+        assertGt(Threshold, getLargestPhi(off.stderr), "turned off: a PHI over the threshold");
+    }
+
+    #! qcc: big() has a merged exit above the threshold; with its optimization (--big-fn-threshold=0) its exit slots
+    #! move and its optimized code has no PHI over the threshold; the program gives the output of the AST
+    /** By default qcc marks a function of 200 blocks or more optnone: its exits keep the calls that release the
+        temporaries, so its merged exit loads no alloca to move, and nothing is promoted
+    */
+    testAot() {
+        if (!qcc) {
+            testSkip("qcc is unavailable for the selected interpreter %s", qore_bin);
+        }
+        string code = getCode(Large);
+        string ast = runAst(code);
+        TmpDir dir("qore-frame-exit-slots-");
+        string source = dir.path + "/exitslots.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        foreach hash<auto> run in (
+                {"level": 0, "opt": ""},
+                {"level": 3, "opt": ""},
+                {"level": 0, "opt": "--big-fn-threshold=0", "moved": True},
+                {"level": 3, "opt": "--big-fn-threshold=0", "moved": True},
+            ) {
+            string lbl = sprintf("AOT O%d %s", run.level, run.opt);
+            string exe = dir.path + "/exitslots" + run.level + (run.opt ? "o" : "");
+            int status;
+            string out = backquote(sprintf("QORE_IR_OPT_STATS=1 QORE_DUMP_IR_AFTER_OPT=1 LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s -O%d %s --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir),
+                quote(qcc), run.level, run.opt, quote(exe), quote(source)), \status);
+            assertEq(0, status, out.substr(-2000));
+            list<hash<auto>> stats = getAllStats(out, "big_");
+            assertGt(0, stats.size(), lbl + ": big() has a cleanup frame: " + out.substr(-2000));
+            assertTrue((select stats, $1.exit_edges > Threshold).size() > 0,
+                lbl + ": big() has a merged exit above the threshold: " + (map $1.line, stats).join("\n"));
+            if (run.moved) {
+                assertTrue((select stats, $1.exit_edges > Threshold && $1.exit_slots > 0).size() > 0,
+                    lbl + ": big() moved its exit slots: " + (map $1.line, stats).join("\n"));
+            }
+            if (run.level == 3) {
+                *list<*string> m = regex_extract(out, "=== IR AFTER OPTIMIZATION \\(O3\\) ===\n(.*?)"
+                    "=== END IR AFTER OPTIMIZATION ===", RE_DotAll);
+                assertNeq(NOTHING, m, lbl + ": the optimized module was dumped");
+                assertLe(Threshold, getLargestPhiIn(m[0] ?? ""), lbl + ": no PHI over the threshold");
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "stderr: " + r.out);
+            assertEq(ast, r.stdout, lbl + ": the output of the AST");
+        }
+    }
+
+    #! returns the largest number of incoming values of a PHI of big() in the dump of its final module
+    private int getLargestPhi(string err) {
+        return getLargestPhiIn(getBigDefine(err));
+    }
+
+    #! returns the largest number of incoming values of a PHI in \a code
+    private static int getLargestPhiIn(string code) {
+        int largest = 0;
+        foreach string line in (code.split("\n")) {
+            if (line !~ /= phi /) {
+                continue;
+            }
+            int incoming = (line.split("[ ").size()) - 1;
+            if (incoming > largest) {
+                largest = incoming;
+            }
+        }
+        return largest;
+    }
+
+    #! returns the definition of big() in the dump of its final module (QORE_DUMP_LLVM_IR)
+    private string getBigDefine(string err) {
+        # big() is compiled alone or as the root of a batch with its callees
+        *list<*string> m = regex_extract(err, "=== LLVM IR (?:\\(batch\\) )?for big@[^\n]* ===\n(.*?)"
+            "=== END LLVM IR ===", RE_DotAll);
+        assertNeq(NOTHING, m, "the final module of big() was dumped");
+        string mod = m[0] ?? "";
+        *list<*string> d = regex_extract(mod, "\n(define [^\n]*@\"?big@[^\n]*\n.*?\n}\n)", RE_DotAll);
+        assertNeq(NOTHING, d, "big() is in its module");
+        return d[0] ?? "";
+    }
+
+    #! returns the statistics of the cleanup frame of big() in \a err; there must be one line for it
+    private hash<auto> getStats(string err) {
+        list<hash<auto>> stats = getAllStats(err, "big@");
+        assertEq(1, stats.size(), "the cleanup frame line of big(): " + err.substr(-2000));
+        return stats[0] ?? {};
+    }
+
+    #! returns the statistics of the cleanup frames of the functions whose names start with \a prefix in \a err
+    private static list<hash<auto>> getAllStats(string err, string prefix) {
+        list<hash<auto>> stats = ();
+        foreach string line in (err.split("\n")) {
+            *list<*string> m = regex_extract(line, StatsPattern);
+            if (m && m[0].equalPartial(prefix)) {
+                stats += {
+                    "line": line,
+                    "slots": m[1].toInt(),
+                    "frame_users": m[2].toInt(),
+                    "slot_uses": m[3].toInt(),
+                    "frame": m[4],
+                    "exit_edges": m[5].toInt(),
+                    "exit_slots": m[6].toInt(),
+                };
+            }
+        }
+        return stats;
+    }
+
+    #! runs \a code with the AST interpreter and returns its output
+    private string runAst(string code) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        string out = ExecModeHarness::run_stdout(sprintf("%s --enable-debug --exec-mode=ast %s", qore_bin, tmp.path));
+        assertRegex("^rv0:", out, "the AST ran the function");
+        assertRegex("rv2:NEG", out, "the exception path ran");
+        return out;
+    }
+
+    #! runs \a code with JIT execution with the statistics on and \a env; returns its output
+    private hash<auto> runJit(string code, string env) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s QORE_IR_OPT_STATS=1 %s "
+            "--enable-debug --exec-mode=jit %s", JitEnv, env, qore_bin, tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, "exit status: " + r.stderr.substr(-2000));
+        assertTrue((select r.trace, $1 =~ /(compiled|batch-promoted callee) 'big@[^']*'/).size() >= 1,
+            env + ": big() was compiled: " + r.trace.join("\n"));
+        return {"stdout": r.stdout, "stderr": r.stderr};
+    }
+
+    #! returns \a code in a form that does not depend on the run: the addresses of the runtime's objects, which the
+    #! code has as constants, and the numbers in the names of the functions vary between runs (as in
+    #! JITCleanupFrameIntrinsic.qtest)
+    private static string normalize(string code) {
+        hash<string, string> addrs;
+        foreach *string addr in (regex_extract(code, "\\b([0-9]{9,})\\b", RE_Global)) {
+            if (addr && !addrs{addr}) {
+                addrs{addr} = sprintf("ADDR%d", addrs.size());
+            }
+        }
+        list<string> rv = ();
+        foreach string line in (code.split("\n")) {
+            line = regex_subst(line, "@\"?([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+\"?", "@$1", RE_Global);
+            foreach *string addr in (regex_extract(line, "\\b([0-9]{9,})\\b", RE_Global)) {
+                if (addr) {
+                    line = regex_subst(line, "\\b" + addr + "\\b", addrs{addr}, RE_Global);
+                }
+            }
+            # the alignment of an access at a constant address is that of the address
+            if (line =~ /inttoptr/) {
+                line = regex_subst(line, "align [0-9]+", "align A", RE_Global);
+            }
+            rv += line;
+        }
+        return rv.join("\n");
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! Returns a script with a function of \a stmts statements with temporaries and calls that can throw
+    /** Each statement adds the result of a call that can throw and of an expression with temporaries to one of ten
+        locals whose references are taken, which keeps them on the runtime stack: each exception check is an edge of
+        the merged exit, which releases the temporaries released inline; the third call of the function throws in the
+        middle of its statements
+    */
+    private static string getCode(int stmts) {
+        string code = "%modern
+int sub may_throw(int i) { if (!i) { throw \"NEG\", \"zero\"; } return i + 1; }
+sub touch(reference<auto> z) {}
+auto sub big(int n) {
+    auto r = 0;
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < stmts; ++i) {
+            code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r)).size(); r += l%d;\n", i % 10, i,
+                i % 10);
+        }
+        code += "    return r;
+}
+for (int c = 0; c < 3; ++c) {
+    try {
+        printf(\"rv%d:%y\\n\", c, big(c == 2 ? -" + (stmts / 2) + " : c + 1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"rv%d:%s\\n\", c, ex.err);
+    }
+}
+";
+        return code;
+    }
+}

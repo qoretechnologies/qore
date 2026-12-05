@@ -30,7 +30,7 @@ class JITCleanupFrameCostTest inherits QUnit::Test {
     public {
         #! the line of QORE_IR_OPT_STATS for the cleanup frame of a function
         const StatsPattern = "^IR-OPT-LLVM: cleanup-frame function=([^ ]+) slots=([0-9]+) frame-users=([0-9]+) "
-            "slot-uses=([0-9]+) frame=([a-z]+)$";
+            "slot-uses=([0-9]+) frame=([a-z]+) exit-edges=[0-9]+ exit-slots=[0-9]+$";
 
         #! the statements of the smaller function
         const Small = 60;
