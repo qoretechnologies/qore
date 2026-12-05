@@ -1721,3 +1721,23 @@ and `qore_ir_mark_in_place_string_appends()`) use `QoreIRLocalBitSet`, a dense
 bit vector, as their lattice element. A hash set copies one node per element on
 every block merge and transfer, which costs `O(blocks x candidate locals)`
 allocations and was the largest remaining cost of lowering a very large body.
+
+## Call site placement (2026-12-05)
+
+Native code sets the thread's call site (#5564) only for the calls that take it
+(`QoreIRToLLVM::placeCallSite()`): the store that `emitCallSiteSet()` emits before a
+call instruction is moved, once the instruction is lowered, before each call of the
+instruction's blocks that can make the callee's frame from the call site, and the call
+site is cleared after it (at the normal destination of an invoke). A call that takes no
+call site (`callTakesNoCallSite()`) is an intrinsic, the native fast entry of a function
+(the call of a method's fast entry keeps it), a frame push that is given the call's
+location (the AOT frames, and the JIT's `qore_rt_push_native_call_frame_at()`), or one of
+a few runtime helpers that make no frame (guards, the callee's context, argument and
+result conversions, boxing, releases). So a loop that calls a function through its native
+fast entry sets no call site, while the ordinary call of a fallback or of a debugger
+detour and a native attempt that can decline still find it. A frame given its location
+clears a call site only if one is set (`push_native_call_stack_location()`).
+`QORE_DISABLE_CALL_SITE_PLACEMENT` (read when the code is compiled) keeps the store before
+the instruction and the clears after it. `CallSitePlacement.qtest` checks the frames'
+locations in every mode and in AOT code, and that the loop body of AOT code sets no call
+site.

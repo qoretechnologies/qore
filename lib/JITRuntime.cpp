@@ -741,6 +741,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_push_compiled_handler_aot", reinterpret_cast<void*>(&qore_rt_push_compiled_handler_aot) },
     { "qore_rt_get_native_entry_slots", reinterpret_cast<void*>(&qore_rt_get_native_entry_slots) },
     { "qore_rt_push_native_call_frame", reinterpret_cast<void*>(&qore_rt_push_native_call_frame) },
+    { "qore_rt_push_native_call_frame_at", reinterpret_cast<void*>(&qore_rt_push_native_call_frame_at) },
     { "qore_rt_push_native_call_frame_aot", reinterpret_cast<void*>(&qore_rt_push_native_call_frame_aot) },
     { "qore_rt_push_native_inline_call_frame_aot",
         reinterpret_cast<void*>(&qore_rt_push_native_inline_call_frame_aot) },
@@ -15725,6 +15726,12 @@ extern "C" DLLEXPORT void qore_rt_push_native_call_frame(void* storage, void* th
         const std::string* call_name, const StatementBlock* statements) {
     assert(storage && thread_data && call_name);
     new (storage) QoreNativeCallStackLocation(thread_data, *call_name, statements);
+}
+
+extern "C" DLLEXPORT void qore_rt_push_native_call_frame_at(void* storage, void* thread_data,
+        const std::string* call_name, const StatementBlock* statements, const QoreProgramLocation* call_loc) {
+    assert(storage && thread_data && call_name);
+    new (storage) QoreNativeCallStackLocation(thread_data, *call_name, statements, call_loc);
 }
 
 //! Pushes the frame of a call that AOT code makes to the call target of an expression slot
