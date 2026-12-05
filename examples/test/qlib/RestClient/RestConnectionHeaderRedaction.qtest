@@ -1,0 +1,383 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires ConnectionProvider
+%requires RestClient
+
+%exec-class RestConnectionHeaderRedactionTest
+
+class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, {
+                "path": hdr.path,
+                "method": hdr.method,
+                "headers": hdr,
+            };
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+}
+
+class CustomSecretRestConnection inherits RestConnection {
+    public {
+        const CustomConnectionScheme = cast<hash<ConnectionSchemeInfo>>(RestConnection::ConnectionScheme + {
+            "options": RestConnection::ConnectionScheme.options + {
+                "custom_secret": <ConnectionOptionInfo>{
+                    "display_name": "Custom Secret",
+                    "short_desc": "A custom sensitive option",
+                    "type": "string",
+                    "desc": "A custom sensitive option for testing header redaction",
+                    "sensitive": True,
+                },
+                "short_secret": <ConnectionOptionInfo>{
+                    "display_name": "Short Secret",
+                    "short_desc": "A short sensitive option",
+                    "type": "string",
+                    "desc": "A short sensitive option for testing exact-match redaction",
+                    "sensitive": True,
+                },
+            },
+        });
+    }
+
+    constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, desc, url, attributes, options) {
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return CustomConnectionScheme;
+    }
+}
+
+public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CaptureHeadersHandler handler;
+        int port;
+    }
+
+    constructor() : Test("RestConnectionHeaderRedactionTest", "1.0") {
+        addTestCase("RestConnection standard credential headers redacted",
+            \restConnectionStandardCredentialHeadersTest());
+        addTestCase("RestConnection sensitive option values copied into custom headers redacted",
+            \restConnectionSensitiveOptionValueInCustomHeaderTest());
+        addTestCase("RestConnection redacts info/ping while sending real headers on the wire",
+            \restConnectionSendsRealHeadersOverWireTest());
+        addTestCase("HttpConnection credential headers redacted in info/ping and sent on the wire",
+            \httpConnectionHeaderRedactionTest());
+        addTestCase("RestConnection string headers option and list header values redacted",
+            \stringHeadersAndListHeaderValuesTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CaptureHeadersHandler();
+        hash<HttpServerOptionInfo> http_opts = <HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        };
+        server = new HttpServer(http_opts);
+        server.setDefaultHandler("capture", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private string baseRestUrl() {
+        return sprintf("rest://127.0.0.1:%d", port);
+    }
+
+    private string baseHttpUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    restConnectionStandardCredentialHeadersTest() {
+        string bearer_secret = "super-secret-bearer-token-9876";
+        string proxy_secret = "Basic cHJveHk6c2VjcmV0LXBhc3M=";
+        string cookie_secret = "sid=secret-cookie-value-4321";
+        string apikey_secret = "secret-api-key-value-1111";
+        string custom_tok_secret = "secret-custom-token-2222";
+        string ping_secret = "Bearer ping-secret-token-3333";
+
+        RestConnection rc("rest-hdr-test", "test", baseRestUrl(), {}, {
+            "headers": {
+                "Authorization": "Bearer " + bearer_secret,
+                "Proxy-Authorization": proxy_secret,
+                "Cookie": cookie_secret,
+                "X-Api-Key": apikey_secret,
+                "X-Custom-Token": custom_tok_secret,
+                "X-Request-Id": "public-req-123",
+            },
+            "ping_headers": {
+                "Authorization": ping_secret,
+                "X-Health-Check": "1",
+            },
+        });
+
+        foreach hash<auto> info in ((
+            rc.getInfo(),
+            rc.getInfoAsData(),
+            rc.getExtendedInfo(),
+            rc.getExtendedInfoAsData(),
+        )) {
+            assertEq("<redacted>", info.opts.headers.Authorization);
+            assertEq("<redacted>", info.opts.headers."Proxy-Authorization");
+            assertEq("<redacted>", info.opts.headers.Cookie);
+            assertEq("<redacted>", info.opts.headers."X-Api-Key");
+            assertEq("<redacted>", info.opts.headers."X-Custom-Token");
+            assertEq("public-req-123", info.opts.headers."X-Request-Id");
+
+            assertEq("<redacted>", info.opts.ping_headers.Authorization);
+            assertEq("1", info.opts.ping_headers."X-Health-Check");
+
+            string serialized = sprintf("%y", info);
+            assertEq(-1, serialized.find(bearer_secret), "bearer secret must not appear in info");
+            assertEq(-1, serialized.find(proxy_secret), "proxy secret must not appear in info");
+            assertEq(-1, serialized.find(cookie_secret), "cookie secret must not appear in info");
+            assertEq(-1, serialized.find(apikey_secret), "api key secret must not appear in info");
+            assertEq(-1, serialized.find(custom_tok_secret), "custom token secret must not appear in info");
+            assertEq(-1, serialized.find(ping_secret), "ping secret must not appear in info");
+        }
+
+        # with_passwords: True still returns unredacted values
+        hash<ConnectionInfo> full_info = rc.getInfo({"with_passwords": True});
+        assertEq("Bearer " + bearer_secret, full_info.opts.headers.Authorization);
+        assertEq(proxy_secret, full_info.opts.headers."Proxy-Authorization");
+        assertEq(cookie_secret, full_info.opts.headers.Cookie);
+        assertEq(ping_secret, full_info.opts.ping_headers.Authorization);
+
+        # internal real options are untouched
+        assertEq("Bearer " + bearer_secret, rc.getRealOptions().headers.Authorization);
+        assertEq(ping_secret, rc.getRealOptions().ping_headers.Authorization);
+    }
+
+    restConnectionSensitiveOptionValueInCustomHeaderTest() {
+        string custom_sec = "opaque-vendor-secret-7777";
+        string tok_sec = "oauth-access-token-8888";
+        string url_pass = "url-embedded-pass-9999";
+        string short_sec = "ab";
+
+        CustomSecretRestConnection rc("custom-sec-test", "test",
+            sprintf("rest://testuser:%s@127.0.0.1:%d", url_pass, port), {}, {
+                "custom_secret": custom_sec,
+                "short_secret": short_sec,
+                "token": tok_sec,
+                "token_api_key_header": "X-Shop-Session",
+                "headers": {
+                    "X-Vendor-Exact": custom_sec,
+                    "X-Vendor-Prefixed": "CustomScheme " + custom_sec,
+                    "X-Short-Exact": short_sec,
+                    "X-Shop-Session": tok_sec,
+                    "X-Url-Pass-Copy": "Key " + url_pass,
+                    "Accept": "application/json",
+                },
+                "ping_headers": {
+                    "X-Vendor-Ping": custom_sec,
+                    "X-Ping-Mode": "fast",
+                },
+            });
+
+        hash<ConnectionInfo> info = rc.getInfo();
+        hash<ConnectionDataInfo> data_info = rc.getInfoAsData();
+
+        foreach hash<auto> h in ((info, data_info)) {
+            assertFalse(h.opts.hasKey("custom_secret"), "sensitive option removed");
+            assertFalse(h.opts.hasKey("short_secret"), "short sensitive option removed");
+            assertFalse(h.opts.hasKey("token"), "token option removed");
+
+            assertEq("<redacted>", h.opts.headers."X-Vendor-Exact");
+            assertEq("<redacted>", h.opts.headers."X-Vendor-Prefixed");
+            assertEq("<redacted>", h.opts.headers."X-Short-Exact");
+            assertEq("<redacted>", h.opts.headers."X-Shop-Session");
+            assertEq("<redacted>", h.opts.headers."X-Url-Pass-Copy");
+            assertEq("application/json", h.opts.headers.Accept,
+                "non-sensitive header must not be false-positived by short secret");
+
+            assertEq("<redacted>", h.opts.ping_headers."X-Vendor-Ping");
+            assertEq("fast", h.opts.ping_headers."X-Ping-Mode");
+
+            string serialized = sprintf("%y", h);
+            assertEq(-1, serialized.find(custom_sec), "custom_secret must not appear in info");
+            assertEq(-1, serialized.find(tok_sec), "token must not appear in info");
+            assertEq(-1, serialized.find(url_pass), "url password must not appear in info");
+        }
+
+        # with_passwords: True still returns unredacted values
+        hash<ConnectionInfo> full = rc.getInfo({"with_passwords": True});
+        assertEq(custom_sec, full.opts.headers."X-Vendor-Exact");
+        assertEq(tok_sec, full.opts.headers."X-Shop-Session");
+    }
+
+    restConnectionSendsRealHeadersOverWireTest() {
+        string auth_val = "Bearer live-wire-token-12345";
+        string cookie_val = "session=live-wire-cookie-67890";
+        string tok_val = "live-wire-sensitive-tok-54321";
+        string ping_auth = "Bearer live-ping-token-99999";
+
+        CustomSecretRestConnection rc("wire-rest-test", "test", baseRestUrl(), {}, {
+            "custom_secret": tok_val,
+            "ping_method": "GET",
+            "ping_path": "/health",
+            "headers": {
+                "Authorization": auth_val,
+                "Cookie": cookie_val,
+                "X-Vendor-Copy": tok_val,
+                "X-Safe-Tag": "tag-ok",
+            },
+            "ping_headers": {
+                "Authorization": ping_auth,
+                "X-Ping-Tag": "ping-ok",
+            },
+        });
+
+        # verify getInfo() redacts
+        hash<ConnectionInfo> info = rc.getInfo();
+        assertEq("<redacted>", info.opts.headers.Authorization);
+        assertEq("<redacted>", info.opts.headers.Cookie);
+        assertEq("<redacted>", info.opts.headers."X-Vendor-Copy");
+        assertEq("tag-ok", info.opts.headers."X-Safe-Tag");
+        assertEq("<redacted>", info.opts.ping_headers.Authorization);
+        assertEq("ping-ok", info.opts.ping_headers."X-Ping-Tag");
+
+        # verify ping() redacts its returned PingInfo.opts while sending real headers on the wire
+        int before = handler.getRequests().size();
+        hash<PingInfo> ping = rc.ping(True);
+        assertTrue(ping.ok, sprintf("ping failed: %y", ping));
+        assertEq("<redacted>", ping.opts.headers.Authorization);
+        assertEq("<redacted>", ping.opts.headers.Cookie);
+        assertEq("<redacted>", ping.opts.headers."X-Vendor-Copy");
+        assertEq("<redacted>", ping.opts.ping_headers.Authorization);
+        assertEq("ping-ok", ping.opts.ping_headers."X-Ping-Tag");
+        string ping_ser = sprintf("%y", ping);
+        assertEq(-1, ping_ser.find(auth_val));
+        assertEq(-1, ping_ser.find(cookie_val));
+        assertEq(-1, ping_ser.find(tok_val));
+        assertEq(-1, ping_ser.find(ping_auth));
+
+        list<hash<auto>> reqs = handler.getRequests();
+        assertGt(before, reqs.size(), "server received ping request");
+        hash<auto> ping_req = reqs[reqs.size() - 1];
+        assertEq(ping_auth, ping_req.headers.authorization, "ping sent real Authorization header");
+        assertEq(cookie_val, ping_req.headers.cookie, "ping sent real Cookie header");
+        assertEq(tok_val, ping_req.headers."x-vendor-copy", "ping sent real X-Vendor-Copy header");
+
+        # verify a normal REST request still sends real headers
+        RestClient client = rc.get();
+        hash<auto> resp = client.get("/api");
+        assertEq(200, resp.status_code);
+        reqs = handler.getRequests();
+        hash<auto> api_req = reqs[reqs.size() - 1];
+        assertEq(auth_val, api_req.headers.authorization, "REST request sent real Authorization header");
+        assertEq(cookie_val, api_req.headers.cookie, "REST request sent real Cookie header");
+        assertEq(tok_val, api_req.headers."x-vendor-copy", "REST request sent real X-Vendor-Copy header");
+        assertEq("tag-ok", api_req.headers."x-safe-tag", "REST request sent X-Safe-Tag header");
+    }
+
+    httpConnectionHeaderRedactionTest() {
+        string auth_val = "Bearer http-conn-secret-11111";
+        string proxy_val = "Basic aHR0cDpwcm94eS1zZWNyZXQ=";
+        string pw_val = "http-password-secret-22222";
+
+        HttpConnection hc("http-hdr-test", "test", baseHttpUrl(), {}, {
+            "password": pw_val,
+            "ping_method": "GET",
+            "ping_path": "/http-ping",
+            "headers": {
+                "Authorization": auth_val,
+                "X-Copied-Pw": pw_val,
+                "X-Trace": "trace-42",
+            },
+            "ping_headers": {
+                "Proxy-Authorization": proxy_val,
+                "X-Ping-Safe": "yes",
+            },
+        });
+
+        hash<ConnectionInfo> info = hc.getInfo();
+        assertFalse(info.opts.hasKey("password"));
+        assertEq("<redacted>", info.opts.headers.Authorization);
+        assertEq("<redacted>", info.opts.headers."X-Copied-Pw");
+        assertEq("trace-42", info.opts.headers."X-Trace");
+        assertEq("<redacted>", info.opts.ping_headers."Proxy-Authorization");
+        assertEq("yes", info.opts.ping_headers."X-Ping-Safe");
+
+        string ser = sprintf("%y", info);
+        assertEq(-1, ser.find(auth_val));
+        assertEq(-1, ser.find(proxy_val));
+        assertEq(-1, ser.find(pw_val));
+
+        # with_passwords: True returns real values
+        hash<ConnectionInfo> full = hc.getInfo({"with_passwords": True});
+        assertEq(auth_val, full.opts.headers.Authorization);
+        assertEq(pw_val, full.opts.headers."X-Copied-Pw");
+
+        # ping() redacts returned opts
+        hash<PingInfo> ping = hc.ping(True);
+        assertTrue(ping.ok, sprintf("http ping failed: %y", ping));
+        assertEq("<redacted>", ping.opts.headers.Authorization);
+        assertEq("<redacted>", ping.opts.headers."X-Copied-Pw");
+        assertEq("<redacted>", ping.opts.ping_headers."Proxy-Authorization");
+        assertEq("yes", ping.opts.ping_headers."X-Ping-Safe");
+
+        # real HTTP request via HttpConnection::get() still sends real headers on the wire
+        int before = handler.getRequests().size();
+        HTTPClient client = hc.get();
+        client.get("/http-api");
+        list<hash<auto>> reqs = handler.getRequests();
+        assertGt(before, reqs.size(), "server received HttpConnection request");
+        hash<auto> last = reqs[reqs.size() - 1];
+        assertEq(auth_val, last.headers.authorization, "HttpConnection sent real Authorization header");
+        assertEq(pw_val, last.headers."x-copied-pw", "HttpConnection sent real X-Copied-Pw header");
+        assertEq("trace-42", last.headers."x-trace", "HttpConnection sent X-Trace header");
+    }
+
+    stringHeadersAndListHeaderValuesTest() {
+        string str_secret = "string-header-secret-44444";
+        string list_secret = "list-header-secret-55555";
+
+        RestConnection rc("str-hdr-test", "test", baseRestUrl(), {}, {
+            "headers": sprintf("{Authorization = \"Bearer %s\", X-Safe = \"visible\"}", str_secret),
+        });
+        hash<ConnectionInfo> info = rc.getInfo();
+        assertEq("<redacted>", info.opts.headers.Authorization);
+        assertEq("visible", info.opts.headers."X-Safe");
+        assertEq(-1, sprintf("%y", info).find(str_secret));
+
+        # list-valued header containing a sensitive option value
+        RestConnection rc2("list-hdr-test", "test", baseRestUrl(), {}, {
+            "token": list_secret,
+            "headers": {
+                "X-Multi": ("benign", "Prefix " + list_secret),
+                "X-Benign-List": ("a", "b"),
+            },
+        });
+        hash<ConnectionInfo> info2 = rc2.getInfo();
+        assertEq("<redacted>", info2.opts.headers."X-Multi");
+        assertEq(("a", "b"), info2.opts.headers."X-Benign-List");
+        assertEq(-1, sprintf("%y", info2).find(list_secret));
+    }
+}

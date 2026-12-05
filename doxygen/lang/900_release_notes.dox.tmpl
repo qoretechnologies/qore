@@ -3535,6 +3535,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - security fix: @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" and
+      @ref ConnectionProvider::HttpConnection "HttpConnection" now redact credential header values in \c headers and
+      \c ping_headers in connection information and ping results while still sending them on requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
+
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and
       @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on an established TLS connection now
       fail closed and raise \c SOCKET-SSL-ERROR when the peer host name or CA verification configuration cannot be
