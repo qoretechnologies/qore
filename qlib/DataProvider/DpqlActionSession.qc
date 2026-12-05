@@ -78,6 +78,10 @@ public const DpqlSandboxDenialErrorCodes = {
     \c -(ACCESS|REGISTRATION)-DENIED$ or \c -SANDBOX-ERROR$ reaches DPQL callers with its original exception code
     and description unchanged; ordinary provider failures still raise \c CONTEXT-ERROR.
 
+    @note the connection of an app action with a connection scheme is resolved with the ConnectionProvider module,
+    which the session loads into the Program if nothing loaded it before (also for code that is restricted from
+    loading modules, as for the factory modules; qore#8620); a denial of that load is preserved as any other
+
     @see DpqlSandboxDenialErrorCodes
 
     @since DataProvider 3.14
@@ -986,6 +990,7 @@ public class DpqlActionSession {
             }
             remove options.connection;
             try {
+                loadConnectionProvider();
                 conn = resolveConnection(connection);
             } catch (hash<ExceptionInfo> ex) {
                 if (DpqlActionSession::isSandboxDenialError(ex.err)) {
@@ -1044,6 +1049,19 @@ public class DpqlActionSession {
                 action.action, ex.err, ex.desc);
         }
         return prov;
+    }
+
+    #! Loads the ConnectionProvider module for the resolution of the connection and its scheme of an app action
+    /** This module cannot import ConnectionProvider, which imports it, so the connection and its scheme are resolved
+        with the functions of ConnectionProvider, which is loaded here if nothing loaded it before (qore#8620).  It
+        is loaded with DataProviderModuleLoader::loadModule(), which works for code that is restricted from loading
+        modules itself (qore#6337); a sandbox denial of the load is raised unchanged by the callers, as any other
+        denial (qore#8594)
+
+        @throw any exception raised by loading the module
+    */
+    private loadConnectionProvider() {
+        DataProviderModuleLoader::loadModule("ConnectionProvider");
     }
 
     #! Resolves a connection object by name for app-action context resolution

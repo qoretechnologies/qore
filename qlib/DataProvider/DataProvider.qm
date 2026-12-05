@@ -1878,6 +1878,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DpqlPreservesSandboxDenials "DataProvider::DpqlPreservesSandboxDenials" so callers can
       detect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
+    - fixed a bug where resolving the connection of an app action with a connection scheme
+      (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
+      with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module
+      is now loaded for the lookup, and a sandbox denial of the load is raised unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/8620">issue 8620</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
