@@ -88,9 +88,16 @@ try {
     if (!c.same_file || c.close_rc) {
         exit(2);
     }
+    # the moves of descriptors off descriptor 1 from now on (debug builds)
+    *int moves_at_close = Option::HAVE_LIBRARY_DEBUGGING
+        ? call_function("dbg_std_descriptor_move_counts")[1]
+        : NOTHING;
     lines += sprintf("migration %s", conn.migrate(30s) ? "done" : "not-done");
     lines += sprintf("fds %d", cpp_api_socket_descriptor(conn.getSocket()));
     lines += sprintf("stdout %s", stdout_is());
+    if (Option::HAVE_LIBRARY_DEBUGGING && exists moves_at_close) {
+        lines += sprintf("moves %d", call_function("dbg_std_descriptor_move_counts")[1] - moves_at_close);
+    }
 } catch (hash<ExceptionInfo> ex) {
     lines += sprintf("error %s:%s", ex.err, ex.desc);
 }

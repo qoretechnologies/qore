@@ -2086,6 +2086,10 @@ struct QoreDbgStdMoveRecord {
 
 //! Returns the moves of standard descriptors made in this thread since the last call, and resets the record
 DLLLOCAL QoreDbgStdMoveRecord qore_dbg_std_move_take();
+
+//! The number of moves of a descriptor off each standard descriptor number in the process (debug builds, tests;
+//! qore#8540)
+DLLLOCAL extern std::atomic<unsigned> qore_dbg_std_move_counts[3];
 #endif
 
 #ifdef DEBUG

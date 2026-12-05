@@ -1686,6 +1686,8 @@ std::atomic<bool> qore_standard_descriptors_reserved{false};
 //! the moves of standard descriptors made in this thread since the last call of qore_dbg_std_move_take() (qore#8540)
 static thread_local QoreDbgStdMoveRecord qore_dbg_std_move_record;
 
+std::atomic<unsigned> qore_dbg_std_move_counts[3] = {{0}, {0}, {0}};
+
 QoreDbgStdMoveRecord qore_dbg_std_move_take() {
     QoreDbgStdMoveRecord rv = qore_dbg_std_move_record;
     qore_dbg_std_move_record = QoreDbgStdMoveRecord();
@@ -1758,6 +1760,7 @@ static int q_std_move_dup(int fd) {
     ++qore_dbg_std_move_record.count;
     qore_dbg_std_move_record.from = fd;
     qore_dbg_std_move_record.to = nfd;
+    qore_dbg_std_move_counts[fd].fetch_add(1, std::memory_order_relaxed);
 #endif
     // the standard number is closed, or, once a sandbox was activated, given the null device (qore#8540); a
     // descriptor that could not be duplicated is closed: the creation fails closed

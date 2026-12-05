@@ -381,6 +381,10 @@ try {
         # the thread closes its descriptor with the sandbox active
         to_thread.push(True);
         lines += sprintf("transient close %s", from_thread.get());
+        # the moves off descriptor 1 from now on (debug builds): once one was made, the null device is on it (qore#8540)
+        *int moves_before = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1]
+            : NOTHING;
         # "host-socket" is a socket of the host, which takes no standard descriptor number either once a sandbox was
         # activated in the process (a File of the host can: see stdio-std-descriptor-sandbox.qtest); the others are
         # created by the code of the Program; the parent's directory of the results file is the child's own
@@ -398,6 +402,9 @@ try {
         }
         held += v;
         lines += sprintf("pgm %s %s", transient_api, descriptors(v));
+        if (Option::HAVE_LIBRARY_DEBUGGING && exists moves_before) {
+            lines += sprintf("transient moves %d", call_function("dbg_std_descriptor_move_counts")[1] - moves_before);
+        }
     }
 
     if (sm && run_ctx != "unauthorized" && run_ctx != "transient") {

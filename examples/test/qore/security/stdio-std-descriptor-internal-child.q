@@ -77,11 +77,17 @@ sub need_debug_build() {
     }
 }
 
+#! the number of moves of descriptors off descriptor 1 in the process when it was closed (debug builds)
+*int moves_at_close;
+
 #! closes standard descriptor 1, as native code of the host could; the parent opened it on /dev/null
 sub close_stdout() {
     hash<auto> c = cpp_api_fd_write_and_close(1, "/dev/null", "");
     if (!c.same_file || c.close_rc) {
         exit(2);
+    }
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        moves_at_close = call_function("dbg_std_descriptor_move_counts")[1];
     }
 }
 
@@ -308,6 +314,9 @@ try {
             break;
     }
     lines += sprintf("stdout %s", stdout_is());
+    if (Option::HAVE_LIBRARY_DEBUGGING && exists moves_at_close) {
+        lines += sprintf("moves %d", call_function("dbg_std_descriptor_move_counts")[1] - moves_at_close);
+    }
 } catch (hash<ExceptionInfo> ex) {
     lines += sprintf("error - %s:%s", ex.err, ex.desc);
 }

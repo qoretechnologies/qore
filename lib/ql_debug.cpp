@@ -30007,6 +30007,20 @@ static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeC
     return xsink->raiseException("DBG-INTERNAL-DESCRIPTORS-ERROR", "unknown object %s", what ? what.c_str() : "");
 }
 
+//! Returns the number of moves of a descriptor off each standard descriptor number in the process so far
+//! (qore#8540)
+/** A list of three integers, for descriptors 0, 1 and 2: once a sandbox was activated, the null device was put on a
+    number each time a descriptor was moved off it
+*/
+static QoreValue f_dbg_std_descriptor_move_counts(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    for (int i = 0; i < 3; ++i) {
+        rv->push(static_cast<int64>(qore_dbg_std_move_counts[i].load(std::memory_order_relaxed)), xsink);
+    }
+    return rv.release();
+}
+
 #ifndef _Q_WINDOWS
 //! Makes qore_pipe_cloexec() create pipes as on a system without pipe2() (\a on), or as the running system allows,
 //! process-wide; returns the previous setting (qore#8540)
@@ -50198,6 +50212,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif
+    qns.addBuiltinVariant("dbg_std_descriptor_move_counts", f_dbg_std_descriptor_move_counts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo);
     qns.addBuiltinVariant("dbg_std_descriptor_move_last", f_dbg_std_descriptor_move_last, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_internal_descriptors", f_dbg_internal_descriptors, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
