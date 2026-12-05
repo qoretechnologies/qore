@@ -16,6 +16,7 @@
 #include <qore/QoreHttpClientObject.h>
 #include <qore/QoreProgram.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,14 +25,37 @@ static QoreHttpClientObject* g_atexit_client = nullptr;
 static const QoreEncoding* g_init_utf8 = nullptr;
 static const QoreEncoding* g_init_latin1 = nullptr;
 
-static bool section_enabled(int sec) {
+static constexpr int kMinSection = 1;
+static constexpr int kMaxSection = 4;
+
+// Returns 0 on success (only_section == 0 means all sections enabled, 1..4 means only that section),
+// or a non-zero error code if QORE_TEARDOWN_ONLY_SECTION is set to an invalid value.
+static int parse_only_section(const char* phase, int& only_section) {
+    only_section = 0;
     const char* only = getenv("QORE_TEARDOWN_ONLY_SECTION");
-    return !only || !*only || atoi(only) == sec;
+    if (!only || !*only) {
+        return 0;
+    }
+    errno = 0;
+    char* end = nullptr;
+    long val = strtol(only, &end, 10);
+    if (errno != 0 || end == only || *end != '\0' || val < kMinSection || val > kMaxSection) {
+        fprintf(stderr, "[%s] FAIL: invalid QORE_TEARDOWN_ONLY_SECTION='%s' (expected %d-%d)\n",
+            phase, only, kMinSection, kMaxSection);
+        return 20;
+    }
+    only_section = static_cast<int>(val);
+    return 0;
 }
 
 static int check_all(const char* phase, bool after_cleanup) {
+    int only_section = 0;
+    if (int rc = parse_only_section(phase, only_section)) {
+        return rc;
+    }
+
     // 1. ParseOptionMap::map & ParseOptionMap::rmap
-    if (section_enabled(1)) {
+    if (!only_section || only_section == 1) {
         QoreParseOptions po = ParseOptionMap::find_code("strict-args");
         if (po != PO_STRICT_ARGS) {
             fprintf(stderr, "[%s] FAIL: ParseOptionMap::find_code(\"strict-args\") returned unexpected value\n", phase);
@@ -46,7 +70,7 @@ static int check_all(const char* phase, bool after_cleanup) {
     }
 
     // 2. QoreEncodingManager::emap, amap, mutex & ~QoreEncodingManager()
-    if (section_enabled(2)) {
+    if (!only_section || only_section == 2) {
         const QoreEncoding* utf8 = QEM.findCreate("UTF-8");
         const QoreEncoding* latin1 = QEM.findCreate("ISO-8859-1");
         if (!utf8 || !latin1) {
@@ -76,7 +100,7 @@ static int check_all(const char* phase, bool after_cleanup) {
     }
 
     // 3. qore_httpclient_priv::static_default_headers & pct_encoding_map
-    if (section_enabled(3)) {
+    if (!only_section || only_section == 3) {
         ExceptionSink xsink;
         QoreHttpClientObject* client = new QoreHttpClientObject();
         QoreHashNode* hdrs = client->getDefaultHeaders();
@@ -130,7 +154,7 @@ static int check_all(const char* phase, bool after_cleanup) {
     }
 
     // 4. QoreBreakpoint::lck_breakpoint & breakpointList
-    if (section_enabled(4)) {
+    if (!only_section || only_section == 4) {
         ExceptionSink xsink;
         QoreBreakpoint* bkpt = new QoreBreakpoint();
         unsigned bkpt_id = bkpt->getBreakpointId();
