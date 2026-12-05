@@ -122,6 +122,10 @@ enum QoreDbgPendingHoldPoint : int {
     //! in qore_type_owner_released(): its last reference is released and it is marked retired, before the
     //! retirement takes its own reference (qore_dbg_pending_placeholder_retiring())
     QORE_DBG_PENDING_HOLD_RETIRING = 1,
+    //! in the retirement of a declaration that a pending class is bound to: the retired derived types that name it
+    //! (with the copies of the pending classes' types) are collected, and the thread has not entered its epoch yet;
+    //! the thread is quiescent while it is held, as a thread outside Qore code is (issue #6419)
+    QORE_DBG_PENDING_HOLD_ORPHANING = 2,
 };
 
 //! Arms a hold at the point: the next thread that reaches it for a placeholder class waits there until
@@ -137,6 +141,8 @@ DLLLOCAL void qore_dbg_pending_placeholder_release(int point);
 //! The retiring point (QORE_DBG_PENDING_HOLD_RETIRING) for the declaration \a owner: holds the calling thread if
 //! the point is armed and \a owner is the placeholder class of a pending class
 DLLLOCAL void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner);
+//! The orphaning point (QORE_DBG_PENDING_HOLD_ORPHANING): holds the calling thread, quiescent, if the point is armed
+DLLLOCAL void qore_dbg_pending_orphaning_hold();
 #endif
 
 // defined in lib/QoreTypeInfo.cpp

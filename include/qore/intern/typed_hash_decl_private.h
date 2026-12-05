@@ -1181,7 +1181,7 @@ protected:
         DLLLOCAL ParameterizedHashDeclCache(const typed_hash_decl_private& hd) : hd(hd) {
         }
 
-        DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+        DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
                 qore_generic_cache_release_list_t& release);
 
     private:

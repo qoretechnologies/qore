@@ -555,8 +555,9 @@ std::mutex& typed_hash_decl_private::cacheLock() const {
     return qore_cache_stripe_lock(this);
 }
 
-void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(hd.cacheLock());
     for (auto i = hd.parameterized_hashdecl_cache.begin(), e = hd.parameterized_hashdecl_cache.end(); i != e;) {
         bool is_dead = false;
@@ -569,6 +570,7 @@ void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             if (!release.add(i->second, [] (void* p) {
                     typed_hash_decl_private::get(*static_cast<TypedHashDecl*>(p))->deref();
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -577,6 +579,7 @@ void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
             ++i;
         }
     }
+    return complete;
 }
 
 // NOTE: the new namespace will be set manually after this call

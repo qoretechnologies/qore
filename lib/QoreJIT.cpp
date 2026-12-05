@@ -2592,20 +2592,13 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
     try {
         unit.reset(new CodeUnit);
         unit->rt = rt;
+        // the units that the code links to are counted with no allocation below: either each of them is referenced
+        // by the unit, or none is (issue #6419)
+        unit->deps.reserve(linked.size());
         // the mortal derived types that the module's code embeds (issue #6419)
         if (qore_jit_unit_type_refs) {
             unit->type_refs = std::move(*qore_jit_unit_type_refs);
         }
-#ifdef DEBUG
-        {
-            const void* fail_owner = dbg_fail_code_unit_owner.load(std::memory_order_acquire);
-            if (fail_owner && std::find(owners.begin(), owners.end(), fail_owner) != owners.end()
-                    && dbg_fail_code_unit_owner.compare_exchange_strong(fail_owner, nullptr,
-                        std::memory_order_acq_rel)) {
-                throw std::bad_alloc();
-            }
-        }
-#endif
         std::sort(symbols.begin(), symbols.end());
         symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         unit->symbols = std::move(symbols);
@@ -2622,6 +2615,16 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
                 ++dep->refs;
             }
         }
+#ifdef DEBUG
+        {
+            const void* fail_owner = dbg_fail_code_unit_owner.load(std::memory_order_acquire);
+            if (fail_owner && std::find(owners.begin(), owners.end(), fail_owner) != owners.end()
+                    && dbg_fail_code_unit_owner.compare_exchange_strong(fail_owner, nullptr,
+                        std::memory_order_acq_rel)) {
+                throw std::bad_alloc();
+            }
+        }
+#endif
         for (const void* owner : owners) {
             if (!owner) {
                 continue;
@@ -2643,11 +2646,9 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
         }
     } catch (...) {
         // no memory: nothing refers to the unit, and its code stays in the JIT until the JIT is released, as the code
-        // of a unit without an owner does; so do the mortal derived types that the code embeds (issue #6419)
+        // of a unit without an owner does; so do the mortal derived types that the code embeds and the units that it
+        // links to, which keep its references, as the code can still call them (issue #6419)
         if (unit) {
-            for (CodeUnit* dep : unit->deps) {
-                --dep->refs;
-            }
             for (auto i = owner_units.begin(); i != owner_units.end();) {
                 i->second.erase(std::remove(i->second.begin(), i->second.end(), unit.get()), i->second.end());
                 i = i->second.empty() ? owner_units.erase(i) : std::next(i);

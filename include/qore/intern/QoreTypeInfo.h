@@ -5670,9 +5670,15 @@ public:
 
     //! Releases everything added, in the order added
     DLLLOCAL ~qore_generic_cache_release_list_t() {
+        clear();
+    }
+
+    //! Releases everything added, in the order added, and empties the list
+    DLLLOCAL void clear() {
         for (auto& i : entries) {
             i.second(i.first);
         }
+        entries.clear();
     }
 
     //! Adds an object to release with \a release
@@ -5708,8 +5714,11 @@ public:
     //! Removes the entries whose key names a type in \a dead
     /** Called with the registry locked; takes the cache's own lock.  Nothing may be released here: each removed
         entry is moved to \a release, which is cleared after every lock is released.
+
+        @return true if every entry whose key names a type in \a dead was removed, false if one was left in the cache
+        because \a release could not take it (no memory)
     */
-    DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+    DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
             qore_generic_cache_release_list_t& release) = 0;
 };
 
@@ -5733,12 +5742,22 @@ DLLLOCAL void qore_generic_cache_insert(QoreGenericTypeCache* cache, const std::
 DLLLOCAL void qore_generic_cache_insert_weak(QoreGenericTypeCache* cache,
         const std::vector<const QoreTypeInfo*>& types, const std::function<void()>& insert);
 
+#ifdef DEBUG
+//! Adds an entry for \a ti to a generic cache of the tests, registered weakly (issue #6419)
+DLLLOCAL void qore_dbg_generic_cache_test_insert(const QoreTypeInfo* ti);
+//! Returns the number of entries of the generic cache of the tests (issue #6419)
+DLLLOCAL size_t qore_dbg_generic_cache_test_count();
+#endif
+
 //! The number of live specialized IR functions (generic function and method specializations), for debug checks
 DLLLOCAL extern std::atomic<int64_t> qore_live_generic_specializations;
 //! The number of live concrete declarations of generic hashdecls, for debug checks
 DLLLOCAL extern std::atomic<int64_t> qore_live_parameterized_hashdecls;
 //! Returns the number of types registered by generic caches (qore_generic_cache_insert()), for debug checks
 DLLLOCAL size_t qore_generic_cache_registered_type_count();
+//! Returns the number of types that the generic caches registered weakly (qore_generic_cache_insert_weak()), for the
+//! tests (issue #6419)
+DLLLOCAL size_t qore_generic_cache_weak_registered_type_count();
 
 //! Unregisters a generic cache that is about to be destroyed
 /** Waits for an eviction that is running on the cache: no eviction calls the cache after this returns. */

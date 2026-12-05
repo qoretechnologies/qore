@@ -10952,8 +10952,9 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     return rv;
 }
 
-void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+bool UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
+    bool complete = true;
     std::lock_guard<std::mutex> lock(v.specializedIRMutex());
     for (auto i = v.specialized_ir_cache.begin(), e = v.specialized_ir_cache.end(); i != e;) {
         bool is_dead = dead.count(i->first.receiver);
@@ -10965,6 +10966,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             if (!release.add(i->second.getEntry(), [] (void* p) {
                     qore_release_specialized_ir(static_cast<QoreSpecializedIR*>(p));
                 })) {
+                complete = false;
                 ++i;
                 continue;
             }
@@ -10974,6 +10976,7 @@ void UserVariantBase::SpecializedIRCache::evictDeadTypes(const std::set<const Qo
             ++i;
         }
     }
+    return complete;
 }
 
 QORE_INTERN_ALWAYS_INLINE void QoreConstructorCompletion::capture(ExceptionSink* xsink) const {

@@ -27,9 +27,10 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         const ChecksAfter = 100;
         const Unions = 60;
         const NotAvailable = "class '::PendingLocal::Target' is not available yet";
-        #! the hold points of dbg_pending_placeholder_hold(): freed, and retiring
+        #! the hold points of dbg_pending_placeholder_hold(): freed, retiring, and orphaning
         const HoldFree = 0;
         const HoldRetiring = 1;
+        const HoldOrphaning = 2;
         #! the bound of the wait for the other thread's wait (only a broken run reaches it)
         const WaiterTimeoutMs = 30000;
     }
@@ -39,6 +40,7 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         addTestCase("the class bound retired while its placeholder class is freed", \placeholderFreeTest());
         addTestCase("the class bound retired while its placeholder class is retired", \placeholderRetiringTest());
         addTestCase("the class bound retired while the placeholders are freed", \retirementTest());
+        addTestCase("a free while the class bound is retired leaves the copies that it orphans", \orphaningFreeTest());
         set_return_value(main());
     }
 
@@ -233,6 +235,66 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         assertEq(before.scoped, after.scoped);
     }
 
+    #! the class bound is retired by another thread while this thread frees the groups of retired declarations: the
+    #! retirement takes the copies of the pending class's types to orphan them, among them a union with a class of
+    #! another Program whose group can be freed; the free frees no group until they are orphaned
+    /** Deterministic with the hold of dbg_pending_placeholder_hold(HoldOrphaning), at which the retiring thread is
+        quiescent, as a thread outside Qore code is, with the types that it collected and has not orphaned yet (issue
+        #6419)
+    */
+    orphaningFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold of a retirement that orphans types is only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        b.parse("class Other {} object sub make() { return new Other(); }", "orphaning-free");
+        object o = b.callFunction("make");
+        assertEq(1, p.callFunction("foreignUnion", o));
+        assertEq(0, p.callFunction("bind"));
+        # the only reference to the object, which the other thread releases, retiring the class bound
+        PendingObjectBox box();
+        box.t = p.callFunction("make");
+        # the placeholder is retired with its Program; the class bound survives in its object
+        delete p;
+        Counter done(1);
+        call_function("dbg_pending_placeholder_hold", HoldOrphaning);
+        int tid = background PendingObjectReleaser::run(box, done);
+        # the thread is released and joined also if the case fails
+        bool joined;
+        on_exit if (!joined) {
+            call_function("dbg_pending_placeholder_release", HoldOrphaning);
+            thread_join(tid);
+        }
+        assertTrue(call_function("dbg_pending_placeholder_wait_held", HoldOrphaning),
+            "the retirement of the class bound is held after it collected the copies");
+        # the other declaration of the union is retired: its group is freed with the union, but not while the
+        # retirement orphans the union
+        remove o;
+        delete b;
+        hash<auto> info_held = call_function("dbg_type_retirement_info");
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_mid = call_function("dbg_type_retirement_info");
+        assertEq(info_held."freed derived types", info_mid."freed derived types",
+            "no group is freed while a retirement orphans types: " + sprintf("%y", info_mid));
+        call_function("dbg_pending_placeholder_release", HoldOrphaning);
+        done.waitForZero();
+        thread_join(tid);
+        joined = True;
+        assertEq(NOTHING, box.t);
+        call_function("dbg_type_retirement_free");
+        hash<auto> info_after = call_function("dbg_type_retirement_info");
+        assertGt(info_mid."freed derived types", info_after."freed derived types",
+            "the groups are freed once the types are orphaned: " + sprintf("%y", info_after));
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.copies, after.copies);
+        assertEq(before.placeholders, after.placeholders);
+        assertEq(before.scoped, after.scoped);
+    }
+
     #! waits until a thread is held at the point while it releases a placeholder class, then releases the last object
     #! of the class bound, which retires the class, and releases the thread held
     private static retireWhileHeld(PendingObjectBox box, int point, Counter done, Queue res) {
@@ -315,6 +377,15 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
 }
 
 #! holds the only reference to an object, which another thread releases
+#! a thread that releases the last object of a class bound
+class PendingObjectReleaser {
+    #! releases the object in \a box; decrements \a done at the end
+    static run(PendingObjectBox box, Counter done) {
+        on_exit done.dec();
+        remove box.t;
+    }
+}
+
 class PendingObjectBox {
     public {
         *object t;

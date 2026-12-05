@@ -40,6 +40,7 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QorePendingClassIntern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
@@ -776,7 +777,7 @@ const char* qore_type_unbound_pending_class_path(const QoreTypeInfo* ti) {
 
 #ifdef DEBUG
 namespace {
-constexpr int QORE_DBG_PENDING_HOLD_POINTS = 2;
+constexpr int QORE_DBG_PENDING_HOLD_POINTS = 3;
 
 //! The holds of qore_dbg_pending_placeholder_hold_arm(), by point (QoreDbgPendingHoldPoint)
 struct QoreDbgPendingPlaceholderHolds {
@@ -784,11 +785,11 @@ struct QoreDbgPendingPlaceholderHolds {
     std::condition_variable cond;
     //! the retiring point is armed: read without the lock by every retirement in a debug build
     std::atomic<bool> retiring_armed{false};
-    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
-    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
+    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
     //! a thread waits in qore_dbg_pending_placeholder_wait_held() for the point (quiescent: see its caller)
-    bool waiting[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool waiting[QORE_DBG_PENDING_HOLD_POINTS] = {false, false, false};
 };
 
 QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
@@ -879,6 +880,13 @@ void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
     if (placeholder) {
         qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_RETIRING);
     }
+}
+#endif
+
+#ifdef DEBUG
+void qore_dbg_pending_orphaning_hold() {
+    QoreTypeQuiescentWaitHelper qwh;
+    qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_ORPHANING);
 }
 #endif
 

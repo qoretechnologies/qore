@@ -905,6 +905,12 @@ public:
         return by_type.size();
     }
 
+    //! the number of types registered weakly (qore_generic_cache_insert_weak())
+    size_t weakRegisteredTypeCount() {
+        std::lock_guard<std::mutex> lock(m);
+        return weak_by_type.size();
+    }
+
 #ifdef DEBUG
     //! the registry's lock, for qore_type_dbg_fork_lock()
     std::mutex& dbgMutex() {
@@ -939,17 +945,24 @@ public:
 
     //! Evicts the entries that name a dead type from every cache that registered one
     /** @param release receives what the caches removed, to be released by the caller after the lock is released
+
+        @return true if every entry that names a dead type was evicted; false if memory could not be allocated, and
+        entries were left in the caches: the dead types stay registered with the caches that can still have one, so
+        that a later eviction finds them.  A caller that deletes the types afterwards must not do so then, as a later
+        type at the same address would match an entry left (issue #6419); the callers in destructors cannot retry,
+        and their dead types are declarations' types, whose addresses no later type takes
     */
-    void evict(const std::set<const QoreTypeInfo*>& dead, qore_generic_cache_release_list_t& release) {
+    bool evict(const std::set<const QoreTypeInfo*>& dead, qore_generic_cache_release_list_t& release) {
         // every class, hashdecl and enum destruction purges its types: no lock while no cache has an entry
         if (empty.load(std::memory_order_acquire)) {
-            return;
+            return true;
         }
         std::lock_guard<std::mutex> lock(m);
-        // this runs in destructors: if memory cannot be allocated, the entries are left in the caches (their keys
-        // never match a later type), not released
         std::unordered_set<QoreGenericTypeCache*> caches;
         try {
+#ifdef DEBUG
+            qore_dbg_retirement_alloc(QRAP_CACHE_EVICT);
+#endif
             for (const QoreTypeInfo* ti : dead) {
                 for (const type_map_t* tm : {&by_type, &weak_by_type}) {
                     auto t = tm->find(ti);
@@ -959,14 +972,22 @@ public:
                 }
             }
         } catch (std::bad_alloc&) {
-            return;
+            return false;
+        }
+        bool complete = true;
+        for (QoreGenericTypeCache* cache : caches) {
+            if (!cache->evictDeadTypes(dead, release)) {
+                complete = false;
+            }
+        }
+        if (!complete) {
+            // the entries left are found again by a later eviction
+            return false;
         }
         evictTypes(dead, by_cache, by_type);
         evictTypes(dead, weak_by_cache, weak_by_type);
-        for (QoreGenericTypeCache* cache : caches) {
-            cache->evictDeadTypes(dead, release);
-        }
         updateEmpty();
+        return true;
     }
 
 private:
@@ -1049,11 +1070,68 @@ void qore_generic_cache_insert_weak(QoreGenericTypeCache* cache, const std::vect
     qore_generic_cache_registry().insertWeak(cache, types, insert);
 }
 
+#ifdef DEBUG
+namespace {
+//! A generic cache for the tests, whose entries are only the types of their keys, registered weakly, as the IR guard
+//! type profiles register theirs (issue #6419)
+/** An entry can be made for any type at any time, also for a mortal derived type after its declaration was retired,
+    which the retirement's eviction did not see; the free of the type's group must evict it
+*/
+class QoreDbgTestTypeCache : public QoreGenericTypeCache {
+public:
+    virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+            qore_generic_cache_release_list_t& release) {
+        std::lock_guard<std::mutex> lock(m);
+        for (auto i = entries.begin(), e = entries.end(); i != e;) {
+            i = dead.count(*i) ? entries.erase(i) : std::next(i);
+        }
+        return true;
+    }
+
+    void insert(const QoreTypeInfo* ti) {
+        qore_generic_cache_insert_weak(this, {ti}, [this, ti] () {
+            std::lock_guard<std::mutex> lock(m);
+            entries.insert(ti);
+        });
+    }
+
+    size_t size() {
+        std::lock_guard<std::mutex> lock(m);
+        return entries.size();
+    }
+
+private:
+    //! the cache's own lock (not registered: taken with the registry's lock held, as the locks of the other caches)
+    std::mutex m;
+    //! the types of the entries; only compared, never read
+    std::set<const QoreTypeInfo*> entries;
+};
+
+//! never destroyed, so never unregistered
+QoreDbgTestTypeCache& qore_dbg_test_type_cache() {
+    static QoreNeverDestroyed<QoreDbgTestTypeCache> c;
+    return c.value;
+}
+}
+
+void qore_dbg_generic_cache_test_insert(const QoreTypeInfo* ti) {
+    qore_dbg_test_type_cache().insert(ti);
+}
+
+size_t qore_dbg_generic_cache_test_count() {
+    return qore_dbg_test_type_cache().size();
+}
+#endif
+
 std::atomic<int64_t> qore_live_generic_specializations{0};
 std::atomic<int64_t> qore_live_parameterized_hashdecls{0};
 
 size_t qore_generic_cache_registered_type_count() {
     return qore_generic_cache_registry().registeredTypeCount();
+}
+
+size_t qore_generic_cache_weak_registered_type_count() {
+    return qore_generic_cache_registry().weakRegisteredTypeCount();
 }
 
 void qore_generic_cache_unregister(QoreGenericTypeCache* cache) {
@@ -2070,6 +2148,14 @@ static QoreNeverDestroyed<std::map<QoreTypeOwner*, std::set<const QoreTypeInfo*>
 static std::map<QoreTypeOwner*, std::set<const QoreTypeInfo*>>& retired_derived_naming
     = retired_derived_naming_storage.value;
 
+//! The number of retirements that collected retired derived types to orphan and have not ended their orphaning,
+//! guarded by ctl (issue #6419)
+/** A retirement takes the types from retired_derived_naming and the pending classes under ctl, but enters its epoch
+    only after it releases ctl: a scan in another thread could free a mortal one of them in between (the scan's epoch
+    check does not see it), so the scans free no group while one is active; a later scan frees them
+*/
+static size_t qore_type_orphanings_active = 0;
+
 QoreThreadLock& qore_complex_type_lock() {
     return ctl;
 }
@@ -2114,8 +2200,8 @@ static void qore_unregister_unpublished_type(QoreTypeInfo* ti) noexcept {
 static void qore_unregister_freed_derived_types(const std::set<const QoreTypeInfo*>& dead,
         const std::vector<QoreTypeInfo*>& dead_vec) noexcept {
     for (auto i = retired_derived_naming.begin(), e = retired_derived_naming.end(); i != e;) {
-        for (const QoreTypeInfo* d : dead) {
-            i->second.erase(d);
+        for (auto j = i->second.begin(), je = i->second.end(); j != je;) {
+            j = dead.count(*j) ? i->second.erase(j) : std::next(j);
         }
         if (i->second.empty()) {
             i = retired_derived_naming.erase(i);
@@ -2155,6 +2241,16 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
     // are orphaned (qore#7703)
     std::vector<const QoreClass*> held;
     ON_BLOCK_EXIT([&held] () { qore_pending_class_release_held(held); });
+    // the types collected are not freed by a scan until they are orphaned (see qore_type_orphanings_active); the count
+    // is ended below, or here if the orphaning fails
+    bool orphaning_counted = false;
+    ON_BLOCK_EXIT([&orphaning_counted] () {
+        if (orphaning_counted) {
+            AutoLocker al(ctl);
+            assert(qore_type_orphanings_active);
+            --qore_type_orphanings_active;
+        }
+    });
     if (orphan && retiring) {
         AutoLocker al(ctl);
         auto i = retired_derived_naming.find(retiring);
@@ -2164,11 +2260,20 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
         }
         // the types of the pending classes of a Program bound to the class, and their copies (qore#7703)
         qore_pending_class_collect_named_locked(retiring, named_before, held);
+        if (!named_before.empty()) {
+            ++qore_type_orphanings_active;
+            orphaning_counted = true;
+        }
     }
     if (!retired.empty() || !named_before.empty()) {
         // the declaration being destroyed, if any, whose pointers are left
         QoreDerivedTypeOrphaner orphaner = destroyed ? QoreDerivedTypeOrphaner(nullptr, key, ti1, ti2)
             : QoreDerivedTypeOrphaner(retiring);
+#ifdef DEBUG
+        if (orphaning_counted) {
+            qore_dbg_pending_orphaning_hold();
+        }
+#endif
         {
             // the declarations read here are not freed while this thread reads them (see qore_type_retire_epoch)
             QoreTypeEpochEntryHelper epoch_entry;
@@ -2185,6 +2290,11 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
         }
         for (auto& i : orphaner.named) {
             retired_derived_naming[i.first].insert(i.second);
+        }
+        if (orphaning_counted) {
+            // the types orphaned are recorded again where a scan that frees them finds them
+            --qore_type_orphanings_active;
+            orphaning_counted = false;
         }
         // after the orphaning stores: a thread that reads this epoch reads the tombstones
         uint64_t epoch = qore_type_retire_epoch.fetch_add(1, std::memory_order_seq_cst) + 1;
@@ -3866,8 +3976,15 @@ static size_t qore_free_derived_type_groups() {
     std::set<const QoreTypeInfo*> dead;
     // the same types, for their removal from the pending classes (qore#7703), made before anything is changed
     std::vector<QoreTypeInfo*> dead_vec;
+    // what the generic caches remove for the dead types, released after ctl (declared before its lock)
+    qore_generic_cache_release_list_t release;
     {
         AutoLocker al(ctl);
+        if (qore_type_orphanings_active) {
+            // a retirement orphans types that it took from the records where this scan would find them: none is
+            // freed meanwhile; the snapshots stay, and a later scan frees the groups
+            return 0;
+        }
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         try {
             for (QoreTypeOwner* o : retired_type_owners) {
@@ -3928,6 +4045,15 @@ static size_t qore_free_derived_type_groups() {
         if (to_free.empty()) {
             return 0;
         }
+        // the generic caches drop the entries made for the derived types (issue #5765: a specialization keyed by a
+        // derived type argument, such as Box<list<Foo>>; also one made after the retirement of the declaration, which
+        // its retirement did not evict), before their addresses can be reused; under ctl, as the registry's lock is
+        // taken with it held, so that nothing is changed yet if an entry is left for lack of memory: the groups and
+        // their snapshots stay, and a later scan frees them; what the caches removed is released after the locks are
+        // released (release is destroyed after al), as the purge of a destroyed declaration's types does
+        if (!qore_generic_cache_registry().evict(dead, release)) {
+            return 0;
+        }
         // the entries keyed by the types or naming them are removed before the types and the declarations are
         // freed, whose addresses can then be reused
         qore_remove_derived_types_from_caches(dead);
@@ -3952,13 +4078,8 @@ static size_t qore_free_derived_type_groups() {
             qore_type_retirement_pending.store(false, std::memory_order_relaxed);
         }
     }
-    // the generic caches drop the entries made for the freed derived types (issue #5765: a specialization keyed by a
-    // derived type argument, such as Box<list<Foo>>), before their addresses can be reused; what they removed is
-    // released after the registrys lock is released, as the purge of a destroyed declarations types does
-    {
-        qore_generic_cache_release_list_t release;
-        qore_generic_cache_registry().evict(dead, release);
-    }
+    // what the generic caches removed is released, after the locks
+    release.clear();
     // the last references: every declaration is freed first, then the derived types, which their destructors could
     // read; a type built on more than one of the declarations is in each of their groups and deleted once
     for (auto& f : to_free) {

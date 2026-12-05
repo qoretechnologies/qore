@@ -44,6 +44,12 @@ list<*Foo> sub mkstar() { list<*Foo> l = (new Foo(),); return l; }";
 list<Foo> sub conv(auto v) { list<Foo> l = v; return l; }
 list<Foo> sub ret(auto v) { return v; }";
 
+        #! g() calls f(): the JIT code of g() links to the code unit of f(), which callf() compiles first, in a unit
+        #! of its own (the functions have loops, so that they are compiled)
+        const JitLinkSrc = "int sub f(int x) { int s = 0; for (int i = 0; i < x; ++i) { s += i * x; } return s; }
+int sub callf(int x) { int s = 0; for (int i = 0; i < 3; ++i) { s += f(x + i); } return s; }
+int sub g(int x) { int s = 0; for (int i = 0; i < 2; ++i) { s += f(x) * 2; } return s; }";
+
         #! generic declarations, whose type parameter types are made with them
         const GenericSrc = "class Box<T> { public { T v; } constructor(T v) { self.v = v; } T get() { return v; } }
 hashdecl Pair<T> { T a; }
@@ -56,6 +62,7 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         const QRAP_FREE_CANDIDATE = 3;
         const QRAP_FREE_SCAN = 4;
         const QRAP_FREE_TO_FREE = 5;
+        const QRAP_CACHE_EVICT = 7;
 
         #! the number of Program generations of the growth checks
         const Generations = 50;
@@ -97,9 +104,15 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
                 "frees go on", point.name), \freeFailAlloc(), point.point);
         }
         addTestCase("the second scan compares every counter of a type, not their sums", \refCountsCompare());
-        # last: the code that it keeps keeps its types until the end of the process
+        addTestCase("a generic cache entry made for a derived type after its declaration was retired is evicted "
+            "when the type is freed", \genericEntryAfterRetirement());
+        addTestCase("a group whose generic cache entries cannot all be evicted is not freed", \genericEvictFailAlloc());
+        # last: the code that they keep keeps its types and the units that it links to until the end of the process;
+        # new cases go before them
         addTestCase("JIT code whose code unit cannot be recorded keeps the types that it embeds",
             \jitUnitRecordFailure());
+        addTestCase("JIT code whose code unit cannot be recorded keeps the code units that it links to",
+            \jitUnitRecordFailureKeepsLinked());
         set_return_value(main());
     }
 
@@ -816,8 +829,60 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         free();
     }
 
-    #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
-    #! reference type cached in a list type is made immortal with it (issue #6419)
+    #! an entry made in a generic cache (weakly, as the IR guard type profiles make theirs) for list<Foo> after Foo was
+    #! retired, which the retirement's eviction did not see, is evicted by the free of the type's group, before the
+    #! type's memory can be reused (issue #6419)
+    genericEntryAfterRetirement() {
+        checkDebug();
+        free();
+        int base = call_function("dbg_generic_cache_test_count");
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "generic-after-retirement");
+            # no object holds Foo: it is retired with the Program, before the entry is made
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        assertEq(base + 1, call_function("dbg_generic_cache_test_insert", l), "the entry is made after the retirement");
+        hash<auto> held = info();
+        remove l;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types",
+            "list<Foo> is freed: " + sprintf("%y", after));
+        assertEq(base, call_function("dbg_generic_cache_test_count"), "the entry is evicted with the type");
+    }
+
+    #! the eviction of the generic cache entries of a group's types fails for lack of memory: the group is not freed
+    #! then, as an entry left would match a later type at the address of a freed one; the free's next pass evicts the
+    #! entry and frees the group (issue #6419)
+    genericEvictFailAlloc() {
+        checkDebug();
+        free();
+        int base = call_function("dbg_generic_cache_test_count");
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.parse(Src, "generic-evict-fail-alloc");
+            # no object holds Foo: it is retired with the Program, before the entry is made
+            l = p.callFunction("mkempty");
+            delete p;
+        }
+        assertEq(base + 1, call_function("dbg_generic_cache_test_insert", l));
+        hash<auto> held = info();
+        remove l;
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 1);
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_CACHE_EVICT, 0), "the eviction failed");
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types",
+            "list<Foo> is freed: " + sprintf("%y", after));
+        # a group freed after an incomplete eviction would leave the entry of its type
+        assertEq(base, call_function("dbg_generic_cache_test_count"), "the entry is evicted with the type");
+    }
+
     #! the record of the JIT code unit of a Program's function fails as for no memory after the unit took the types
     #! that its code embeds: the code stays in the JIT, and so do the types, which are not freed when the Program is
     #! deleted (issue #6419)
@@ -835,6 +900,8 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             # the record of the code unit of ret() fails
             assertFalse(call_function("dbg_jit_fail_next_code_unit_record", p), "no failure was armed");
             l = p.callFunction("ret", foos);
+            # the function can be compiled by the background compiler
+            call_function("dbg_wait_bg_compile_idle");
             free();
             if (call_function("dbg_jit_fail_next_code_unit_record")) {
                 testSkip("the function was not compiled by the JIT");
@@ -854,6 +921,34 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             "the declaration of Foo is not freed: " + sprintf("%y", after));
     }
 
+    #! the record of the JIT code unit of g(), which calls f(), fails as for no memory after the unit referenced the
+    #! unit of f(): the code of g() stays in the JIT, and so does the unit of f(), which it can still call, when the
+    #! Program, its only other owner, is deleted (issue #6419)
+    jitUnitRecordFailureKeepsLinked() {
+        checkDebug();
+        Program p(Opts);
+        p.setExecMode(EM_JIT);
+        p.parse(JitLinkSrc, "jit-unit-linked");
+        # compiles callf() and f(), in the background compiler
+        assertEq(11, p.callFunction("callf", 1));
+        call_function("dbg_wait_bg_compile_idle");
+        int units = call_function("dbg_get_jit_code_unit_count");
+        # the record of the code unit of g() fails
+        assertFalse(call_function("dbg_jit_fail_next_code_unit_record", p), "no failure was armed");
+        assertEq(8, p.callFunction("g", 2));
+        call_function("dbg_wait_bg_compile_idle");
+        if (call_function("dbg_jit_fail_next_code_unit_record")) {
+            testSkip("the function was not compiled by the JIT");
+        }
+        assertEq(units, call_function("dbg_get_jit_code_unit_count"), "the unit of g() is not recorded");
+        delete p;
+        # the unit of callf() is removed with the Program
+        assertEq(units - 1, call_function("dbg_get_jit_code_unit_count"),
+            "the unit of f() is kept by the kept code of g(), which links to it");
+    }
+
+    #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
+    #! reference type cached in a list type is made immortal with it (issue #6419)
     immortalKeyKeepsCached() {
         checkDebug();
         free();

@@ -1092,11 +1092,41 @@ static QoreValue f_dbg_aot_instanceof_one_set(const QoreListNode* params, Runtim
     return qore_aot_instanceof_one_set.exchange(get_param_value(params, 0).getAsBool(), std::memory_order_relaxed);
 }
 
+//! Adds an entry keyed by the type of the value to a generic cache of the tests, registered weakly as the entries of
+//! the IR guard type profiles are; returns the number of its entries (issue #6419)
+/** An entry can so be made for a mortal derived type after its declaration was retired: the free of the type's group
+    must evict it before the type's memory can be reused
+*/
+static QoreValue f_dbg_generic_cache_test_insert(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    const QoreTypeInfo* ti = get_param_value(params, 0).getFullTypeInfo();
+    if (ti) {
+        qore_dbg_generic_cache_test_insert(ti);
+    }
+    return static_cast<int64>(qore_dbg_generic_cache_test_count());
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of entries of the generic cache of the tests (see dbg_generic_cache_test_insert()) (issue #6419)
+static QoreValue f_dbg_generic_cache_test_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_generic_cache_test_count());
+#else
+    return -1;
+#endif
+}
+
 static QoreValue f_dbg_generic_cache_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("specializations", qore_live_generic_specializations.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("hashdecls", qore_live_parameterized_hashdecls.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("registered_types", static_cast<int64>(qore_generic_cache_registered_type_count()), xsink);
+    h->setKeyValue("weak_registered_types", static_cast<int64>(qore_generic_cache_weak_registered_type_count()),
+        xsink);
     return h.release();
 }
 
@@ -1274,7 +1304,8 @@ static QoreValue f_dbg_pending_class_wildcards(const QoreListNode* params, Runti
 //! returns the hold point argument of a dbg_pending_placeholder_*() function, or -1 with an exception raised
 static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point != QORE_DBG_PENDING_HOLD_FREE && point != QORE_DBG_PENDING_HOLD_RETIRING) {
+    if (point != QORE_DBG_PENDING_HOLD_FREE && point != QORE_DBG_PENDING_HOLD_RETIRING
+            && point != QORE_DBG_PENDING_HOLD_ORPHANING) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid pending placeholder hold point " QLLD, point);
         return -1;
     }
@@ -1285,8 +1316,9 @@ static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, Ex
 //! Arms a hold of the next placeholder class of a pending class released at the point given (qore#7703)
 /** Point 0: the thread that frees it (qore_type_retirement_free()) waits after its class object is freed and before
     it is removed from the registry of the pending classes; point 1: the thread that releases its last reference waits
-    after it is marked retired and before its retirement takes its own reference; until
-    dbg_pending_placeholder_release()
+    after it is marked retired and before its retirement takes its own reference; point 2: the thread that retires a
+    declaration that a pending class is bound to waits, quiescent, after it collected the retired derived types that
+    name it and before it enters its epoch to orphan them (issue #6419); until dbg_pending_placeholder_release()
 */
 static QoreValue f_dbg_pending_placeholder_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -1472,7 +1504,8 @@ static QoreValue f_dbg_type_immortal_fail_alloc(const QoreListNode* params, Runt
 }
 
 //! makes the record of the next JIT code unit of the given Program fail as for no memory, after the unit took the
-//! types that its code embeds (no Program: off); returns True if a failure armed before had not happened (#6419)
+//! types that its code embeds and referenced the units that it links to (no Program: off); returns True if a failure
+//! armed before had not happened (#6419)
 static QoreValue f_dbg_jit_fail_next_code_unit_record(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
@@ -48592,6 +48625,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_global_vars", f_dbg_global_vars, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo);
     qns.addBuiltinVariant("dbg_generic_cache_counts", f_dbg_generic_cache_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
+    qns.addBuiltinVariant("dbg_generic_cache_test_insert", f_dbg_generic_cache_test_insert, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_generic_cache_test_count", f_dbg_generic_cache_test_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_program_cache_enabled", f_dbg_module_program_cache_enabled, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_module_path_trust", f_dbg_module_path_trust, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

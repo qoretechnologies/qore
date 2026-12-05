@@ -737,14 +737,18 @@ enum qore_retirement_alloc_point_e : int {
     QRAP_HANDOFF_ORPHANED = 2,
     //! qore_type_retirement_free(): the record of a candidate for the free
     QRAP_FREE_CANDIDATE = 3,
-    //! qore_type_retirement_free(): the scan of the threads' epochs
+    //! qore_type_retirement_free(): the scan of the threads' epochs (synthetic: the scan allocates nothing; the point
+    //! checks that a failure there leaves the free's state reset)
     QRAP_FREE_SCAN = 4,
     //! qore_type_retirement_free(): the list of the declarations to free
     QRAP_FREE_TO_FREE = 5,
     //! a hand-off of immortal derived types, under the type lock after the records of the named declarations
     QRAP_HANDOFF_RECORDED = 6,
+    //! QoreGenericCacheRegistry::evict(): the collection of the caches to evict, which leaves the eviction
+    //! incomplete (only when a cache has an entry)
+    QRAP_CACHE_EVICT = 7,
     //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
-    QRAP_COUNT = 7,
+    QRAP_COUNT = 8,
 };
 
 //! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one
