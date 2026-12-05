@@ -7624,7 +7624,7 @@ int QoreClass::setEnforcedDomains(int64 domains) {
         return -1;
     }
     // the state of the private data, which the copies of the class share: a class in a namespace can be in use
-    if (priv->ns) {
+    if (priv->hasNamespace()) {
         return -1;
     }
     priv->enforced_dom = domains;
