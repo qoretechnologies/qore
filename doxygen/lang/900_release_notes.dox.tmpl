@@ -2878,6 +2878,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7692">issue 7692</a>)
       - request error logs mask sensitive values in @ref HttpServer::http_mask_value() "header fields" and request URLs
         (<a href="https://github.com/qoretechnologies/qore/issues/8485">issue 8485</a>)
+      - logged request targets and handler arguments mask query values by a broad list of names, or all of them, as
+        @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
+        (see @ref httpserverutil_query_log_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
