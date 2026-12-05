@@ -248,6 +248,7 @@ class ThreadLocalDataBreakpointTest inherits QUnit::Test {
         addTestCase("invalid targets", \invalidTest());
         addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
         addTestCase("a global variable beside a thread_local one", \globalBesideTest());
+        addTestCase("a data breakpoint that holds its variable while the program is deleted", \addTeardownTest());
         set_return_value(main());
     }
 
@@ -827,5 +828,87 @@ sub step() { int n = 1; n++; }", "thread-local-data-breakpoints-imported");
         assertEq(lines.g_after, ev[0].line);
         assertEq(tid, ev[1].hits[0].id);
         assertEq(lines.after_tl, ev[1].line);
+    }
+
+    #! a data breakpoint added while the program leaves its debugger holds its variable while the program is deleted
+    /** The program is removed from the debugger after the debugger's thread checked it and before it adds the data
+        breakpoint, and deleted while the data breakpoint holds its reference to the thread_local variable, before the
+        debugger's thread finds the program gone and removes it: the values of the threads are still released with
+        the program, which runs their destructors, not later in the debugger's thread
+    */
+    addTeardownTest() {
+        if (!exists_function("dbg_arm_data_breakpoint_add_gate")) {
+            testSkip("needs a debug build of the library");
+        }
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse('class Held {
+    public {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(gettid());
+    }
+}
+
+thread_local *Held held;
+
+sub set_held(Queue q) {
+    held = new Held(q);
+}', "thread-local-data-breakpoints-teardown");
+        pgm.run();
+        ProgramControl pc = pgm.getProgram();
+        DataDebugger d();
+        d.addProgram(pc);
+
+        # a thread that is not in the program has a value of the variable while the program is deleted
+        Queue destroyed();
+        Queue set();
+        Queue go();
+        int vtid = background sub () {
+            pgm.callFunction("set_held", destroyed);
+            set.push(1);
+            go.get();
+        }();
+        on_exit {
+            go.push(1);
+            thread_join(vtid, 30s);
+        }
+        set.get();
+
+        call_function("dbg_arm_data_breakpoint_add_gate");
+        on_exit call_function("dbg_release_data_breakpoint_add_gate", 2);
+        Queue added();
+        int atid = background sub () {
+            try {
+                added.push(d.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "held"}));
+            } catch (hash<ExceptionInfo> ex) {
+                added.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        # a test that fails before the end lets the addition go on before waiting for its thread
+        on_exit {
+            call_function("dbg_release_data_breakpoint_add_gate", 2);
+            thread_join(atid, 30s);
+        }
+        # the debugger's thread has checked the program and stops before adding the data breakpoint
+        assertTrue(call_function("dbg_wait_data_breakpoint_add_gate", 1, 60000), "the addition reached stage 1");
+        d.removeProgram(pc);
+        call_function("dbg_release_data_breakpoint_add_gate", 1);
+        # the data breakpoint has been added, as the program was not checked again, and holds the variable
+        assertTrue(call_function("dbg_wait_data_breakpoint_add_gate", 2, 60000), "the addition reached stage 2");
+        delete pgm;
+        # the value of the other thread was released with the program, in this thread
+        assertEq(1, destroyed.size(), "the destructor ran when the program was deleted");
+        if (destroyed.size()) {
+            assertEq(gettid(), destroyed.get());
+        }
+        call_function("dbg_release_data_breakpoint_add_gate", 2);
+        assertRegex("^DATA-BREAKPOINT-ERROR: the program was removed from the debugger", added.get(60000));
+        assertEq(0, destroyed.size(), "the value was not released again");
     }
 }

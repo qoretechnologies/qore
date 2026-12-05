@@ -666,6 +666,56 @@ void qore_dbg_release_data_watch_note_gate() {
     dw_note_gate.release = true;
     dw_note_gate.cv.notify_all();
 }
+
+namespace {
+//! the gate of qore_dbg_arm_data_watch_add_gate() (tests)
+struct DataWatchAddGate {
+    std::mutex m;
+    std::condition_variable cv;
+    bool armed = false;
+    //! the last stage reached
+    int reached = 0;
+    //! the last stage released
+    int released = 0;
+};
+
+DataWatchAddGate dw_add_gate;
+}
+
+void qore_dbg_arm_data_watch_add_gate() {
+    std::lock_guard<std::mutex> lg(dw_add_gate.m);
+    dw_add_gate.armed = true;
+    dw_add_gate.reached = 0;
+    dw_add_gate.released = 0;
+}
+
+bool qore_dbg_wait_data_watch_add_gate(int stage, int64 timeout_ms) {
+    std::unique_lock<std::mutex> ul(dw_add_gate.m);
+    return dw_add_gate.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms),
+        [stage] { return dw_add_gate.reached >= stage; });
+}
+
+void qore_dbg_release_data_watch_add_gate(int stage) {
+    std::lock_guard<std::mutex> lg(dw_add_gate.m);
+    if (stage > dw_add_gate.released) {
+        dw_add_gate.released = stage;
+    }
+    if (stage >= 2) {
+        dw_add_gate.armed = false;
+    }
+    dw_add_gate.cv.notify_all();
+}
+
+void qore_dbg_data_watch_add_gate(int stage) {
+    std::unique_lock<std::mutex> ul(dw_add_gate.m);
+    // a stage passes once released; the gate is disarmed after its last stage
+    if (!dw_add_gate.armed || dw_add_gate.released >= stage) {
+        return;
+    }
+    dw_add_gate.reached = stage;
+    dw_add_gate.cv.notify_all();
+    dw_add_gate.cv.wait(ul, [stage] { return dw_add_gate.released >= stage; });
+}
 #endif
 
 void qore_data_watch_note_write(const Var* var) {

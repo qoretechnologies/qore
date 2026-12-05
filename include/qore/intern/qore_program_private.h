@@ -9826,7 +9826,15 @@ public:
         if (checkDataBreakpointProgram(pgm, xsink)) {
             return 0;
         }
+#ifdef DEBUG
+        qore_dbg_data_watch_add_gate(1);
+#endif
         unsigned id = pgm->priv->data_watches.add(pgm, target, xsink);
+#ifdef DEBUG
+        if (id) {
+            qore_dbg_data_watch_add_gate(2);
+        }
+#endif
         // the Program can leave the debugger meanwhile, which clears its data breakpoints before or after this one
         // was added
         if (id && !isDebugTarget(pgm)) {

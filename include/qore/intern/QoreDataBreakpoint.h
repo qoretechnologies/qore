@@ -230,6 +230,18 @@ DLLLOCAL void qore_dbg_arm_data_watch_note_gate();
 DLLLOCAL bool qore_dbg_wait_data_watch_note_gate(int64 timeout_ms);
 //! Debug-only: lets the write stopped at the note gate go on, and disarms the gate
 DLLLOCAL void qore_dbg_release_data_watch_note_gate();
+//! Debug-only: stops the next addition of a data breakpoint by a debugger twice, until released: at stage 1, after
+//! the Program has been checked to be a debug target and before the data breakpoint is added, and at stage 2, after
+//! it has been added (and holds its reference to a watched variable) and before the Program is checked again
+//! (qore#5565, tests)
+DLLLOCAL void qore_dbg_arm_data_watch_add_gate();
+//! Debug-only: waits up to \a timeout_ms milliseconds for the addition to stop at the given stage of the add gate;
+//! returns true if it did
+DLLLOCAL bool qore_dbg_wait_data_watch_add_gate(int stage, int64 timeout_ms);
+//! Debug-only: lets the addition stopped at the given stage of the add gate go on; stage 2 (or more) disarms the gate
+DLLLOCAL void qore_dbg_release_data_watch_add_gate(int stage);
+//! Debug-only: stops the addition of a data breakpoint at the given stage of the armed add gate, with no lock held
+DLLLOCAL void qore_dbg_data_watch_add_gate(int stage);
 #endif
 
 #endif
