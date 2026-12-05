@@ -2716,6 +2716,28 @@ void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx, int64_t (*entry)(int6
 */
 void qore_rt_bind_method_float_unary_v1(QoreAOTContext* ctx, double (*entry)(double, QoreAOTContext*, ExceptionSink*));
 
+//! Calls a method of one int parameter returning int through its native entry for a call that AOT code dispatches by
+//! name, if the call's dispatch cache admits it (#5578 step 5a-5)
+/** Weak in AOT code: a runtime without it makes the call through qore_rt_dot_eval_method_direct_aot().
+
+    @param caller_ctx the caller's AOT context
+    @param slot the expression slot of the call
+    @param base_bits the receiver
+    @param arg the argument
+    @param result the result of the call, if it is made
+    @param call_loc the location of the call, which the caller's image holds
+    @param xsink the exception of the call, if it is made
+
+    @return 0 if the call is not made, with no effect (the caller makes it through
+    qore_rt_dot_eval_method_direct_aot()); 1 if it was made
+*/
+int qore_rt_try_method_int_unary_v1(QoreAOTContext* caller_ctx, int32_t slot, uint64_t base_bits, int64_t arg,
+        int64_t* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink);
+
+//! As qore_rt_try_method_int_unary_v1(), for a method of one float parameter returning float
+int qore_rt_try_method_float_unary_v1(QoreAOTContext* caller_ctx, int32_t slot, uint64_t base_bits, double arg,
+        double* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink);
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
