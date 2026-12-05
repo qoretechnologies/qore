@@ -114,6 +114,8 @@ caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; fun
 refl_fn_undeclared: INVALID-FUNCTION-ACCESS: function 'get_async_io_logger(...)'; functional domain: PROCESS_CONTROL
 nodom_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
 caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -166,6 +168,8 @@ caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: the parse options of the Pr
 refl_fn_undeclared: nothing
 nodom_refl_fn_call: int
 caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -228,6 +232,8 @@ caller_refl_fn_to_mod_call: int
 refl_fn_undeclared: nothing
 nodom_refl_fn_call: int
 caller_call_mod_refl_fn: int
+caller_mod_refl_fn_to_mod_call: int
+caller_closure_mod_refl_fn: int
 ";
     }
 
@@ -727,6 +733,16 @@ auto sub nodom_refl_fn_call() { return NoDomRelief::refl_fn_call(); }
 auto sub caller_call_mod_refl_fn() {
     return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
+# a reflection Function of the module's Program that the caller gives back to the module, which calls it: relieved,
+# as call_function() with a name that the caller gives is (qore#8656)
+auto sub caller_mod_refl_fn_to_mod_call() { return InfoRelief::call_given_refl_fn(InfoRelief::return_refl_fn()); }
+# the caller's closure that the module code calls back calls a reflection Function of the module's Program: the
+# closure is the caller's code, so its call is checked against the caller's restrictions (qore#8656)
+auto sub caller_closure_mod_refl_fn() {
+    return InfoRelief::call_given(string sub () {
+        return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
+    });
+}
 auto sub caller_refl_fn_to_mod_call() { return InfoRelief::call_given_refl_fn(Function::forName(\"Qore::getuid\")); }
 auto sub bypath_create() { return ByPathRelief::create_builtin(); }
 auto sub mod_ret_create_ref() {
@@ -790,7 +806,8 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
         \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\", \"refl_static_call\", \"refl_fn_call\",
         \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\",
-        \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\")) {
+        \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\",
+        \"caller_mod_refl_fn_to_mod_call\", \"caller_closure_mod_refl_fn\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {
