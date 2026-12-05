@@ -91,7 +91,7 @@ protected:
     QoreParseTypeInfo* r = nullptr;
     const QoreTypeInfo* ti = nullptr;
 
-    DLLLOCAL static QoreString InstanceOf_str;
+    DLLLOCAL static QoreString& InstanceOf_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

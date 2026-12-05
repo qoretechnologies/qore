@@ -114,17 +114,13 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
             shellQuote(fixture(name)));
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(string name, int opt, *string module_dir) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/" + name;
-        string output = backquote(sprintf("%s%s -O%d -o %s %s 2>&1", env(module_dir), shellQuote(qccBin()), opt,
+        string output = backquote(sprintf("%s%s -O%d -o %s %s 2>&1", env(module_dir), shellQuote(qcc_bin), opt,
             shellQuote(program), shellQuote(fixture(name))));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         # the program runs in its default environment; a warning of the module loader on stderr is not its output
@@ -147,13 +143,14 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
 
     #! the programs that use the modules compiled with qcc, run by qore and compiled with qcc
     testModuleCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         foreach string mod in (Modules) {
             copy_file(get_script_dir() + "/" + mod + ".qm", dir + "/" + mod + ".qm");
             int rc;
             string output = backquote(sprintf("%s%s --module --strip-source -o %s %s 2>&1", env(dir),
-                shellQuote(qccBin()), shellQuote(dir + "/" + mod + ".qmod"), shellQuote(dir + "/" + mod + ".qm")),
+                shellQuote(qcc_bin), shellQuote(dir + "/" + mod + ".qmod"), shellQuote(dir + "/" + mod + ".qm")),
                 \rc);
             assertEq(0, rc, mod + ": " + output);
             assertTrue(is_file(dir + "/" + mod + ".qmod"), output);
@@ -169,12 +166,13 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
     }
 
     private checkAmbientLiteral(string mode) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         foreach string mod in ("TzAmbient", "TzLiteralOrder") {
             int rc;
             string output = backquote(sprintf("TZ=Europe/Prague %s --module --strip-source -o %s %s 2>&1",
-                shellQuote(qccBin()), shellQuote(dir + "/" + mod + ".qmod"),
+                shellQuote(qcc_bin), shellQuote(dir + "/" + mod + ".qmod"),
                 shellQuote(get_script_dir() + "/" + mod + ".qm")), \rc);
             assertEq(0, rc, output);
         }

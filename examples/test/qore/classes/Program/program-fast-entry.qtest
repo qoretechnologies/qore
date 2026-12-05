@@ -501,12 +501,13 @@ printf(\"deleted: %%y\\n\", deleted.waitForZero(60000));
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(exe, NOTHING, "QORE_JIT_TIMING=1");
         out = r.out;
         assertEq(0, r.rc, "the executable runs: " + out);
+        assertEq("", r.stderr, "the executable writes nothing to stderr");
         list<string> expected;
         for (int i = 0; i < 4; ++i) {
             expected += sprintf("0 %d", Sum);
         }
         expected += ("waiting: True", "result: 42", "deleted: 0");
-        assertEq(expected, out.split("\n"), "the compiled calls take no locked entry, and the teardown waits for "
+        assertEq(expected, r.stdout.split("\n"), "the compiled calls take no locked entry, and the teardown waits for "
             "the call");
     }
 }

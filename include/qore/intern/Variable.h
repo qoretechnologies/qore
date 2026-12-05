@@ -208,6 +208,43 @@ DLLLOCAL void qore_raise_module_state_read_only(ExceptionSink* xsink, const char
 DLLLOCAL bool qore_weak_local_container_store(const LocalVar* lv, const AbstractQoreNode* container, const char* key,
         int64 index, const QoreValue& val, ExceptionSink* xsink, QoreValue* res = nullptr);
 
+//! notes that the current thread wrote a variable watched by a data breakpoint (qore#5565)
+/** Called by the write of a variable whose watched flag is set (Var::getLValueFlagged(), Var::removeIntern()) with
+    the variable that holds the value; it never fails and never allocates; the thread compares the watches of the
+    variable at its next debugger event (see design/debugger-data-breakpoints.md)
+*/
+DLLLOCAL void qore_data_watch_note_write(const Var* var);
+
+//! notes that the current thread wrote a member of an object watched by a data breakpoint (qore#5565)
+/** As qore_data_watch_note_object_write_pre() followed by qore_data_watch_publish_object_write(): for a write that
+    is refused or already stored, and the deletion of the object
+*/
+DLLLOCAL void qore_data_watch_note_object_write(const QoreObject* obj);
+
+//! the record of a write of a member of a watched object for the other Programs, made after the value is stored
+//! (qore#5565; see qore_data_watch_note_object_write_pre())
+struct DataWatchPendingNote {
+    //! the object written, compared by address only, never dereferenced; nullptr if there is no record to make (a
+    //! thread at the events of a Program with watches makes one only if another Program watches global variables or
+    //! members when the write is noted)
+    const QoreObject* obj = nullptr;
+    //! the Program at whose debugger events the writer compares the watches of the object, compared by address only,
+    //! or nullptr for a writer that cannot be stopped
+    const QoreProgram* pgm = nullptr;
+};
+
+//! notes the write of a member of a watched object for the writing thread, before the value is stored (qore#5565)
+/** Called with the write gate's test before the object's lock (qore_object_private::checkSharedChange()): a thread at
+    the debugger events of a Program with watches compares the watches of the object at its next event, which comes
+    after the store, also when the release of the replaced value runs code with events.  The record for the other
+    Programs is returned, to be made with qore_data_watch_publish_object_write() once the value is stored, so that a
+    comparison that it starts finds the new value; never fails and never allocates
+*/
+DLLLOCAL DataWatchPendingNote qore_data_watch_note_object_write_pre(const QoreObject* obj);
+
+//! makes the record of qore_data_watch_note_object_write_pre() for the other Programs, after the value is stored
+DLLLOCAL void qore_data_watch_publish_object_write(const DataWatchPendingNote& note);
+
 // structure for global variables
 class QoreTypeDeclRefs;
 //! Deletes the references of Var::refTypeDecls() (qore#7680)
@@ -239,11 +276,22 @@ private:
     bool aot_import = false;            // true for AOT placeholders resolved by link/load context
     bool aot_init_done = false;         // declaration initializer has run for this storage
     bool pub;                           // is this global var public (valid and set for modules only)
-    //! has this var already been cleared during Program destruction?
-    /** Set by the Program clearing its variables; a thread that ends finalizes its thread_local variables for itself
-        only (see checkFinalized()): it set this flag, and so made the variable read-only in every other thread
+    //! the flags that every write of the variable tests (VAR_FINALIZED, VAR_WATCHED), tested at once
+    /** VAR_FINALIZED: the variable has already been cleared during Program destruction; set by the Program clearing
+        its variables; a thread that ends finalizes its thread_local variables for itself only (see hasWriteFlags()):
+        it set this flag, and so made the variable read-only in every other thread.
+
+        VAR_WATCHED: a data breakpoint of a debugger watches the variable; a write then notes the writing thread, which
+        compares the watches at its next debugger event (qore#5565; see design/debugger-data-breakpoints.md).
+
+        Both bits are tested in one load by hasWriteFlags(), as the finalized flag alone was, and a write that finds
+        either one set continues in getLValueFlagged(), which getLValueIntern() tail-calls, keeping nothing live
+        after the call, so a write of a variable that is not watched runs the same instructions.  The flags are not
+        atomic, as the finalized flag was not: the writes of a variable that is not thread_local test them with the
+        variable's lock held, and the flags of such a variable are changed with its write lock held; a thread_local
+        variable is never watched, and its finalized flag is set as before.
     */
-    mutable bool finalized;
+    mutable uint8_t write_flags = 0;
     bool is_thread_local;               // is this a thread_local var?
     //! the key of the values of a thread_local variable in each thread; never reused, 0 if not thread_local
     /** The address of the variable is not a key: a variable of a Program created after another one was deleted can
@@ -317,15 +365,29 @@ protected:
         }
     }
 
-    DLLLOCAL int checkFinalized(ExceptionSink* xsink) const {
-        // a thread_local variable is also finalized in a thread that is ending, for that thread only
-        if (finalized || (is_thread_local && thread_local_vars_finalizing())) {
-            xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of variable " \
-                "destruction");
-            return -1;
-        }
-        return 0;
+    //! the variable has been cleared during Program destruction (see write_flags)
+    static constexpr uint8_t VAR_FINALIZED = (1 << 0);
+    //! a data breakpoint watches the variable (see write_flags)
+    static constexpr uint8_t VAR_WATCHED = (1 << 1);
+
+    //! returns true if a write of the variable must take getLValueFlagged(): it is finalized or watched
+    /** A thread_local variable is also finalized in a thread that is ending, for that thread only; one test of the
+        flags covers finalization and data breakpoints (qore#5565)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool hasWriteFlags() const {
+        return write_flags || (is_thread_local && thread_local_vars_finalizing());
     }
+
+    //! the write of a variable for which hasWriteFlags() is true (qore#5565)
+    /** Raises the exception of a finalized variable, or notes the write of a watched one and sets \a lvh to the
+        value as getLValueIntern() does.  getLValueIntern() tail-calls it, so the flagged path keeps nothing live in
+        the caller after the call, and the write of a variable that is neither finalized nor watched runs the
+        instructions that it ran before data breakpoints: no register is saved for it in the caller's prologue
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL __attribute__((noinline, cold)) int getLValueFlagged(LValueHelper& lvh,
+            QoreLValue<qore_gvar_ref_u>& val) const;
 
     QoreLValue<qore_gvar_ref_u>& getVal() const {
         if (is_thread_local) {
@@ -347,19 +409,19 @@ protected:
 
 public:
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, bool is_thread_local = false)
-            : loc(loc), name(n_name), pub(false), finalized(false), is_thread_local(is_thread_local) {
+            : loc(loc), name(n_name), pub(false), is_thread_local(is_thread_local) {
         initThreadLocal();
     }
 
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, QoreParseTypeInfo* n_parseTypeInfo,
             bool is_thread_local = false) : loc(loc), name(n_name), parseTypeInfo(n_parseTypeInfo),
-            pub(false), finalized(false), is_thread_local(is_thread_local) {
+            pub(false), is_thread_local(is_thread_local) {
         initThreadLocal();
     }
 
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, const QoreTypeInfo* n_typeInfo,
             bool builtin = false, bool is_thread_local = false)
-            : loc(loc), name(n_name), pub(false), finalized(false),
+            : loc(loc), name(n_name), pub(false),
               is_thread_local(is_thread_local), builtin(builtin) {
         initThreadLocal();
         const QoreTypeInfo* base_ti;
@@ -395,6 +457,32 @@ public:
         return !is_thread_local;
     }
 
+    //! sets or clears the flag of a variable watched by data breakpoints (qore#5565)
+    /** Called for the variable that holds the value (not a reference to another one) by the registry of the watched
+        variables, which counts the watches of each variable (see lib/QoreDataBreakpoint.cpp)
+    */
+    DLLLOCAL void setWatched(bool watched) const {
+        assert(!is_ref);
+        assert(!is_thread_local);
+        // the writes test the flags with the variable's lock held (see write_flags)
+        QoreAutoVarRWWriteLocker al(rwl);
+        if (watched) {
+            write_flags |= VAR_WATCHED;
+        } else {
+            write_flags &= static_cast<uint8_t>(~VAR_WATCHED);
+        }
+    }
+
+    //! returns the variable that holds the value: this one, or the one that it refers to (an imported variable)
+    DLLLOCAL const Var* getStorage() const {
+        return is_ref ? val.v.getPtr()->getStorage() : this;
+    }
+
+    //! references the variable
+    DLLLOCAL void ref() const {
+        QoreReferenceCounter::ROreference();
+    }
+
     DLLLOCAL int getLValue(LValueHelper& lvh, bool for_remove) const;
     DLLLOCAL void remove(LValueRemoveHelper& lvrh);
 
@@ -403,7 +491,7 @@ public:
         // the values of every thread are released, while the Program can still run their destructors; the values of
         // the other threads of an imported one are released when the last Program holding it releases it (del())
         if (is_thread_local && reference_count() == 1) {
-            finalized = true;
+            write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing thread_local '%s' %p\n", name.c_str(), this);
             release_thread_local_var(tl_serial, xsink);
             return;
@@ -412,8 +500,7 @@ public:
         if (!is_ref) {
             ValueHolder h(xsink);
             QoreAutoVarRWWriteLocker al(rwl);
-            if (!finalized)
-                finalized = true;
+            write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing '%s' %p\n", name.c_str(), this);
             {
                 h = val.removeValue(true);
@@ -974,10 +1061,10 @@ struct QoreRegisteredObjectList {
     }
 
     //! Marks the objects that are not registered yet as registered with their contents still to be read
-    //! (ShareRegisteredPending); takes no lock
+    //! (WG_REGISTERED_PENDING); takes no lock
     DLLLOCAL void markPending();
 
-    //! Marks the objects as registered and done (clears ShareRegisteredPending); takes no lock (for objects whose
+    //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
     //! graphs a walk has read in full and accepted)
     DLLLOCAL void markDone();
 
@@ -1344,6 +1431,9 @@ private:
     // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
     // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
     int rdt = 0;
+    //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt, in the
+    //! padding before the flags that follow
+    unsigned removal_scan_count = 0;
     // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
     // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
     // suppressObjectScan())
@@ -1392,14 +1482,15 @@ private:
     //! set when the source of a weak assignment is resolved to make its container unique (WeakSourceAccess,
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
-    bool weak_source_resolution = false;
+    bool weak_source_resolution : 1 = false;
+    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
+    bool write_rejected : 1 = false;
+    //! set when a member lvalue with a write-back was changed
+    bool member_lvalue_modified : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path = false;
 #endif
-    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
-    bool write_rejected = false;
-    bool member_lvalue_modified = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
@@ -1408,8 +1499,6 @@ private:
         paths set this; every method that (re)binds the target resets it.
     */
     q_lvalue_vts_e value_type_source = QLVTS_None;
-    //! the scan count of a list or hash in \a removal_container when the removal started
-    unsigned removal_scan_count = 0;
     //! the bits of cold_flags (qore#7391)
     enum : uint8_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
@@ -2861,6 +2950,13 @@ private:
     //! getRemovalHash() for a weak reference to a hash
     DLLLOCAL __attribute__((cold)) QoreHashNode* getWeakRemovalHash();
 };
+
+#if !defined(DEBUG) && defined(__LP64__) && defined(__linux__)
+// QoreIRInterpreter::execute() holds two helpers in its frame: with a larger helper its frame passes a page, and
+// -fstack-clash-protection then probes the stack in the prologue of each call of execute() (qore#7882); a new member
+// goes in the padding of the flags (see rdt) or makes up for its size elsewhere
+static_assert(sizeof(LValueHelper) <= 392, "LValueHelper must not grow: it is in the frame of every interpreter call");
+#endif
 
 //! The keys and indices of the lvalue path of an AST store, evaluated by its store site before its helper (qore#7391)
 /** A store whose check records reference elements to bind under its lvalue lock is made again after they have been

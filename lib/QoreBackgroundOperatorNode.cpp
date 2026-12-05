@@ -29,10 +29,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
 #include <unistd.h>
 
-QoreString QoreBackgroundOperatorNode::name("background operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreBackgroundOperatorNode_name_storage("background operator expression");
+QoreString& QoreBackgroundOperatorNode::name = QoreBackgroundOperatorNode_name_storage.value;
 
 QoreValue QoreBackgroundOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();

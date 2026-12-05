@@ -38,10 +38,7 @@ class DebuggerDismissStatementTest inherits QUnit::Test {
     }
 
     private checkQcc(int opt) {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-dismiss-statement-");
         string program = tmp.path + DirSep + "continuation";
         string output = backquote(sprintf("%s -O%d -g -o %s %s 2>&1", shellQuote(qcc_bin), opt,

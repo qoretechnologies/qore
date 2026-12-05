@@ -37,10 +37,11 @@ class MissingReturnLocationTest inherits QUnit::Test {
     public {
         #! the cases whose error is raised by a fast entry when the fixture runs as native code, by run, separated by
         #! commas
-        # a static method that native code calls through its fast entry raises its own error (qore#5697)
+        # a static method (qore#5697) and a method of an object (qore#8154) that native code calls through its fast
+        # entry raise their own error
         const FastEntryErrors = {
-            "jit": "repro,local object,plain,on_exit,string,static method,local closure",
-            "tiered": "repro,local object,plain,on_exit,string,static method,local closure",
+            "jit": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
+            "tiered": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
             # a closure that a compiled program calls where it creates it runs through the runtime's closure call,
             # whose caller raises the error (execClosureDirect()) at the location of its signature
             "qcc": "repro,local object,plain,on_exit,string",
@@ -95,7 +96,7 @@ class MissingReturnLocationTest inherits QUnit::Test {
 
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/missing-return-location";

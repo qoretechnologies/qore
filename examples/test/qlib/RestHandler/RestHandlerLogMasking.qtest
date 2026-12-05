@@ -100,6 +100,18 @@ class ItemRestClass inherits AbstractRestClass {
         return RestHandler::makeResponse(200, "leaf");
     }
 
+    #! a response with URL-bearing headers whose query values are credentials (qore#8485)
+    hash<HttpHandlerResponseInfo> getRedirect(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(201, "created", {
+            "Location": "https://public-location.invalid/inv.pdf?X-Amz-Signature=SECRET-RSP-sig"
+                "&X-Amz-Credential=SECRET-RSP-cred",
+            "Content-Location": "https://SECRET-RSP-user:SECRET-RSP-pw@public-content-location.invalid/c"
+                "?session=SECRET-RSP-session",
+            "Refresh": "5; url=https://public-refresh.invalid/cb?code=SECRET-RSP-code",
+            "Link": "<https://public-link.invalid/l?cursor=SECRET-RSP-cursor>; rel=\"next\"",
+        });
+    }
+
     *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
         return name == "sub" ? new ItemRestClass() : NOTHING;
     }
@@ -189,6 +201,7 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("an unknown subclass", \testUnknownSubclass());
         addTestCase("listener header and body logging", \testListenerLogging());
         addTestCase("no handler for a request with credentials", \testNoHandler());
+        addTestCase("URL-bearing headers", \testUrlHeaders());
         addTestCase("rejected Authorization headers", \testRejectedAuthorization());
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
@@ -391,6 +404,47 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertRegex("no handler", log);
         checkNoSecrets(log);
         checkPublic(log, ("public-header",));
+    }
+
+    #! the query values and user information of URL-bearing headers are masked in the logged headers (qore#8485)
+    testUrlHeaders() {
+        string log = run(sub (HTTPClient client) {
+            hash<auto> info;
+            client.send(NOTHING, "GET", "/root/redirect", {
+                "Accept": "application/json",
+                "Referer": "https://public-referer.invalid/cb?code=SECRET-REQ-code&state=SECRET-REQ-state",
+            }, False, \info);
+            assertEq(201, info."response-headers".status_code);
+            # the client receives the headers unchanged
+            assertEq("https://public-location.invalid/inv.pdf?X-Amz-Signature=SECRET-RSP-sig"
+                "&X-Amz-Credential=SECRET-RSP-cred", info."response-headers".location);
+            # a request without a handler logs its path and its headers
+            try {
+                client.send(NOTHING, "GET", "/none?token=SECRET-REQ-path&public-query=1", {
+                    "Referer": "https://public-referer.invalid/cb?code=SECRET-REQ-code2",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+            # a request rejected for its Expect header logs its headers
+            try {
+                client.send(NOTHING, "GET", "/root/leaf", {
+                    "Expect": "x-public-expect",
+                    "Authorization": "Bearer SECRET-REQ-expect",
+                    "Cookie": "sid=SECRET-REQ-cookie",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+        }, NOTHING, NOTHING, NOTHING, HttpServer::LLO_SEND_HEADERS);
+        assertRegex("SEND HDR", log);
+        checkNoSecrets(log);
+        assertRegex("no handler for url=\"/none\\?token=<masked>&public-query=1\"", log);
+        assertRegex("unrecognized 'Expect' header: \"x-public-expect\"", log);
+        checkPublic(log, ("public-location.invalid/inv.pdf?X-Amz-Signature=<masked>&X-Amz-Credential=<masked>",
+            "https://<masked>@public-content-location.invalid/c?session=<masked>",
+            "url=https://public-refresh.invalid/cb?code=<masked>", "public-link.invalid/l?cursor=<masked>",
+            "public-referer.invalid/cb?code=<masked>"));
     }
 
     testRejectedAuthorization() {

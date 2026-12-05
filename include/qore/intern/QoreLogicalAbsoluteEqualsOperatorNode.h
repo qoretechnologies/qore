@@ -63,7 +63,7 @@ public:
     DLLLOCAL static bool hardEqual(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink);
 
 protected:
-    DLLLOCAL static QoreString logical_absolute_equals_str;
+    DLLLOCAL static QoreString& logical_absolute_equals_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

@@ -294,16 +294,18 @@ void SqlMutationContext::getNewTransactionId(std::string& tx_id) {
 }
 
 #ifdef DEBUG
-void SqlMutationContext::dbgArmFault(const char* op_id, int when) {
+void SqlMutationContext::dbgArmFault(const char* op_id, int when, bool observer_statement) {
     AutoLocker al(m);
     if (when == SQL_MUTATION_FAULT_NONE || !op_id || !*op_id) {
         dbg_fault_op_id.clear();
         dbg_fault_when = SQL_MUTATION_FAULT_NONE;
+        dbg_fault_observer = false;
         dbg_fault_armed.store(false, std::memory_order_relaxed);
         return;
     }
     dbg_fault_op_id = op_id;
     dbg_fault_when = when;
+    dbg_fault_observer = observer_statement;
     dbg_fault_armed.store(true, std::memory_order_relaxed);
 }
 
@@ -313,6 +315,14 @@ bool SqlMutationContext::dbgTakeArmedFault(const char* op_id, int when) {
         return false;
     }
     AutoLocker al(m);
+    // a statement that an observer callback issues in this thread is not the declared operation, though it runs under
+    // its declaration: it takes only an arming made for an observer's statement, and the operation's own statement
+    // only one that is not (issue #8358)
+    tmap_t::const_iterator i = tmap.find(q_gettid());
+    bool in_observer = i != tmap.end() && i->second.depth;
+    if (in_observer != dbg_fault_observer) {
+        return false;
+    }
     // the arming is consumed only when the operation and the boundary both match: an operation
     // passes several boundaries, so consuming it on the operation alone would let an earlier
     // boundary silently swallow an arming meant for a later one
@@ -322,6 +332,7 @@ bool SqlMutationContext::dbgTakeArmedFault(const char* op_id, int when) {
     // one-shot: the arming is consumed by the boundary it matched
     dbg_fault_op_id.clear();
     dbg_fault_when = SQL_MUTATION_FAULT_NONE;
+    dbg_fault_observer = false;
     dbg_fault_armed.store(false, std::memory_order_relaxed);
     return true;
 }

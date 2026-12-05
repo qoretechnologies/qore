@@ -40,7 +40,7 @@ class QoreKeysOperatorNode : public QoreSingleExpressionOperatorNode<QoreOperato
 protected:
     const QoreTypeInfo* returnTypeInfo;
 
-    DLLLOCAL static QoreString keys_str;
+    DLLLOCAL static QoreString& keys_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

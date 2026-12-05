@@ -133,11 +133,12 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         dsp.setMutationObserver(\event(), SQL_MUTATION_MASK_ALL);
     }
 
-    #! arms the abort of the next call and runs it; the call raises the abort's exception
-    private abortedExec() {
+    #! arms the abort of the next call, or with \a observer_statement of the observer's own statement under the
+    #! call's declaration, and runs it; the call raises the abort's exception
+    private abortedExec(bool observer_statement = False) {
         SqlMutationDeclaration decl(dsp, OpInfo);
         try {
-            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec, observer_statement);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
                 testSkip("debug build required for dbg_ds_arm_connection_abort()");
@@ -211,8 +212,8 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertFalse(dsp.inTransaction(), "the interrupted call released the connection");
     }
 
-    #! the observer's own statement on the call's connection takes the lost connection (here: the abort armed for the
-    #! call's operation, whose declaration its statements run under) and releases the connection; the interrupted call
+    #! the observer's own statement on the call's connection takes the lost connection (here: the abort armed for an
+    #! observer's statement under the call's declaration, qore#8358) and releases the connection; the interrupted call
     #! must not release it again (qore#8226: the second release erased the end of the pool's thread map)
     observerStatementNewConnectionTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -220,7 +221,7 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         }
         init("none");
         observer_statements = True;
-        abortedExec();
+        abortedExec(True);
         checkObserverStatementLost();
     }
 
@@ -235,7 +236,7 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         observer_statements = True;
         dsp.beginTransaction();
         assertTrue(dsp.inTransaction());
-        abortedExec();
+        abortedExec(True);
         checkObserverStatementLost();
     }
 

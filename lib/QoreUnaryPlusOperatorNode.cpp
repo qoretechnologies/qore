@@ -29,12 +29,16 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreUnaryPlusOperatorNode::unaryplus_str("unary plus (+) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreUnaryPlusOperatorNode_unaryplus_str_storage(
+    "unary plus (+) operator expression");
+QoreString& QoreUnaryPlusOperatorNode::unaryplus_str = QoreUnaryPlusOperatorNode_unaryplus_str_storage.value;
 
 // if del is true, then the returned QoreString * should be deleted, if false, then it must not be
 QoreString *QoreUnaryPlusOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

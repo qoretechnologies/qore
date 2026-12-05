@@ -720,9 +720,10 @@ A value-aware registration check (`qore_check_process_wide_registration_of()`, a
 `SandboxManager::checkProcessWideRegistrationOf()` and the `DataProvider` catalog's `checkRegistrationOf()`) marks
 every object that its walk visited as **registered**, for code that a trusted (governed) sandbox governs once its
 check has passed, and for code that no sandbox governs with no check
-(`qore_object_private::ShareRegistered`, a bit of `share_state` next to the shared mark `ShareShared`; set with
-release ordering before the registry publishes the value, never cleared; the member-write paths, also the scalar
-member store of compiled code, test the whole byte once, so a shared or registered object goes to the checked paths).
+(`WG_REGISTERED`, a bit of `qore_object_private::write_gate` next to the shared mark `WG_SHARED` and the watched
+bit `WG_WATCHED` of a data breakpoint; set with release ordering before the registry publishes the value, never
+cleared; the member-write paths, also the scalar member store of compiled code, test `WG_MEMBER_WRITE` once, so a
+shared, registered or watched object goes to the checked paths).
 It is not the shared mark: library code takes the shared mark as the state of an object that trusted code froze for
 every Program (`AbstractDataField::freeze()` returns at once for a shared field), and a graph that the host registers
 can hold an object that governed code created.  The mark is collected by the
@@ -907,8 +908,8 @@ Further rules of the generic path:
   is marked in full **before it is stored**, by the marking walk (`QoreRegisteredGraphMarker`, through
   `QoreRegisteredMarkWalk`), which a hand-out (`qore_registered_object_hand_out()`), a store into private data
   (`qore_registered_object_mark_store()`) and a registration of host code use too.  The walk has an explicit work list
-  and no limit of depth or size: each object that it finds is marked (`ShareRegistered` with
-  `ShareRegisteredPending`) before what it holds is read (mark-first), so that a change that governed code makes to
+  and no limit of depth or size: each object that it finds is marked (`WG_REGISTERED` with
+  `WG_REGISTERED_PENDING`) before what it holds is read (mark-first), so that a change that governed code makes to
   it from then on is checked, and the pending bits of the objects that it read are cleared only once it has marked
   the whole graph: an object counts as registered and done only when everything below it is done too, and another
   walk that reaches a pending object reads it again rather than taking it as done.  A governed registration marks

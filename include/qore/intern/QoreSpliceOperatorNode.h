@@ -105,7 +105,7 @@ protected:
     QoreStorePathMode store_mode;
     const QoreTypeInfo* returnTypeInfo = nullptr;
 
-    DLLLOCAL static QoreString splice_str;
+    DLLLOCAL static QoreString& splice_str;
 
     template <bool Lexical>
     DLLLOCAL QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;

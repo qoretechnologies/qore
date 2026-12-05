@@ -1294,6 +1294,14 @@ void qore_rt_pop_native_function_context_v1(void* storage);
 //! Enters the declaring class and receiver of a local owning method call. A refusal leaves the caller intact.
 int qore_rt_try_enter_native_method_v1(void* storage, QoreAOTContext* ctx, int32_t slot,
     const void* expected_entry, uint64_t receiver, ExceptionSink* xsink);
+//! JIT: enters the object and class context of a method whose fast entry JIT code calls on a receiver of exactly the
+//! class \a qc; returns 0, leaving the caller intact, for a receiver that the runtime call must take (qore#8154)
+int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver, const QoreClass* qc,
+    const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
+//! JIT: as qore_rt_try_enter_native_method_jit_v1() for a call of a method of the current object (m() in a method of the
+//! same object) whose target cannot be overridden: the receiver is the current object, of any class (qore#8168)
+int qore_rt_try_enter_native_method_self_jit_v1(void* storage, const QoreClass* qc,
+    const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 void qore_rt_leave_native_method_v1(void* storage);
 //! Storage reserved by callers of the v1 method entry in their native frame.
 constexpr size_t QORE_RT_NATIVE_METHOD_STATE_SIZE = 320;

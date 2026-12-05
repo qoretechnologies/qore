@@ -63,7 +63,7 @@ public:
     DLLLOCAL static int doComparison(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink);
 
 protected:
-    DLLLOCAL static QoreString logical_comparison_str;
+    DLLLOCAL static QoreString& logical_comparison_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink *xsink) const;
 

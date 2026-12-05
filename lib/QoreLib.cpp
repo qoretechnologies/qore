@@ -60,6 +60,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
@@ -119,6 +120,7 @@ const char* qore_module_dir          = MODULE_DIR;
 const char* qore_user_module_dir     = USER_MODULE_DIR;
 const char* qore_module_ver_dir      = MODULE_VER_DIR;
 const char* qore_user_module_ver_dir = USER_MODULE_VER_DIR;
+const char* qore_install_prefix      = QORE_INSTALL_PREFIX;
 const char* qore_cplusplus_compiler  = QORE_LIB_CXX;
 const char* qore_cflags              = QORE_LIB_CFLAGS;
 const char* qore_ldflags             = QORE_LIB_LDFLAGS;
@@ -138,13 +140,17 @@ QoreString random_salt;
 DLLLOCAL bool q_disable_gc = false;
 
 // issue #3045: module options
-DLLLOCAL QoreThreadLock mod_opt_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> mod_opt_lock_storage;
+DLLLOCAL QoreThreadLock& mod_opt_lock = mod_opt_lock_storage.value;
 typedef std::map<std::string, QoreValue> mod_opt_val_map_t;
 typedef std::map<std::string, mod_opt_val_map_t> mod_opt_map_t;
 DLLLOCAL mod_opt_map_t mod_opt_map;
 
 // application registry: write requires QDOM_PROCESS, read is unrestricted
-DLLLOCAL QoreThreadLock app_reg_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> app_reg_lock_storage;
+DLLLOCAL QoreThreadLock& app_reg_lock = app_reg_lock_storage.value;
 typedef std::map<std::string, QoreValue> app_reg_map_t;
 DLLLOCAL app_reg_map_t app_reg_map;
 
@@ -153,38 +159,51 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
 
 // the module options and the application registry can be used in a child process created with fork() (see
 // QoreForkHandlers.h)
-static QoreForkThreadLock mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
-static QoreForkThreadLock app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
+static QoreNeverDestroyed<QoreForkThreadLock> mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
+static QoreNeverDestroyed<QoreForkThreadLock> app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL QoreThreadLock lck_localtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_localtime_storage;
+DLLLOCAL QoreThreadLock& lck_localtime = lck_localtime_storage.value;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL QoreThreadLock lck_gmtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_gmtime_storage;
+DLLLOCAL QoreThreadLock& lck_gmtime = lck_gmtime_storage.value;
 #endif
 
 #if defined(HAVE_GETPWUID_R) || defined(HAVE_GETPWNAM_R)
 static long pwsize = 0;
 #else
 // for the getpwuid() and getpwnam() functions
-static QoreThreadLock lck_passwd;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_passwd_storage;
+static QoreThreadLock& lck_passwd = lck_passwd_storage.value;
 #endif
 
 #if defined(HAVE_GETGRGID_R) || defined(HAVE_GETGRNAM_R)
 static long grsize = 0;
 #else
 // for the getgrgid() and getgrnam() functions
-static QoreThreadLock lck_group;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_group_storage;
+static QoreThreadLock& lck_group = lck_group_storage.value;
 #endif
 
 // time zone information source
-QoreTimeZoneManager QTZM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreTimeZoneManager> QTZM_storage;
+QoreTimeZoneManager& QTZM = QTZM_storage.value;
 
 // the time zone maps can be used in a child process created with fork() (see QoreForkHandlers.h); a zone is loaded
 // with the zone map locked, which can check for cancellation (the thread list)
-static QoreForkRWLock qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
-static QoreForkRWLock qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF, "utc_offset_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF,
+    "utc_offset_zones");
 
 // parse location for objects parsed on the command-line
 QoreCommandLineLocation qoreCommandLineLocation;
@@ -2930,9 +2949,10 @@ void q_strerror(QoreString &str, int err) {
 
 #else
    // global static lock for strerror() access
-   static QoreThreadLock strerror_m;
+   // never destroyed: code run at exit can still format errors (qore#8450)
+   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m);
+   AutoLocker al(strerror_m.value);
    str.concat(strerror(err));
 #endif
 }
@@ -6221,13 +6241,36 @@ static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
 std::atomic<int64> qore_aot_stack_bound_calls{0};
 
+//! true if only the allocations made while an exception is constructed count for qore_dbg_alloc_fail_countdown
+//! (qore#8452)
+static thread_local bool qore_dbg_alloc_fail_in_exception_construction = false;
+//! the constructions of exceptions in progress in this thread (see QoreDbgExceptionConstructionScope)
+static thread_local int qore_dbg_exception_construction_depth = 0;
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
+    qore_dbg_alloc_fail_in_exception_construction = false;
+}
+
+void qore_dbg_fail_allocation_in_exception_construction(int64 n) {
+    qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
+    qore_dbg_alloc_fail_min_size = 0;
+    qore_dbg_alloc_fail_in_exception_construction = n > 0;
+}
+
+QoreDbgExceptionConstructionScope::QoreDbgExceptionConstructionScope() {
+    ++qore_dbg_exception_construction_depth;
+}
+
+QoreDbgExceptionConstructionScope::~QoreDbgExceptionConstructionScope() {
+    --qore_dbg_exception_construction_depth;
 }
 
 bool qore_dbg_allocation_fails(size_t size) {
-    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size && !--qore_dbg_alloc_fail_countdown;
+    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size
+        && (!qore_dbg_alloc_fail_in_exception_construction || qore_dbg_exception_construction_depth)
+        && !--qore_dbg_alloc_fail_countdown;
 }
 
 //! the creations of hash members left in this thread before one fails; 0: none fails
@@ -6304,6 +6347,17 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the construction of an exception left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_exception_construction_fail_countdown = 0;
+
+void qore_dbg_fail_exception_construction(int64 n) {
+    qore_dbg_exception_construction_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_exception_construction_fails() {
+    return qore_dbg_exception_construction_fail_countdown && !--qore_dbg_exception_construction_fail_countdown;
 }
 
 //! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails

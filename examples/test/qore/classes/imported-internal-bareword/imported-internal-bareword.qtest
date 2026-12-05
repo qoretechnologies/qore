@@ -16,7 +16,6 @@ class ImportedInternalBarewordTest inherits QUnit::Test {
         string preamble = sprintf("%%modern\n%%prepend-module-path \"%s\"\n%%requires InternalBarewordBase\n",
             get_script_dir());
         string qore_bin = TestInterpreter::qore_interpreter();
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         const ErrorText = "PARSE-EXCEPTION: cannot resolve bareword 'internal_value'";
     }
 
@@ -49,6 +48,7 @@ class ImportedInternalBarewordTest inherits QUnit::Test {
             checkRefusal(run + quote(script), mode + " script");
             checkRefusal(run + quote(child) + " " + quote(body), mode + " child Program");
         }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach int opt in ((0, 3)) {
             string exe = tmp.path + "/child";
             string cc = sprintf("%s -O%d -o %s ", quote(qcc_bin), opt, quote(exe));
