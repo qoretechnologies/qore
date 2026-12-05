@@ -30,7 +30,7 @@
     compiled with qcc -O0 and -O3.
 
     With the debug library, the fixture also prints the cases whose error the fast entry of native code raised
-    (\c dbg_get_missing_return_coercion_error_count()), which must be those of FastEntryErrors for native execution
+    (\c dbg_get_missing_return_coercion_error_count()), which must be those of getFastEntryErrors() for native execution
     and none for the AST and IR interpreters, so that each native case is shown to check the fast entry's path.
 */
 class MissingReturnLocationTest inherits QUnit::Test {
@@ -38,12 +38,25 @@ class MissingReturnLocationTest inherits QUnit::Test {
         #! the cases whose error is raised by a fast entry when the fixture runs as native code, by run, separated by
         #! commas
         # a static method (qore#5697) and a method of an object (qore#8154) that native code calls through its fast
-        # entry raise their own error
+        # entry raise their own error; the standard entry of native code calls its fast entry (qore#8304), so the
+        # cases that reach the code through its standard entry (a call of the method by the object itself, of a
+        # closure in a variable, of a call reference) have their error raised by the fast entry too
         const FastEntryErrors = {
-            "jit": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
-            "tiered": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
+            "jit": "repro,local object,plain,on_exit,string,method,self method,final class method,static method,"
+                "local closure,closure,direct",
+            "tiered": "repro,local object,plain,on_exit,string,method,self method,final class method,static method,"
+                "local closure,closure,direct",
             # a closure that a compiled program calls where it creates it runs through the runtime's closure call,
             # whose caller raises the error (execClosureDirect()) at the location of its signature
+            "qcc": "repro,local object,plain,on_exit,string,method,self method,private method,final class method,"
+                "static method,direct",
+        };
+
+        #! the cases of FastEntryErrors when standard entries have bodies of their own
+        #! (\c QORE_DISABLE_STANDARD_ENTRY_WRAPPER, which the children and qcc inherit)
+        const FastEntryErrorsWithoutWrapper = {
+            "jit": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
+            "tiered": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
             "qcc": "repro,local object,plain,on_exit,string",
         };
     }
@@ -60,7 +73,7 @@ class MissingReturnLocationTest inherits QUnit::Test {
         foreach string mode in (ExecModeHarness::ExecModes) {
             string execution_mode = mode;
             addTestCase("execution mode " + mode, sub () {
-                check(ExecModeHarness::run(command(execution_mode)), FastEntryErrors{execution_mode} ?? "");
+                check(ExecModeHarness::run(command(execution_mode)), getFastEntryErrors(){execution_mode} ?? "");
             });
         }
         addTestCase("IR tier", sub () {
@@ -90,6 +103,12 @@ class MissingReturnLocationTest inherits QUnit::Test {
         }
     }
 
+    #! returns the cases whose error a fast entry raises, by run, for the configuration of the standard entries
+    private static hash<string, string> getFastEntryErrors() {
+        # the variable disables the wrapper when it is set, even to an empty value
+        return exists ENV.QORE_DISABLE_STANDARD_ENTRY_WRAPPER ? FastEntryErrorsWithoutWrapper : FastEntryErrors;
+    }
+
     private string command(string mode) {
         return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
     }
@@ -109,7 +128,7 @@ class MissingReturnLocationTest inherits QUnit::Test {
             "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, "the exit status of the compiled program; output: " + r.out);
         assertEq("", r.stderr, "stderr");
-        check(r.stdout, FastEntryErrors.qcc);
+        check(r.stdout, getFastEntryErrors().qcc);
     }
 
     private static string shellQuote(string value) {

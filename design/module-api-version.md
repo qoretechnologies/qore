@@ -256,6 +256,14 @@ with such a module, as the inline call reads past the end of the member (undefin
 mismatch at load or at the call.  The header record (`cmake/module-api-headers.txt`) is updated without an API
 increment.
 
+`qore_rt_take_param_raw()` and `qore_rt_take_param_raw_aot()` add exported functions under API 2.4 (#8304): a standard
+entry of native code that calls its fast entry moves the value of a parameter of no reference type out of its runtime
+variable with them, keeping a reference that the variable holds (see `design/standard-entry-wrapper.md`).  AOT code
+declares `qore_rt_take_param_raw_aot()` weakly in the same way (unless it is linked statically with libqore); where the
+symbol is absent the code does the same with the exports that it had before: it loads a reference that the variable
+holds with `qore_rt_load_local_raw_aot()` and moves any other value with `qore_rt_take_param_aot()`, so the behavior
+does not depend on the presence of the export.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

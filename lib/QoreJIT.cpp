@@ -3670,6 +3670,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
         // Lower bodies for callees that aren't already compiled
         for (const auto& callee : callees) {
+            // the callee's fast entry, if this module defines it
+            auto fast_info = batch_callee_map.find(callee.variant);
+            const bool lower_fast = fast_info != batch_callee_map.end()
+                && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
+                && !already_defined_fast.count(callee.ir_func->name + "_fast");
             if (!already_compiled.count(callee.ir_func->name)) {
                 // Lower standard entry (only if not already compiled)
                 QoreIRToLLVM lowering(lctx);
@@ -3682,6 +3687,26 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 lowering.setEmitDebugInfo(emit_debug_info);
                 if (emit_debug_info) {
                     lowering.setSharedDebugInfo(&di_builder, di_cu);
+                }
+                // the standard entry calls the fast entry that this module defines, which has the only copy of the
+                // body (qore#8304), unless their bodies differ (qore_ir_standard_entry_can_wrap_fast_entry())
+                if (lower_fast && qore_ir_standard_entry_can_wrap_fast_entry(*callee.ir_func)) {
+                    const BatchCalleeInfo& info = fast_info->second;
+                    const UserSignature* sig = callee.variant->getUserVariantBase()->getUserSignature();
+                    std::vector<const LocalVar*> params(sig->lv.begin(), sig->lv.begin() + callee.num_params);
+                    std::unordered_set<const void*> runtime_reference_params;
+                    for (unsigned i = 0; info.ref_fast_entry && i < callee.num_params; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT standard entry wrapper parameters")) {
+                            lerror = "cancelled during JIT standard entry wrapper parameters";
+                            return 0;
+                        }
+                        if (qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                            runtime_reference_params.insert(sig->lv[i]);
+                        }
+                    }
+                    lowering.setStandardEntryWrapper(lmodule.getFunction(callee.ir_func->name + "_fast"), params,
+                        info.param_kinds, info.return_kind, &runtime_reference_params, info.capture_locals,
+                        info.capture_kinds);
                 }
                 const bool lowered = lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
                 if (lowered) {
@@ -3709,10 +3734,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
             // Lower fast entry for Approach B eligible callees (even if standard entry
             // is already compiled) unless an earlier batch module already defined it
-            auto fast_info = batch_callee_map.find(callee.variant);
-            if (fast_info != batch_callee_map.end()
-                    && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
-                    && !already_defined_fast.count(callee.ir_func->name + "_fast")) {
+            if (lower_fast) {
                 std::string fast_name = callee.ir_func->name + "_fast";
                 llvm::Function* fast_fn = lmodule.getFunction(fast_name);
                 assert(fast_fn && "fast entry function must be forward-declared");

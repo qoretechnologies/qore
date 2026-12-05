@@ -1,0 +1,328 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc output
+# test-platform: macos - the JIT and AOT code generation of the standard entries that call their fast entries, in qcc executables and modules
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class FastEntrySingleBodyTest
+
+#! the body of a function with a fast entry is compiled once, in the fast entry (qore#8304)
+/** A function, a static method, a method or a closure that has a fast entry (the entry that native callers call with
+    their arguments in registers) had its body lowered to LLVM IR twice: once for its standard entry (the entry that
+    the runtime calls after it binds the arguments on the stack of local variables) and once for its fast entry, so
+    that the code and the time to optimize and generate it were doubled.  The standard entry now binds the arguments
+    that the runtime gave it and calls the fast entry.
+
+    The probe's functions and closures have large bodies; the test counts the lines of the LLVM IR of each entry in the
+    IR that qcc writes before the optimization and in the IR of the JIT's batches, and checks that the standard entry is
+    a small function that calls the fast entry (the direct fast entry of an AOT closure), and that the counts detect
+    the standard entries with bodies of their own that QORE_DISABLE_STANDARD_ENTRY_WRAPPER gives.  The probe's results
+    through every kind of call (direct calls, call references, calls by name) must be those of the AST interpreter.
+*/
+class FastEntrySingleBodyTest inherits QUnit::Test {
+    public {
+        #! the number of statements of each large body
+        const Statements = 30;
+
+        #! the functions of the probe that have a fast entry, in AOT code
+        const AotFunctions = ("fe_fn", "C___static_fe_static", "C__fe_method");
+
+        #! the functions of the probe that have a fast entry, in a JIT batch
+        const JitFunctions = ("fe_fn", "fe_static", "fe_method");
+
+        #! the closure of the probe that has a direct fast entry in AOT code
+        const AotClosure = "__aot_closure__fe_make_closure_int___0";
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        TmpDir dir("qore-fast-entry-single-body-");
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    constructor() : Test("FastEntrySingleBody", "1.0", \ARGV) {
+        # the checks run the code with the standard entries that call their fast entries and, with
+        # QORE_DISABLE_STANDARD_ENTRY_WRAPPER given to those children only, with the separate bodies: the variable is
+        # not inherited from the environment of the test, which would give the separate bodies to both
+        unsetenv("QORE_DISABLE_STANDARD_ENTRY_WRAPPER");
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("AOT: the standard entry calls the fast entry", \aotEntries());
+        addTestCase("JIT: the standard entry of a batch callee calls the fast entry", \jitEntries());
+        addTestCase("the results of every kind of call", \results());
+        addTestCase("the checks detect a standard entry with a body of its own", \separateBodies());
+        set_return_value(main());
+    }
+
+    #! returns a large body that computes a sum from its argument \a i
+    private static string body(string indent) {
+        string rv = indent + "int v;\n" + indent + "int s = 0;\n";
+        for (int k = 0; k < Statements; ++k) {
+            rv += sprintf("%sv = i + %d;\n%ss += v * %d;\n", indent, k, indent, k % 7 + 1);
+        }
+        return rv + indent + "return s;\n";
+    }
+
+    #! returns a large expression of \a i and \a k: a closure body with local variables has no direct AOT fast entry
+    private static string expression() {
+        list<string> terms = ();
+        for (int k = 0; k < Statements; ++k) {
+            terms += sprintf("((i + k + %d) * %d & 65535)", k, k % 7 + 1);
+        }
+        return terms.join(" + ");
+    }
+
+    #! returns the probe's source
+    private static string probe() {
+        return "%modern
+int sub fe_fn(int i) {
+" + body("    ") + "}
+
+class C {
+    static int fe_static(int i) {
+" + body("        ") + "    }
+
+    int fe_method(int i) {
+" + body("        ") + "    }
+}
+
+int sub fe_closure_run(int n) {
+    code cl = int sub (int i) {
+" + body("        ") + "    };
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += cl(i);
+    }
+    return t;
+}
+
+# a closure with a captured value, called through call references
+code<int(int)> sub fe_make_closure(int k) {
+    return int sub (int i) {
+        return " + expression() + ";
+    };
+}
+
+int sub fe_closure_loop(code<int(int)> f, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += f(i);
+    }
+    return t;
+}
+
+int sub fe_run(int n) {
+    C c();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += fe_fn(i) + C::fe_static(i) + c.fe_method(i);
+    }
+    return t;
+}
+
+int t = 0;
+for (int r = 0; r < 60; ++r) {
+    t += fe_run(20) + fe_closure_run(5) + fe_closure_loop(fe_make_closure(r), 5);
+}
+# the standard entries: through call references and calls by name
+code f = \\fe_fn();
+code s = \\C::fe_static();
+C c();
+code m = \\c.fe_method();
+int u = 0;
+for (int r = 0; r < 60; ++r) {
+    u += f(r) + s(r) + m(r) + call_function(\"fe_fn\", r) + call_static_method(\"C\", \"fe_static\", r)
+        + call_object_method(c, \"fe_method\", r) + call_function_args(fe_make_closure(r), r);
+}
+printf(\"%d %d\\n\", t, u);
+";
+    }
+
+    #! writes the probe and returns its path
+    private string writeProbe() {
+        string path = dir.path + "/probe.q";
+        if (!is_file(path)) {
+            File file();
+            file.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            file.write(probe());
+            file.close();
+        }
+        return path;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command; its output on stdout, and on stderr apart from the module loader's warnings (qore#7805)
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args, string prefix = "") {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir) + " " + timeout_prefix
+            + (map FastEntrySingleBodyTest::quote($1), args).join(" "));
+    }
+
+    #! runs a command that must succeed and returns its output on stdout and stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! returns the LLVM IR functions defined in \a out: name -> the lines of the body
+    /** A module can be dumped more than once (before and after the optimization): its first dump is kept
+    */
+    private static hash<string, list<string>> getFunctions(string out) {
+        hash<string, list<string>> rv = {};
+        *string name;
+        list<string> body;
+        foreach string line in (out.split("\n")) {
+            if (!name) {
+                *list<*string> m = (line =~ x/^define [^@]*@("[^"]+"|[^ (]+)\(/);
+                if (m) {
+                    name = m[0];
+                    # the quotes of a name with characters other than letters, digits and _ (JIT)
+                    if (name =~ /^"/) {
+                        name = name.substr(1, -1);
+                    }
+                    body = ();
+                }
+                continue;
+            }
+            if (line == "}") {
+                if (!exists rv{name}) {
+                    rv{name} = body;
+                }
+                remove name;
+                continue;
+            }
+            body += line;
+        }
+        return rv;
+    }
+
+    #! checks that the standard entry \a std in \a funcs is a small function that calls the fast entry \a fast
+    private checkPair(hash<string, list<string>> funcs, string std, string fast, string label) {
+        int fast_lines = funcs{fast}.size();
+        # the fast entry has the body: two lines of IR at least for each statement
+        assertGt(2 * Statements, fast_lines, label + ": fast entry " + fast);
+        # the standard entry binds the arguments and calls the fast entry, whatever the size of the body
+        assertLt(fast_lines / 10, funcs{std}.size(), label + ": standard entry " + std + " (fast entry: " + fast_lines
+            + " lines)");
+        # its body calls the fast entry
+        string call = "@" + fast + "(";
+        string quoted_call = "@\"" + fast + "\"(";
+        assertEq(1, (select funcs{std}, $1 =~ /\bcall\b/ && ($1.find(call) >= 0 || $1.find(quoted_call) >= 0))
+            .size(), label + ": the standard entry calls " + fast + ":\n" + funcs{std}.join("\n"));
+    }
+
+    #! checks the entries of the function \a f in \a funcs: one standard entry, which calls the one fast entry
+    private checkEntries(hash<string, list<string>> funcs, string f, string label) {
+        # the standard entry: the function's symbol, which starts with its name, and is not a fast entry
+        list<string> std = select keys funcs, $1.substr(0, f.size()) == f && $1 !~ /_fast/
+            && ($1.size() == f.size() || $1[f.size()] == "_" || $1[f.size()] == "@");
+        list<string> fast = select keys funcs, $1.substr(0, f.size()) == f && $1 =~ /_fast/;
+        assertEq(1, std.size(), label + ": standard entry: " + std.join(", "));
+        assertEq(1, fast.size(), label + ": fast entry: " + fast.join(", "));
+        if (std.size() == 1 && fast.size() == 1) {
+            checkPair(funcs, std[0], fast[0], label);
+        }
+    }
+
+    #! checks the entries of the AOT closure \a f in \a funcs: its standard entry calls its direct fast entry
+    private checkClosureEntries(hash<string, list<string>> funcs, string f, string label) {
+        list<string> fast = select keys funcs, $1.substr(0, f.size()) == f && $1 =~ /_direct_fast$/;
+        assertEq(1, fast.size(), label + ": direct fast entry: " + fast.join(", "));
+        if (fast.size() != 1) {
+            return;
+        }
+        string std = fast[0].substr(0, -"_direct_fast".size());
+        assertTrue(exists funcs{std}, label + ": standard entry " + std);
+        if (exists funcs{std}) {
+            checkPair(funcs, std, fast[0], label);
+        }
+    }
+
+    aotEntries() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string level in (("0", "1")) {
+            TmpDir out("qore-fast-entry-single-body-o" + level + "-");
+            string text = run((qcc, "-O" + level, "-c", "--output-dir=" + out.path, writeProbe()),
+                "QORE_DUMP_IR_BEFORE_OPT=1 ");
+            hash<string, list<string>> funcs = getFunctions(text);
+            foreach string f in (AotFunctions) {
+                checkEntries(funcs, f, f + " -O" + level);
+            }
+            checkClosureEntries(funcs, AotClosure, "closure -O" + level);
+        }
+    }
+
+    jitEntries() {
+        string text = run((qore, "--exec-mode=jit", writeProbe()),
+            "QORE_DUMP_LLVM_IR=1 QORE_JIT_SYNC_COMPILE=1 ");
+        hash<string, list<string>> funcs = getFunctions(text);
+        foreach string f in (JitFunctions) {
+            checkEntries(funcs, f, f + " (JIT)");
+        }
+        # the closures that are batch callees: every one with a fast entry (\<anonymous closure\>@<address>_<n>_fast)
+        list<string> closures = select keys funcs, $1 =~ /^<anonymous closure>@/ && $1 !~ /_fast/
+            && exists funcs{$1 + "_fast"};
+        assertEq(2, closures.size(), "JIT closures with a fast entry: " + (keys funcs).join(", "));
+        foreach string std in (closures) {
+            checkPair(funcs, std, std + "_fast", std + " (JIT)");
+        }
+    }
+
+    #! with QORE_DISABLE_STANDARD_ENTRY_WRAPPER, the standard entries have bodies of their own (the code before
+    #! qore#8304), which the checks above must detect
+    separateBodies() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir out("qore-fast-entry-single-body-separate-");
+        hash<string, list<string>> funcs = getFunctions(run((qcc, "-O0", "-c", "--output-dir=" + out.path,
+            writeProbe()), "QORE_DISABLE_STANDARD_ENTRY_WRAPPER=1 QORE_DUMP_IR_BEFORE_OPT=1 "));
+        foreach string f in (AotFunctions) {
+            list<string> std = select keys funcs, $1.substr(0, f.size()) == f && $1 !~ /_fast/
+                && ($1.size() == f.size() || $1[f.size()] == "_");
+            assertEq(1, std.size(), f + ": standard entry");
+            assertGt(2 * Statements, std ? funcs{std[0]}.size() : 0, f + ": the standard entry has the body");
+        }
+        list<string> closure = select keys funcs, $1.substr(0, AotClosure.size()) == AotClosure
+            && $1 !~ /_direct_fast/;
+        assertEq(1, closure.size(), "closure: standard entry");
+        assertGt(2 * Statements, closure ? funcs{closure[0]}.size() : 0, "closure: the standard entry has the body");
+
+        funcs = getFunctions(run((qore, "--exec-mode=jit", writeProbe()),
+            "QORE_DISABLE_STANDARD_ENTRY_WRAPPER=1 QORE_DUMP_LLVM_IR=1 QORE_JIT_SYNC_COMPILE=1 "));
+        list<string> jit = select keys funcs, exists funcs{$1 + "_fast"};
+        assertGe(5, jit.size(), "JIT batch callees with a fast entry: " + jit.join(", "));
+        foreach string std in (jit) {
+            assertGt(2 * Statements, funcs{std}.size(), std + " (JIT): the standard entry has the body");
+        }
+    }
+
+    results() {
+        string expected = run((qore, "--exec-mode=ast", writeProbe()));
+        assertRegex("^[0-9]+ [0-9]+\n$", expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, writeProbe()),
+                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), mode);
+        }
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string level in (("0", "3")) {
+            string exe = dir.path + "/probe-O" + level;
+            run((qcc, "-O" + level, "-o", exe, writeProbe()));
+            assertEq(expected, run((exe,)), "qcc -O" + level);
+        }
+    }
+}
