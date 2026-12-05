@@ -1588,11 +1588,25 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             delete t;
             deleted.push("deleted");
         };
+        # the active count of the pool when the task's run has raised the exception of the failed save, before the
+        # pool's task error callback ends the work item that the run left: the task still counts as active then, so
+        # that a wait for the pool's tasks does not return before the work item has ended (qore#8600)
+        Queue active_at_error();
+        # the hook's setter exists only in a debug build of the library, which the child's cases need (childTest())
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetHandlerTaskErrorHook",
+            sub (string err) {
+                active_at_error.push(active.getCount());
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetHandlerTaskErrorHook");
         ctl.submitWith(t, sub () {
             ran.push("ran");
         }, terminal);
         assertEq("deleted", deleted.get(HangTimeout), sprintf("the target is deleted in the %s", point));
+        if (point == "save") {
+            assertEq(1, active_at_error.get(HangTimeout), "the task counts as active until its work item has ended");
+        }
         assertEq(0, active.waitForZero(HangTimeout), "the task ends");
+        assertEq(0, active_at_error.size(), "the run of the task raised one exception");
         assertNothing(t, "the target was deleted");
         assertEq(1, ran.size(), point == "restore"
             ? "the code ran with the dispatch context"

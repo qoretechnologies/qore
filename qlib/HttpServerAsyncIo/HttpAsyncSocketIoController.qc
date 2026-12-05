@@ -184,6 +184,10 @@ public class HttpAsyncSocketIoController {
         #! their stopping check (see dbgSetStopSubmitWaitHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController)> dbg_stop_submit_wait_hook;
 
+        #! the test hook that the runner of a task of submitToHandlerPool() calls when its run raised an exception,
+        #! before the pool's task error callback runs (see dbgSetHandlerTaskErrorHook()): not readable by subclasses
+        static *code<nothing(string)> dbg_handler_task_error_hook;
+
         #! the test hook that a submission of a connection operation calls when it is refused after its count was
         #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
         static *code<nothing(string, bool)> dbg_submission_refused_hook;
@@ -715,6 +719,30 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that the runner of a task of submitToHandlerPool() calls when its run raised an exception
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the worker of the task, after the task's run has ended and before the pool's task
+        error callback ends the work item that the run left (see Priv::HttpHandlerPool::taskError()), so that a test
+        can check that the task still counts as active there (qore#8600).  It is process-wide (it is called by every
+        controller in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the error of the task's exception, or @ref nothing to remove it; an exception
+        that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetHandlerTaskErrorHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the handler task error hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the handler task error hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_handler_task_error_hook = hook;
     }
 
     #! Sets the test hook that a completion of an HTTP/3 listener's operation calls where it can find the listener's
@@ -3038,6 +3066,12 @@ public class HttpAsyncSocketIoController {
             try {
                 runHandlerPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_handler_task_error_hook) {
+                    try {
+                        dbg_handler_task_error_hook(ex.err);
+                    } catch () {
+                    }
+                }
                 # a run that reached runHandlerPoolTask() (which installs the pool identity) leaves a work item that
                 # it did not take to the pool's task error callback
                 if (!Priv::running_handler_pool && handoff.runAborted(pool) && ex.err == "OBJECT-ALREADY-DELETED") {
@@ -3246,6 +3280,16 @@ public class HttpAsyncSocketIoController {
             if (Priv::handler_task_count) {
                 Priv::handler_task_count = NOTHING;
                 count.dec();
+            }
+        }
+        # a run whose save of the target's dispatch context raised an exception leaves its work item in the handoff,
+        # which the pool's task error callback ends (Priv::HttpTaskHandoff::runForTaskError()): the worker's active
+        # count is handed over to it, so that the task counts as active until its work item has ended, and a wait for
+        # the pool's tasks (a stop) cannot return before (qore#8600); only on an exception, which the callback always
+        # gets: a task that runs costs nothing more
+        on_error {
+            if (handoff.task && Priv::handler_task_count) {
+                handoff.kept_count = remove Priv::handler_task_count;
             }
         }
         runHandlerBody(handoff);
@@ -11445,6 +11489,9 @@ class HttpTaskHandoff {
         *hash<auto> task;
         #! the kind of the work item (qore#7011)
         HttpHandlerTaskKind kind;
+        #! the active count of the worker whose save of the target's dispatch context raised an exception, which
+        #! runForTaskError() ends when it has ended the work item (qore#8600)
+        *Counter kept_count;
     }
 
     constructor(object target, code body, HttpHandlerTaskKind kind = HttpHandlerTaskKind::Ordinary) {
@@ -11504,8 +11551,9 @@ class HttpTaskHandoff {
         (thread-local data is cleared after the task's data is released): the task's saveDispatchContext() call raised
         the exception (the work item of a task that raised an exception before, as its runner could not call the
         controller, which was deleted, was ended by its runner with runAborted(), see
-        HttpAsyncSocketIoController::handlerTaskRunner()).  The work is done within the active count of the worker's
-        pool, as the task's own, so that the body and the target are released there (qore#7792).
+        HttpAsyncSocketIoController::handlerTaskRunner()).  The work is done within the active count of the task's
+        run, which the run handed over (kept_count), so that the task counts as active until its work item has ended
+        (qore#8600) and the body and the target are released within it (qore#7792).
 
         If the target was deleted (it is no value for its class type then, qore#7760), the body runs without the
         target's dispatch context, as HttpAsyncSocketIoController::runIncompleteHandlerTask() runs it (keep in step),
@@ -11520,13 +11568,24 @@ class HttpTaskHandoff {
         handled
     */
     bool runForTaskError() {
+        # the active count of the task's run, which the run handed over when it left the work item here (qore#8600)
+        *Counter kept = remove kept_count;
         *HttpHandlerPool pool = cast<*HttpHandlerPool>(running_handler_pool);
         if (!exists task || !pool) {
+            if (kept) {
+                kept.dec();
+            }
             return False;
         }
-        # as HttpAsyncSocketIoController::runHandlerPoolTask()
-        Counter count = pool.active;
-        count.inc();
+        # as HttpAsyncSocketIoController::runHandlerPoolTask(), within the run's own count, so that the task counts as
+        # active until the work item has ended
+        Counter count;
+        if (kept) {
+            count = kept;
+        } else {
+            count = pool.active;
+            count.inc();
+        }
         handler_task_count = count;
         on_exit {
             running_dispatch = NOTHING;
