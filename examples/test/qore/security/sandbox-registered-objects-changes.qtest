@@ -1419,17 +1419,20 @@ string sub weak_swap(string key) {
         Counter holder_done(1);
         code holder = sub () {
             on_exit holder_done.dec();
+            # a thread that was not held disarms the hold, which ends the wait for it below (runs before the count
+            # down above)
+            on_exit call_function("dbg_release_reference_lvalue_hold");
             setRef(\child.n, hold_value);
         };
         background holder();
         on_exit {
-            # the held thread is let go also if an assertion fails
-            if (holder_done.getCount()) {
-                call_function("dbg_continue_reference_lvalue", 10000);
-            }
+            # the hold is disarmed and the held thread is let go in any state, also if an assertion fails or the
+            # thread reaches the hold only later
+            call_function("dbg_release_reference_lvalue_hold");
             holder_done.waitForZero();
         }
-        assertTrue(call_function("dbg_wait_reference_lvalue_held", 10000), "the child is locked");
+        # no time limit: the wait ends when the thread is held or has ended without being held
+        assertTrue(call_function("dbg_wait_reference_lvalue_held", -1), "the child is locked");
 
         # the host attaches the parent in a thread of its own; the contents hook runs with the child before its
         # contents are read, with the lock that the held thread keeps (a build that refuses the change instead counts
