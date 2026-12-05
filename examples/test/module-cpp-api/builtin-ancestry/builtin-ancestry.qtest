@@ -96,6 +96,8 @@ class BuiltinAncestryTest inherits QUnit::Test {
             \abstractBaseLaterSharedClosedTest());
         addTestCase("a parent-only class added to an open class resolved when it is registered",
             \abstractBaseLaterSharedParentOnlyTest());
+        addTestCase("a parent-only class added to an open class before its subclass was published",
+            \abstractBaseLaterSharedParentOnlyClosedTest());
         addTestCase("a later abstract method implemented with the access of its declaration",
             \lateAbstractAccessTest());
         set_return_value(main());
@@ -1160,6 +1162,12 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
     #! A (qore#7702)
     abstractBaseLaterSharedParentOnlyTest() {
         checkBaseLaterShared(3);
+    }
+
+    #! as above, with Q (and its parent class I) added to A with QoreClass::addBuiltinBaseClass() after B was closed
+    #! and before it was published: the publication of B marks Q and I through the lists of base classes (qore#7702)
+    abstractBaseLaterSharedParentOnlyClosedTest() {
+        checkBaseLaterShared(4);
     }
 
     private checkBaseLaterShared(int mode) {

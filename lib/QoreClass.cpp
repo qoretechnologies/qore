@@ -10307,7 +10307,7 @@ void qore_class_private::markBaseClassShared(qore_class_private& base) noexcept 
         // a published subclass reached it, which only makes its later resolutions staged (no method is created)
         shared = true;
     }
-    // a class that is marked has its ancestors marked (see markBaseClassesShared())
+    // a class that is marked has its ancestors marked (see markAncestorsShared())
     if (!shared || base.subclass_shared.load(std::memory_order_relaxed)) {
         return;
     }
@@ -11186,31 +11186,74 @@ void qore_class_private::markAncestorsShared() noexcept {
     }
     // the lists of base classes are walked, not the list of ancestors, which does not have the base classes added to
     // a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
-    // QoreClass::addBuiltinBaseClass(); the lists of a class whose ancestry is not final can be changed meanwhile
-    // with the lock of the registry of ancestries held (taken after the lock of the registry of the data), and the
-    // ancestries of the ancestors of a class whose ancestry is final are all final
+    // QoreClass::addBuiltinBaseClass().  The list of a class whose ancestry is not final can be changed meanwhile with
+    // the lock of the registry of ancestries held: the lock is taken (after the lock of the registry of the data) when
+    // the walk reaches such a class.  A class that was never opened for later base classes (a QoreClass that is not
+    // a QoreBuiltinClass) gets its base classes without the lock before it is finalized: it is not used by other
+    // threads before (qore#7703)
     std::unique_lock<std::mutex> al;
-    if (!ancestry_final.load(std::memory_order_acquire)) {
-        al = lockAncestry();
+    // a worklist, not a recursion: a chain of base classes can be long; a class is added to it before it is marked,
+    // so that a class that is marked has its list walked
+    std::vector<qore_class_private*> work;
+    qore_class_private* x = this;
+    try {
+        while (true) {
+            if (!al.owns_lock() && !x->ancestry_final.load(std::memory_order_acquire)) {
+                al = lockAncestry();
+            }
+            if (x->scl) {
+                for (BCNode* n : *x->scl) {
+                    if (!n->sclass) {
+                        continue;
+                    }
+                    qore_class_private* c = n->sclass->priv;
+                    // the ancestors of a class that is marked are marked with it, and those that it gets later when
+                    // they are added (markBaseClassShared()): the walk stops there, also in a hierarchy with a diamond
+                    // or a circular one (which raised a parse error when it was made)
+                    if (c == this || c->subclass_shared.load(std::memory_order_relaxed)) {
+                        continue;
+                    }
+                    work.push_back(c);
+                    c->subclass_shared.store(true, std::memory_order_relaxed);
+                }
+            }
+            if (work.empty()) {
+                break;
+            }
+            x = work.back();
+            work.pop_back();
+        }
+    } catch (const std::bad_alloc&) {
+        // the worklist cannot grow: the walk is finished with a recursion from the class being walked and from the
+        // classes marked whose lists are not walked yet (the classes marked by the loop above before it failed are
+        // walked again, and stop it at once)
+        x->markBaseClassesShared(*this, al);
+        for (qore_class_private* w : work) {
+            w->markBaseClassesShared(*this, al);
+        }
     }
-    markBaseClassesShared();
 }
 
-void qore_class_private::markBaseClassesShared() noexcept {
+void qore_class_private::markBaseClassesShared(const qore_class_private& root, std::unique_lock<std::mutex>& al)
+        noexcept {
+    if (!al.owns_lock() && !ancestry_final.load(std::memory_order_acquire)) {
+        al = lockAncestry();
+    }
+    if (!scl) {
+        return;
+    }
     for (BCNode* n : *scl) {
         if (!n->sclass) {
             continue;
         }
         qore_class_private* c = n->sclass->priv;
-        // the ancestors of a class that is marked are marked with it, and those that it gets later when they are
-        // added (markBaseClassShared()): the walk stops there, also in a hierarchy with a diamond, or a circular one
-        // (which raised a parse error when it was made)
-        if (c == this || c->subclass_shared.load(std::memory_order_relaxed)) {
+        if (c == &root) {
             continue;
         }
-        c->subclass_shared.store(true, std::memory_order_relaxed);
-        if (c->scl) {
-            c->markBaseClassesShared();
+        // a class that is marked but whose list is not walked yet is walked by the caller
+        if (!c->subclass_shared.load(std::memory_order_relaxed)) {
+            c->subclass_shared.store(true, std::memory_order_relaxed);
+            c->markBaseClassesShared(root, al);
         }
     }
 }

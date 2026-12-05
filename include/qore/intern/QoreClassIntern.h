@@ -4301,17 +4301,18 @@ public:
     //! records that code in other threads can look up and call the methods of the ancestors of the class
     //! (subclass_shared), as the class is reachable or a published subclass reaches it; the lock of the registry of the
     //! data is held (qore#7702)
-    /** Walks the lists of base classes (markBaseClassesShared()), with the lock of the registry of ancestries held if
-        the ancestry of the class is not final, as the list of ancestors of the class does not have the base classes
-        added to a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
-        QoreClass::addBuiltinBaseClass().
+    /** Walks the lists of base classes, as the list of ancestors of the class does not have the base classes added
+        to a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
+        QoreClass::addBuiltinBaseClass(); the lock of the registry of ancestries is taken when the walk reaches a
+        class whose ancestry is not final.  A worklist; with markBaseClassesShared() if it cannot grow.
     */
     DLLLOCAL void markAncestorsShared() noexcept;
 
-    //! marks the classes of the list of base classes of the class and, for each that is not marked yet, those of its
-    //! own list, recursively (subclass_shared); the lock of the registry of the data is held, and that of the registry
-    //! of ancestries if the ancestry of a class reached is not final (qore#7702)
-    DLLLOCAL void markBaseClassesShared() noexcept;
+    //! marks the classes of the list of base classes of the class that are not marked and, recursively, those of
+    //! their own lists (subclass_shared), but \a root; the lock of the registry of the data is held, and \a al holds
+    //! that of the registry of ancestries, or takes it when the walk reaches a class whose ancestry is not final
+    //! (qore#7702); used by markAncestorsShared() when its worklist cannot grow
+    DLLLOCAL void markBaseClassesShared(const qore_class_private& root, std::unique_lock<std::mutex>& al) noexcept;
 
     //! sets subclass_shared if it is not set; the lock of the registry of the data is held (qore#7702)
     DLLLOCAL void setSubclassShared() noexcept;

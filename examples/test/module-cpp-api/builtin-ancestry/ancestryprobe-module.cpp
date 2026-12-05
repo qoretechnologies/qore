@@ -5476,11 +5476,11 @@ QoreValue f_abstract_resolve_shared(const QoreListNode* args, RuntimeConfig&, Ex
     \a mode: 0: \c Q is added to the open \c A after its subclass \c B was published; 1: \c A inherits the open \c P
     and is published with \c B, and \c Q is added to \c P; 2: \c Q is added to \c A after \c B was closed (registered
     with \c A in the registry of ancestries) but before it was published; 3: as 0, with
-    QoreClass::addBuiltinBaseClass().  Returns the change of the resolution counters for the registration of \c Q,
-    whether \c Q has a method \c m() of its own before and after it, the change of the counters for the registration
-    of the class that \c Q was added to and whether it has a method \c m() of its own after it, the instantiation
-    errors of \c Q and \c B and the values or errors of calls of \c m() on objects of \c Q and \c B, or nothing in a
-    release build
+    QoreClass::addBuiltinBaseClass(); 4: as 2, with QoreClass::addBuiltinBaseClass().  Returns the change of the
+    resolution counters for the registration of \c Q, whether \c Q has a method \c m() of its own before and after
+    it, the change of the counters for the registration of the class that \c Q was added to and whether it has a
+    method \c m() of its own after it, the instantiation errors of \c Q and \c B and the values or errors of calls of
+    \c m() on objects of \c Q and \c B, or nothing in a release build
 */
 QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     abstract_resolve_counters_t counters = get_abstract_resolve_counters();
@@ -5514,6 +5514,8 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     b->initializeBuiltin();
     if (mode == 2) {
         a->addBaseClass(q, false);
+    } else if (mode == 4) {
+        a->addBuiltinBaseClass(q);
     }
     s.add(b);
     if (parent) {
@@ -5522,7 +5524,7 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     }
     if (mode == 3) {
         a->addBuiltinBaseClass(q);
-    } else if (mode != 2) {
+    } else if (mode != 2 && mode != 4) {
         (parent ? p : a)->addBaseClass(q, false);
     }
     // Q is resolved, as the jni module resolves a class that it creates, before it is complete
