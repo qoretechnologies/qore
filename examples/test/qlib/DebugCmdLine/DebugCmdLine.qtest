@@ -143,9 +143,9 @@ class GoRaceCommandLine inherits TestDebugCommandLine {
 
     #! Signals \c "resuming" when a command that resumes a thread starts, before it waits for an event that the
     #! debugger is processing
-    private list<string> beginResume(string pid, string tid) {
+    private list<string> beginResume(string pid, string tid, bool wait) {
         goSignal.push("resuming");
-        return TestDebugCommandLine::beginResume(pid, tid);
+        return TestDebugCommandLine::beginResume(pid, tid, wait);
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -1020,6 +1020,10 @@ public class DebugCmdLineTest inherits QUnit::Test {
             cl.waitForStopRequests();
             cl.deliver(event + {"tid": 3});
             cl.waitForStopRequests();
+            # the commands before the command that resumes thread 4, as the request to stop thread 3
+            while (cl.commands.size()) {
+                cl.commands.get();
+            }
             cl.otherEvent = event + {"tid": 3};
             cl.goThread({"cmd": "thread/go/run", "tid": 4}, "run");
             cl.waitForStopRequests();

@@ -236,6 +236,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool stopPending;
             #! the thread that is waited for to stop; any thread if not set
             *int stopTid;
+            #! True when goThread() started the wait for the stop of its command, which the next expectStop() keeps;
+            #! see beginResume()
+            bool stopArmed;
             #! the error of the last command that processCmdLine() processed, if any; see runCommandFile()
             *string commandError;
             #! the text of the arguments of the command that processCmdLine() processes, as it is written; see
@@ -278,8 +281,8 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             hash<string, bool> autoResumed = {};
             #! the requests to stop the other threads of a program that are being sent; see stopOtherThreads()
             Counter stopAllPending();
-            #! the threads that a command resumes, by program ID and TID, until they continue or the command fails; a
-            #! thread that pauses meanwhile becomes the current thread; see goThread()
+            #! the threads that a command resumes, by program ID and TID, until they continue, pause again or the
+            #! command fails; a thread that pauses meanwhile becomes the current thread; see goThread()
             hash<string, hash<string, bool>> resumingThreads = {};
             #! serializes the processing of an event with the start of a command that resumes a thread; see
             #! handleDebugEvent()
@@ -2072,7 +2075,16 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         public goThread(hash<auto> data, *string runState) {
             string pid = string(checkProgramId());
             string tid = string(data.tid);
-            list<string> others = beginResume(pid, tid);
+            list<string> others = beginResume(pid, tid, resumesWithWait(data));
+            # a wait that the command did not take over, as after an error before it was sent, ends
+            on_exit {
+                AutoLock al(stopLock);
+                if (stopArmed) {
+                    stopArmed = False;
+                    stopPending = False;
+                    stopCond.broadcast();
+                }
+            }
             # a thread that the debug server does not resume, as one that is not stopped, is no longer resumed
             on_error {
                 AutoLock al(stopAllLock);
@@ -2097,24 +2109,36 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             doCommand(data, True);
         }
 
-        #! Notes that a thread is resumed, before the command that resumes it is sent, and returns the stopped threads
-        #! of its program that continue with it, with stopAllThreads; see goThread()
-        /** The thread is noted as resumed until it continues (its run event) or the command fails, so that a thread
-            that pauses meanwhile becomes the current thread (see formatEvent()), as the current thread runs.
+        #! Notes that a thread is resumed, before the command that resumes it is sent, starts the wait of the command
+        #! for a stop, and returns the stopped threads of its program that continue with it, with stopAllThreads; see
+        #! goThread()
+        /** The thread is noted as resumed until it continues (its run event), pauses again or the command fails, so
+            that a thread that pauses meanwhile becomes the current thread (see formatInterrupt()), as the current
+            thread runs.
 
             It is done under eventLock, after the event that the debugger is processing, if any (see
             handleDebugEvent()): a pause that has been shown before the command is processed before it too, so its
-            thread is resumed with the others, and its event does not end the wait of the command for a stop
+            thread is resumed with the others, and its event does not end the wait of the command for a stop.  The
+            wait starts here, so a pause processed after this, as of a thread that continues with the current one and
+            pauses again before the command for the current thread is sent, ends it; the next expectStop(), of the
+            command, keeps it
 
             @param pid the program of the thread
             @param tid the thread
+            @param wait @ref True if the command waits for a stop (see resumesWithWait())
 
             @return the stopped threads of the program, also \a tid; none without stopAllThreads
 
             @since DebugCmdLine 0.1.3
         */
-        private list<string> beginResume(string pid, string tid) {
+        private list<string> beginResume(string pid, string tid, bool wait) {
             AutoLock el(eventLock);
+            if (wait) {
+                AutoLock sl(stopLock);
+                stopTid = int(tid);
+                stopPending = True;
+                stopArmed = True;
+            }
             AutoLock al(stopAllLock);
             resumingThreads{pid}{tid} = True;
             if (!stopAllThreads) {
@@ -2384,7 +2408,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                         if (generation != stopAllGeneration) {
                             return;
                         }
-                        if (other == tid || stoppedThreads{pid}{other} || stopAllRequests{pid}{other}) {
+                        # a thread that a command resumes is requested to stop, as it continues
+                        if (other == tid || (stoppedThreads{pid}{other} && !resumingThreads{pid}{other})
+                            || stopAllRequests{pid}{other}) {
                             continue;
                         }
                         # noted before the request, as the thread can stop before the command returns
@@ -3314,6 +3340,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         */
         expectStop(*int tid) {
             AutoLock al(stopLock);
+            # the wait started with the command (see goThread()): a pause since then has ended it already
+            if (stopArmed) {
+                stopArmed = False;
+                return;
+            }
             stopTid = tid;
             stopPending = True;
         }
