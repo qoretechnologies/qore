@@ -4004,9 +4004,9 @@ int qore_object_private::checkSandboxedMemberWrite(const char* mem, const qore_c
     // rule is checked: the write is not noted for the data breakpoints of the debugger (qore#5565), as the write paths
     // note it themselves, and their records for the other Programs are made after the values are stored; a record made
     // here would come before the stores of a merge that this member's refusal ends part-way, or of a merge whose check
-    // of the members that can bind references (mergeBindReferences(), mergeMayBindReference()) runs this before it
-    // here of a registered object too (qore#7882): checkSharedRuleIntern() applies its rule, then the shared-object
-    // rule, and returns 0 for an object that is neither
+    // of the members that can bind references (mergeBindReferences(), mergeMayBindReference()) runs this before it.
+    // The same holds for a registered object (qore#7882): checkSharedRuleIntern() applies its rule, then the
+    // shared-object rule, and returns 0 for an object that is neither
     if (checkSharedRuleIntern(mem, xsink, false)) {
         return -1;
     }

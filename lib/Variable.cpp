@@ -4089,8 +4089,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
 #endif
         qore_var_rwlock_ops(l).wrlock();
         // the thread waited with the object's lock released between the note of a watched write and the store: code
-        // that it ran meanwhile (the hook of a test) can have compared the watches before the store (qore#5565).  The
-        // walk itself runs no code (it releases no value: run() with no_wait), so only this wait needs the note again
+        // that it ran meanwhile can have compared the watches before the store (qore#5565).  Today only the hook of a
+        // test runs code here (waitBlocked() releases no last reference), and the walk itself runs none (run() with
+        // no_wait releases no value before the store); the note is made again in every build, as it is idempotent
         rw.obj->noteWatchedWriteAfterWalk();
         if (rw.obj->status == OS_DELETED) {
             qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
