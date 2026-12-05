@@ -497,7 +497,7 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
 #ifdef SOCK_CLOEXEC
     int fd = socket(family, type | SOCK_CLOEXEC, protocol);
     if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return fd;
+        return qore_move_from_standard_descriptor(fd);
     }
     // a kernel without SOCK_CLOEXEC
 #endif
@@ -505,7 +505,7 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
     if (fd2 != QORE_INVALID_SOCKET) {
         qore_set_cloexec(fd2);
     }
-    return fd2;
+    return qore_move_from_standard_descriptor(fd2);
 }
 
 //! Creates a socket that is close-on-exec and non-blocking; returns QORE_INVALID_SOCKET on error (errno set)
@@ -517,7 +517,7 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
 #if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
     int fd = socket(family, type | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol);
     if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return fd;
+        return qore_move_from_standard_descriptor(fd);
     }
     // a kernel without SOCK_CLOEXEC / SOCK_NONBLOCK
 #endif
@@ -548,14 +548,14 @@ DLLLOCAL inline int qore_accept_cloexec(int fd, struct sockaddr* addr, socklen_t
 #if defined(__linux__) && defined(SOCK_CLOEXEC)
     int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC);
     if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return rc;
+        return qore_move_from_standard_descriptor(rc);
     }
 #endif
     int rc2 = ::accept(fd, addr, size);
     if (rc2 != QORE_INVALID_SOCKET) {
         qore_set_cloexec(rc2);
     }
-    return rc2;
+    return qore_move_from_standard_descriptor(rc2);
 }
 
 //! Accepts a connection as a close-on-exec, non-blocking socket; returns QORE_INVALID_SOCKET on error (errno set)
@@ -567,7 +567,7 @@ DLLLOCAL inline int qore_accept_nonblock(int fd, struct sockaddr* addr, socklen_
 #if defined(__linux__) && defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
     int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return rc;
+        return qore_move_from_standard_descriptor(rc);
     }
 #endif
     int rc2 = qore_accept_cloexec(fd, addr, size);

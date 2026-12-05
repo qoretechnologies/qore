@@ -6091,10 +6091,13 @@ alignas(16) static const QoreParseOptions qore_override_replace_options[2] = {
     QoreParseOptions(), QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS),
 };
 
-static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
-    if (!td->runtime_po_state.override_mask) {
-        return po;
-    }
+//! applies an active runtime override to \a po; see apply_runtime_po_override()
+/** Out of line: an override is rare, and its operations on the options, inlined in the location swap of every AST
+    statement (AbstractStatement::exec()), take room in that frame, which is on the per-call path of interpreted code
+    (R45, tools/stack-usage-budgets.txt; qore#8450)
+*/
+static QORE_INTERN_NOINLINE QoreParseOptions apply_runtime_po_override_active(ThreadData* td,
+        const QoreParseOptions& po) {
     const QoreParseOptions& mask = td->runtime_po_state.override_mask;
     const QoreParseOptions& value = td->runtime_po_state.override_value;
     QoreParseOptions positive_mask = mask & QoreParseOptions::POSITIVE_OPTIONS;
@@ -6106,6 +6109,13 @@ static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const Q
     const QoreParseOptions& replace_opts = qore_override_replace_options[td->runtime_po_state.override_replace];
     const QoreParseOptions replace = replace_opts & mask;
     return (rv & ~replace) | (value & replace);
+}
+
+static inline QoreParseOptions apply_runtime_po_override(ThreadData* td, const QoreParseOptions& po) {
+    if (!td->runtime_po_state.override_mask) {
+        return po;
+    }
+    return apply_runtime_po_override_active(td, po);
 }
 
 // Whether a thread that pops a call stack location can leave all the ordering to the walker's heavy barrier

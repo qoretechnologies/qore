@@ -99,6 +99,17 @@ DLLLOCAL uint64_t qore_rt_dot_eval_pseudo_method_direct_given(uint64_t base_bits
 DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
     QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
     ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation);
+//! records in the dispatch cache \a site of a call site by name the method \a method that a lookup of \a method_name
+//! for the object \a o found, as qore_rt_dot_eval_object_pseudo_site() records the method that its own lookup finds
+/** For a lookup that the IR interpreter's call site makes itself and whose call it then makes without the site's
+    cache (the resolved call of an inline call site that cannot run the method inline, qore#8395): the next calls of
+    the class, by the IR interpreter or by the native code compiled for the function, call the method without the
+    lookup (qore#8163).  \a dispatch_epoch is the method dispatch epoch read before the lookup: if it has changed
+    since, nothing is recorded.  A call that the site makes without its cache (copy(), a deleted object, an object of
+    another Program that the call must enter) is not recorded.
+*/
+DLLLOCAL void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+    const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch);
 //! makes the call by name of a call site of the IR interpreter that gives no arguments: an object's call with the
 //! site's dispatch cache \a site, as qore_rt_dot_eval_object_pseudo_site() makes it, any other as
 //! dot_eval_fallback_with_args() makes it (qore#8160, qore#8163)

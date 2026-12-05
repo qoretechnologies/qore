@@ -1669,17 +1669,50 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 #ifdef _Q_WINDOWS
     return fd;
 #else
-    if (fd < 0 || fd > 2 || !callerRestrictedForStandardStreams()) {
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
         return fd;
     }
-#ifdef F_DUPFD_CLOEXEC
-    int nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-#else
-    int nfd = fcntl(fd, F_DUPFD, 3);
-    if (nfd >= 0) {
-        fcntl(nfd, F_SETFD, FD_CLOEXEC);
-    }
+    // a File of code that the rule allows keeps the lowest free descriptor also with a sandbox active: such a File on
+    // a standard number is the host's (lent Files with a standard descriptor are refused to restricted code)
+    return qore_move_from_standard_descriptor_intern(fd, false);
 #endif
+}
+
+std::atomic<bool> qore_standard_descriptors_reserved{false};
+
+int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    assert(fd >= 0 && fd <= 2);
+    if (!reserved || !qore_standard_descriptors_reserved.load(std::memory_order_acquire)) {
+        bool restricted;
+        try {
+            restricted = qore_qf_private::callerRestrictedForStandardStreams();
+        } catch (...) {
+            // fails closed
+            restricted = true;
+        }
+        if (!restricted) {
+            return fd;
+        }
+    }
+    int nfd = -1;
+#ifdef F_DUPFD_CLOEXEC
+    nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (nfd < 0 && errno == EINVAL)
+#endif
+    {
+        // a system without F_DUPFD_CLOEXEC
+        nfd = fcntl(fd, F_DUPFD, 3);
+        if (nfd >= 0 && fcntl(nfd, F_SETFD, FD_CLOEXEC) < 0) {
+            int err = errno;
+            ::close(nfd);
+            errno = err;
+            nfd = -1;
+        }
+    }
     int err = errno;
     ::close(fd);
     if (nfd < 0) {
@@ -1697,6 +1730,41 @@ QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefi
     QoreDbgStandardRefillPlan* old = qore_dbg_standard_refill_plan;
     qore_dbg_standard_refill_plan = plan;
     return old;
+}
+
+//! the record of the last call of qore_refill_standard_descriptors() and its lock (qore#8533)
+static std::mutex qore_dbg_standard_refill_record_lock;
+static QoreDbgStandardRefillRecord qore_dbg_standard_refill_record;
+
+QoreDbgStandardRefillRecord qore_dbg_last_standard_refill() {
+    std::lock_guard<std::mutex> lg(qore_dbg_standard_refill_record_lock);
+    return qore_dbg_standard_refill_record;
+}
+
+namespace {
+//! publishes the record of a call of qore_refill_standard_descriptors() when the call returns (qore#8533)
+class DbgStandardRefillRecordHelper {
+public:
+    ~DbgStandardRefillRecordHelper() {
+        std::lock_guard<std::mutex> lg(qore_dbg_standard_refill_record_lock);
+        qore_dbg_standard_refill_record = rec;
+    }
+
+    //! records a descriptor found open, with the file that it refers to; a reopened one stays recorded as such
+    void open(int fd) {
+        if (rec.state[fd] == QoreDbgStandardRefillRecord::Reopened) {
+            return;
+        }
+        rec.state[fd] = QoreDbgStandardRefillRecord::Open;
+        struct stat sbuf;
+        if (!fstat(fd, &sbuf)) {
+            rec.dev[fd] = static_cast<int64>(sbuf.st_dev);
+            rec.ino[fd] = static_cast<int64>(sbuf.st_ino);
+        }
+    }
+
+    QoreDbgStandardRefillRecord rec;
+};
 }
 #endif
 
@@ -1784,12 +1852,18 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
     // see qore_ensure_standard_fds() in include/qore/intern/qore_stdio.h for startup, which uses dup2() as no other
     // thread runs then; here other threads may create descriptors, so a standard descriptor number is never given to
     // dup2(), which would close a descriptor that another thread may have taken
+#ifdef DEBUG
+    DbgStandardRefillRecordHelper record;
+#endif
     for (int fd = 0; fd < 3; ++fd) {
         int flags;
         do {
             flags = q_refill_getfd(fd);
         } while (flags < 0 && errno == EINTR);
         if (flags >= 0) {
+#ifdef DEBUG
+            record.open(fd);
+#endif
             continue;
         }
         if (errno != EBADF) {
@@ -1797,6 +1871,9 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
                 "standard descriptor %d cannot be checked", fd);
             return -1;
         }
+#ifdef DEBUG
+        record.rec.state[fd] = QoreDbgStandardRefillRecord::Closed;
+#endif
         q_refill_race(fd);
         // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
         // reopened above), unless another thread changed the descriptor table meanwhile (handled below)
@@ -1813,10 +1890,16 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
             // another thread created a descriptor between the check and the open, which took fd: fd is no longer
             // closed, and the descriptor opened here is not needed
             ::close(nfd);
+#ifdef DEBUG
+            record.open(fd);
+#endif
             continue;
         }
         // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
         // programs that the process starts (as at startup, qore_ensure_standard_fds())
+#ifdef DEBUG
+        record.rec.state[nfd] = QoreDbgStandardRefillRecord::Reopened;
+#endif
         if (q_refill_clear_cloexec(nfd) < 0) {
             // the descriptor is left open (close-on-exec), so that the number stays taken
             xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot activate the sandbox: "
@@ -1830,6 +1913,9 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
             fd = -1;
         }
     }
+    // the standard descriptors are open: from now on no descriptor that the library creates takes their numbers, also
+    // when a descriptor that another thread held on one of them is closed later (qore#8533)
+    qore_standard_descriptors_reserved.store(true);
     return 0;
 #endif
 }

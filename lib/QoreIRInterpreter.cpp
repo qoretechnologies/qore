@@ -8717,12 +8717,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     bool needs_class_ctx = inherited_receiver;
     std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    // the method dispatch epoch before a lookup by name, with which a resolved call records the method found in the
+    // call site's dispatch cache (see resolved_call below)
+    uint64_t dispatch_epoch = 0;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
+        dispatch_epoch = qore_get_method_dispatch_epoch();
         dispatch_entry.emplace(xsink);
         const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
             &*dispatch_entry);
@@ -8805,6 +8809,10 @@ resolved_call:
     }
     // the call can run any code, such as this call site again, which then resolves it if it is still unchecked
     claim.release();
+    // the method found is recorded in the call site's dispatch cache, as the generic call path records the method
+    // that its own lookup finds: the next calls of the class, by this interpreter or by the native code compiled for
+    // the function, call it without the lookup (qore#8163)
+    qore_rt_object_pseudo_site_record_found(inst->object_pseudo_cache, self, method_name, method, dispatch_epoch);
     return irDotEvalResolvedMethod<GIVEN>(self, method_name, *method, *dispatch_entry, class_ctx, args, nargs,
         result, xsink, may_invalidate_external_caches, arg_cleanups);
 }

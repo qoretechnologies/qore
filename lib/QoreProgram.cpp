@@ -8368,6 +8368,9 @@ void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
             refill_xsink.clear();
             // before the manager is set, so that the code is never governed by the manager alone
             priv->addDenyAllSandbox();
+            // the manager is set: no descriptor that the library creates from now on takes a standard descriptor
+            // number (qore#8533)
+            qore_standard_descriptors_reserved.store(true);
         }
     }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
