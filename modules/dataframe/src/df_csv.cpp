@@ -23,6 +23,7 @@
 #include <fstream>
 #include <limits>
 #include <locale>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -336,42 +337,196 @@ static bool tryParseCsvDuration(const std::string& s, int64_t& out) {
     return true;
 }
 
-//! Parse a single CSV line into fields, handling quoted fields
-static std::vector<std::string> parseCsvLine(const std::string& line, char sep,
-        char quote) {
-    std::vector<std::string> fields;
-    std::string field;
-    bool in_quote = false;
+namespace {
 
-    for (size_t i = 0; i < line.size(); ++i) {
-        char c = line[i];
-        if (in_quote) {
-            if (c == quote) {
-                // Check for escaped quote (doubled)
-                if (i + 1 < line.size() && line[i + 1] == quote) {
-                    field += quote;
-                    ++i;
+//! Buffered RFC 4180 CSV record reader that preserves LF, CR, and CRLF inside quoted fields
+//! and reports unterminated quotes with their starting line and record number (qore#8507).
+class CsvRecordReader {
+public:
+    static constexpr size_t BufSize = 65536;
+
+    CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
+            : stream(stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)) {
+    }
+
+    //! Reads one CSV record into \a fields.
+    /** Returns true if a record (or empty line, with \a is_empty set to true) was read;
+        returns false on clean EOF or on error (in which case \a *xsink is set).
+    */
+    bool readRecord(std::vector<std::string>& fields, bool& is_empty, ExceptionSink* xsink) {
+        fields.clear();
+        is_empty = false;
+
+        char c;
+        if (!peekChar(c, xsink)) {
+            return false;
+        }
+        ++record_num;
+
+        // An unquoted empty line (\n, \r\n, or \r) is reported with is_empty = true so callers
+        // can skip blank data lines while still treating "" (quoted empty string) as a 1-field row.
+        if (c == '\n') {
+            consumeChar();
+            ++line_num;
+            is_empty = true;
+            return true;
+        }
+        if (c == '\r') {
+            consumeChar();
+            char next;
+            if (peekChar(next, xsink)) {
+                if (next == '\n') {
+                    consumeChar();
+                }
+            } else if (*xsink) {
+                return false;
+            }
+            ++line_num;
+            is_empty = true;
+            return true;
+        }
+
+        std::string field;
+        bool in_quote = false;
+        bool at_field_start = true;
+        int64_t quote_start_line = line_num;
+        while (true) {
+            if (!nextChar(c, xsink)) {
+                if (*xsink) {
+                    return false;
+                }
+                if (in_quote) {
+                    xsink->raiseException("DATAFRAME-IO-ERROR",
+                        "unterminated quoted field in CSV file '%s' starting at line " QLLD " (record " QLLD ")",
+                        path.c_str(), static_cast<int64>(quote_start_line), static_cast<int64>(record_num));
+                    return false;
+                }
+                fields.push_back(std::move(field));
+                return true;
+            }
+
+            if (in_quote) {
+                if (c == quote) {
+                    char next;
+                    if (peekChar(next, xsink)) {
+                        if (next == quote) {
+                            consumeChar();
+                            field += quote;
+                        } else {
+                            in_quote = false;
+                        }
+                    } else if (*xsink) {
+                        return false;
+                    } else {
+                        in_quote = false;
+                    }
+                } else if (c == '\n') {
+                    field += c;
+                    ++line_num;
+                } else if (c == '\r') {
+                    field += c;
+                    char next;
+                    if (peekChar(next, xsink)) {
+                        if (next == '\n') {
+                            consumeChar();
+                            field += '\n';
+                        }
+                    } else if (*xsink) {
+                        return false;
+                    }
+                    ++line_num;
                 } else {
-                    in_quote = false;
+                    field += c;
                 }
             } else {
-                field += c;
-            }
-        } else {
-            if (c == quote) {
-                in_quote = true;
-            } else if (c == sep) {
-                fields.push_back(field);
-                field.clear();
-            } else {
-                field += c;
+                if (c == quote && at_field_start) {
+                    in_quote = true;
+                    at_field_start = false;
+                    quote_start_line = line_num;
+                } else if (c == sep) {
+                    fields.push_back(std::move(field));
+                    field.clear();
+                    at_field_start = true;
+                } else if (c == '\n') {
+                    ++line_num;
+                    fields.push_back(std::move(field));
+                    return true;
+                } else if (c == '\r') {
+                    char next;
+                    if (peekChar(next, xsink)) {
+                        if (next == '\n') {
+                            consumeChar();
+                        }
+                    } else if (*xsink) {
+                        return false;
+                    }
+                    ++line_num;
+                    fields.push_back(std::move(field));
+                    return true;
+                } else {
+                    field += c;
+                    at_field_start = false;
+                }
             }
         }
     }
-    fields.push_back(field);
 
-    return fields;
-}
+private:
+    bool fillBuffer(ExceptionSink* xsink) {
+        if (eof) {
+            return false;
+        }
+        stream.read(buf.get(), static_cast<std::streamsize>(BufSize));
+        std::streamsize n = stream.gcount();
+        if (n > 0) {
+            pos = 0;
+            len = static_cast<size_t>(n);
+            return true;
+        }
+        if (stream.bad()) {
+            xsink->raiseException("DATAFRAME-IO-ERROR",
+                "error reading CSV file '%s': %s", path.c_str(), strerror(errno));
+            eof = true;
+            return false;
+        }
+        eof = true;
+        return false;
+    }
+
+    bool peekChar(char& c, ExceptionSink* xsink) {
+        if (pos >= len && !fillBuffer(xsink)) {
+            return false;
+        }
+        c = buf[pos];
+        return true;
+    }
+
+    void consumeChar() {
+        assert(pos < len);
+        ++pos;
+    }
+
+    bool nextChar(char& c, ExceptionSink* xsink) {
+        if (!peekChar(c, xsink)) {
+            return false;
+        }
+        ++pos;
+        return true;
+    }
+
+    std::ifstream& stream;
+    const std::string& path;
+    char sep;
+    char quote;
+    std::unique_ptr<char[]> buf;
+    size_t pos = 0;
+    size_t len = 0;
+    bool eof = false;
+    int64_t record_num = 0;
+    int64_t line_num = 1;
+};
+
+} // anonymous namespace
 
 //! Try to parse a string as int64; returns true on success
 static bool tryParseInt(const std::string& s, int64_t& out) {
@@ -715,18 +870,24 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         return nullptr;
     }
 
-    // Open file
-    std::ifstream file(path);
+    // Open file in binary mode so embedded CR/CRLF inside quoted fields are preserved verbatim
+    std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "cannot open file '%s': %s", path.c_str(), strerror(errno));
         return nullptr;
     }
 
-    // Skip rows
-    std::string line;
+    CsvRecordReader reader(file, path, sep, quote_char);
+    std::vector<std::string> tmp_fields;
+    bool is_empty = false;
+
+    // Skip rows (counting CSV records, including any with quoted newlines)
     for (int i = 0; i < skip_rows; ++i) {
-        if (!std::getline(file, line)) {
+        if (!reader.readRecord(tmp_fields, is_empty, xsink)) {
+            if (*xsink) {
+                return nullptr;
+            }
             break;
         }
     }
@@ -734,14 +895,12 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     // Read header
     std::vector<std::string> col_names;
     if (has_header) {
-        if (!std::getline(file, line)) {
+        if (!reader.readRecord(col_names, is_empty, xsink)) {
+            if (*xsink) {
+                return nullptr;
+            }
             return new QoreDataFrame();  // empty file
         }
-        // Strip trailing \r if present (Windows line endings)
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        col_names = parseCsvLine(line, sep, quote_char);
     }
 
     // --- Streaming two-phase approach ---
@@ -750,18 +909,20 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     std::vector<std::vector<std::string>> sample_rows;
     int64_t rows_read = 0;
 
-    // the size is checked first, so that the line after the sample is not read here and lost (qore#8491)
-    while ((int64_t)sample_rows.size() < SAMPLE_SIZE && std::getline(file, line)) {
-        if (max_rows >= 0 && rows_read >= max_rows) {
+    // the size is checked first, so that the record after the sample is not read here and lost (qore#8491)
+    while ((int64_t)sample_rows.size() < SAMPLE_SIZE
+            && (max_rows < 0 || rows_read < max_rows)) {
+        std::vector<std::string> fields;
+        if (!reader.readRecord(fields, is_empty, xsink)) {
+            if (*xsink) {
+                return nullptr;
+            }
             break;
         }
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (line.empty()) {
+        if (is_empty) {
             continue;
         }
-        sample_rows.push_back(parseCsvLine(line, sep, quote_char));
+        sample_rows.push_back(std::move(fields));
         ++rows_read;
     }
 
@@ -836,10 +997,7 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     sample_rows.shrink_to_fit();
 
     // Stream remaining rows directly into columns
-    while (std::getline(file, line)) {
-        if (max_rows >= 0 && rows_read >= max_rows) {
-            break;
-        }
+    while (max_rows < 0 || rows_read < max_rows) {
         // Periodic cancellation check every 10K rows
         if ((rows_read % 10000) == 0 && rows_read > 0) {
             if (qore_check_cancel(xsink, "reading CSV file")) {
@@ -847,14 +1005,18 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
                 return nullptr;
             }
         }
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
+        std::vector<std::string> fields;
+        if (!reader.readRecord(fields, is_empty, xsink)) {
+            if (*xsink) {
+                delete df;
+                return nullptr;
+            }
+            break;
         }
-        if (line.empty()) {
+        if (is_empty) {
             continue;
         }
 
-        auto fields = parseCsvLine(line, sep, quote_char);
         for (size_t c = 0; c < num_cols; ++c) {
             const std::string& field = (c < fields.size()) ? fields[c] : "";
             appendFieldToColumn(*df->columns[c].data, field, null_string);
@@ -909,7 +1071,8 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
 static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
     if (s.find(sep) != std::string::npos
             || s.find('"') != std::string::npos
-            || s.find('\n') != std::string::npos) {
+            || s.find('\n') != std::string::npos
+            || s.find('\r') != std::string::npos) {
         file << '"';
         for (char ch : s) {
             if (ch == '"') {
@@ -1067,7 +1230,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
         }
     }
 
-    std::ofstream file(path);
+    std::ofstream file(path, std::ios::binary);
     // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
     // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
     file.imbue(std::locale::classic());
@@ -1077,17 +1240,17 @@ void QoreDataFrame::writeCSV(const std::string& path,
         return;
     }
 
-    // Write header
+    // an empty field that is the only field of its row is quoted, as readCSV() skips an empty line (qore#8491)
+    bool only_field = columns.size() == 1;
+
+    // Write header (quoting column names containing separator, quote, LF, or CR)
     for (size_t c = 0; c < columns.size(); ++c) {
         if (c > 0) {
             file << sep;
         }
-        file << columns[c].name;
+        writeCsvText(file, columns[c].name, sep, only_field);
     }
     file << "\n";
-
-    // an empty field that is the only field of its row is quoted, as readCSV() skips an empty line (qore#8491)
-    bool only_field = columns.size() == 1;
 
     // Write rows
     for (int64_t r = 0; r < n_rows; ++r) {
