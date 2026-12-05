@@ -29,10 +29,20 @@ auto sub t_capture_hold(object a) { return a.capture(); }
 auto sub t_runwith(object a, object s, code c) { try { return a.runWith(s, c); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 sub t_submit(object tp, code c) { tp.submit(c); }
 object sub t_job() { return new HostJob(); }
+our *code g_ref;
+sub t_store_global() { g_ref = \\svc(); }
+sub t_store_tld() { save_thread_data({\"r\": \\svc()}); }
+code sub t_get_tld() { return get_thread_data(\"r\"); }
+sub t_throw() { throw \"TENANT-ERROR\", \"tenant\", \\svc(); }
+class TenantDtor { private { Queue q; } constructor(Queue q) { self.q = q; } destructor() { q.push(svc()); } }
+sub t_destruct(Queue q) { TenantDtor t(q); }
+sub t_delete(object o) { delete o; }
 ";
 
 #! the attestation of the host, created on the main thread
 our HostAttestation A;
+#! an attestation whose allowed Program is deleted
+our HostAttestation A5;
 #! a second attestation of the host, whose allowed set has an unrestricted tenant
 our HostAttestation A2;
 #! two more attestations of the host, each with another unrestricted tenant in its allowed set
@@ -49,9 +59,29 @@ string sub svc2() {
     return A2.checkReason();
 }
 
+#! as svc(), for the attestation whose allowed Program is deleted
+string sub svc5() {
+    return A5.checkReason();
+}
+
 #! as svc(), for the third attestation
 string sub svc3() {
     return A3.checkReason();
+}
+
+#! a host class whose destructor asks the service
+class HostDtor {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(svc());
+    }
 }
 
 #! a host class whose method asks the service
@@ -90,6 +120,11 @@ code sub svc_make() {
     return auto sub () { return svc(); };
 }
 
+#! a service of the host: creates a host closure that asks the fifth service, and returns it
+code sub svc5_make() {
+    return auto sub () { return svc5(); };
+}
+
 #! a service of the host: captures a snapshot for its caller's work
 HostAttestationSnapshot sub svc_capture() {
     return A.capture();
@@ -117,6 +152,7 @@ Program sub tenant(int po, *SandboxManager sm, string mode) {
     }
     p.importFunction("svc");
     p.importClass("HostJob");
+    p.importClass("HostDtor");
     p.parse(TenantCode, "tenant");
     return p;
 }
@@ -147,9 +183,14 @@ background (auto sub () {
     early_done.push(q.get());
 })();
 
+# library code creates an attestation before the host does
+string module_create_before = AttLib::create_attestation();
+
 A = SandboxManager::createHostAttestation();
 
 early_go.push(True);
+results."module-create-before" = module_create_before;
+results."module-create-after" = AttLib::create_attestation();
 results."early-thread" = early_done.get();
 results."early-thread-create" = early_done.get();
 results."early-thread-child" = early_done.get();
@@ -252,6 +293,62 @@ foreach list<auto> t in (("restricted", PO_NO_NETWORK, NOTHING), ("sandboxed", 0
     # attestation covers who supplied the code, not the data)
     object job = p.callFunction("t_job");
     results{tn + "-host-object-replay"} = job.run();
+    # an object of a library module class that module code created for the tenant, whose method the host runs later
+    object runner = p.callFunction("t_call", \AttLib::make_runner());
+    results{tn + "-module-object-replay"} = runner.run(\svc());
+    # references of the tenant kept in its global variable, in its thread-local data and in the argument of an
+    # exception, replayed later by the host
+    p.callFunction("t_store_global");
+    results{tn + "-global-ref-replay"} = p.getGlobalVariable("g_ref")();
+    p.callFunction("t_store_tld");
+    results{tn + "-tld-ref-replay"} = p.callFunction("t_get_tld")();
+    try {
+        p.callFunction("t_throw");
+    } catch (hash<ExceptionInfo> ex) {
+        results{tn + "-exception-arg-replay"} = ex.arg();
+    }
+    # a reference to the tenant's code that the host gets from the Program, called with a host reference
+    results{tn + "-get-call-reference"} = p.getCallReference("t_call")(\svc());
+    # destructors: of a tenant object, and of a host object that the tenant deletes
+    {
+        Queue q();
+        p.callFunction("t_destruct", q);
+        results{tn + "-tenant-destructor"} = q.get();
+        # a sandboxed tenant may not delete an object that its sandbox did not create
+        try {
+            p.callFunction("t_delete", new HostDtor(q));
+            results{tn + "-host-destructor-by-tenant"} = q.get();
+        } catch (hash<ExceptionInfo> ex) {
+            results{tn + "-host-destructor-by-tenant"} = ex.err;
+        }
+    }
+}
+
+# a deleted Program of an allowed set: a reference that it created replays as a frame of no Program in the set, and a
+# Program created after it was deleted is not in the set
+{
+    Program x(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+    x.setExecMode(Modes{mode});
+    x.importFunction("svc5");
+    x.parse("%modern\ncode sub t_ref5() { return \\svc5(); }\nauto sub t_call(code c) { return c(); }", "x");
+    A5 = SandboxManager::createHostAttestation(x);
+    code xr = x.callFunction("t_ref5");
+    results."deleted-allowed-before" = x.callFunction("t_call", \svc5());
+    results."deleted-allowed-ref-before" = xr();
+    # a host closure that the allowed Program had the host create for it
+    code xc = x.callFunction("t_call", \svc5_make());
+    results."deleted-allowed-closure-before" = xc();
+    delete x;
+    # a reference to an imported function keeps the deleted Program, and its call fails
+    try {
+        results."deleted-allowed-ref-replay" = xr();
+    } catch (hash<ExceptionInfo> ex) {
+        results."deleted-allowed-ref-replay" = ex.err;
+    }
+    results."deleted-allowed-closure-replay" = xc();
+    results."deleted-allowed-closure-replay-thread" = svc_thread(xc);
+    Program y = tenant(0, NOTHING, mode);
+    results."deleted-allowed-new-program" = y.callFunction("t_call", \svc5());
 }
 
 # identity: an unrestricted tenant in the allowed set of the second attestation only
@@ -377,6 +474,14 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, False);
     results."embedder-unmarked" = sprintf("attested=%y", h.result);
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
+    # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so
+    # never marked, whatever the origin of the code that started it
+    results."embedder-mark-library-thread" = call_function("dbg_attest_mark_library_thread_clean");
+    {
+        Program p = tenant(0, NOTHING, mode);
+        results."embedder-mark-library-thread-tenant" = p.callFunction("t_call",
+            auto sub () { return call_function("dbg_attest_mark_library_thread_clean"); });
+    }
 }
 %endif
 

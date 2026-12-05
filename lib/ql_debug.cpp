@@ -143,6 +143,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QC_HostAttestation.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -47859,7 +47860,7 @@ static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, Runtim
 //! Returns the facts of the current thread's origin (qore_get_thread_origin_facts(); qore#8256, qore#8257)
 static QoreValue f_dbg_thread_origin_facts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreThreadOriginFacts facts;
-    qore_get_thread_origin_facts(facts);
+    qore_get_thread_origin_facts(facts, true);
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("untrusted_context", facts.untrusted_context, xsink);
     h->setKeyValue("restricted_context", facts.restricted_context, xsink);
@@ -47887,7 +47888,7 @@ static QoreValue f_dbg_thread_origin_facts_inherited(const QoreListNode* params,
         QoreSandboxContext ctx(false);
         ctx.manager = qore_program_private::get(**pgm)->getSandboxManagerRef();
         QoreInheritedSandboxHelper helper(&ctx);
-        qore_get_thread_origin_facts(facts);
+        qore_get_thread_origin_facts(facts, true);
         helper.reset();
     }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -47896,6 +47897,55 @@ static QoreValue f_dbg_thread_origin_facts_inherited(const QoreListNode* params,
     h->setKeyValue("caller_restrictions", !!facts.caller_restrictions, xsink);
     h->setKeyValue("under_barrier", facts.under_barrier, xsink);
     return h.release();
+}
+
+namespace {
+struct DbgLibraryThreadMark {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    bool done = false;
+    int rc = -2;
+};
+
+void dbg_library_thread_mark(ExceptionSink* xsink, void* arg) {
+    DbgLibraryThreadMark* m = static_cast<DbgLibraryThreadMark*>(arg);
+    // before any Qore code runs on the thread
+    const int rc = qore_embedder_mark_thread_clean();
+    AutoLocker al(m->lock);
+    m->rc = rc;
+    m->done = true;
+    m->cond.signal();
+}
+}
+
+//! Returns the result of qore_embedder_mark_thread_clean() called on a thread that the library starts with
+//! q_start_thread() for the calling code, before any Qore code runs on it: always refused (qore#8257)
+static QoreValue f_dbg_attest_mark_library_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    DbgLibraryThreadMark m;
+    if (q_start_thread(xsink, dbg_library_thread_mark, &m) < 0) {
+        return QoreValue();
+    }
+    AutoLocker al(m.lock);
+    while (!m.done) {
+        m.cond.wait(m.lock);
+    }
+    return m.rc;
+}
+
+//! Makes the next creation of a host attestation call code at a stage of the creation (qore#8257)
+/** See qore_dbg_attest_set_creation_hook(); a stage of -1 or no code removes the hook
+*/
+static QoreValue f_dbg_attest_set_creation_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int stage = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreValue c = get_param_value(params, 1);
+    if (stage < QACS_INDEX_RESERVED || stage > QACS_MASKS_SET || c.isNothing()) {
+        qore_dbg_attest_set_creation_hook(-1, nullptr, xsink);
+        return QoreValue();
+    }
+    qore_dbg_attest_set_creation_hook(stage, c.get<const ResolvedCallReferenceNode>(), xsink);
+    return QoreValue();
 }
 
 //! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
@@ -48995,6 +49045,11 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
     qns.addBuiltinVariant("dbg_attest_mark_current_thread_clean", f_dbg_attest_mark_current_thread_clean,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_attest_mark_library_thread_clean", f_dbg_attest_mark_library_thread_clean,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_attest_set_creation_hook", f_dbg_attest_set_creation_hook,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_thread_origin_facts_inherited", f_dbg_thread_origin_facts_inherited, QCF_NO_FLAGS,

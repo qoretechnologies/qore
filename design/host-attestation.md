@@ -24,7 +24,10 @@ supplied.  `HostAttestation` answers that question and fails closed on anything 
 
 The whole chain is walked; grants, capability frames, policy barriers and task scopes are transparent.  The walk
 (`qore_walk_call_chain()` in `lib/thread.cpp`) allocates nothing and runs only when it is asked, or at a capture once an
-attestation exists.
+attestation exists.  It takes one lock: for a provenance frame that records a creator Program
+(`QoreSandboxContext::attest_creator_id`), it looks up that Program's current mask by ID under the read lock of the
+Program map (`qore_program_private::getAttestationMaskById()`); the write sections of that lock run no Qore code, so the
+walk cannot deadlock on it.
 
 ## Recorded state
 
@@ -51,20 +54,46 @@ attestation exists.
 - `qore_program_private::attestation_mask`: bit k is set for the Programs of attestation k's allowed set when it is
   created.  Indices are never reused (at most 64 attestations per process), so a capture made for one attestation
   never matches another, and a deleted Program in an allowed set is inert (Program IDs are never reused either).
+- The creation (`qore_create_host_attestation_object()` in `lib/QC_HostAttestation.qpp`) reserves the index, makes the
+  lookup of call references count the flag of an unclean origin (below), sets the bits of the allowed Programs, and
+  only then sets `qore_host_attestation_used`, so that a capture that sees the flag sees the masks.  The creator must be
+  host code on a known chain free of untrusted code; once an attestation exists, it must also be attested by an
+  existing one (its owner, on a chain clean for its allowed set: `qore_host_attestation_owner` keeps the owner of each
+  index), so that a tenant, also an unrestricted Program outside every allowed set, cannot use up the 64 indices.  A
+  tenant that runs before the host creates its first attestation can create the first one itself: the host creates its
+  attestation before it runs tenant code, which the API docs require.
+- The debug hook `dbg_attest_set_creation_hook()` runs code at a stage of the next creation (after the index is
+  reserved, after the lookup counts the flag, after the masks are set), on the creating thread, so that the tests
+  create closures and references between the steps of the creation deterministically.
 
 ## The call-reference and closure tag
 
-A closure or call reference to code of a Program that is not a module's and is not untrusted itself (whose frame would
-show when it runs) is tagged when untrusted code creates it, or when code creates it on a thread whose chain origin is
-not clean.  The tag is a provenance context with only `QoreSandboxContext::attest_untrusted` set, in the provenance
-registry of call references (`lib/CallReferenceNode.cpp`); it is set in `qore_capture_call_reference_origin()`, which
-the run-time constructors of every call reference and closure call in every execution mode.  When a tagged value is
-called, the existing call path pushes its provenance frame, which the walk counts; the other rules see a context that
-restricts nothing (`QoreSandboxContext::isAttestTagOnly()`).  Values without a tag pay nothing per call; a tagged value
-takes the generic call path.  The tag is not gated on an attestation existing, only on restricted or sandboxed code
-having existed in the process (`qore_program_restrictions_seen`, `qore_sandboxed_code_present`).  Copies of a value
-share its node; the bindings of `SandboxManager::bindCall()` and the capabilities keep the tag of the callback or of a
-binding that they unwrap.  `HostAttestation::untrusted()` returns a binding with the tag.
+A closure or call reference to code of a Program that is not a module's carries the tag
+(`QoreSandboxContext::attest_untrusted`) when the host attestation's walk must not attest the code that calls it.  The
+decision is made at creation, in `qore_capture_call_reference_origin()`, which the run-time constructors of every call
+reference and closure call in every execution mode; it has two legs:
+
+- Created by untrusted code (and the code is not untrusted itself, whose frame would show when it runs): a provenance
+  context with only the tag, in the provenance registry of call references (`lib/CallReferenceNode.cpp`).  Only once
+  restricted or sandboxed code existed in the process (`qore_program_restrictions_seen`,
+  `qore_sandboxed_code_present`), which no untrusted creator can precede.  Such values take the generic call path.
+- Created on a thread whose chain origin is not clean (before the first attestation, every thread but the main thread
+  and the threads that the embedding application marked): a flag in the node itself (`attest_unclean_origin` in
+  `ResolvedCallReferenceNodeIntern` and in `QoreClosureBase`, internal classes whose layout no module sees; the public
+  `ResolvedCallReferenceNode` is not changed), set whether or not an attestation or restricted code exists.  It costs
+  one load of the thread's origin and a byte at creation; the creation records nothing, takes no lock and allocates
+  nothing.  The provenance lookup (`qore_get_call_reference_provenance()`) turns the flag into the tag only once an
+  attestation exists: the first creation sets the top bit of the registry's entry count
+  (`qore_call_reference_provenance_note_attestation()`), so that until then a call of a flagged value tests the same
+  count as any other and takes the fast path.  Once an attestation exists, the lookup returns the context recorded for
+  the value with the tag set (monotonic, an atomic flag), or, for a value without one, a shared never-destroyed context
+  with only the tag; a flagged value then takes the generic call path.
+
+When a tagged value is called, the existing call path pushes its provenance frame, which the walk counts; the other
+rules see a context that restricts nothing (`QoreSandboxContext::isAttestTagOnly()`).  Copies of a value share its
+node; the bindings of `SandboxManager::bindCall()` and the capabilities keep the tag or the flag of the callback or of a
+binding that they unwrap (a binding of a flagged value gets the tag in the registry, as a binding has no flag of its
+own).  `HostAttestation::untrusted()` returns a binding with the tag.
 
 For identity, a reference to the code of a Program that is in an allowed set records, besides, the Program whose code
 created it when that Program is not in every allowed set that the code's Program is in
@@ -72,7 +101,9 @@ created it when that Program is not in every allowed set that the code's Program
 origin mask of the creating thread when that mask lacks bits of the code's Program's mask
 (`QoreSandboxContext::attest_origin_mask`): a reference that an unrestricted Program outside the allowed set created to
 the host's code, or a host closure created on a thread that such a Program started, is not attested when the host calls
-it.  The masks are 0 until an attestation exists, so before that this costs a load and a branch per creation.
+it.  This leg is computed only once an attestation exists (`qore_host_attestation_used` is tested first) and only for a
+value created on a thread whose origin is clean (on another thread the flag above decides), so before the first
+attestation it costs one load and a branch per creation.
 
 ## Foreign-language code
 
@@ -80,6 +111,32 @@ The language modules (python, jni, v8) push a `QoreExternalStackLocation` when t
 library counts those stack locations per thread (`ThreadData::external_stack_frames`), and the walk fails closed while
 one is on the thread.  `QoreForeignRuntimeFrameHelper` lets a module mark foreign code on the stack while Qore calls
 into it, with the Program that defined the code (then counted as a frame of that Program) or none (fails closed).
+
+The language modules are built from other repositories, so the tests of this repository stand in for them with debug
+hooks of a debug build that use the same C++ API: `dbg_attest_call_with_external_frame()` (a
+`QoreExternalStackLocation` around a call of Qore code) and `dbg_attest_call_with_foreign_runtime_frame()` (a
+`QoreForeignRuntimeFrameHelper` with the Program given, or none); `dbg_attest_embedder_thread()`,
+`dbg_attest_mark_current_thread_clean()` and `dbg_attest_mark_library_thread_clean()` stand in for an embedding
+application's foreign threads and `qore_embedder_mark_thread_clean()`.
+
+## Tests
+
+`examples/test/qore/security/host-attestation.qtest` runs three workers in each execution mode, on the IR tier and as
+programs compiled with qcc:
+
+- `host-attestation-worker.q`: the host's own code and each kind of tenant (restricted by its options, sandboxed by a
+  restricting or a trusting sandbox, unrestricted outside the allowed set) reaching a service directly, through library
+  code, threads, tasks, timers and services of the host; replays of closures, call references, method references,
+  bindings, snapshots, references kept in global variables, thread-local data and exception arguments; objects and
+  destructors; held and captured attestations; a deleted Program of an allowed set; the cap and the creator rule;
+  foreign-language frames and embedder threads (debug hooks).
+- `host-attestation-unrestricted-worker.q`: a process in which no restricted or sandboxed code ever exists, with host
+  closures and references created before the attestation, at each stage of its creation
+  (`dbg_attest_set_creation_hook()`) and after it.
+- `host-attestation-paths-worker.q`: asynchronous I/O completions, code of a tenant that runs in another Program
+  (qore#7202), module initialization (and its barrier, also unrecorded), a call site that could not be recorded,
+  destructors of objects in cycles, a debugger's callbacks, a Program that a library module creates from a tenant's
+  code, and a child process.
 
 ## Known gaps
 
@@ -93,6 +150,14 @@ into it, with the Program that defined the code (then counted as a frame of that
   as a walk at every creation would cost the closure-creation path; hosts use `untrusted()` or `capture()`/`runWith()`.
 - A reference that an unrestricted Program outside the allowed set creates to library module or builtin code records
   nothing of its creator.
-- The not-clean-thread leg of the tag is not gated on an attestation existing (only on restricted or sandboxed code
-  having existed): before the first attestation every thread but the main thread is unknown, so a process with
-  restricted code tags the closures and references that host code creates on other threads.
+- A call of a closure or call reference that started before the first attestation existed is not checked again when
+  the attestation is created: the lookup that applies the tag of a flagged value is made when the call starts.  The
+  host creates its attestation before it runs tenant code (the creation-first rule of the API docs).
+- `HostAttestation::capture()` does not require the calling code to be attested, as the design of the broker had it:
+  a host-owned queue that serves any caller captures for every item, and the snapshot of a caller that is not attested
+  replays as not attested (fails closed); raising an exception instead would make every such queue test the caller
+  first.  `runWith()` requires an attested caller.
+- `qore_embedder_mark_thread_clean()` is an exported function of an installed header: the library refuses it on a
+  thread that it started (not a foreign thread) or whose origin is known already, but cannot keep native code that
+  ignores the rule that binary modules must not call it from calling it; native code that is hostile to the host is out
+  of the threat model.

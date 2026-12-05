@@ -41,6 +41,35 @@ public sub clear_listeners() {
     Listeners::list = ();
 }
 
+#! a library class whose method calls the code that it is given
+public class Runner {
+    auto run(code c) {
+        return c();
+    }
+}
+
+#! library code that creates an object of a library class
+public Runner sub make_runner() {
+    return new Runner();
+}
+
+#! library code that creates a host attestation: always refused, as module code is never an attestation's owner
+public string sub create_attestation() {
+    try {
+        SandboxManager::createHostAttestation();
+        return "created";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! creates a Program from the code that it is given and calls its run() function with the code reference
+public auto sub run_program(string code, code c) {
+    Program p(PO_NEW_STYLE);
+    p.parse(code, "module-program");
+    return p.callFunction("run", c);
+}
+
 #! runs the code on a thread that the module starts
 public auto sub call_in_background(code c) {
     Queue q();

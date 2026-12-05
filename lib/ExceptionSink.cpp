@@ -1376,7 +1376,8 @@ public:
     }
 
     DLLLOCAL ~qore_external_runtime_stack_location_helper_priv() {
-        // the thread that counted the frame, also if the helper is destroyed on another one
+        // on the thread that counted the frame: the base class restores the stack location of the current thread, so
+        // the helper is destroyed on the thread that created it (see qore_thread_external_frame_leave())
         qore_thread_external_frame_leave(frame_td);
     }
 

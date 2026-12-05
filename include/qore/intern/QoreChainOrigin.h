@@ -163,6 +163,8 @@ DLLLOCAL QoreChainOrigin qore_thread_chain_origin();
 */
 DLLLOCAL ThreadData* qore_thread_external_frame_enter();
 //! uncounts a stack location of an external module that qore_thread_external_frame_enter() counted (qore#8257)
+/** Called on the thread that counted it (asserted); on another thread it does nothing (the count stays: fails closed)
+*/
 DLLLOCAL void qore_thread_external_frame_leave(ThreadData* td);
 
 //! returns 0 if the code that calls it is the code of the Program with the ID \a owner_id and the chain is clean
@@ -184,7 +186,8 @@ class ResolvedCallReferenceNode;
 
 //! returns a new call reference that calls \a callback and carries the host attestation's tag: the code that it
 //! runs is never attested (HostAttestation::untrusted(), qore#8257)
-DLLLOCAL ResolvedCallReferenceNode* qore_make_attest_untrusted_call(const ResolvedCallReferenceNode* callback);
+DLLLOCAL ResolvedCallReferenceNode* qore_make_attest_untrusted_call(const ResolvedCallReferenceNode* callback,
+    ExceptionSink* xsink);
 
 //! returns true if a call reference or closure carries the host attestation's tag (qore#8257)
 DLLLOCAL bool qore_call_reference_is_attest_untrusted(const ResolvedCallReferenceNode* ref);

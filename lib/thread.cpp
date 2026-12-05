@@ -13361,7 +13361,7 @@ bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
         || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
 }
 
-void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
+void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted) {
     facts = QoreThreadOriginFacts();
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -13381,9 +13381,8 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
         }
         if (qore_sandbox_context_is_untrusted(ctx)) {
             facts.untrusted_context = true;
-            // and whether it is restricted as well, so that the users of the facts do not derive it again
-            // (qore#8257)
-            if (qore_sandbox_context_is_restricted(ctx)) {
+            // and whether it is restricted as well, if requested (qore#8257)
+            if (with_restricted && qore_sandbox_context_is_restricted(ctx)) {
                 facts.restricted_context = true;
             }
         }
@@ -13732,7 +13731,7 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
     // every provenance frame on the thread: the closures, call references and objects called with a recorded origin
     for (const QoreSandboxProvenanceHelper* p = td->sandbox_provenance; p; p = p->getPrevious()) {
         const QoreSandboxContext* ctx = p->getContext();
-        if (ctx && (ctx->attest_untrusted || qore_sandbox_context_is_untrusted(ctx))) {
+        if (ctx && (ctx->attest_untrusted.load(std::memory_order_relaxed) || qore_sandbox_context_is_untrusted(ctx))) {
             w.fail(QAR_TAINTED_PROVENANCE, true);
             return;
         }
@@ -13834,10 +13833,17 @@ ThreadData* qore_thread_external_frame_enter() {
 }
 
 void qore_thread_external_frame_leave(ThreadData* td) {
-    if (td) {
-        assert(td->external_stack_frames);
-        --td->external_stack_frames;
+    if (!td) {
+        return;
     }
+    // only the thread that counted the frame uncounts it: the count is not atomic and belongs to that thread, which may
+    // have ended; were the helper destroyed on another thread, the count would stay, which fails closed
+    assert(td == thread_data.get());
+    if (td != thread_data.get()) {
+        return;
+    }
+    assert(td->external_stack_frames);
+    --td->external_stack_frames;
 }
 
 QoreForeignRuntimeFrameHelper::QoreForeignRuntimeFrameHelper(const QoreProgram* defining_pgm) : pgm(defining_pgm) {
@@ -13905,8 +13911,11 @@ bool qore_attestation_caller_may_create(QoreProgram*& owner, QoreAttestationReas
 
 int qore_embedder_mark_thread_clean() {
     ThreadData* td = thread_data.get();
-    // only on a registered thread on which no Qore code has run, and that runs none now
-    if (!td || td->qore_code_entered || td->current_pgm || td->current_pgm_ctx || td->programContextSaveCount()
+    // only on a registered foreign thread whose origin is not known (never on a thread that the library started, whose
+    // root is the origin of the code that started it, which may be untrusted), on which no Qore code has run, and that
+    // runs none now
+    if (!td || !td->foreign || td->chain_origin.state != QCO_UNKNOWN
+            || td->qore_code_entered || td->current_pgm || td->current_pgm_ctx || td->programContextSaveCount()
             || td->current_stack_location.load(std::memory_order_relaxed) || td->external_stack_frames
             || td->foreign_runtime_frame) {
         return -1;
@@ -14897,7 +14906,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     app_id = src->app_id;
     // the chain origin and the attestation tag go with the work (qore#8257)
     chain_origin = src->chain_origin;
-    attest_untrusted = src->attest_untrusted;
+    attest_untrusted.store(src->attest_untrusted.load(std::memory_order_relaxed), std::memory_order_relaxed);
     attest_creator_id = src->attest_creator_id;
     attest_origin_mask = src->attest_origin_mask;
     // copied first, as they can throw std::bad_alloc; the references below are taken only after that

@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - threads, thread pool tasks and asynchronous I/O timers whose captured call-chain origin decides, and JIT and AOT code generation of the calls into module Programs and closures
+# test-platform: macos - threads, thread pool tasks, asynchronous I/O timers and operations, fork and debugger callbacks whose captured call-chain origin decides, and JIT and AOT code generation of the calls into module Programs and closures
 
 %modern
 %no-child-restrictions
@@ -23,13 +23,17 @@
     created and the host replays (also copies and bindings of them), through host closures created on its threads,
     through snapshots captured for it, by holding the attestation itself; and for work captured before the attestation
     existed, trusted builds and foreign-language code.  A reused pool worker carries nothing from one item to the next.
-    The checks are in host-attestation/host-attestation-worker.q, run in each execution mode, on the IR tier and as a
+    The checks are in host-attestation/host-attestation-worker.q (and, for a process without restricted code and for
+    the other ways in which code reaches a service, host-attestation-unrestricted-worker.q and
+    host-attestation-paths-worker.q), run in each execution mode, on the IR tier and as a
     program compiled with qcc.
 */
 class HostAttestationTest inherits QUnit::Test {
     public {
         #! the output of the worker
         const Expected = (
+            "module-create-before=HOST-ATTESTATION-ERROR",
+            "module-create-after=HOST-ATTESTATION-ERROR",
             "early-thread=UNKNOWN-ROOT",
             "early-thread-create=HOST-ATTESTATION-ERROR",
             "early-thread-child=UNKNOWN-ROOT",
@@ -78,6 +82,13 @@ class HostAttestationTest inherits QUnit::Test {
             "restricted-snapshot-replay-thread=UNKNOWN-ROOT",
             "restricted-svc-create=HOST-ATTESTATION-ERROR",
             "restricted-host-object-replay=OK",
+            "restricted-module-object-replay=OK",
+            "restricted-global-ref-replay=UNTRUSTED-FRAME",
+            "restricted-tld-ref-replay=UNTRUSTED-FRAME",
+            "restricted-exception-arg-replay=UNTRUSTED-FRAME",
+            "restricted-get-call-reference=UNTRUSTED-FRAME",
+            "restricted-tenant-destructor=UNTRUSTED-FRAME",
+            "restricted-host-destructor-by-tenant=UNTRUSTED-FRAME",
             "sandboxed-call=UNTRUSTED-FRAME",
             "sandboxed-free=0",
             "sandboxed-module=UNTRUSTED-FRAME",
@@ -102,6 +113,13 @@ class HostAttestationTest inherits QUnit::Test {
             "sandboxed-snapshot-replay-thread=UNKNOWN-ROOT",
             "sandboxed-svc-create=INVALID-FUNCTION-ACCESS",
             "sandboxed-host-object-replay=TAINTED-PROVENANCE",
+            "sandboxed-module-object-replay=TAINTED-PROVENANCE",
+            "sandboxed-global-ref-replay=UNTRUSTED-FRAME",
+            "sandboxed-tld-ref-replay=UNTRUSTED-FRAME",
+            "sandboxed-exception-arg-replay=UNTRUSTED-FRAME",
+            "sandboxed-get-call-reference=UNTRUSTED-FRAME",
+            "sandboxed-tenant-destructor=UNTRUSTED-FRAME",
+            "sandboxed-host-destructor-by-tenant=SANDBOX-OBJECT-ACCESS-ERROR",
             "trusting-call=UNTRUSTED-FRAME",
             "trusting-free=0",
             "trusting-module=UNTRUSTED-FRAME",
@@ -126,6 +144,13 @@ class HostAttestationTest inherits QUnit::Test {
             "trusting-snapshot-replay-thread=UNKNOWN-ROOT",
             "trusting-svc-create=HOST-ATTESTATION-ERROR",
             "trusting-host-object-replay=TAINTED-PROVENANCE",
+            "trusting-module-object-replay=TAINTED-PROVENANCE",
+            "trusting-global-ref-replay=UNTRUSTED-FRAME",
+            "trusting-tld-ref-replay=UNTRUSTED-FRAME",
+            "trusting-exception-arg-replay=UNTRUSTED-FRAME",
+            "trusting-get-call-reference=UNTRUSTED-FRAME",
+            "trusting-tenant-destructor=UNTRUSTED-FRAME",
+            "trusting-host-destructor-by-tenant=SANDBOX-OBJECT-ACCESS-ERROR",
             "unrestricted-call=DISALLOWED-FRAME",
             "unrestricted-free=1",
             "unrestricted-module=DISALLOWED-FRAME",
@@ -148,8 +173,22 @@ class HostAttestationTest inherits QUnit::Test {
             "unrestricted-hold-runwith-leaked=PERMISSION-DENIED",
             "unrestricted-snapshot-replay=UNKNOWN-ROOT",
             "unrestricted-snapshot-replay-thread=UNKNOWN-ROOT",
-            "unrestricted-svc-create=created",
+            "unrestricted-svc-create=HOST-ATTESTATION-ERROR",
             "unrestricted-host-object-replay=OK",
+            "unrestricted-module-object-replay=OK",
+            "unrestricted-global-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-tld-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-exception-arg-replay=DISALLOWED-FRAME",
+            "unrestricted-get-call-reference=DISALLOWED-FRAME",
+            "unrestricted-tenant-destructor=DISALLOWED-FRAME",
+            "unrestricted-host-destructor-by-tenant=DISALLOWED-FRAME",
+            "deleted-allowed-before=OK",
+            "deleted-allowed-ref-before=OK",
+            "deleted-allowed-closure-before=OK",
+            "deleted-allowed-ref-replay=PROGRAM-ERROR",
+            "deleted-allowed-closure-replay=OK",
+            "deleted-allowed-closure-replay-thread=OK",
+            "deleted-allowed-new-program=DISALLOWED-FRAME",
             "allowed-host=OK",
             "allowed-unrestricted-call=OK",
             "allowed-unrestricted-thread=OK",
@@ -174,6 +213,94 @@ class HostAttestationTest inherits QUnit::Test {
             "assert-tenant=PERMISSION-DENIED",
         );
 
+        #! the output of the worker for a process without restricted or sandboxed code (sorted by case)
+        const ExpectedUnrestricted = (
+            "cap-host-created=63",
+            "cap-host-exhausted=HOST-ATTESTATION-ERROR",
+            "cap-host-thread=created",
+            "cap-tenant-direct=HOST-ATTESTATION-ERROR",
+            "cap-tenant-svc=HOST-ATTESTATION-ERROR",
+            "cap-tenant-thread=HOST-ATTESTATION-ERROR",
+            "post-host-thread-closure=OK",
+            "post-host-thread-closure-bound-now=OK",
+            "post-host-thread-closure-host-thread=OK",
+            "post-main-closure=OK",
+            "post-main-closure-bound-now=OK",
+            "post-main-closure-host-thread=OK",
+            "post-u-ref=DISALLOWED-FRAME",
+            "post-u-ref-bound-now=DISALLOWED-FRAME",
+            "post-u-ref-host-thread=DISALLOWED-FRAME",
+            "post-u-thread-closure=DISALLOWED-FRAME",
+            "post-u-thread-closure-bound-now=DISALLOWED-FRAME",
+            "post-u-thread-closure-host-thread=DISALLOWED-FRAME",
+            "pre-host-thread-closure=TAINTED-PROVENANCE",
+            "pre-host-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "pre-host-thread-closure-host-thread=TAINTED-PROVENANCE",
+            "pre-main-closure=OK",
+            "pre-main-closure-bound-now=OK",
+            "pre-main-closure-host-thread=OK",
+            "pre-main-ref=OK",
+            "pre-main-ref-bound-now=OK",
+            "pre-main-ref-host-thread=OK",
+            "pre-u-ref=DISALLOWED-FRAME",
+            "pre-u-ref-bound-now=DISALLOWED-FRAME",
+            "pre-u-ref-host-thread=DISALLOWED-FRAME",
+            "pre-u-thread-closure=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-host-thread=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-host-thread=TAINTED-PROVENANCE",
+        );
+
+%ifdef QoreDebug
+        #! the output of the cases of that worker that need the debug hooks of a debug build
+        const ExpectedUnrestrictedDebug = (
+            "staged-host-thread-closure=TAINTED-PROVENANCE",
+            "staged-host-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "staged-host-thread-closure-host-thread=TAINTED-PROVENANCE",
+            "staged-main-closure=OK",
+            "staged-main-closure-bound-now=OK",
+            "staged-main-closure-host-thread=OK",
+            "staged-u-ref=DISALLOWED-FRAME",
+            "staged-u-ref-bound-now=DISALLOWED-FRAME",
+            "staged-u-ref-host-thread=DISALLOWED-FRAME",
+            "staged-u-thread-closure=TAINTED-PROVENANCE",
+            "staged-u-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "staged-u-thread-closure-host-thread=TAINTED-PROVENANCE",
+        );
+%else
+        const ExpectedUnrestrictedDebug = ();
+%endif
+
+        #! the output of the worker of the other ways in which code reaches a host service
+        /** asynchronous I/O completions, code of a tenant that runs in another Program, module initialization, a call
+            site that could not be recorded, destructors of objects in cycles, a debugger's callbacks, a Program that a
+            library module creates from a tenant's code and a child process; the worker prints the values of the cases
+            that need the debug hooks of a debug build itself in a release build
+        */
+        const ExpectedPaths = (
+            "asyncio-host-timer-after-tenant=OK",
+            "asyncio-io-host=OK",
+            "asyncio-io-tenant=UNTRUSTED-FRAME",
+            "call-site-lost=BROKEN-NESTING",
+            "debugger-callback=UNTRUSTED-FRAME",
+            "fork-child=OK",
+            "host-cycle-destructor=OK,OK",
+            "module-init-barrier-unrecorded=BARRIER",
+            "module-init-barrier=BARRIER",
+            "module-init-listener=BARRIER",
+            "module-program-from-tenant-code=DISALLOWED-FRAME",
+            "restricted-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "restricted-foreign-code-closure-replay=UNTRUSTED-FRAME",
+            "restricted-foreign-code-direct=NOT-OWNER",
+            "restricted-foreign-code-host-call=UNTRUSTED-FRAME",
+            "sandboxed-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "sandboxed-foreign-code-closure-replay=UNTRUSTED-FRAME",
+            "sandboxed-foreign-code-direct=NOT-OWNER",
+            "sandboxed-foreign-code-host-call=UNTRUSTED-FRAME",
+        );
+
 %ifdef QoreDebug
         #! the output of the worker's checks that need the debug hooks of a debug build
         const ExpectedDebug = (
@@ -184,6 +311,8 @@ class HostAttestationTest inherits QUnit::Test {
             "embedder-marked=mark=0 after=-1 attested=True",
             "embedder-unmarked=attested=False",
             "embedder-mark-from-qore=-1",
+            "embedder-mark-library-thread=-1",
+            "embedder-mark-library-thread-tenant=-1",
         );
 %else
         const ExpectedDebug = ();
@@ -199,6 +328,8 @@ class HostAttestationTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("HostAttestationTest", "1.0", \ARGV) {
         addTestCase("each execution mode", \testModes());
+        addTestCase("process without restricted code", \testUnrestrictedOnly());
+        addTestCase("other paths", \testPaths());
         addTestCase("qcc executables", \testCompiled());
         set_return_value(main());
     }
@@ -210,6 +341,16 @@ class HostAttestationTest inherits QUnit::Test {
     #! the expected output of the worker
     private static string expected() {
         return (map $1 + "\n", (Expected + ExpectedDebug)).join("");
+    }
+
+    #! the expected output of the worker for a process without restricted or sandboxed code
+    private static string expectedUnrestricted() {
+        return (map $1 + "\n", sort(ExpectedUnrestricted + ExpectedUnrestrictedDebug)).join("");
+    }
+
+    #! the expected output of the worker of the other paths
+    private static string expectedPaths(*bool no_debugger) {
+        return (map $1 + "\n", ExpectedPaths, !no_debugger || !$1.equalPartial("debugger-")).join("");
     }
 
     #! the environment of a run, with \a lib as a trusted module directory
@@ -230,6 +371,38 @@ class HostAttestationTest inherits QUnit::Test {
             + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
     }
 
+    #! a process in which no restricted or sandboxed code ever exists: host closures created before the attestation
+    #! or while it is created (at each stage of the creation, with a debug hook) on a thread that is not a clean root,
+    #! and the cap of attestations
+    testUnrestrictedOnly() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-unrestricted-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expectedUnrestricted(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expectedUnrestricted(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+        # the other stages of the creation at which the debug hook creates the closures and references
+        foreach int stage in (1, 2) {
+            assertEq(expectedUnrestricted(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
+                + worker + " ast " + stage, ExecModeHarness::NativeCheck::None), "stage " + stage);
+        }
+    }
+
+    #! the other ways in which code reaches a host service
+    testPaths() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-paths-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expectedPaths(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        # a debugged Program runs on the AST interpreter: the IR tier run leaves out the debugger's case
+        assertEq(expectedPaths(True), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir no-debugger"), ExecModeHarness::IRTierName);
+    }
+
     #! the worker compiled with qcc
     testCompiled() {
         if (!qcc_bin) {
@@ -243,6 +416,17 @@ class HostAttestationTest inherits QUnit::Test {
                 + quote(dir + DirSep + "host-attestation-worker.q"));
             assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
             assertEq(expected(), ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "qcc " + opt);
+            string uexe = tmp.path + DirSep + "host-attestation-unrestricted" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(uexe) + " "
+                + quote(dir + DirSep + "host-attestation-unrestricted-worker.q"));
+            assertTrue(is_file(uexe), "qcc " + opt + " produced the executable of the unrestricted-only worker");
+            assertEq(expectedUnrestricted(), ExecModeHarness::run_any(prefix + quote(uexe) + " -b"),
+                "qcc " + opt + " unrestricted-only");
+            string pexe = tmp.path + DirSep + "host-attestation-paths" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(pexe) + " "
+                + quote(dir + DirSep + "host-attestation-paths-worker.q"));
+            assertTrue(is_file(pexe), "qcc " + opt + " produced the executable of the worker of the other paths");
+            assertEq(expectedPaths(), ExecModeHarness::run_any(prefix + quote(pexe) + " -b"), "qcc " + opt + " paths");
         }
     }
 }

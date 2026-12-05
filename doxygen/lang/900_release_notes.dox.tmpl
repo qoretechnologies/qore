@@ -1686,8 +1686,9 @@
     <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
 
     @par Fail-Closed Attestation of the Host Context
-    Host services check with @ref Qore::HostAttestation "HostAttestation" that the code that calls them runs for the
-    host, not for restricted code reaching them through modules, threads or callbacks
+    Host services check with @ref Qore::HostAttestation "HostAttestation" (also from C++, \c qore_check_host_attestation())
+    that their caller runs for the host, and with @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode()
+    "SandboxManager::isCallChainFreeOfRestrictedCode()" that no restricted code supplied its call chain
     (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
 
     @par Integer Bit Length and Bit Count

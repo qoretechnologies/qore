@@ -34,11 +34,36 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <atomic>
+#include <mutex>
 
 // the number of host attestations created in the process: the next index (qore#8257)
 static std::atomic<unsigned> qore_host_attestation_count{0};
+
+// the ID of the owner Program of each host attestation by its index, set once it is created; 0 for an index whose
+// creation did not complete (qore#8257)
+static std::atomic<qore_program_id_t> qore_host_attestation_owner[QORE_MAX_HOST_ATTESTATIONS];
+
+// returns true if an attestation that exists attests the calling code, whose Program is owner (qore#8257): once an
+// attestation exists, only code that an existing one attests creates another (the code of its owner on a chain that
+// is clean for its allowed set), so that a tenant cannot use up the indices (an unrestricted Program outside the
+// allowed sets can create the first one only if it runs before the host creates its first)
+static bool qore_attestation_creator_attested(const QoreProgram* owner, QoreAttestationReason& reason) {
+    const qore_program_id_t owner_id = owner->getProgramId();
+    const unsigned count = qore_host_attestation_count.load(std::memory_order_acquire);
+    reason = QAR_NOT_OWNER;
+    for (unsigned i = 0; i < count && i < QORE_MAX_HOST_ATTESTATIONS; ++i) {
+        if (qore_host_attestation_owner[i].load(std::memory_order_acquire) != owner_id) {
+            continue;
+        }
+        if (!qore_attestation_check_intern(static_cast<uint64_t>(1) << i, owner_id, &reason)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 const char* qore_attestation_reason_name(QoreAttestationReason reason) {
     switch (reason) {
@@ -57,6 +82,50 @@ const char* qore_attestation_reason_name(QoreAttestationReason reason) {
     return "UNKNOWN";
 }
 
+#ifdef DEBUG
+namespace {
+// the creation hook (qore_dbg_attest_set_creation_hook()): its stage, or -1, and its code
+std::mutex dbg_creation_hook_lock;
+int dbg_creation_hook_stage = -1;
+ResolvedCallReferenceNode* dbg_creation_hook = nullptr;
+}
+
+void qore_dbg_attest_set_creation_hook(int stage, const ResolvedCallReferenceNode* call, ExceptionSink* xsink) {
+    ResolvedCallReferenceNode* old;
+    {
+        std::lock_guard<std::mutex> lock(dbg_creation_hook_lock);
+        old = dbg_creation_hook;
+        dbg_creation_hook = call ? call->refRefSelf() : nullptr;
+        dbg_creation_hook_stage = call ? stage : -1;
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+}
+
+// runs the creation hook if it is set for stage; returns -1 if it raised an exception
+static int qore_dbg_attest_creation_stage(int stage, ExceptionSink* xsink) {
+    ReferenceHolder<ResolvedCallReferenceNode> call(xsink);
+    {
+        std::lock_guard<std::mutex> lock(dbg_creation_hook_lock);
+        if (dbg_creation_hook_stage != stage) {
+            return 0;
+        }
+        call = dbg_creation_hook;
+        dbg_creation_hook = nullptr;
+        dbg_creation_hook_stage = -1;
+    }
+    ValueHolder rv(call->invoke(nullptr, xsink), xsink);
+    return *xsink ? -1 : 0;
+}
+#define QORE_DBG_ATTEST_CREATION_STAGE(stage) \
+    if (qore_dbg_attest_creation_stage(stage, xsink)) { \
+        return nullptr; \
+    }
+#else
+#define QORE_DBG_ATTEST_CREATION_STAGE(stage)
+#endif
+
 QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted, ExceptionSink* xsink) {
     QoreProgram* owner;
     QoreAttestationReason reason = QAR_OK;
@@ -64,6 +133,15 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
         xsink->raiseException("HOST-ATTESTATION-ERROR", "SandboxManager::createHostAttestation() must be called by "
             "host code that is neither sandboxed nor restricted, on a call chain that is known and free of "
             "untrusted code (reason: %s)", qore_attestation_reason_name(reason));
+        return nullptr;
+    }
+    // once an attestation exists: only code that one attests (qore#8257)
+    if (qore_host_attestation_used.load(std::memory_order_acquire)
+            && !qore_attestation_creator_attested(owner, reason)) {
+        xsink->raiseException("HOST-ATTESTATION-ERROR", "SandboxManager::createHostAttestation(): once a host "
+            "attestation exists, another can be created only by code that an existing host attestation attests (its "
+            "owner, on a call chain that is clean for its allowed set; reason: %s)",
+            qore_attestation_reason_name(reason));
         return nullptr;
     }
     // the allowed set: the owner and the Programs given, by ID, which is never reused
@@ -119,18 +197,32 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
             return nullptr;
         }
     } while (!qore_host_attestation_count.compare_exchange_weak(index, index + 1, std::memory_order_relaxed));
+    QORE_DBG_ATTEST_CREATION_STAGE(QACS_INDEX_RESERVED);
+    // the references and closures created on a thread whose chain origin was not clean carry the tag from now on,
+    // before any Program has the attestation's bit (qore#8257)
+    if (qore_call_reference_provenance_note_attestation()) {
+        // the index stays used: nothing can be attested with it
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    QORE_DBG_ATTEST_CREATION_STAGE(QACS_LOOKUP_NOTED);
     const uint64_t bit = static_cast<uint64_t>(1) << index;
     // the allowed Programs get the attestation's bit before the captures start to compute origins
     for (QoreProgram* pgm : pgms) {
         qore_program_private::get(*pgm)->attestation_mask.fetch_or(bit, std::memory_order_release);
     }
+    QORE_DBG_ATTEST_CREATION_STAGE(QACS_MASKS_SET);
     if (!qore_host_attestation_used.load(std::memory_order_relaxed)) {
         qore_host_attestation_used.store(true, std::memory_order_release);
     }
     QoreHostAttestation* a = nullptr;
     try {
-        a = new QoreHostAttestation(index, allowed[0], std::move(allowed));
-        return new QoreObject(QC_HOSTATTESTATION, getProgram(), a);
+        const qore_program_id_t owner_id = allowed[0];
+        a = new QoreHostAttestation(index, owner_id, std::move(allowed));
+        QoreObject* rv = new QoreObject(QC_HOSTATTESTATION, getProgram(), a);
+        // its owner may create more now
+        qore_host_attestation_owner[index].store(owner_id, std::memory_order_release);
+        return rv;
     } catch (std::bad_alloc&) {
         if (a) {
             a->deref(xsink);
@@ -206,8 +298,10 @@ const QoreHostAttestation* qore_get_host_attestation(const QoreObject* obj) {
 
     @par Rules that the host must follow
     - <b>Create the attestation first</b>, on the main thread, before any worker thread, pool, timer or asynchronous
-      operation is started: work captured before the first attestation existed in the process stays unknown (and so
-      is never attested) for its whole life.
+      operation is started and before any tenant code runs: work captured before the first attestation existed in the
+      process stays unknown (and so is never attested) for its whole life, and so does a closure or call reference that
+      host code created before then on any thread but the main thread.  A call of a closure or call reference that
+      started before the first attestation existed is not checked again when it is created.
     - Host code run under @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"
       (a trusted build) is never attested, as nothing below its barrier is known.
     - Callbacks that the host hands to tenants (registered by them in library registries, observers or appenders)
@@ -325,6 +419,10 @@ string HostAttestation::checkReason() [flags=RET_VALUE_ONLY] {
     A host-owned queue captures when it accepts work and replays the snapshot with runWith() when it runs the work,
     so that work that untrusted code queued is not attested when the host's worker runs it.
 
+    capture() does not require an attested caller, so that a queue that serves any caller captures for every item:
+    the snapshot of a caller that is not attested replays as not attested (fails closed).  runWith() requires an
+    attested caller.
+
     The snapshot is bound to this attestation and holds no Program; it cannot be copied or serialized.
 
     @return the snapshot
@@ -337,8 +435,12 @@ queue.push(<QueueItem>{"snapshot": Attestation.capture(), "work": work});
     @since %Qore 3.0
 */
 HostAttestationSnapshot HostAttestation::capture() {
-    return new QoreObject(QC_HOSTATTESTATIONSNAPSHOT, getProgram(), new QoreHostAttestationSnapshot(a,
-        qore_attestation_snapshot_intern(a->bit(), a->getOwnerId())));
+    ReferenceHolder<QoreHostAttestationSnapshot> s(new QoreHostAttestationSnapshot(a,
+        qore_attestation_snapshot_intern(a->bit(), a->getOwnerId())), xsink);
+    QoreObject* rv = new QoreObject(QC_HOSTATTESTATIONSNAPSHOT, getProgram(), *s);
+    // the object's now
+    s.release();
+    return rv;
 }
 
 //! Runs code with a snapshot of this attestation applied: inside, the code is attested only if the snapshot was
@@ -407,7 +509,7 @@ tenant_api.setCallback(HostAttestation::untrusted(\self.handleEvent()));
     @since %Qore 3.0
 */
 static code HostAttestation::untrusted(code call) [flags=RET_VALUE_ONLY] {
-    return qore_make_attest_untrusted_call(call);
+    return qore_make_attest_untrusted_call(call, xsink);
 }
 
 //! A snapshot of a host attestation, captured with work that a host-owned queue runs later

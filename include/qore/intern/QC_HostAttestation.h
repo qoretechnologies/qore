@@ -35,6 +35,7 @@
 
 #include "qore/intern/QoreChainOrigin.h"
 
+#include <cassert>
 #include <vector>
 
 DLLLOCAL extern qore_classid_t CID_HOSTATTESTATION;
@@ -117,6 +118,26 @@ private:
 
 //! returns the name of a reason code (qore#8257)
 DLLLOCAL const char* qore_attestation_reason_name(QoreAttestationReason reason);
+
+#ifdef DEBUG
+//! The stages of the creation of a host attestation at which a debug hook can run code (qore#8257)
+enum QoreAttestationCreationStage : int {
+    //! the index is reserved; the lookup of references and closures does not count their flag yet
+    QACS_INDEX_RESERVED = 0,
+    //! the lookup counts the flag; no Program has the attestation's bit yet
+    QACS_LOOKUP_NOTED = 1,
+    //! the allowed Programs have the bit; captures do not compute origins yet (qore_host_attestation_used)
+    QACS_MASKS_SET = 2,
+};
+
+//! Makes the next creation of a host attestation call \a call at \a stage on the creating thread (debug builds, for
+//! tests of captures that interleave with the creation; qore#8257)
+/** @param stage a QoreAttestationCreationStage value, or -1 with \a call nullptr to remove the hook
+    @param call the code to call, referenced here; nullptr to remove the hook
+*/
+DLLLOCAL void qore_dbg_attest_set_creation_hook(int stage, const ResolvedCallReferenceNode* call,
+    ExceptionSink* xsink);
+#endif
 
 //! creates a host attestation for the calling code's Program (qore#8257); see SandboxManager::createHostAttestation()
 DLLLOCAL QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted, ExceptionSink* xsink);

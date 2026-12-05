@@ -3816,9 +3816,14 @@ static bool SandboxManager::isImmediateCallerModule(string module) [flags=RET_VA
     set, which cannot be changed.  See @ref Qore::HostAttestation "HostAttestation" for the semantics.
 
     The host must create its attestation first, on the main thread, before it starts any worker thread, pool, timer
-    or asynchronous operation: work captured before the first attestation existed in the process is never attested.
+    or asynchronous operation and before it runs any tenant code: work captured before the first attestation existed in
+    the process is never attested, and neither is a closure or call reference that host code created before then on
+    any thread but the main thread.
 
-    A process can create at most 64 attestations in its lifetime.
+    A process can create at most 64 attestations in its lifetime.  Once one exists, only code that an existing
+    attestation attests (its owner, on a call chain that is clean for its allowed set) can create another, so that
+    tenants cannot use up the attestations of the process; a tenant that runs before the host created its first
+    attestation could create the first one itself, which is why the host creates its attestation first.
 
     @param also_trusted the Programs whose code is allowed on an attested call chain besides the owner's (and library
     module code); a sandboxed or restricted Program in it is never attested all the same
@@ -3827,8 +3832,8 @@ static bool SandboxManager::isImmediateCallerModule(string module) [flags=RET_VA
 
     @throw HOST-ATTESTATION-ERROR the calling code is the code of a module, of a sandboxed or restricted Program, or
     the call chain is not known and free of untrusted code (only the main thread, or a thread or work item captured
-    from an attested chain, qualifies); an element of @p also_trusted is not a Program; or the process created the
-    maximum number of attestations
+    from an attested chain, qualifies); an attestation exists and none attests the calling code; an element of
+    @p also_trusted is not a Program; or the process created the maximum number of attestations
 
     @par Example:
     @code{.py}

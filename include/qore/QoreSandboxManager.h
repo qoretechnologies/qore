@@ -2093,6 +2093,10 @@ DLLEXPORT void* q_sb_realloc(void* ptr, size_t size, ExceptionSink* xsink);
 */
 DLLEXPORT void q_sb_free(void* ptr);
 
+//! defined if the host attestation API is available: QoreAttestationReason, qore_check_call_chain_trusted(),
+//! qore_check_host_attestation(), qore_get_host_attestation() and QoreForeignRuntimeFrameHelper (qore#8257)
+#define _QORE_HAS_HOST_ATTESTATION 1
+
 //! @defgroup host_attestation_reasons Host Attestation Reason Codes
 /** The reasons that qore_check_host_attestation() and qore_check_call_chain_trusted() give for a result (qore#8257);
     for the logs of the host only: a reason names no Program

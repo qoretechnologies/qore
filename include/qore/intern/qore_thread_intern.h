@@ -2013,7 +2013,7 @@ public:
     /** Counted only by the host attestation's walk of the call chain: it restricts nothing and is governed by no
         manager, so the other rules that look at provenance frames are unaffected
     */
-    bool attest_untrusted = false;
+    std::atomic<bool> attest_untrusted{false};
     //! The ID of the Program whose code created a call reference to the code of another Program that is not a
     //! module's, when the creating Program is not in every allowed set of a host attestation that the code's Program
     //! is in, or 0 (qore#8257)
@@ -2031,7 +2031,7 @@ public:
     //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
     //! the attestation treat it as no context
     DLLLOCAL bool isAttestTagOnly() const {
-        return (attest_untrusted || attest_creator_id || ~attest_origin_mask) && !manager && !policy_manager
+        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask) && !manager && !policy_manager
             && !provenance_manager && !provenance_policy_manager
             && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
             && !program_creation.carries();
@@ -2196,7 +2196,8 @@ struct QoreThreadOriginFacts {
     //! true if such a context is also restricted (qore_sandbox_context_is_restricted(), the #7737 classification that
     //! counts only code that a restricting sandbox governs or that runs for restricted code), as opposed to a context
     //! that is only untrusted (code of a sandbox that trusts it with uncontrolled APIs, or that sandboxed code
-    //! captured); implies \a untrusted_context (qore#8257)
+    //! captured); implies \a untrusted_context; computed only on request (see qore_get_thread_origin_facts()), as no
+    //! rule of the library uses it yet (qore#8257)
     bool restricted_context = false;
     //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
     //! it runs (ThreadData::thread_caller_restrictions)
@@ -2207,7 +2208,10 @@ struct QoreThreadOriginFacts {
 };
 
 //! Returns what the current thread runs for below the start of the thread or of its work (qore#8256)
-DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts);
+/** @param with_restricted if true, QoreThreadOriginFacts::restricted_context is computed as well (the debug hooks
+    that report the facts); false otherwise
+*/
+DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted = false);
 
 //! The caller Program of the code that submits work that runs later on another thread (qore#6852)
 /** Captured where a thread is started (the \c background operator, q_start_thread()) or a task is submitted (a
