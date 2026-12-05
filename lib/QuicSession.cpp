@@ -1222,6 +1222,10 @@ QuicSession::~QuicSession() {
     // all sessions; qore_socket_private destroys sessions (via shared_ptr) before itself.
     unregisterFromDispatcher();
 
+    // Release any remaining half-read body InputStreams so they are not left assigned to
+    // the I/O thread after the session is destroyed (qore#8547).
+    cleanupStreamInputStreams();
+
     if (h3_conn_) {
         nghttp3_conn_del(h3_conn_);
         h3_conn_ = nullptr;
@@ -8846,9 +8850,10 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
     bool erased = false;
     for (auto it = stream_input_streams_.begin(); it != stream_input_streams_.end(); ) {
         if (it->second.eof) {
-            if (!it->second.need_reassign) {
+            if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
-                it->second.input_stream->unassignThread(&tmp);
+                it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
             erased = true;
@@ -8872,12 +8877,12 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
     }
 
     // Thread reassignment (first call only)
-    if (info.need_reassign) {
+    if (info.claim_tid < 0) {
         info.input_stream->reassignThread(xsink);
         if (*xsink) {
             return;
         }
-        info.need_reassign = false;
+        info.claim_tid = q_gettid();
     }
 
     // Read one chunk
@@ -8932,17 +8937,23 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
     }
 }
 
-void QuicSession::cleanupStreamInputStreams(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+void QuicSession::cleanupStreamInputStreams() {
+    // Called only from ~QuicSession() when shared_ptr refcount has reached 0; no I/O thread
+    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
+    // that safely releases each stream's thread assignment from any thread (qore#8547).
     for (auto& [stream_id, info] : stream_input_streams_) {
-        if (!info.need_reassign) {
-            info.input_stream->unassignThread(xsink);
+        if (info.claim_tid >= 0) {
+            ExceptionSink tmp;
+            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            info.claim_tid = -1;
+            if (tmp) {
+                tmp.clear();
+            }
         }
     }
     stream_input_streams_.clear();
     bound_bodies_.clear();
     has_active_input_streams_.store(false, std::memory_order_release);
-    updateKeepAliveAfterStreamStateChangeLocked();
 }
 
 bool QuicSession::needsTimedInputStreamPass() const {
