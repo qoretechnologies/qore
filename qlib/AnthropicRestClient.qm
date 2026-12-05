@@ -107,6 +107,18 @@ while (hash<SseMessageInfo> evt = stream.readEvent(5s)) {
 stream.close();
     @endcode
 
+    @section anthropicrestclient_tls_verification TLS Verification
+
+    The clients of this module verify the TLS certificate chain and the host name of their server by default (see
+    @ref restclient_service_tls): with the system's CA certificates, or with a private CA given with the
+    \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option.  An explicit opt-out in the client's own options
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+    \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
+    of a connection, whose default for it is @ref True "True".
+
+    @ref AnthropicRestClient::AnthropicLlmProvider "AnthropicLlmProvider" takes the same TLS options from
+    \c provider_options.
+
     @section AnthropicRestClientRelnotes Release Notes
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
@@ -179,7 +191,7 @@ public class AnthropicRestClientBase {
         rv.headers = hdr;
         # connection-level option for downstream LLM clients; not a REST client option
         remove rv{"chat-model"};
-        return rv;
+        return RestClient::rest_service_tls_options(rv);
     }
 }
 
@@ -268,7 +280,7 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {
                 "https": "anthropic",
             },
-            "options": RestConnection::ConnectionScheme.options + {
+            "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
                     "short_desc": "Anthropic API key for authentication",
@@ -1214,7 +1226,9 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 if (getConfig().protocol.val()) {
                     opts.protocol = getConfig().protocol;
                 }
-                rest_client = new RestClientIo::RestClientIo(opts);
+                # the server's TLS certificate and host name are verified unless provider_options opts out
+                opts += getConfig().provider_options{RestClient::ServiceTlsOptions};
+                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
             }
         }
     }

@@ -98,7 +98,8 @@ public class HuggingFaceInferenceDataProvider inherits HuggingFaceDataProviderCo
             "data": "json",
             "headers": rest.getDefaultHeaders(),
         };
-        inference_rest = new RestClientIo::RestClientIo(opts);
+        # the server's TLS certificate and host name are verified with the system's CA certificates
+        inference_rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 }
 }
