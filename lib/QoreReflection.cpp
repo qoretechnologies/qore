@@ -918,7 +918,14 @@ QoreParseOptions QoreReflectionCaller::getParseOptions() const {
 }
 
 bool QoreReflectionCaller::allowsDomain(int64 domain, const QoreProgram* target, bool* caller_refused) const {
-    if (!qore_parse_options_allow_domain(po, domain)) {
+    // a library module's own code may use the domains that its module declares, also while it runs with the
+    // restrictions of a sandboxed caller, as it may in the language (qore#8643); decided when the check is made, from
+    // the state of the thread, as the caller's options do not record whose code they are; a reflection API that has
+    // entered another Program by then no longer runs with the module's override, so that the relief does not apply
+    // (it fails closed); the options themselves are not relieved: they also decide the caller's access to other
+    // Programs (checkProgramAccess())
+    if (!qore_parse_options_allow_domain(qore_relieve_running_module_code_declared_domains(po, qore_get_thread_data(),
+            pgm), domain)) {
         if (caller_refused) {
             *caller_refused = true;
         }
