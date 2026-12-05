@@ -1919,22 +1919,59 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         }
     }
     bool closure_sig_has_varargs = false;
-    bool closure_needs_extra_args = false;
+    bool closure_synced = false;
+    int64 closure_code_flags = QCF_NO_FLAGS;
+    const char* closure_deprecation_msg = nullptr;
     const bool has_varargs_flags = (ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0;
-    if (!have(has_varargs_flags ? 4 : 3)) {
-        return fail("flags and captures");
+    if (!have(has_varargs_flags ? 2 : 1)) {
+        return fail("flags");
     }
+    auto fail_malformed = [&](const char* msg) -> QoreValue {
+        for (QoreValue& v : defaults) {
+            v.discard(nullptr);
+        }
+        ctx.error = std::string("malformed closure record: ") + msg;
+        ctx.ptr = ctx.end;
+        return QoreValue();
+    };
     if (has_varargs_flags) {
         uint16_t closure_flags = QoreAOTBinaryReader::readU16(ctx.ptr);
-        closure_needs_extra_args = (closure_flags & 0x0001) != 0;
-        closure_sig_has_varargs = (closure_flags & 0x0004) != 0;
+        if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+            return fail_malformed("unknown closure flags");
+        }
+        if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+            return fail_malformed("deprecation message on non-deprecated closure");
+        }
+        if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
+            closure_code_flags |= QCF_USES_EXTRA_ARGS;
+        }
+        closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
+        closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+        if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+            closure_code_flags |= QCF_DEPRECATED;
+        }
+        if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+            if (!have(4)) {
+                return fail("deprecation message");
+            }
+            closure_deprecation_msg = ctx.reader.readStringRef(ctx.ptr);
+            if (!closure_deprecation_msg) {
+                return fail_malformed("invalid deprecation message string ref");
+            }
+        }
     } else {
         bool old_varargs = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
         closure_sig_has_varargs = old_varargs;
-        closure_needs_extra_args = old_varargs;
+        if (old_varargs) {
+            closure_code_flags |= QCF_USES_EXTRA_ARGS;
+        }
     }
 
     // Read captured variable names and parent slot indices
+    if (!have(2)) {
+        return fail("captures");
+    }
     uint16_t num_captured = QoreAOTBinaryReader::readU16(ctx.ptr);
     std::vector<std::string> captured_names(num_captured);
     std::vector<int32_t> captured_parent_slots(num_captured, -1);
@@ -2024,9 +2061,12 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     }
 
     // Construct UserClosureFunction + UserClosureVariant
-    auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr);
+    auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr, closure_synced, closure_code_flags);
     auto* closure_variant = static_cast<UserClosureVariant*>(
         const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
+    if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
+        closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+    }
     UserSignature* closure_sig = closure_variant->getUserSignature();
     closure_sig->enclosing_signature = closure_type_param_owner;
     closure_sig->setupFromAOTMetadata(
@@ -2038,9 +2078,6 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
         std::vector<uint8_t>(), ctx.local_owner_pgm);
     closure_variant->setAOTBlockLocation(closure_loc);
-    if (closure_needs_extra_args) {
-        closure_variant->setFlag(QCF_USES_EXTRA_ARGS);
-    }
 
     // Build enclosing locals map for IR deserialization
     std::unordered_map<std::string, LocalVar*> enclosing_locals;

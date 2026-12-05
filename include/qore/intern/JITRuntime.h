@@ -850,6 +850,13 @@ uint64_t qore_rt_list_index_dynamic(uint64_t left, uint64_t right, int32_t strin
 //! Generic unary op: delegates to QoreIRInterpreter::evalUnary()
 uint64_t qore_rt_unary_op(int opcode, uint64_t operand, ExceptionSink* xsink);
 
+//! Pins the member that a direct call of a method the parser did not resolve calls (PinMemberCallTarget, qore#8419)
+/** @param receiver the receiver of the call
+    @param name the name of the method, a constant that the call site holds
+    @return an owned value: the receiver itself, or a pinned call of the member holding code
+*/
+uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name, ExceptionSink* xsink);
+
 //! Generic expression op: delegates to QoreIRInterpreter::evalExpr()
 uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink);
 
@@ -2745,6 +2752,11 @@ uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
 //! Direct function call — resolved at parse time, bypasses dynamic_cast chain and AST node copy.
 //! Calls QoreFunction::evalFunctionTmpArgs() directly.
 uint64_t qore_rt_call_function_direct(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+    QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
+
+//! qore_rt_call_function_direct() for a call of 1 to LIST_PAD arguments, which the JIT emits when it knows the number:
+//! the call takes one of the thread's spare argument lists without testing it (qore#8056)
+uint64_t qore_rt_call_function_direct_small(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
     QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
 
 //! Calls a resolved function after prepending a pseudo-call base to its pre-evaluated arguments.

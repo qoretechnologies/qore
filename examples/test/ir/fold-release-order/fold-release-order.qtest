@@ -75,6 +75,20 @@
     over lists, typed lists and a select, the first element as the accumulator, chains of Phis, Phis that can give
     either value, temporaries of the expression and nested foldrs.
 
+    issue #8075: on the normal path, a fold whose expression read the accumulator or the element through a Phi
+    (<tt>($3 ?? $1).n</tt>) kept the Phi's reference in the IR interpreter (and so in the IR tier and in the calls
+    that the jit and tiered modes run in it) until the next element replaced it, after the element: the AST
+    interpreter releases its argument list, the accumulator and then the element, when the expression has given the
+    next accumulator.  The Phis are now released then, in the order of the fold's exception paths.  The fn_* cases
+    run such folds over iterators, lists, typed lists, a select and fused pipelines, nested, a foldr, with a handler,
+    before a raise, chains of Phis, Phis that can give either value, a <tt>?*</tt> operator, Phis that are the
+    next accumulator, and Phis that always give one value, which the optimizer replaces with it.
+
+    issue #8089: native code (the JIT and AOT executables) released an element read through a Phi
+    (<tt>($3 ?? $2).n</tt>) after the next element was taken, and the last element of a foldr after the source list:
+    the Phi takes the element's slot over and kept it to its next value.  The release of the Phis before the next
+    element now empties that slot in native code too.  The fn_foldr_* and fn_*_new cases run a foldr over a list and
+    folds over an iterator that logs the creation of each element.
     issue #8095: a select, map-select or takewhile that is a stage of a fused pipeline (a map stage before it), whose
     predicate read the stage's input through a Phi (<tt>($2 ?? $1).n</tt>), released the input after the pipeline's
     iterator when its map expression or a later stage raised with a handler in the function: the pipeline's exception
@@ -99,6 +113,11 @@
     over a map stage with a normal iteration before the raise (ff_phi_sel_takeover), and an element-derived stage Phi
     read by a later select when next() raises (ff_stage_phi_sel_next); ff_direct and ff_body gave the order of the AST
     interpreter already.
+
+    issue #8242: native code (the JIT and AOT executables) of a line of fixes of fused pipelines released the last
+    element of a map-select over an iterator whose predicate was a Phi that can only give the element
+    (<tt>($1.n == "x" ? $1 : $1)</tt>) after the iterator.  The tp_* cases run such a map-select, one with
+    <tt>($1 ?? $1)</tt>, a select, a hash map-select and a map-select with a handler.
 
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
@@ -418,6 +437,52 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "rx_call_temps: rel bji2; rel aji2; rel ji1; rel ji2; rel ji3; catch BODY",
             "rx_inner_src: rel jj1; rel jj2; rel iterator jj; rel jk1; rel jk2; rel jk3; catch BODY",
             "rx_nested: rel jl3+jl2; rel jl1; rel jl2; rel jl3; rel jm1; rel jm2; rel jm3; catch BODY",
+            "fn_it: rel ma1; rel ma2; rel ma1+ma2; rel ma3; result ma1+ma2+ma3; rel ma1+ma2+ma3",
+            "fn_both: rel mb1; rel mb2; rel mb1+mb2; rel mb3; result mb1+mb2+mb3; rel mb1+mb2+mb3",
+            "fn_chain: rel mc1; rel mc2; rel mc1+mc2; rel mc3; result mc1+mc2+mc3; rel mc1+mc2+mc3",
+            "fn_either: rel md1; rel md2; rel md1+md2; rel md3; result md1+md2+md3; rel md1+md2+md3",
+            "fn_first: rel me1; rel me2; result me1+me2; rel me1+me2",
+            "fn_list: rel mf1+mf2; rel mf1; rel mf2; rel mf3; result mf1+mf2+mf3; rel mf1+mf2+mf3",
+            "fn_list_both: rel mx1+mx2; rel mx1; rel mx2; rel mx3; result mx1+mx2+mx3; rel mx1+mx2+mx3",
+            "fn_tlist: rel mg1+mg2; rel mg1; rel mg2; rel mg3; result mg1+mg2+mg3; rel mg1+mg2+mg3",
+            "fn_lit: rel mh1; rel mh2; rel mh1+mh2; rel mh3; rel iterator mh; result mh1+mh2+mh3; rel mh1+mh2+mh3",
+            "fn_inner: rel mi1; rel mi2; rel iterator mi; rel mi1+mi2; rel mj1; rel mj2; rel iterator mj;"
+                " result mj1+mi1+mi2; rel mj1+mi1+mi2",
+            "fn_sel: rel mk1; rel mk2; rel mk1+mk2; rel mk3; result mk1+mk2+mk3; rel mk1+mk2+mk3",
+            "fn_pf: rel ml1; rel ml2; rel ml1x; rel ml2x; rel ml3; rel ml1x+ml2x; rel ml3x; result ml1x+ml2x+ml3x;"
+                " rel ml1x+ml2x+ml3x",
+            "fn_pf_elem: rel mm1; rel mm2; rel mm1x; rel mm2x; rel mm3; rel mm1x+mm2x; rel mm3x;"
+                " result mm1x+mm2x+mm3x; rel mm1x+mm2x+mm3x",
+            "fn_pf_sel: rel mn1; rel mn2; rel mn1x; rel mn2x; rel mn3; rel mn1x+mn2x; rel mn3x; result mn1x+mn2x+mn3x;"
+                " rel mn1x+mn2x+mn3x",
+            "fn_foldr: rel mo3+mo2; rel mo1; rel mo2; rel mo3; result mo3+mo2+mo1; rel mo3+mo2+mo1",
+            "fn_h: rel mp1; rel mp2; rel mp1+mp2; rel mp3; result mp1+mp2+mp3; rel mp1+mp2+mp3",
+            "fn_raise: rel mq1; rel mq2; rel mq1+mq2; rel mq3; catch BODY",
+            "fn_raise_h: rel mr1; rel mr2; rel mr1+mr2; rel mr3; inner catch",
+            "fn_empty: rel ms1; rel ms2; rel ms1+ms2; rel ms3; result ms1+ms2+ms3; rel ms1+ms2+ms3",
+            "fn_ternary: rel mt1; rel mt2; rel mt1+mt2; rel mt3; result mt1+mt2+mt3; rel mt1+mt2+mt3",
+            "fn_result: rel mu2; rel mu3; result mu1; rel mu1",
+            "fn_result_elem: rel mv1; rel mv2; result mv3; rel mv3",
+            "fn_result_chain: rel mw1; rel mw2; result mw3; rel mw3",
+            "fn_foldr_both: rel my3+my2; rel my1; rel my2; rel my3; result my3+my2+my1; rel my3+my2+my1",
+            "fn_foldr_elem: rel mz3+mz2; rel mz1; rel mz2; rel mz3; result mz3+mz2+mz1; rel mz3+mz2+mz1",
+            "fn_elem_new: new na1; new na2; rel na1; rel na2; new na3; rel na1+na2; rel na3; result na1+na2+na3;"
+                " rel na1+na2+na3",
+            "fn_both_new: new nb1; new nb2; rel nb1; rel nb2; new nb3; rel nb1+nb2; rel nb3; result nb1+nb2+nb3;"
+                " rel nb1+nb2+nb3",
+            "fn_same: rel oa1; rel oa2; rel oa1+oa2; rel oa3; result oa1+oa2+oa3; rel oa1+oa2+oa3",
+            "fn_same_cond: rel ob1; rel ob2; rel ob1+ob2; rel ob3; result ob1+ob2+ob3; rel ob1+ob2+ob3",
+            "fn_same_elem: rel oc1; rel oc2; rel oc2+oc1; rel oc3; result oc3+oc2+oc1; rel oc3+oc2+oc1",
+            "fn_same_foldr: rel od3+od2; rel od1; rel od2; rel od3; result od3+od2+od1; rel od3+od2+od1",
+            "fn_same_pf: rel oe1; rel oe2; rel oe1x; rel oe2x; rel oe3; rel oe1x+oe2x; rel oe3x; result oe1x+oe2x+oe3x;"
+                " rel oe1x+oe2x+oe3x",
+            "fn_foldr_h: rel of3+of2; rel of1; rel of2; rel of3; result of3+of2+of1; rel of3+of2+of1",
+            "fn_foldr_both_h: rel og3+og2; rel og1; rel og2; rel og3; result og3+og2+og1; rel og3+og2+og1",
+            "tp_msel: rel ta1; rel ta2; rel ta3; rel iterator ta; result ta1,ta2,ta3",
+            "tp_msel_coal: rel tc1; rel tc2; rel tc3; rel iterator tc; result tc1,tc2,tc3",
+            "tp_sel: rel iterator te; result te1,te2,te3; rel te1; rel te2; rel te3",
+            "tp_hmsel: rel tf1; rel tf2; rel tf3; rel iterator tf; result tf1,tf2,tf3",
+            "tp_msel_h: rel tg1; rel tg2; rel tg3; rel iterator tg; result tg1,tg2,tg3",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)

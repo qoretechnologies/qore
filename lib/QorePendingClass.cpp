@@ -121,7 +121,7 @@ QoreProgram* class_program(const qore_class_private* p) {
     if (QoreProgram* pgm = p->spgm.load(std::memory_order_acquire)) {
         return pgm;
     }
-    return p->ns ? p->ns->getProgram() : nullptr;
+    return p->getNamespaceProgram();
 }
 
 //! the depth to which qore_type_unbound_pending_class_path() follows the element types of container types
@@ -433,7 +433,7 @@ int qore_pending_class_private::check(const QoreClass* cls, ExceptionSink* xsink
                 cls->getPath());
             return -1;
         }
-    } else if (p->program_local.load(std::memory_order_acquire) || (p->ns && p->ns->getProgram())
+    } else if (p->program_local.load(std::memory_order_acquire) || p->getNamespaceProgram()
             || (cls_pgm && !will_be_global)) {
         // a class created for a Program (QoreBuiltinClass(QoreProgram*, ...)) belongs to it until it is added to a
         // namespace of no Program, which clears its Program: it can be bound to a global pending class then, or

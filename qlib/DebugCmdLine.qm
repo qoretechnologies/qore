@@ -88,6 +88,8 @@ module DebugCmdLine {
     - a statement can be given by its line and its column as <tt>line:column</tt>, counted in characters from 1, for a
       breakpoint on a statement of a line with more than one statement; added the \c statement \c line command,
       which lists the statements of a line with their columns
+    - added the \c jump command, which moves the current thread to another statement of its current function, and
+      <tt>jump targets</tt>, which lists the statements of a line that it can be moved to (see @ref debugger_jump)
     - added the \c thread \c targets command, which lists the calls of the current statement, and
       <tt>go stepinto &lt;n&gt;</tt>, which steps into one of them
     - added the \c thread \c var command, which shows a variable or an element, key or member of it, also a private
@@ -1817,6 +1819,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                             dcl.showLocals();
                         },
                     ),
+                    'jump': (
+                        'desc': "Move the current thread to another statement of its current function (set next "
+                            "statement); it continues there when it resumes, and the statement that it stopped before "
+                            "does not run.  Blocks that the jump leaves run their on_exit and on_success handlers.\n"
+                            "  jump [<file>] <line>[:<column>] | #<statement>\n"
+                            "  jump targets [<file>] <line>  list the statements of a line and why a jump to them is "
+                            "refused",
+                        'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                            dcl.jumpCommand(args);
+                        },
+                    ),
                     'go': (
                         '*': (
                             'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
@@ -1862,6 +1875,35 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     ),
                 ),
             );
+        }
+
+        #! The "jump" command: moves the current thread to another statement, or lists the statements of a line that it
+        #! can be moved to (qore#5566)
+        public jumpCommand(softlist args) {
+            if (!args) {
+                throw "DEBUG-COMMAND", "expecting a place to jump to: [<file>] <line>[:<column>] | #<statement>, or "
+                    "\"targets\" and a line";
+            }
+            int tid = checkThreadId();
+            if (args[0] == "targets") {
+                shift args;
+                if (!args) {
+                    throw "DEBUG-COMMAND", "expecting a line: jump targets [<file>] <line>";
+                }
+                list<auto> targets = doCommand({"cmd": "thread/jump/targets", "tid": tid,
+                    "value": getStatementValue(args)}, False).result ?? ();
+                if (!targets) {
+                    printfImpl("the line has no statement\n");
+                }
+                foreach hash<auto> t in (targets) {
+                    printfImpl("  #%d line %d%s: %s\n", t.statement_id, t.start_line,
+                        t.start_column >= 0 ? sprintf(":%d", t.start_column) : "",
+                        t.allowed ? "can jump" : "refused: " + t.reason);
+                }
+                return;
+            }
+            *hash<auto> sd = doCommand({"cmd": "thread/jump", "tid": tid, "value": getStatementValue(args)}, False);
+            printfImpl("the thread continues at statement #%d when it resumes\n", sd.result.statement_id);
         }
 
         # to implement print to terminal

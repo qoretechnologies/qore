@@ -53,6 +53,8 @@ class QoreEnumDecl;
 
 class qore_ns_private;
 class qore_root_ns_private;
+class qore_class_private;
+class QoreProgram;
 struct QoreTypeOwnerGroup;
 
 //! A class, hashdecl or enum declaration, whose types can be named after it is destroyed (issue #5790)
@@ -241,6 +243,13 @@ public:
     */
     DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const = 0;
 
+    //! Returns the Program that owns the namespace of the declaration, or nullptr if it has none (anymore) or one that
+    //! no Program owns
+    /** The namespace of a class is not dereferenced, as the Program that owns it can destroy it in another thread
+        (qore#8155)
+    */
+    DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const = 0;
+
     //! Adds the declarations that this one holds a reference to beyond the names (type_owner_refs): the base classes
     //! of a class, the source of an imported class, the parent and the source of a hashdecl
     /** Every reference is added (once per reference held), so that the references that only declarations of a cycle
@@ -367,6 +376,18 @@ public:
 /** A member of the declaration (its last one), so that the layout of the declaration's other members, which the
     code of the type checks reads, is not changed; each call is the method of the same name of the declaration
 */
+//! Returns the Program that owns the namespace \a ns, or nullptr (see QoreTypeOwner::getTypeOwnerProgram())
+DLLLOCAL const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns);
+
+//! Returns the Program that owns the namespace of a declaration (see QoreTypeOwner::getTypeOwnerProgram())
+template <class T>
+const QoreProgram* qore_type_owner_program(const T* owner) {
+    return qore_type_owner_ns_program(owner->getTypeOwnerNamespace());
+}
+
+//! Returns the Program that owns the namespace of a class, which is not dereferenced (qore#8155)
+DLLLOCAL const QoreProgram* qore_type_owner_program(const qore_class_private* owner);
+
 template <class T>
 class QoreTypeOwnerOf : public QoreTypeOwner {
 public:
@@ -423,6 +444,10 @@ public:
 
     DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const {
         return owner->getTypeOwnerNamespace();
+    }
+
+    DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const {
+        return qore_type_owner_program(owner);
     }
 
     DLLLOCAL virtual void getTypeOwnerCachedDecls(std::vector<QoreTypeOwner*>& owners) const {

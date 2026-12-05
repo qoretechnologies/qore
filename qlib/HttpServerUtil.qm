@@ -1092,6 +1092,13 @@ public hashdecl HttpResponseInfo {
         logged in the HTTP server's error log and do not affect the connection.  With HTTP/1.x keep-alive
         connections, the next request on the connection is processed independently of the callback.
 
+        The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
+        for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
+        callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
+
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
         or an extended \c CONNECT response, is never completely sent: the callback is called with
         @ref False "False" when the response is returned.  With \c reply_sent, the handler has sent the
@@ -1240,6 +1247,13 @@ public hashdecl HttpHandlerResponseInfo {
         as with @ref HttpServer::AbstractHttpRequestHandler::handleRequest() "handleRequest()".  Exceptions are
         logged in the HTTP server's error log and do not affect the connection.  With HTTP/1.x keep-alive
         connections, the next request on the connection is processed independently of the callback.
+
+        The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
+        for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
+        callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
 
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
         or an extended \c CONNECT response, is never completely sent: the callback is called with
@@ -2500,10 +2514,20 @@ public class HttpListenerInterface inherits AbstractLogger {
     /** The stop of a listener waits for them (qore#7692); @ref nothing for a listener whose requests are counted with
         those of the other listeners without one
 
+        @throw RUNTIME-TYPE-ERROR the listener's Counter was deleted: a deleted object is no value for its class type
+        (qore#7760), and the exception tells it from a listener without one, whose requests can be counted with those
+        of the other listeners; the requests of a listener whose Counter was deleted cannot be counted, and the async
+        I/O controller refuses them (qore#8005)
+
         @since HttpServerUtil 1.6
     */
     final *Counter getDispatchCounter() {
-        return dispatch_counter;
+        if (!exists dispatch_counter) {
+            return;
+        }
+        # the assignment of a deleted Counter raises an exception (qore#7760)
+        Counter c = dispatch_counter;
+        return c;
     }
 
     #! Returns the minimum rate of streamed HTTP/2 and HTTP/3 responses in bytes per second; 0 means no check

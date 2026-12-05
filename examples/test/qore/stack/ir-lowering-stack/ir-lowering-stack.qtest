@@ -1,0 +1,464 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose Programs set their own execution modes
+# test-platform: macos - thread stack sizes, the stack limit and the IR lowering stack reserve of threads
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class IrLoweringStackTest
+
+#! Tests that functions are lowered to IR in threads with small stacks, and again after a lowering stopped for lack of stack
+/** IR lowering stops while a reserve of stack remains above the thread's stack limit, and the function then runs on the
+    AST tier.  The reserve was 128KB in every thread, more than the stack that a thread of 192KB or less can use above
+    its stack limit (80KB below the end of its stack on x86_64 and aarch64), so no function was lowered in such a
+    thread; and a lowering stopped for lack of stack was recorded as a failure, so the function was never lowered again,
+    also not by a later call with plenty of stack (qore#8033).  The reserve of a thread is now a quarter of the stack
+    that it can use above its stack limit, at most 128KB, and a lowering stopped for lack of stack is made again by a
+    later call that has at least one and a half times the stack for it.
+
+    Each run is a child process (ir-lowering-stack-worker.q) that calls the functions of a Program in an execution mode
+    in threads with small stacks; the lowerings (\c QORE_IR_OPT_STATS) and the lowerings stopped for lack of stack
+    (\c QORE_IR_TRACE_FALLBACK) are counted in its standard error, where the worker marks its steps.  No run may crash.
+*/
+class IrLoweringStackTest inherits QUnit::Test {
+    public {
+        #! the execution modes that lower functions to IR
+        const LoweringModes = ("ir", "jit", "tiered");
+
+        #! the thread stack sizes in KB in which small functions must be lowered
+        const SmallStackSizesKb = (128, 160, 192);
+
+        #! the stack size in KB of the thread in which the recursion of the unwind case runs
+        const UnwindStackKb = 512;
+
+        #! the most lowerings of f() that may stop for lack of stack in the unwind case
+        /** A lowering that stopped is made again only with one and a half times the stack (at least 16KB more), and the
+            thread can use less than 512KB above its stack limit: 16KB, 32KB, 48KB, 72KB, 108KB, 162KB, 243KB, 365KB;
+            one more for a lowering at the first stop
+        */
+        const UnwindMaxStops = 9;
+
+        #! the CPUs whose stack guard is 80KB, for which the stack sizes of the tests are chosen
+        const GuardCpus = ("x86_64", "aarch64", "arm64");
+
+        #! the thread stack sizes in KB at which IR lowering has no stack in the thread: less than the smallest reserve
+        const TinyStackSizesKb = (84, 96);
+
+        #! the thread stack sizes in KB in which deeply nested functions are called
+        const DeepStackSizesKb = (128, 192, 256, 512);
+
+        #! the results of the deeply nested functions
+        const DeepResults = {
+            "DEEP_ADD": "ok: 901",
+            "DEEP_CONCAT": "ok: 901",
+            "DEEP_CALL": "ok: 1",
+            "DEEP_BLOCK": "ok: 450",
+        };
+
+        #! the environment of the runs: functions are lowered at their first call, and the lowerings are written
+        const Env = "QORE_JIT_TIMING=1 QORE_IR_THRESHOLD=1 QORE_IR_OPT_STATS=1 QORE_IR_TRACE_FALLBACK=1";
+
+        #! the trace line of a lowering stopped for lack of stack
+        const StackStopLine = "[ir-fallback] lowering: the code is nested too deeply to be lowered within the stack "
+            "of this thread";
+
+        #! the functions of the worker's Program, whose lowerings are counted
+        const Functions = ("f", "g", "total", "r", "unwind", "deep_add", "deep_concat", "deep_call", "deep_block");
+
+        #! the results of f() in the main thread
+        const MainF2 = "ok: 5";
+        const MainF3 = "ok: 7";
+        const MainF4 = "ok: 9";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string worker = get_script_dir() + "/ir-lowering-stack-worker.q";
+    }
+
+    constructor() : QUnit::Test("IR lowering stack", "1.0", \ARGV) {
+        addTestCase("small functions are lowered in threads with small stacks", \smallTest());
+        addTestCase("the script of qore#8033 in a 192KB thread", \issueTest());
+        addTestCase("a lowering stopped for lack of stack is made again with more stack, not at every call",
+            \unwindTest());
+        addTestCase("threads without stack for lowering", \tinyTest());
+        addTestCase("code nested as deeply as the parser accepts in threads with small stacks", \deepTest());
+        addTestCase("the JIT split of functions whose lowering stops for lack of stack", \splitTest());
+        addTestCase("the AST execution mode lowers nothing", \astTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+    }
+
+    smallTest() {
+        checkSmallStackLowering();
+        foreach string mode in (LoweringModes) {
+            foreach int kb in (SmallStackSizesKb) {
+                *hash<auto> r = runWorker(mode, ("small", kb));
+                if (!r) {
+                    continue;
+                }
+                string label = sprintf("%s, %d KB thread", mode, kb);
+                assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                # each function was lowered once, in the thread
+                foreach string func in (("f", "g", "total")) {
+                    checkLowered(mode, r, func, "thread", label);
+                }
+                assertEq(0, r.stops.total, label + ": lowerings stopped for lack of stack");
+            }
+        }
+    }
+
+    issueTest() {
+        checkSmallStackLowering();
+        foreach string mode in (LoweringModes) {
+            *hash<auto> r = runWorker(mode, ("issue", 1, 192));
+            if (!r) {
+                continue;
+            }
+            string label = mode;
+            assertEq("ok: 3", r.out.THREAD, label);
+            assertEq(MainF2, r.out.MAIN1, label);
+            assertEq(MainF3, r.out.MAIN2, label);
+            # before qore#8033, nothing was lowered: neither in the thread nor by the calls of the main thread
+            foreach string func in (("f", "r")) {
+                checkLowered(mode, r, func, "thread", label);
+            }
+            assertEq(0, r.stops.total, label + ": lowerings stopped for lack of stack");
+        }
+    }
+
+    #! a recursion until the stack limit calls f() 20 times at its deepest level that catches the exception and once at each level as it returns
+    /** The lowering of f() stops for lack of stack at the deepest levels; f() is lowered as the recursion returns, by
+        a call with enough stack, in the thread, after a few stopped lowerings, not one at each of its calls
+    */
+    unwindTest() {
+        foreach string mode in (LoweringModes) {
+            *hash<auto> r = runWorker(mode, ("unwind", UnwindStackKb));
+            if (!r) {
+                continue;
+            }
+            string label = mode;
+            # the recursion raised STACK-LIMIT-EXCEEDED at its deepest level
+            *list<*string> m = (r.out.THREAD =~ x/^ok: "([-A-Z]+)" ([0-9]+)$/);
+            assertEq("STACK-LIMIT-EXCEEDED", m[0], label + ": " + r.out.THREAD);
+            int levels = m[1].toInt();
+            # f() was called at each level and 20 times more
+            assertGt(20, levels, label + ": levels");
+            assertEq(MainF4, r.out.MAIN, label);
+            # f() was lowered once, in the thread, after its first lowering stopped for lack of stack
+            checkLowered(mode, r, "f", "thread", label);
+            assertGe(1, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+            assertLe(UnwindMaxStops, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+            assertEq(0, r.stops.main, label + ": lowerings stopped for lack of stack in the main thread");
+            # the recursion itself was lowered in the thread with plenty of stack
+            checkLowered(mode, r, "unwind", "thread", label);
+        }
+    }
+
+    #! a thread that has less stack than the smallest IR lowering stack reserve calls f() 20 times; then the main thread calls it
+    /** The lowering of f() stops at once in the thread, and is not made again by the calls with the same stack; the
+        main thread lowers f().  A thread stack at the stack guard may not hold the code of the thread itself, which
+        then ends with a stack error; no run may crash
+    */
+    tinyTest() {
+        checkGuardCpu();
+        foreach string mode in (LoweringModes) {
+            foreach int kb in (TinyStackSizesKb) {
+                *hash<auto> r = runWorker(mode, ("tiny", kb), True);
+                if (!r) {
+                    continue;
+                }
+                string label = sprintf("%s, %d KB thread", mode, kb);
+                if (r.out.THREAD == "ok: 400") {
+                    # one lowering stopped for 20 calls with the same stack
+                    assertEq(1, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                } else {
+                    # the thread's own code ran out of stack: its exception is its outcome or, if it could not report
+                    # it, is reported on stderr
+                    assertRegex("STACK-LIMIT-EXCEEDED", r.out.THREAD =~ /^THREAD: / ? r.stderr_other : r.out.THREAD,
+                        label);
+                    assertLe(1, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                }
+                assertEq(MainF2, r.out.MAIN1, label);
+                assertEq(MainF3, r.out.MAIN2, label);
+                checkLowered(mode, r, "f", "main", label);
+                assertEq(0, r.stops.main, label + ": lowerings stopped for lack of stack in the main thread");
+            }
+        }
+    }
+
+    #! functions nested as deeply as the parser accepts, called in threads with small stacks and then in the main thread
+    /** In a thread, lowering stops for lack of stack, or the call raises \c STACK-LIMIT-EXCEEDED; it never crashes.
+        The main thread then lowers the functions that were not lowered, and their results are correct
+    */
+    deepTest() {
+        foreach string mode in (LoweringModes) {
+            foreach int kb in (DeepStackSizesKb) {
+                *hash<auto> r = runWorker(mode, ("deep", kb));
+                if (!r) {
+                    continue;
+                }
+                string label = sprintf("%s, %d KB thread", mode, kb);
+                foreach hash<auto> i in (DeepResults.pairIterator()) {
+                    string thread_rv = r.out{"THREAD-" + i.key};
+                    if (thread_rv != i.value) {
+                        assertRegex("^STACK-LIMIT-EXCEEDED: ", thread_rv, sprintf("%s: %s in the thread", label, i.key));
+                    }
+                    assertEq(i.value, r.out{"MAIN-" + i.key}, sprintf("%s: %s in the main thread", label, i.key));
+                    # every function was lowered, in the thread or in the main thread
+                    assertGe(1, r.lowered{i.key.lwr()} ?? 0, sprintf("%s: %s lowered", label, i.key));
+                }
+                assertEq(0, r.stops.main, label + ": lowerings stopped for lack of stack in the main thread");
+            }
+        }
+    }
+
+    #! the JIT split of every function (qore#6379, qore#7994) with lowerings that stop for lack of stack
+    /** With \c QORE_JIT_SPLIT_MIN_INSTS=1, the JIT compiles every function split, from a private copy of its IR that
+        it lowers when the function is promoted, in the thread that promotes it: a lowering of the copy that stops
+        for lack of stack is made again by a later call with more stack, as the lowering of the function is
+        (qore#8033); the results are those of the other runs, and nothing crashes
+    */
+    splitTest() {
+        # tiered: f() is lowered in the main thread, and the functions are promoted to native code after 3 calls, which
+        # the recursion of the unwind case makes at its deepest levels: the lowering of the split copy of unwind()
+        # stops for lack of stack there, and is made again as the recursion returns
+        {
+            *hash<auto> r = runWorker("tiered", ("splitretry", UnwindStackKb), NOTHING,
+                "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_THRESHOLD=3");
+            if (r) {
+                string label = "tiered split retry";
+                assertEq(MainF2, r.out.MAIN1, label);
+                assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
+                assertEq(MainF4, r.out.MAIN, label);
+                # the split of unwind() stopped for lack of stack in the thread, a few times, and was then made
+                assertGe(1, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                assertLe(UnwindMaxStops, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                assertEq(True, r.split.unwind ?? False, label + ": unwind() split; trace: " + r.trace);
+            }
+        }
+        foreach list<auto> args in ((("unwind", UnwindStackKb), ("deep", 192), ("small", 160))) {
+            *hash<auto> r = runWorker("jit", args, NOTHING, "QORE_JIT_SPLIT_MIN_INSTS=1");
+            if (!r) {
+                continue;
+            }
+            string label = sprintf("jit split, %y", args);
+            switch (args[0]) {
+                case "unwind":
+                    assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
+                    assertEq(MainF4, r.out.MAIN, label);
+                    checkLowered("jit", r, "f", "thread", label);
+                    break;
+                case "deep":
+                    foreach hash<auto> i in (DeepResults.pairIterator()) {
+                        assertEq(i.value, r.out{"MAIN-" + i.key}, sprintf("%s: %s in the main thread", label, i.key));
+                    }
+                    break;
+                case "small":
+                    assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                    break;
+            }
+        }
+    }
+
+    #! with the AST execution mode, nothing is lowered and nothing stops
+    astTest() {
+        foreach list<auto> args in ((("small", 128), ("unwind", UnwindStackKb), ("tiny", 96))) {
+            *hash<auto> r = runWorker("ast", args, True);
+            if (!r) {
+                continue;
+            }
+            string label = sprintf("ast, %y", args);
+            assertEq({}, r.lowered, label + ": lowered");
+            assertEq(0, r.stops.total, label + ": lowerings stopped for lack of stack");
+            if (args[0] == "small") {
+                assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+            } else if (args[0] == "unwind") {
+                assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
+            }
+        }
+    }
+
+    #! skips a test of lowering in threads with small stacks where they have no stack for it
+    /** In a sanitizer build, the IR lowering stack reserve is always the largest one (128KB), more than threads of 192KB
+        or less can use; the stack sizes of the tests are chosen for a stack guard of 80KB
+    */
+    private checkSmallStackLowering() {
+        checkGuardCpu();
+        hash<auto> info = get_qore_library_info();
+        if ((info.CFLAGS ?? "") =~ /-fsanitize=address/ || (info.LDFLAGS ?? "") =~ /-fsanitize=address/) {
+            testSkip("AddressSanitizer build: the IR lowering stack reserve is always 128KB");
+        }
+        *string maps;
+        try {
+            maps = ReadOnlyFile::readTextFile("/proc/self/maps");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        *list<*string> sanitizer = maps ? (maps =~ x/(libasan|libclang_rt\.asan)/) : NOTHING;
+        if (sanitizer) {
+            testSkip(sprintf("AddressSanitizer runtime (%s) loaded: the IR lowering stack reserve is always 128KB",
+                sanitizer[0]));
+        }
+    }
+
+    #! skips a test whose stack sizes are chosen for a stack guard of 80KB on other CPUs
+    private checkGuardCpu() {
+        if (!inlist(Qore::PlatformCPU, GuardCpus)) {
+            testSkip(sprintf("the stack sizes of the test are chosen for the 80KB stack guard of %y; this CPU is %y",
+                GuardCpus, Qore::PlatformCPU));
+        }
+    }
+
+    #! checks that a function of the worker's Program was lowered, first in the step given
+    /** With the JIT execution mode, the compilation of a function to native code lowers it again, with the functions
+        that it calls (QoreJIT batch compilation), so it may be lowered more than once; with the IR and tiered
+        execution modes, it is lowered once
+    */
+    private checkLowered(string mode, hash<auto> r, string func, string step, string label) {
+        int n = r.lowered{func} ?? 0;
+        if (mode == "jit") {
+            assertGe(1, n, sprintf("%s: %s() lowered", label, func));
+        } else {
+            assertEq(1, n, sprintf("%s: %s() lowered", label, func));
+        }
+        assertEq(step, r.lowered_in{func}, sprintf("%s: %s() first lowered in the %s step", label, func, step));
+    }
+
+    #! runs the worker in its own process and returns its results
+    /** @param mode the execution mode
+        @param args the case and its arguments
+        @param tiny if @ref True, the worker's thread may end with an exception reported on stderr, as a stack at the
+        stack guard may not hold the handling of the exception
+
+        @return the results, or @ref nothing if the run failed (with a failed assertion): \c out: the outcomes on
+        stdout; \c lowered: the number of lowerings of each function of the Program; \c lowered_in: the step in
+        which each function was lowered (\c "thread" or \c "main"); \c stops: the number of lowerings stopped for lack
+        of stack in each step and in total (\c "total"); \c stderr_other: the other lines on stderr
+    */
+    private *hash<auto> runWorker(string mode, list<auto> args, *bool tiny, *string extra_env) {
+        string label = sprintf("%s %y", mode, args);
+        # the worker's own code runs on the AST interpreter, so that only the functions of its Program, which runs in the
+        # mode given, are lowered (its closures would be lowered in its threads with small stacks)
+        string cmd = sprintf("%s --enable-debug --exec-mode=ast %s %s %s", quote(qore_bin), quote(worker), mode,
+            (map quote($1.toString()), args).join(" "));
+        # stderr is read in its order: the lowerings, the stopped lowerings (trace lines) and the marks of the steps
+        FsUtil::TmpFile err("ir-lowering-stack-", ".err");
+        int rc;
+        string stdout_text = backquote(sprintf("(export %s%s; %s) 2>%s", Env, extra_env ? " " + extra_env : "", cmd,
+            quote(err.path)), \rc);
+        list<string> err_lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
+        # the text after the last newline is an empty element
+        if (err_lines && err_lines.last() == "") {
+            pop err_lines;
+        }
+        # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
+        assertEq(0, rc, sprintf("%s: exit status (stdout: %s; stderr: %s)", label, stdout_text, err_lines.join("\n")));
+        hash<string, string> out;
+        foreach string line in (stdout_text.split("\n")) {
+            *list<*string> m = (line =~ x/^([-A-Z0-9_]+): (.*)$/);
+            if (m) {
+                out{m[0]} = m[1];
+            }
+        }
+        assertEq("done", out.STATUS, sprintf("%s: the worker completed; stdout:\n%s", label, stdout_text));
+        if (rc || out.STATUS != "done") {
+            return;
+        }
+        # a module loaded from its source in place of its AOT module does not test the build
+        assertEq((), (select err_lines, ExecModeHarness::is_loader_warning($1)), label + ": loader warnings");
+
+        # the lowerings and the marks are on stderr in their order, the stopped lowerings in the trace; the trace
+        # lines are in the order of stderr as well, so both are read from the trace and stderr together
+        hash<string, int> lowered = {};
+        hash<string, string> lowered_in = {};
+        hash<string, int> stops = {"total": 0, "thread": 0, "main": 0};
+        # the functions that the JIT split
+        hash<string, bool> split = {};
+        list<string> trace = ();
+        list<string> other = ();
+        string step = "start";
+        foreach string line in (err_lines) {
+            *list<*string> m = (line =~ x/^MARK: (.*)$/);
+            if (m) {
+                step = m[0];
+                continue;
+            }
+            if (line =~ /^IR-OPT(-[A-Z]+)?: /) {
+                # the statistics of a lowering ("IR-OPT: <name>: ..."), of the parse and of the native compilation
+                m = (line =~ x/^IR-OPT: ([^:]+): /);
+                if (m && inlist(m[0], Functions)) {
+                    # the step of the first lowering
+                    if (!lowered{m[0]}) {
+                        lowered_in{m[0]} = step;
+                    }
+                    ++lowered{m[0]};
+                }
+                continue;
+            }
+            if (line == StackStopLine) {
+                ++stops.total;
+                ++stops{step};
+                continue;
+            }
+            if (ExecModeHarness::is_trace_line(line) || ExecModeHarness::is_loader_warning(line)) {
+                *list<*string> sm = (line =~ x/^\[BG-JIT\] splitting '([^@']+)@/);
+                if (sm) {
+                    split{sm[0]} = True;
+                }
+                trace += line;
+                continue;
+            }
+            other += line;
+        }
+        if (!tiny || out.THREAD =~ /^ok/) {
+            assertEq((), other, label + ": other output on stderr");
+        }
+        return {
+            "out": out,
+            "lowered": lowered,
+            "lowered_in": lowered_in,
+            "stops": stops,
+            "split": split,
+            "trace": trace.join("\n"),
+            "stderr_other": other.join("\n"),
+        };
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

@@ -308,6 +308,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
+        # - named-arg-alloc-failure (qore#8009): its sweeps of allocation failures run in child processes that set
+        #   their own --exec-mode
         # - frame-boundary-alloc-failure (#8106): its checks run in child processes that set their own --exec-mode, as
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
@@ -346,6 +348,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
                                  "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
+                                 "examples/test/qore/misc/alloc-failure/named-arg-alloc-failure.qtest",
                                  "examples/test/qore/misc/alloc-failure/frame-boundary-alloc-failure.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-1.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-2.qtest",

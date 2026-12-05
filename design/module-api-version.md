@@ -74,6 +74,9 @@ the layout of both classes are unchanged.
 
 `qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.4 (#8073 review).
 
+`QoreExternalVariant::getDeprecationMessage()` adds a nonvirtual member function for reflection under API 2.4 (#96);
+the layout of the class is unchanged.
+
 `QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
 macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.4 (#8158).
 
@@ -113,6 +116,10 @@ before.  The declaration is a runtime-identity source, so such images require th
 changes).  `QoreBreakpoint::lck_breakpoint` and `QoreBreakpoint::breakpointList` previously lacked `DLLLOCAL` and so
 were emitted as exported data symbols despite being `private` and unreferenced by any inline header method or binary
 module; dropping those private exports requires no API bump.
+
+`QoreClassOwnerModuleHelper` (with the feature macro `_QORE_HAS_CLASS_OWNER_MODULE_HELPER`) adds an exported class under
+API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as
+their owner; its deleted `operator new` (it is stack-only) adds no symbol.
 
 ## Guard
 

@@ -70,7 +70,8 @@ public:
         cleanup waits for it before it deletes the next module (an asynchronous I/O controller task, qore#7027)
 
         @param cd the task's cancel data, whose reference the task takes over: the second argument of the pool's task
-        cancel callback (ThreadPool::setTaskCancelCallback())
+        cancel callback (ThreadPool::setTaskCancelCallback()) and of its task error callback
+        (ThreadPool::setTaskErrorCallback())
     */
     DLLLOCAL ThreadTask(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, bool count_module_cleanup = false,
             QoreValue cd = QoreValue())
@@ -175,10 +176,24 @@ public:
         }
     }
 
+    //! Calls the pool's task error callback for the exception that the task raised, which is in \a xsink (qore#8116)
+    /** Called by the worker that ran the task, after the task's code has returned, before the task's data is
+        released; the callback runs with the context of the task's submission, as cancel() does, and gets the task's
+        callable, its cancel data and the exception's information (an ExceptionInfo hash).  It runs with a sink of its
+        own: if it returns a value that is true as a boolean and raises no exception, the task's exception is handled
+        and removed from \a xsink, with any further exceptions of the task; otherwise it stays there, and the callback's exceptions are added after it, so that
+        the worker reports them all as the unhandled exceptions of the task.
+
+        @param pool_cb the pool's task error callback
+        @param xsink the sink with the task's exception (its first exception is the one given to the callback)
+    */
+    DLLLOCAL void error(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink);
+
 protected:
     ResolvedCallReferenceNode* code;
     ResolvedCallReferenceNode* cancelCode;
-    //! The data that the pool's task cancel callback gets with the task, if it cancels the task
+    //! The data that the pool's task cancel callback gets with the task, if it cancels the task, and its task error
+    //! callback, if the task raises an exception
     QoreValue cancel_data;
     //! The sandbox of the submitting thread, and whether the task is part of the module cleanup
     const QoreSandboxContext sandbox_context;
@@ -357,14 +372,22 @@ protected:
     */
     ResolvedCallReferenceNode* task_cancel_cb = nullptr;
 
-    //! The ID of the Program that created the pool, the only one that can set \a task_cancel_cb
+    //! The callback called for every task that raises an exception (setTaskErrorCallback()), or nullptr (qore#8116)
+    /** Read and written with \a m held, like \a task_cancel_cb: a worker takes a reference of its own to call it
+        (runTaskErrorCallback()), and the manager thread takes it over when it marks the pool stopped, after every
+        worker has ended, and releases it with \a task_cancel_cb; it cannot be set once the pool is stopping
+    */
+    ResolvedCallReferenceNode* task_error_cb = nullptr;
+
+    //! The ID of the Program that created the pool, the only one that can set \a task_cancel_cb and \a task_error_cb
     qore_program_id_t owner_pgm_id;
 
     //! true if stopFromOwnWorker() counted the cancellations in \a thread_counter, which the manager thread ends
     bool cancel_count = false;
 
-    //! true if the pool had a task cancel callback when it stopped: its stops wait for the end of the manager thread's
-    //! work (see waitStopped()); set by the manager thread with \a m held when it takes the callback over
+    //! true if the pool had a task cancel or task error callback when it stopped: its stops wait for the end of the
+    //! manager thread's work (see waitStopped()); set by the manager thread with \a m held when it takes the callbacks
+    //! over
     bool cancel_wait = false;
 
     //! The end of the manager thread's work: set when it has run the cancel callbacks of the canceled tasks
@@ -388,13 +411,16 @@ protected:
         int waiters = 0;
         //! the pool's task cancel callback, which the manager hands over to a waiting thread to release
         ResolvedCallReferenceNode* cb = nullptr;
+        //! the pool's task error callback, which the manager hands over to a waiting thread to release
+        ResolvedCallReferenceNode* error_cb = nullptr;
         //! the state of the pool whose stop this pool's manager thread waits for in a cancel callback, or nullptr;
         //! guarded by \a wait_graph_mx
         std::shared_ptr<FinishState> waits_for;
 
         DLLLOCAL ~FinishState() {
-            // a waiting thread takes it
+            // a waiting thread takes them
             assert(!cb);
+            assert(!error_cb);
         }
     };
     std::shared_ptr<FinishState> finish_state = std::make_shared<FinishState>();
@@ -405,25 +431,25 @@ protected:
     //! Guards \a FinishState::waits_for of every pool
     DLLLOCAL static std::mutex& wait_graph_mx;
 
-    //! Waits for the pool to stop, and for a pool that had a task cancel callback, unless called by its own manager
-    //! thread (a cancel callback), for the end of its work, and releases the callback if the manager handed it over;
-    //! \a sl holds \a m, which is released while waiting
-    /** A pool without a task cancel callback keeps the behavior of a pool without the callback: the stop returns when
-        the pool has stopped, and the cancel callbacks of its tasks run in its own thread afterwards.  The callback
-        cannot be set once the pool is stopping, so the decision made before the pool has stopped holds; a stop that
-        starts after the manager took the callback over waits as well (\a cancel_wait).
+    //! Waits for the pool to stop, and for a pool that had a task cancel or task error callback, unless called by its
+    //! own manager thread (a cancel callback), for the end of its work, and releases the callbacks if the manager
+    //! handed them over; \a sl holds \a m, which is released while waiting
+    /** A pool without a task cancel or task error callback keeps the behavior of a pool without them: the stop
+        returns when the pool has stopped, and the cancel callbacks of its tasks run in its own thread afterwards.  The
+        callbacks cannot be set once the pool is stopping, so the decision made before the pool has stopped holds; a
+        stop that starts after the manager took the callbacks over waits as well (\a cancel_wait).
 
         The manager thread of another pool (a cancel callback of that pool stops this one) does not wait if this
         pool's manager thread waits for the caller's pool, directly or through the manager threads of other pools
         (cancel callbacks of pools that stop each other): the wait would never end.
 
-        @param xsink for the exceptions of the release of the callback; nullptr to report them
+        @param xsink for the exceptions of the release of the callbacks; nullptr to report them
     */
     DLLLOCAL void waitStopped(SafeLocker& sl, ExceptionSink* xsink) {
         std::shared_ptr<FinishState> fs;
         // the state of the manager thread that calls, which waits for this pool, if any
         std::shared_ptr<FinishState> caller;
-        if ((task_cancel_cb || cancel_wait) && current_manager_state != finish_state) {
+        if ((task_cancel_cb || task_error_cb || cancel_wait) && current_manager_state != finish_state) {
             fs = finish_state;
             caller = current_manager_state;
             if (caller) {
@@ -457,6 +483,7 @@ protected:
         }
         sl.unlock();
         ResolvedCallReferenceNode* cb;
+        ResolvedCallReferenceNode* error_cb;
         {
             std::unique_lock<std::mutex> l(fs->mx);
             while (!fs->finished) {
@@ -465,21 +492,53 @@ protected:
             --fs->waiters;
             cb = fs->cb;
             fs->cb = nullptr;
+            error_cb = fs->error_cb;
+            fs->error_cb = nullptr;
         }
         if (caller) {
             std::lock_guard<std::mutex> lg(wait_graph_mx);
             caller->waits_for.reset();
         }
-        if (cb) {
-            if (xsink) {
-                cb->deref(xsink);
-            } else {
-                ExceptionSink release_xsink;
-                cb->deref(&release_xsink);
-                release_xsink.handleExceptions();
+        if (cb || error_cb) {
+            ExceptionSink release_xsink;
+            ExceptionSink* rxsink = xsink ? xsink : &release_xsink;
+            if (cb) {
+                cb->deref(rxsink);
             }
+            if (error_cb) {
+                error_cb->deref(rxsink);
+            }
+            release_xsink.handleExceptions();
         }
         sl.lock();
+    }
+
+    //! Sets \a slot, a task callback of the pool, to \a cb; see setTaskCancelCallback() and setTaskErrorCallback()
+    DLLLOCAL int setTaskCallback(ResolvedCallReferenceNode*& slot, const char* meth, ResolvedCallReferenceNode* cb,
+            qore_program_id_t caller_pgm_id, ExceptionSink* xsink) {
+        // the new callback, until the pool takes it, then the one that it replaces; released without the lock, as its
+        // release can run destructors
+        ReferenceHolder<ResolvedCallReferenceNode> holder(cb, xsink);
+        // the callback gets the callables of every submitter's tasks: only the pool's owner sets it, not code that
+        // the pool is lent to
+        if (caller_pgm_id != owner_pgm_id) {
+            xsink->raiseException("PERMISSION-DENIED", "ThreadPool::%s() can only be called by code of the Program "
+                "that created the ThreadPool", meth);
+            return -1;
+        }
+        ResolvedCallReferenceNode* old;
+        {
+            AutoLocker al(m);
+            if (stopped || stopflag || shutdown) {
+                xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::%s() cannot be called once the ThreadPool is "
+                    "stopping or has stopped", meth);
+                return -1;
+            }
+            old = slot;
+            slot = holder.release();
+        }
+        holder = old;
+        return 0;
     }
 
 public:
@@ -766,8 +825,10 @@ public:
         assert(fh.empty());
         assert(dh.empty());
         assert(!reserved);
-        // the manager thread released it, or it was never set (setTaskCancelCallback() fails once the pool stopped)
+        // the manager thread released them, or they were never set (setTaskCancelCallback() and
+        // setTaskErrorCallback() fail once the pool stopped)
         assert(!task_cancel_cb);
+        assert(!task_error_cb);
         if (sbx) {
             sbx->deref(nullptr);
         }
@@ -783,30 +844,24 @@ public:
     */
     DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
             ExceptionSink* xsink) {
-        // the new callback, until the pool takes it, then the one that it replaces; released without the lock, as its
-        // release can run destructors
-        ReferenceHolder<ResolvedCallReferenceNode> holder(cb, xsink);
-        // the callback gets the callables of every submitter's tasks: only the pool's owner sets it, not code that
-        // the pool is lent to
-        if (caller_pgm_id != owner_pgm_id) {
-            xsink->raiseException("PERMISSION-DENIED", "ThreadPool::setTaskCancelCallback() can only be called by "
-                "code of the Program that created the ThreadPool");
-            return -1;
-        }
-        ResolvedCallReferenceNode* old;
-        {
-            AutoLocker al(m);
-            if (stopped || stopflag || shutdown) {
-                xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::setTaskCancelCallback() cannot be called "
-                    "once the ThreadPool is stopping or has stopped");
-                return -1;
-            }
-            old = task_cancel_cb;
-            task_cancel_cb = holder.release();
-        }
-        holder = old;
-        return 0;
+        return setTaskCallback(task_cancel_cb, "setTaskCancelCallback", cb, caller_pgm_id, xsink);
     }
+
+    //! Sets the callback called for every task that raises an exception, replacing any; see QC_ThreadPool.qpp
+    /** As setTaskCancelCallback() (qore#8116)
+    */
+    DLLLOCAL int setTaskErrorCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
+            ExceptionSink* xsink) {
+        return setTaskCallback(task_error_cb, "setTaskErrorCallback", cb, caller_pgm_id, xsink);
+    }
+
+    //! Calls the task error callback, if any, for a task that the calling worker ran and that left an exception or a
+    //! thread exit in \a xsink (qore#8116)
+    /** Called by the worker only on the error path, without any lock held; the worker holds a reference to the pool,
+        and the manager thread takes the callback over only when every worker has ended, so the reference that this
+        call takes is the last one only when the owner replaced the callback meanwhile.  See ThreadTask::error()
+    */
+    DLLLOCAL void runTaskErrorCallback(ThreadTask& task, ExceptionSink* xsink);
 
     DLLLOCAL void toString(QoreString& str) {
         AutoLocker al(m);

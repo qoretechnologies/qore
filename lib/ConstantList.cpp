@@ -229,7 +229,8 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
         LexicalParsePolicyHelper::capture(semantic_policy);
     }
 
-    const char* mod_name = get_module_context_name();
+    // the constants of a class that a binary module creates have the owner of their class (qore#7858)
+    const char* mod_name = qore_get_new_member_owner_module();
     if (mod_name) {
         from_module = mod_name;
     }

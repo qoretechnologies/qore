@@ -3432,6 +3432,10 @@ static const qore_root_ns_private* type_owner_root(const QoreTypeOwner* o) {
     return ns ? ns->getRoot() : nullptr;
 }
 
+const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns) {
+    return ns ? ns->getProgram() : nullptr;
+}
+
 bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners, const qore_root_ns_private* root) {
     if (owners.empty() || type_owner_cleanup.load(std::memory_order_acquire)) {
         return true;
@@ -3468,8 +3472,9 @@ bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners
                         || std::find(xrefs.begin(), xrefs.end(), n) != xrefs.end()) {
                     continue;
                 }
-                const qore_root_ns_private* nroot = type_owner_root(n);
-                if (root && nroot == root) {
+                // the declarations of the namespace tree of root: one root namespace is that of one Program, whose
+                // namespace of a class is not dereferenced, as the Program can destroy it in another thread (qore#8155)
+                if (root && (root->pgm ? n->getTypeOwnerProgram() == root->pgm : type_owner_root(n) == root)) {
                     continue;
                 }
                 xrefs.push_back(n);

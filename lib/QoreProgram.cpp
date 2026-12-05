@@ -62,6 +62,7 @@
 #include "qore/intern/QoreDotEvalOperatorNode.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreParseListNode.h"
+#include "qore/intern/QoreAssignmentOperatorNode.h"
 #include "qore/intern/QoreQuestionMarkOperatorNode.h"
 #include "qore/intern/ReturnStatement.h"
 #include "qore/intern/ScopedObjectCallNode.h"
@@ -5530,12 +5531,168 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         const AbstractStatement* rts = runToStatement;
         runState = DBG_RS_STOPPED;
         runToStatement = nullptr;
+        // the stop that a jump requested while the debugger handles it is checked against (qore#5566): a stop of the
+        // AST interpreter is in the innermost block of dbg_blocks
+        {
+            std::lock_guard<std::mutex> lg(dbg_jump_lock);
+            dbg_stop_block = blockStatement;
+            dbg_stop_ast = dbg_ast_step && !dbg_blocks.empty() && dbg_blocks.back().block == blockStatement
+                && dbg_blocks.back().current == statement;
+            dbg_stop_depth = dbg_stop_ast ? dbg_blocks.size() - 1 : 0;
+            dbg_jump_new = false;
+        }
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
+        bool jump;
+        {
+            std::lock_guard<std::mutex> lg(dbg_jump_lock);
+            dbg_stop_block = nullptr;
+            jump = dbg_jump_new;
+            dbg_jump_new = false;
+        }
         setRunState(rs, rts);
         dbgDataBreakpointsResync(xsink);
+        // a requested jump leaves the blocks up to the one that has the target as a return request does; the block
+        // that has it continues there (StatementBlock::dbgTakeJump())
+        if (jump) {
+            rc = *xsink ? 0 : RC_RETURN;
+            if (!rc) {
+                std::lock_guard<std::mutex> lg(dbg_jump_lock);
+                dbg_jump_target = nullptr;
+            }
+        }
         printd(5, "ThreadLocalProgramData::dbgStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n", this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
     return rc;
+}
+
+//! Returns the position of \a st in the statements of \a block, or -1
+static int qore_dbg_statement_pos(const StatementBlock* block, const AbstractStatement* st) {
+    if (!st) {
+        return -1;
+    }
+    int pos = 0;
+    for (const AbstractStatement* i : block->getStatements()) {
+        if (i == st) {
+            return pos;
+        }
+        ++pos;
+    }
+    return -1;
+}
+
+//! Returns true if the expression declares a variable: a declaration, a list of them, or the left side of an
+//! assignment that declares (int x = 1, (int a, int b) = l)
+static bool qore_dbg_expression_declares(QoreValue v) {
+    switch (v.getType()) {
+        case NT_VARREF:
+            return v.get<const VarRefNode>()->declaresVariable();
+        case NT_PARSE_LIST: {
+            const QoreParseListNode* l = v.get<const QoreParseListNode>();
+            for (size_t i = 0; i < l->size(); ++i) {
+                if (qore_dbg_expression_declares(l->get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default:
+            break;
+    }
+    if (const QoreAssignmentOperatorNode* a = dynamic_cast<const QoreAssignmentOperatorNode*>(v.getInternalNode())) {
+        return qore_dbg_expression_declares(a->getLeft());
+    }
+    return false;
+}
+
+//! Returns true if the statement declares a local variable of its block, which a forward jump over it would leave
+//! unassigned (qore#5566)
+static bool qore_dbg_statement_declares(const AbstractStatement* st) {
+    if (st->isDeclaration()) {
+        return true;
+    }
+    const ExpressionStatement* es = dynamic_cast<const ExpressionStatement*>(st);
+    return es && qore_dbg_expression_declares(es->getExpression());
+}
+
+int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::string& reason, bool check_only) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    if (!dbg_stop_block) {
+        reason = "the thread is not stopped before a statement";
+        return -1;
+    }
+    if (!dbg_stop_ast) {
+        reason = "jumps are only supported in code that runs on the AST interpreter (code that started while the "
+            "debugger was attached); this frame runs compiled code";
+        return -1;
+    }
+    // a stop in an exit handler that a jump runs as it leaves its blocks: the jump is in progress
+    if (dbg_jump_target) {
+        reason = "a jump is in progress: the thread is leaving the blocks between its stop and its target";
+        return -1;
+    }
+    assert(dbg_stop_depth < dbg_blocks.size());
+    // the start of the stop's frame in dbg_blocks, if any
+    size_t frame = SIZE_MAX;
+    for (size_t idx = dbg_stop_depth + 1; idx-- > 0;) {
+        if (!dbg_blocks[idx].block) {
+            frame = idx;
+            break;
+        }
+    }
+    // the blocks of the stop's frame, innermost first, up to the start of the frame
+    for (size_t idx = dbg_stop_depth + 1; idx-- > 0;) {
+        const DbgBlockEntry& entry = dbg_blocks[idx];
+        if (!entry.block) {
+            break;
+        }
+        int tpos = qore_dbg_statement_pos(entry.block, target);
+        if (tpos >= 0) {
+            // a forward jump does not run the declarations that it passes: their variables would be read unassigned
+            int cpos = qore_dbg_statement_pos(entry.block, entry.current);
+            if (tpos > cpos) {
+                int pos = 0;
+                for (const AbstractStatement* st : entry.block->getStatements()) {
+                    if (pos >= tpos) {
+                        break;
+                    }
+                    if (pos >= cpos && pos >= 0 && qore_dbg_statement_declares(st)) {
+                        reason = "a forward jump over the declaration of a local variable is not supported";
+                        return -1;
+                    }
+                    ++pos;
+                }
+            }
+            if (!check_only) {
+                dbg_jump_target = target;
+                dbg_jump_new = true;
+                dbg_jump_frame = frame;
+            }
+            return 0;
+        }
+        // the block is left: not from an exit handler, whose block would continue after the jump
+        if (idx > 0 && dbg_blocks[idx - 1].block) {
+            for (const auto& h : dbg_blocks[idx - 1].block->getOnBlockExitList()) {
+                if (h.second == entry.block) {
+                    reason = "a jump out of an on_exit, on_success or on_error handler is not supported";
+                    return -1;
+                }
+            }
+        }
+    }
+    reason = "the statement is not in a block that the thread runs in its current function (a jump into a block "
+        "that has not started, or to another function, is not supported)";
+    return -1;
+}
+
+const AbstractStatement* ThreadLocalProgramData::dbgTakeJump(const StatementBlock* block) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    if (!dbg_jump_target || qore_dbg_statement_pos(block, dbg_jump_target) < 0) {
+        return nullptr;
+    }
+    const AbstractStatement* target = dbg_jump_target;
+    dbg_jump_target = nullptr;
+    dbg_jump_frame = SIZE_MAX;
+    return target;
 }
 
 int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockStatement, ExceptionSink* xsink) {

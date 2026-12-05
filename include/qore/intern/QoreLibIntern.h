@@ -504,6 +504,29 @@ constexpr size_t QORE_PARSE_STACK_MIN_RESERVE = 8 * 1024;
 */
 constexpr size_t QORE_PARSE_STACK_MIN_MARGIN = 88 * 1024;
 
+//! The largest stack that IR lowering keeps free above a thread's stack limit: its IR lowering stack reserve
+/** IR lowering recurses with the nesting of the code, and several of its frames are large, so each check leaves room
+    for a few levels of nesting.  A thread's IR lowering stack reserve depends on the stack that the thread can use (see
+    qore_ir_lowering_stack_reserve()); code nested more deeply than the thread's stack allows for lowering runs on the
+    AST tier, which checks the stack itself and raises \c STACK-LIMIT-EXCEEDED if it runs out
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_RESERVE = 128 * 1024;
+
+//! The smallest IR lowering stack reserve of a thread
+/** More than twice the most stack that lowering and the IR optimization of the lowered function use between two of
+    their stack checks, including from the start of a lowering to its first check: measured (qore#8033, x86_64 Linux,
+    release and debug builds, code nested as deeply as the parser accepts) at most 7KB, after the walks of the code
+    that recursed without a check (the collection of the locals of the statements, the check whether an arithmetic
+    operand may be NOTHING, the walk of a string concatenation chain) became loops or check the stack; the stack guard
+    below the stack limit is still there as well
+*/
+constexpr size_t QORE_IR_LOWERING_STACK_MIN_RESERVE = 16 * 1024;
+
+//! The least additional stack with which a variant is lowered again after its lowering stopped for lack of stack
+/** See qore_ir_lowering_retry_budget()
+*/
+constexpr size_t QORE_IR_LOWERING_RETRY_MIN_BUDGET = 16 * 1024;
+
 //! The error code of the parse error raised for code that cannot be parsed within the stack of the parsing thread
 /** Distinct from the other parse errors, as it depends on the thread that parses the code and not on the code: a
     module that cannot be parsed for this reason is not a module that is unavailable, so the error of its load is
