@@ -25,12 +25,60 @@
 #! Contains all public definitions in the DataProvider namespace
 public namespace DataProvider {
 
+#! Exact exception error codes guaranteed to pass through @ref DpqlActionSession without being wrapped in
+#! \c CONTEXT-ERROR, in addition to any code matching \c -(ACCESS|REGISTRATION)-DENIED$ or \c -SANDBOX-ERROR$
+/** @see DpqlPreservesSandboxDenials
+
+    @since DataProvider 3.14
+*/
+public const DpqlSandboxDenialErrorCodes = {
+    "ACCESS-DENIED": True,
+    "APP-SANDBOX-ACCESS-DENIED": True,
+    "DATA-PROVIDER-REGISTRATION-DENIED": True,
+    "DATASOURCE-ACCESS-DENIED": True,
+    "DB-SANDBOX-ERROR": True,
+    "EMBEDDER-RATE-LIMIT-ACCESS-DENIED": True,
+    "FILE-LOCATION-REGISTRATION-DENIED": True,
+    "FILESYSTEM-ACCESS-DENIED": True,
+    "KRB5-SANDBOX-ERROR": True,
+    "NETWORK-ACCESS-DENIED": True,
+    "PERMISSION-DENIED": True,
+    "PROCESS-ACCESS-DENIED": True,
+    "PROVIDER-INDEX-REGISTRATION-DENIED": True,
+    "SANDBOX-ACCESS-ERROR": True,
+    "SANDBOX-BARRIER-ERROR": True,
+    "SANDBOX-CALL-GOVERNED-ERROR": True,
+    "SANDBOX-CAPABILITY-ERROR": True,
+    "SANDBOX-CONFINEMENT-ERROR": True,
+    "SANDBOX-ERROR": True,
+    "SANDBOX-ISOLATION-ERROR": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "SANDBOX-OBJECT-ACCESS-ERROR": True,
+    "SANDBOX-PATH-ERROR": True,
+    "SANDBOX-REGISTRATION-ERROR": True,
+    "SANDBOX-STANDARD-DESCRIPTOR-ERROR": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-TIMEZONE-LIMIT": True,
+    "TEMPLATE-SANDBOX-ERROR": True,
+    "YAML-TAG-REGISTRATION-DENIED": True,
+};
+
 #! Indicates that @ref DpqlActionSession preserves typed sandbox and security policy denial exceptions
-/** When @ref True "True", typed sandbox and security policy denials (such as \c FILESYSTEM-ACCESS-DENIED,
-    \c NETWORK-ACCESS-DENIED, \c APP-SANDBOX-ACCESS-DENIED, \c DATASOURCE-ACCESS-DENIED, \c PROCESS-ACCESS-DENIED,
-    \c ACCESS-DENIED, and \c SANDBOX-OBJECT-ACCESS-ERROR) raised during app-action connection resolution,
-    provider acquisition, or child-provider traversal in @ref DpqlActionSession reach DPQL callers with their
-    original exception code and description unchanged; ordinary provider failures still raise \c CONTEXT-ERROR.
+/** When @ref True "True", any exception raised during app-action connection resolution, scheme lookup,
+    provider acquisition, or child-provider traversal in @ref DpqlActionSession whose string \c err code is in
+    @ref DpqlSandboxDenialErrorCodes (namely \c ACCESS-DENIED, \c APP-SANDBOX-ACCESS-DENIED,
+    \c DATA-PROVIDER-REGISTRATION-DENIED, \c DATASOURCE-ACCESS-DENIED, \c DB-SANDBOX-ERROR,
+    \c EMBEDDER-RATE-LIMIT-ACCESS-DENIED, \c FILE-LOCATION-REGISTRATION-DENIED, \c FILESYSTEM-ACCESS-DENIED,
+    \c KRB5-SANDBOX-ERROR, \c NETWORK-ACCESS-DENIED, \c PERMISSION-DENIED, \c PROCESS-ACCESS-DENIED,
+    \c PROVIDER-INDEX-REGISTRATION-DENIED, \c SANDBOX-ACCESS-ERROR, \c SANDBOX-BARRIER-ERROR,
+    \c SANDBOX-CALL-GOVERNED-ERROR, \c SANDBOX-CAPABILITY-ERROR, \c SANDBOX-CONFINEMENT-ERROR, \c SANDBOX-ERROR,
+    \c SANDBOX-ISOLATION-ERROR, \c SANDBOX-MEMORY-LIMIT, \c SANDBOX-OBJECT-ACCESS-ERROR, \c SANDBOX-PATH-ERROR,
+    \c SANDBOX-REGISTRATION-ERROR, \c SANDBOX-STANDARD-DESCRIPTOR-ERROR, \c SANDBOX-TIMEOUT,
+    \c SANDBOX-TIMEZONE-LIMIT, \c TEMPLATE-SANDBOX-ERROR, and \c YAML-TAG-REGISTRATION-DENIED) or matches
+    \c -(ACCESS|REGISTRATION)-DENIED$ or \c -SANDBOX-ERROR$ reaches DPQL callers with its original exception code
+    and description unchanged; ordinary provider failures still raise \c CONTEXT-ERROR.
+
+    @see DpqlSandboxDenialErrorCodes
 
     @since DataProvider 3.14
 */
@@ -63,34 +111,6 @@ public class DpqlActionSession {
     }
 
     private {
-        #! Exception error codes representing typed sandbox or security policy denials that must not be wrapped
-        #! in \c CONTEXT-ERROR (qore#8594)
-        const SandboxDenialErrorCodes = {
-            "ACCESS-DENIED": True,
-            "APP-SANDBOX-ACCESS-DENIED": True,
-            "DATASOURCE-ACCESS-DENIED": True,
-            "DB-SANDBOX-ERROR": True,
-            "EMBEDDER-RATE-LIMIT-ACCESS-DENIED": True,
-            "FILESYSTEM-ACCESS-DENIED": True,
-            "NETWORK-ACCESS-DENIED": True,
-            "PERMISSION-DENIED": True,
-            "PROCESS-ACCESS-DENIED": True,
-            "SANDBOX-ACCESS-ERROR": True,
-            "SANDBOX-BARRIER-ERROR": True,
-            "SANDBOX-CAPABILITY-ERROR": True,
-            "SANDBOX-CONFINEMENT-ERROR": True,
-            "SANDBOX-ERROR": True,
-            "SANDBOX-ISOLATION-ERROR": True,
-            "SANDBOX-MEMORY-LIMIT": True,
-            "SANDBOX-OBJECT-ACCESS-ERROR": True,
-            "SANDBOX-PATH-ERROR": True,
-            "SANDBOX-REGISTRATION-ERROR": True,
-            "SANDBOX-STANDARD-DESCRIPTOR-ERROR": True,
-            "SANDBOX-TIMEOUT": True,
-            "SANDBOX-TIMEZONE-LIMIT": True,
-            "TEMPLATE-SANDBOX-ERROR": True,
-        };
-
         #! Current provider
         *AbstractDataProvider provider;
 
@@ -966,7 +986,7 @@ public class DpqlActionSession {
             }
             remove options.connection;
             try {
-                conn = call_function("get_connection", connection);
+                conn = resolveConnection(connection);
             } catch (hash<ExceptionInfo> ex) {
                 if (DpqlActionSession::isSandboxDenialError(ex.err)) {
                     rethrow;
@@ -976,7 +996,7 @@ public class DpqlActionSession {
             }
             hash<auto> scheme_info;
             try {
-                scheme_info = call_function("ConnectionSchemeCache::getSchemeEx", app.scheme);
+                scheme_info = resolveConnectionScheme(app.scheme);
             } catch (hash<ExceptionInfo> ex) {
                 if (DpqlActionSession::isSandboxDenialError(ex.err)) {
                     rethrow;
@@ -1026,12 +1046,27 @@ public class DpqlActionSession {
         return prov;
     }
 
+    #! Resolves a connection object by name for app-action context resolution
+    private object resolveConnection(string connection) {
+        return call_function("get_connection", connection);
+    }
+
+    #! Resolves connection scheme metadata by scheme name for app-action context resolution
+    private hash<auto> resolveConnectionScheme(string scheme) {
+        return call_static_method("ConnectionSchemeCache", "getSchemeEx", scheme);
+    }
+
     #! Returns @ref True "True" if \a err is a typed sandbox or security policy denial exception code (qore#8594)
+    /** Takes \c auto because \c hash<ExceptionInfo>.err is \c auto; a \c string parameter would raise
+        \c RUNTIME-TYPE-ERROR if a provider throws a non-string error value.  Returning @ref False "False" for
+        non-string values also avoids implicit string conversion on lookup/regex matching.
+    */
     private static bool isSandboxDenialError(auto err) {
         if (err.typeCode() != NT_STRING) {
             return False;
         }
-        return SandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/);
+        return DpqlSandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/)
+            || (err =~ /-SANDBOX-ERROR$/);
     }
 
     #! Returns a data provider for a connection or factory string
