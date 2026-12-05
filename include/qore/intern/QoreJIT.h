@@ -1195,13 +1195,23 @@ public:
     //! For tests: the next background compile stops at the given point until dbgContinueBgCompile() is called
     /** The compile thread holds compile_mutex while it is stopped, as a compile that takes a long time does.
 
+        The hold belongs to \a owner: its teardown disarms the hold if it has not fired, and a teardown that would wait
+        for a compile held there once \a owner is torn down lets the compile go (see dbgTeardownBgCompileHolds() and
+        dbgReleaseOrphanedBgCompileHold(); qore#8597).
+
         @param point the hold point
         @param func if not empty, only the compile of the function with this name (the name of its IR function up to
         the \c "@" that precedes the address) stops; other compiles pass the point
+        @param owner the Program that armed the hold, if any
 
         @return false if a hold is already armed at this point
     */
-    bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func);
+    bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner);
+
+    //! For tests: disarms every hold that has not fired and lets a held compile go without waiting for it
+    /** @return true if a hold was armed or a compile was held (and not let go already)
+    */
+    bool dbgCancelBgCompileHolds();
 
     //! For tests: the next background compile of the function named that is accepted arms an epoch hold of type
     //! retirement, as the compile of a specialization does (see enqueueBgCompile(); qore#7549)
@@ -1243,7 +1253,9 @@ public:
 
     //! Lets a compile held at a debug hold point go and disarms the hold points; called by shutdown() before it waits
     //! for the compile thread, as stopping the compiler is a point where a compile ends (issue #6296)
-    void dbgReleaseBgCompileHolds();
+    /** @return true if a hold was armed or a compile was held (and not let go already)
+    */
+    bool dbgReleaseBgCompileHolds();
 
     //! For tests: waits until a Program teardown waits for the in-progress background compile
     /** Only a teardown that has to wait counts: one that finds the compile in the LLVM phase detaches it and does
@@ -1599,6 +1611,31 @@ private:
     //! the function whose next accepted work arms an epoch hold, none if empty (dbgForceBgCompileEpochHold());
     //! protected by bg_queue_mutex
     std::string dbg_bg_force_epoch_hold;
+    //! for each hold point, the Program that armed the hold, if any; protected by bg_queue_mutex
+    /** Only compared, never dereferenced: it is cleared when the Program is torn down (dbgTeardownBgCompileHolds())
+    */
+    const QoreProgram* dbg_bg_hold_pgm[static_cast<int>(BgCompileHoldPoint::Count)] = {};
+    //! the Program that armed the hold where the compile thread is stopped, if any; protected by bg_queue_mutex
+    const QoreProgram* dbg_bg_held_pgm = nullptr;
+    //! true if the Program that armed the hold where the compile thread is stopped was torn down: nothing of the test
+    //! that armed it can let the compile go any more; protected by bg_queue_mutex
+    bool dbg_bg_held_orphaned = false;
+
+    //! Disarms the holds that \a pgm armed, and marks a compile held at one as orphaned; bg_queue_mutex is held
+    /** Called by the teardown of \a pgm (waitForBgCompileQueue(QoreProgram*)), so that a hold that it armed and that
+        never fired cannot stop a later compile for good, and a compile held at one is let go by the next teardown that
+        would wait for it (qore#8597)
+    */
+    void dbgTeardownBgCompileHolds(const QoreProgram* pgm);
+
+    //! Lets a held compile go if nothing else can: bg_queue_mutex is held
+    /** Called by a teardown before it waits for the in-progress compile.  The compile is let go if its hold is
+        orphaned (dbgTeardownBgCompileHolds()), or always if \a stopping (stopBackgroundCompiler(), which no Qore thread
+        can outlast); otherwise the teardown waits for the test that holds it, which lets it go
+        (examples/test/ir/BgCompileTeardownDetach.qtest).  A compile held at a later point after it is let go is let
+        go again when the teardown would wait again.
+    */
+    void dbgReleaseOrphanedBgCompileHold(bool stopping);
 
     //! Stops the compile thread at \a point if a test armed a hold there; bg_queue_mutex is held
     void dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldPoint point);

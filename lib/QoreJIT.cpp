@@ -4411,26 +4411,61 @@ void QoreJIT::dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldP
     }
     dbg_bg_hold_armed &= ~bit;
     dbg_bg_held = static_cast<int>(point);
+    // the hold's Program is the held compile's from now on: the teardown of that Program orphans the compile
+    dbg_bg_held_pgm = dbg_bg_hold_pgm[static_cast<unsigned>(point)];
+    dbg_bg_hold_pgm[static_cast<unsigned>(point)] = nullptr;
+    dbg_bg_held_orphaned = false;
     dbg_bg_hold_release = false;
     bg_queue_empty_cv.notify_all();
     // a thread held at process exit stays here, and the process ends without it (see exitQuickly()), unless
-    // qore_cleanup() lets it go (see dbgReleaseBgCompileHolds())
+    // qore_cleanup() lets it go (see dbgReleaseBgCompileHolds()); a teardown that would wait for it lets it go if the
+    // Program that armed the hold is gone (see dbgReleaseOrphanedBgCompileHold())
     bg_queue_empty_cv.wait(lock, [this]() { return dbg_bg_hold_release; });
     dbg_bg_hold_release = false;
     dbg_bg_held = -1;
+    dbg_bg_held_pgm = nullptr;
+    dbg_bg_held_orphaned = false;
     ++dbg_bg_hold_exits;
     bg_queue_empty_cv.notify_all();
 }
 
-bool QoreJIT::dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func) {
+bool QoreJIT::dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner) {
     const unsigned bit = 1u << static_cast<unsigned>(point);
     std::lock_guard<std::mutex> lock(bg_queue_mutex);
     if (dbg_bg_hold_armed & bit) {
         return false;
     }
     dbg_bg_hold_func[static_cast<unsigned>(point)] = func;
+    dbg_bg_hold_pgm[static_cast<unsigned>(point)] = owner;
     dbg_bg_hold_armed |= bit;
     return true;
+}
+
+bool QoreJIT::dbgCancelBgCompileHolds() {
+    return dbgReleaseBgCompileHolds();
+}
+
+void QoreJIT::dbgTeardownBgCompileHolds(const QoreProgram* pgm) {
+    for (unsigned i = 0; i < static_cast<unsigned>(BgCompileHoldPoint::Count); ++i) {
+        if (dbg_bg_hold_pgm[i] == pgm) {
+            // a hold that never fired: nothing of the Program can let a compile held there go any more (qore#8597)
+            dbg_bg_hold_armed &= ~(1u << i);
+            dbg_bg_hold_pgm[i] = nullptr;
+        }
+    }
+    if (dbg_bg_held >= 0 && dbg_bg_held_pgm == pgm) {
+        // the compile stays held, as a test can still let it go; the next teardown that would wait for it does
+        dbg_bg_held_pgm = nullptr;
+        dbg_bg_held_orphaned = true;
+    }
+}
+
+void QoreJIT::dbgReleaseOrphanedBgCompileHold(bool stopping) {
+    if (dbg_bg_held < 0 || dbg_bg_hold_release || (!stopping && !dbg_bg_held_orphaned)) {
+        return;
+    }
+    dbg_bg_hold_release = true;
+    bg_queue_empty_cv.notify_all();
 }
 
 void QoreJIT::dbgForceBgCompileEpochHold(const std::string& func) {
@@ -4445,13 +4480,19 @@ bool QoreJIT::dbgWaitBgCompileHeld(BgCompileHoldPoint point, int64_t timeout_ms)
     });
 }
 
-void QoreJIT::dbgReleaseBgCompileHolds() {
+bool QoreJIT::dbgReleaseBgCompileHolds() {
     std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    bool rv = dbg_bg_hold_armed != 0;
     dbg_bg_hold_armed = 0;
-    if (dbg_bg_held >= 0) {
+    for (const QoreProgram*& owner : dbg_bg_hold_pgm) {
+        owner = nullptr;
+    }
+    if (dbg_bg_held >= 0 && !dbg_bg_hold_release) {
         dbg_bg_hold_release = true;
+        rv = true;
     }
     bg_queue_empty_cv.notify_all();
+    return rv;
 }
 
 bool QoreJIT::dbgBgCompileHeld() {
@@ -5008,6 +5049,10 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
         // no work referring to the Program is accepted from now on (see enqueueBgCompile())
         qore_program_private::get(*pgm)->bg_compile_closed = true;
+#ifdef DEBUG
+        // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
+        dbgTeardownBgCompileHolds(pgm);
+#endif
         if (!bg_compile_queue.empty()) {
             std::queue<BgCompileWork> kept;
             while (!bg_compile_queue.empty()) {
@@ -5071,6 +5116,8 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
                 ++dbg_bg_teardown_waits;
                 bg_queue_empty_cv.notify_all();
             }
+            // a compile held by a hold whose Program is gone would be waited for for ever (qore#8597)
+            dbgReleaseOrphanedBgCompileHold(false);
 #endif
             bg_queue_empty_cv.wait(lock);
         }
@@ -5109,6 +5156,10 @@ void QoreJIT::stopBackgroundCompiler() {
                 abandon = true;
                 break;
             }
+#ifdef DEBUG
+            // no Qore thread runs any more to let a held compile go: it would be waited for for ever (qore#8597)
+            dbgReleaseOrphanedBgCompileHold(true);
+#endif
             bg_queue_empty_cv.wait(lock);
         }
         if (abandon) {
@@ -5335,6 +5386,11 @@ void QoreJIT::forkChild(bool compile_lock_acquired) noexcept {
     dbg_bg_hold_release = false;
     dbg_bg_teardown_waits = 0;
     dbg_bg_force_epoch_hold.clear();
+    for (const QoreProgram*& owner : dbg_bg_hold_pgm) {
+        owner = nullptr;
+    }
+    dbg_bg_held_pgm = nullptr;
+    dbg_bg_held_orphaned = false;
 #endif
     // only the queued work is pending in the child
     bg_active_work.store(static_cast<int>(bg_compile_queue.size()), std::memory_order_relaxed);

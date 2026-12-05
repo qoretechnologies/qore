@@ -40204,6 +40204,13 @@ static QoreValue f_dbg_force_finalize_cancel(const QoreListNode* params, Runtime
 /** The compile thread holds the compile lock while it is stopped, as a compile that takes a long time does.  If a
     function name is given, only the compile of that function (the root function of the batch) stops.
 
+    The hold belongs to the calling Program.  When that Program is torn down, a hold that has not fired is disarmed,
+    and a compile held there is let go by the next teardown that would wait for it; the stop of the compiler at the
+    end of the process lets a held compile go as well, so that a hold left by a test cannot keep the process from
+    ending (qore#8597).  A test that holds a compile of another Program and deletes that Program lets the compile go
+    itself (dbg_continue_bg_compile()), or the teardown waits for it; dbg_cancel_bg_compile_hold() disarms the holds
+    that a test armed and did not use, for example in an \c on_exit block.
+
     @throw DBG-ARGUMENT-ERROR the point is unknown, or a hold is armed there already
 */
 static QoreValue f_dbg_hold_bg_compile(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -40214,7 +40221,7 @@ static QoreValue f_dbg_hold_bg_compile(const QoreListNode* params, RuntimeConfig
     }
     DbgStringNodeHelper func_param(get_param_value(params, 1));
     const QoreStringNode* func = *func_param;
-    if (!QoreJIT::instance().dbgHoldBgCompile(point, func ? func->c_str() : "")) {
+    if (!QoreJIT::instance().dbgHoldBgCompile(point, func ? func->c_str() : "", getProgram())) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "a background compile hold is armed at this point already");
     }
     return QoreValue();
@@ -40265,6 +40272,16 @@ static QoreValue f_dbg_continue_bg_compile(const QoreListNode* params, RuntimeCo
         return QoreValue();
     }
     return rv > 0;
+}
+
+//! disarms every background JIT compile hold that has not fired and lets a held compile go without waiting for it
+/** Unlike dbg_continue_bg_compile(), it is no error if no hold is armed and no compile is held, so that a test can
+    call it to end its holds whatever happened, for example in an \c on_exit block (qore#8597).
+
+    @return True if a hold was armed or a compile was held (and not let go already), False if not
+*/
+static QoreValue f_dbg_cancel_bg_compile_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return QoreJIT::instance().dbgCancelBgCompileHolds();
 }
 
 //! waits until a Program teardown waits for the in-progress background JIT compile; returns False on timeout
@@ -49718,6 +49735,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_bg_compile", f_dbg_continue_bg_compile, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_cancel_bg_compile_hold", f_dbg_cancel_bg_compile_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_wait_bg_compile_teardown_waiting", f_dbg_wait_bg_compile_teardown_waiting,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_bg_compile_idle", f_dbg_wait_bg_compile_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
