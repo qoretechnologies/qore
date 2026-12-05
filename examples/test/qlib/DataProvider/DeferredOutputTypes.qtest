@@ -26,6 +26,9 @@ class Callbacks {
 
         #! Callbacks that return no type: app/action -> True
         static hash<string, bool> no_type = {};
+
+        #! An output supplied after the action was registered
+        static hash<string, HashDataType> supplied;
     }
 
     #! Returns the output-type callback of an action
@@ -39,6 +42,9 @@ class Callbacks {
             if (Callbacks::no_type{key}) {
                 return;
             }
+            if (exists Callbacks::supplied{key}) {
+                return Callbacks::supplied{key};
+            }
             HashDataType rv(key);
             rv.addField(new QoreDataField("id", "the ID", AbstractDataProviderTypeMap."string"));
             return rv;
@@ -49,6 +55,17 @@ class Callbacks {
     static int count(string app, string action) {
         return Callbacks::calls{app + "/" + action} ?? 0;
     }
+}
+
+#! A trusted provider creates its action definition in a detached registration
+sub register_eager_output(string app) {
+    DataProviderActionCatalog::registerAction(SandboxManager::callDetached(hash<DataProviderActionInfo> sub () {
+        return <DataProviderActionInfo>{
+            "app": app, "action": "eager", "path": "/eager",
+            "display_name": "Eager", "short_desc": "Eager output type", "desc": "Eager output type",
+            "action_code": DPAT_API, "get_output_type": HashDataType sub () { return new HashDataType("eager-output"); },
+        };
+    }));
 }
 
 #! Verifies when the catalog builds deferred output types and how it reports a callback that fails
@@ -80,6 +97,12 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             \scopedFailureTest());
         addTestCase("a getter returning every action retains a failure without raising or retrying it",
             \globalFailureTest());
+        addTestCase("both catalog lookups return the published graph of the callback result", \publicationTest());
+        addTestCase("a trusted provider publishes the result of its eager callback", \eagerPublicationTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("a deferred publication failure leaves the callback available for retry", \publicationRetryTest());
+        }
+        addTestCase("a rejected action can reuse its private type", \rejectedActionTest());
         addTestCase("application getters build no output types", \appGetterTest());
         addTestCase("a getter builds only the output types it returns", \scopeTest());
         addTestCase("a repeated failure leaves the catalog revision, and a recovery clears the failure",
@@ -313,6 +336,104 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertEq(0, Callbacks::count(app, "two"), "application getters do not build output types");
         assertTrue(exists getStored(app, "one").get_output_type, "the action is still unresolved");
         assertFalse(exists getStored(app, "one").output_type, "the action is still unresolved");
+    }
+
+    publicationTest() {
+        string app = registerFixture(("single", "by-app"));
+        AbstractDataProviderType single = DataProviderActionCatalog::getAppActionEx(app, "single").output_type;
+        assertTrue(SandboxManager::isSharedObject(single));
+        assertTrue(SandboxManager::isSharedObject(single.getFields().id));
+        AbstractDataProviderType by_app = DataProviderActionCatalog::getActionHashEx(app){"by-app"}.output_type;
+        assertTrue(SandboxManager::isSharedObject(by_app));
+        assertTrue(SandboxManager::isSharedObject(by_app.getFields().id));
+        assertEq(app + "/by-app", DataProviderActionCatalog::getAppActionEx(app, "by-app").output_type.getName());
+        assertEq(1, Callbacks::count(app, "by-app"));
+
+        string first_read = registerFixture(("reader",));
+        Program reader(PO_NEW_STYLE);
+        reader.loadModule("DataProvider");
+        reader.parse("string sub read(string app) { return DataProviderActionCatalog::getAppActionEx(app, "
+            "'reader').output_type.getName(); }", "first-reader");
+        reader.setSandboxManager(new SandboxManager());
+        assertEq(first_read + "/reader", reader.callFunction("read", first_read));
+        assertTrue(SandboxManager::isSharedObject(getStored(first_read, "reader").output_type));
+        assertEq((), getFailures(first_read));
+
+        string po_read = registerFixture(("reader",));
+        Program limited(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        limited.loadModule("DataProvider");
+        limited.parse("string sub read(string app) { return DataProviderActionCatalog::getActionHashEx(app).reader"
+            ".output_type.getName(); }", "first-reader-options");
+        assertEq(po_read + "/reader", limited.callFunction("read", po_read));
+        assertTrue(SandboxManager::isSharedObject(getStored(po_read, "reader").output_type));
+    }
+
+    publicationRetryTest() {
+        string app = registerFixture(("retry",));
+        string key = app + "/retry";
+        HashDataType candidate("ready");
+        QoreDataField child("id", "the ID", AbstractDataProviderTypeMap."string");
+        candidate.addField(child);
+        Callbacks::supplied{key} = candidate;
+        on_exit remove Callbacks::supplied{key};
+        {
+            Counter held(1);
+            Counter release(1);
+            int tid = background sub () {
+                call_function("dbg_with_object_storage_locked", child, sub () {
+                    held.dec();
+                    release.waitForZero(30s);
+                });
+            }();
+            on_exit {
+                release.dec();
+                thread_join(tid);
+            }
+            assertEq(0, held.waitForZero(30s));
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "retry"));
+            assertEq("SANDBOX-REGISTRATION-BUSY", getFailures(app)[0].error);
+            assertNothing(getStored(app, "retry").output_type);
+        }
+        AbstractDataProviderType result = DataProviderActionCatalog::getActionHashEx(app).retry.output_type;
+        assertEq("ready", result.getName());
+        assertTrue(SandboxManager::isSharedObject(result));
+        assertEq(2, Callbacks::count(app, "retry"));
+        assertEq((), getFailures(app));
+    }
+
+    eagerPublicationTest() {
+        string app = registerFixture(());
+        Program provider(PO_NEW_STYLE);
+        provider.importFunction("register_eager_output");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        provider.setSandboxManager(sm);
+        provider.parse("sub install(string name) { register_eager_output(name); }", "provider");
+        provider.callFunction("install", app);
+        hash<DataProviderActionInfo> action = getStored(app, "eager");
+        assertFalse(exists action.get_output_type);
+        assertEq("eager-output", action.output_type.getName());
+        assertTrue(SandboxManager::isSharedObject(action.output_type));
+        assertTrue(SandboxManager::isSharedObject(DataProviderActionCatalog::getAppActionEx(app, "eager").output_type));
+    }
+
+    rejectedActionTest() {
+        string app = registerFixture(("original",));
+        HashDataType candidate("revised");
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
+            "app": app, "action": "original", "path": "/original",
+            "display_name": "Replacement", "desc": "Replacement", "short_desc": "Replacement",
+            "action_code": DPAT_API, "output_type": candidate,
+        };
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerAction(), (action,));
+        assertFalse(SandboxManager::isSharedObject(candidate));
+        assertFalse(SandboxManager::isRegisteredObject(candidate));
+        assertEq(app + "/original", DataProviderActionCatalog::getAppActionEx(app, "original").output_type.getName());
+        action.action = "new-action";
+        DataProviderActionCatalog::registerAction(action);
+        AbstractDataProviderType published = DataProviderActionCatalog::getAppActionEx(app, "new-action").output_type;
+        assertEq("revised", published.getName());
+        assertTrue(SandboxManager::isSharedObject(published));
     }
 
     scopeTest() {

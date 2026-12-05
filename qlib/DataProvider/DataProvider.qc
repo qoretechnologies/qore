@@ -1182,8 +1182,22 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         previous catalog entry in place. SANDBOX-REGISTRATION-BUSY is retryable.
     */
     static freezePublishedObjects(auto value) {
+        DataProvider::publishObjects(value, False);
+    }
+
+    #! Checks a publication candidate before a registry validates its destination or calls its accessors
+    /** The check preserves existing marks. The final publication checks the graph again. */
+    static checkPublication(auto value) {
+        DataProvider::publishObjects(value, True);
+    }
+
+    private:internal static publishObjects(auto value, bool check_only) {
         try {
-            SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
+            if (check_only) {
+                SandboxManager::checkPublication(value);
+            } else {
+                SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
                 throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
@@ -1239,7 +1253,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     */
     static registerType(string path, AbstractDataProviderType type) [dom=PROCESS_CONTROL] {
         # a type path taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationAdmission("data provider type", path, type);
+        DataProviderSandboxState::checkRegistrationAdmission("data provider type", path, type, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProvider::registerType(path, type); });

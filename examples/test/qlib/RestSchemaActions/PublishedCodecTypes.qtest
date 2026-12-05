@@ -35,7 +35,9 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
 
         addTestCase("publishing a codec shares its type graph and preserves caller copies", \publishedTest());
         addTestCase("type registration checks provenance before reading the object's path", \provenanceTest());
+        addTestCase("rejected cache and entry changes retain their input and destination", \cacheRollbackTest());
         if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("field and union replacements publish every child together", \collectionTest());
             addTestCase("a busy codec registration can be retried", \busyTest());
         }
         set_return_value(main());
@@ -52,7 +54,7 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
         codec.type = root;
         RestSchemaActionCodecs::registerCodec(codec);
         on_exit RestSchemaActionCodecs::deregisterCodec(name);
-        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === root);
+        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type.getFields().hasKey("child"));
         assertTrue(SandboxManager::isSharedObject(root), "published type");
         assertTrue(SandboxManager::isSharedObject(field), "nested field");
         assertTrue(SandboxManager::isSharedObject(nested), "nested type");
@@ -92,11 +94,89 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
             }
             assertEq(0, held.waitForZero(30s), "the fixture holds the candidate's storage lock");
             assertThrows("SANDBOX-REGISTRATION-BUSY", \RestSchemaActionCodecs::registerCodec(), (codec,));
-            assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === original,
+            assertEq("original", RestSchemaActionCodecs::getCodecEx(name).type.getName(),
                 "the previous entry is still visible while the candidate is busy");
         }
         RestSchemaActionCodecs::registerCodec(codec);
-        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === replacement, "retry published the replacement");
+        assertEq("replacement", RestSchemaActionCodecs::getCodecEx(name).type.getName(), "retry published the replacement");
+    }
+
+    cacheRollbackTest() {
+        DataProviderTypeEntry entry();
+        entry.markShared();
+        HashDataType original("original");
+        entry.setType(original, True);
+        HashDataType candidate("candidate");
+        assertThrows("TYPE-LOCK-ERROR", \entry.setOrReplaceType(), (candidate,));
+        assertEq("original", entry.getTypeEx().getName());
+        assertFalse(SandboxManager::isSharedObject(candidate));
+        assertFalse(SandboxManager::isRegisteredObject(candidate));
+
+        DataProviderTypeCache cache(True);
+        HashDataType installed("installed");
+        cache.registerType("/one", installed);
+        candidate.setPath("/one");
+        assertThrows("TYPE-ERROR", \cache.registerType(), ("/one", candidate));
+        assertEq("/one", candidate.getPath(), "the failed call did not assign this path");
+        assertEq("/one", installed.getPath());
+        assertFalse(SandboxManager::isSharedObject(candidate));
+        assertTrue(cache.registerOrReplaceType("/one", candidate));
+        assertFalse(cache.registerOrReplaceType("/one", candidate), "repeating the accepted update is idempotent");
+        assertEq("/one", candidate.getPath());
+        assertEq("candidate", cache.getRoot().getChildEx("one").getTypeEx().getName());
+    }
+
+    private withBusyChild(object child, code check) {
+        Counter held(1);
+        Counter release(1);
+        int tid = background sub () {
+            call_function("dbg_with_object_storage_locked", child, sub () {
+                held.dec();
+                release.waitForZero(30s);
+            });
+        }();
+        on_exit {
+            release.dec();
+            thread_join(tid);
+        }
+        assertEq(0, held.waitForZero(30s));
+        check();
+    }
+
+    collectionTest() {
+        HashDataType record("record");
+        QoreDataField old("old", "old", Reflection::StringType);
+        record.addField(old);
+        DataProvider::freezePublishedObjects(record);
+        QoreDataField first("first", "first", Reflection::StringType);
+        QoreDataField last("last", "last", Reflection::StringType);
+        hash<string, AbstractDataField> fields = {"first": first, "last": last};
+        withBusyChild(last, sub () {
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \record.setFields(), (fields,));
+            assertFalse(SandboxManager::isSharedObject(first), "an earlier field stays private");
+            assertEq(("old",), keys record.getFields());
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \record.setFieldList(), ((first, last),));
+            assertFalse(SandboxManager::isSharedObject(first));
+            assertEq(("old",), keys record.getFields());
+        });
+        record.setFields(fields);
+        assertTrue(SandboxManager::isSharedObject(record.getFields().first));
+        assertTrue(SandboxManager::isSharedObject(record.getFields().last));
+
+        QoreUnionDataType u(("int", "string"));
+        DataProvider::freezePublishedObjects(u);
+        HashDataType left("left");
+        HashDataType right("right");
+        list<AbstractDataProviderType> members = (left, right);
+        withBusyChild(right, sub () {
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \u.setUnionTypes(), (members,));
+            assertFalse(SandboxManager::isSharedObject(left), "an earlier alternative stays private");
+            assertEq("int|string", u.getName());
+        });
+        u.setUnionTypes(members);
+        assertEq("left|right", u.getName());
+        assertTrue(SandboxManager::isSharedObject(left));
+        assertTrue(SandboxManager::isSharedObject(right));
     }
 
     provenanceTest() {

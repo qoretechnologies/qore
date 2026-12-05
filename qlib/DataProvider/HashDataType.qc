@@ -553,10 +553,13 @@ node.setFields(fields);
     HashDataType setFields(hash<string, AbstractDataField> fields) {
         checkChange("fields");
         # the fields of a frozen type are shared as well (qore#7728)
-        map freezeHeld($1), fields.iterator();
+        list<AbstractDataField> incoming = fields.values();
+        checkHeldList(incoming);
+        bool has_required = type == AutoHashType && !required_fields && hasRequiredField(fields);
+        freezeHeldList(incoming);
         self.fields = fields;
-        if (type == AutoHashType) {
-            scanFieldsForRequired();
+        if (has_required) {
+            required_fields = True;
         }
         return self;
     }
@@ -582,6 +585,31 @@ response.setFieldList((id_field, name_field));
     */
     HashDataType setFieldList(list<AbstractDataField> fields) {
         checkChange("fields");
+        if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
+            checkHeldList(fields);
+            HashDataType prepared = copy();
+            prepared.applyFieldList(fields);
+            if (!SandboxManager::isSandboxed()) {
+                DataProvider::freezePublishedObjects((prepared.fields, prepared.default_value));
+            }
+            self.fields = prepared.fields;
+            default_value = prepared.default_value;
+            default_value_needs_check = prepared.default_value_needs_check;
+            required_fields = prepared.required_fields;
+            default_other_field_type = prepared.default_other_field_type;
+            if (optional_by_defaults != prepared.optional_by_defaults) {
+                setOptionalByDefaults(prepared.optional_by_defaults);
+            }
+            if (prepared.tags.dynamic) {
+                tags.dynamic = True;
+            }
+        } else {
+            applyFieldList(fields);
+        }
+        return self;
+    }
+
+    private:internal applyFieldList(list<AbstractDataField> fields) {
         self.fields = {};
         remove default_value;
         default_value_needs_check = False;
@@ -590,7 +618,6 @@ response.setFieldList((id_field, name_field));
             setOptionalByDefaults(False);
         }
         map addFieldIntern($1), fields;
-        return self;
     }
 
     #! Adds a field to the type from a typed hash member
@@ -817,12 +844,18 @@ response.setFieldList((id_field, name_field));
 
     #! Set the "required_fields" flag if any fields are mandatory
     private scanFieldsForRequired() {
-        foreach AbstractDataField field in (fields.iterator()) {
+        if (hasRequiredField(fields)) {
+            required_fields = True;
+        }
+    }
+
+    private:internal static bool hasRequiredField(hash<string, AbstractDataField> candidate) {
+        foreach AbstractDataField field in (candidate.iterator()) {
             if (field.isMandatory()) {
-                required_fields = True;
-                return;
+                return True;
             }
         }
+        return False;
     }
 }
 }

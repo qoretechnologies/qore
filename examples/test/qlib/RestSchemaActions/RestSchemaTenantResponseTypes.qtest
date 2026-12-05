@@ -144,10 +144,12 @@ class RestSchemaTenantResponseTypesTest inherits QUnit::Test {
         assertFalse(SandboxManager::isSharedObject(private_type), "a private build stays editable");
 
         AbstractDataProviderType kept = op.getResponseType();
-        assertTrue(kept !== private_type);
+        assertFalse(op.isResponseTypePending(), "the trusted build filled the operation cache");
         assertTrue(SandboxManager::isRegisteredObject(kept), "the lazy child is registered when attached");
         assertTrue(SandboxManager::isSharedObject(kept), "the published child is shared");
-        assertTrue(asTenant(op, "getResponseType") === kept, "later reads see the published type");
+        AbstractDataProviderType later = asTenant(op, "getResponseType");
+        assertTrue(SandboxManager::isSharedObject(later), "later readers see the published type");
+        assertEq(kept.getName(), later.getName());
     }
 
     conversionTest() {

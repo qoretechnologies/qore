@@ -1251,6 +1251,10 @@ hashdecl DataProviderDiscoveryStateInfo {
     - getActionsNoInit() and getAllAppsNoInit() never call callbacks: an action not resolved yet carries
       \c get_output_type and no \c output_type
 
+    The catalog publishes the result of the callback before caching the type. The trusted catalog worker performs
+    deferred resolution for a governed reader. A publication failure follows the same retry rules as a callback
+    failure.
+
     A failed callback is retained like a failed deferred initialization: @ref getInitializationFailures() returns it
     with kind \c "action" and the callback's exception, and a discovery generation reports it, until the output type
     is resolved or the action is registered again.  Retrying a callback that fails the same way does not change the
@@ -1526,6 +1530,9 @@ public class DataProviderActionCatalog {
         static Mutex listener_lck();
 
         #! Signalled when a call of a listener being removed has ended
+        # An application being published keeps its destination while the native walk runs outside lck.
+        static hash<string, hash<auto>> publishing;
+
         static Condition listener_cond();
 
         #! Catalog change listeners by handle
@@ -1895,6 +1902,7 @@ public class DataProviderActionCatalog {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (appcache{app}) {
             throw "APP-ERROR", sprintf("Application %y is already registered", app);
         }
@@ -1964,6 +1972,7 @@ public class DataProviderActionCatalog {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (app_actionmap{app}{action}) {
             throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
         }
@@ -3505,7 +3514,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static registerApp(hash<DataProviderAppInfo> app) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app);
+        DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerApp(app); });
@@ -3531,7 +3540,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("APP-ERROR", sprintf("application %y", app.name),
             app.processing, app.billing);
-        DataProvider::freezePublishedObjects(app);
+        DataProvider::checkPublication(app);
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
         bool should_auto_register_generic_call = False;
@@ -3546,6 +3555,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             on_exit if (needs_lock) {
                 DataProviderActionCatalog::unlockCatalog();
             }
+            DataProviderActionCatalog::waitForPublication(app.name, needs_lock);
             if (*hash<DataProviderAppInfo> existing_app = appcache{app.name}) {
                 # ignore if the application has the same definition; framework-managed fields
                 # (auto-set capability flags and the disable_generic_api_call opt-out, which one
@@ -3618,6 +3628,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
                 throw "APP-ERROR", sprintf("Application %y already registered: %y", app.name, existing_app);
             }
+            DataProviderActionCatalog::publishForCatalog(app.name, app, needs_lock);
             # initmap is keyed by app name (string), not by the DataProviderAppInfo hash —
             # the previous `remove initmap{app}` was a silent no-op (Qore even warns about it
             # at parse time: "cannot be converted to a string, will always evaluate to an empty
@@ -4079,6 +4090,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(name, needs_lock);
         *hash<DataProviderAppInfo> app = appcache{name};
         if (app && !app.dynamic) {
             throw "PERMISSION-DENIED", sprintf(
@@ -4219,7 +4231,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
         # an action registered by restricted code would be decided by the declarations of an app it does not own
         DataProviderSandboxState::checkRegistrationAdmission("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
-            action);
+            action, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerAction(action); });
@@ -4254,7 +4266,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("ACTION-ERROR", sprintf("action %s/%s", action.app,
             action.action), action.processing, action.billing);
-        DataProvider::freezePublishedObjects(action);
+        DataProvider::checkPublication(action);
         if (exists action.message_formats) {
             DataProviderMessageFormat::validate(action);
         }
@@ -4301,14 +4313,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
         # thread of another reader, where it could block other tenants or trusted code
-        if (DataProviderActionCatalog::isGoverned()) {
-            if (has_get_output_type) {
-                *code get_output_type = remove action.get_output_type;
-                has_get_output_type = False;
-                if (get_output_type) {
-                    action.output_type = get_output_type();
-                }
+        bool governed = DataProviderActionCatalog::isGoverned();
+        if (has_get_output_type && (governed || !lazy_worker_start)) {
+            *code get_output_type = remove action.get_output_type;
+            has_get_output_type = False;
+            if (get_output_type) {
+                action.output_type = get_output_type();
             }
+        }
+        if (governed) {
             if (*code get_dynamic_options = remove action.get_dynamic_options) {
                 get_dynamic_options(\action);
             }
@@ -4372,7 +4385,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProviderActionCatalog::initPending(action.app, InitPendingApp);
 
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-
+        DataProviderActionCatalog::waitForPublication(action.app);
         *hash<DataProviderAppInfo> app = appcache{action.app};
         if (!app) {
             throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", action.app, action);
@@ -4384,8 +4397,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
             # a lazy registration that runs again replaces what its stopped run registered
             if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
-                DataProviderActionCatalog::removePendingAction(action.app, action.action);
-                appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
+                DataProviderActionCatalog::publishForCatalog(action.app, action);
+                DataProviderActionCatalog::recordActionRegistration(action);
                 DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
                 return;
             }
@@ -4399,7 +4412,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             # ignore duplicates to cover injection scenarios
             if (!DataProviderActionCatalog::compareActions(registered, act)) {
-                DataProviderActionCatalog::removePendingAction(action.app, action.action);
+                DataProviderActionCatalog::recordActionRegistration(action);
                 if (module_path) {
                     bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
                     actionmodmap{action.app}{action.action}{module_path} = True;
@@ -4420,9 +4433,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
                 act.app, act.action, diff);
         }
-        # all checks passed; update pending map, capability flag, and caches atomically under the lock
-        DataProviderActionCatalog::removePendingAction(action.app, action.action);
-        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
+        # all checks passed; update the pending map and the capability flag, and include the output type and options
+        # produced by eager callbacks
+        DataProviderActionCatalog::publishForCatalog(action.app, action);
+        DataProviderActionCatalog::recordActionRegistration(action);
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         ++catalog_revision;
@@ -4454,6 +4468,53 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 remove initactionmap{app};
             }
         }
+    }
+
+    #! Waits for the writer that reserved this application. The catalog mutex is held on entry and return.
+    private:internal static waitForPublication(string app, bool can_unlock = True) {
+        while (*hash<auto> pending = publishing{app}) {
+            if (pending.pid != getpid()) {
+                remove publishing{app};
+                return;
+            }
+            if (!can_unlock || Priv::_publishing_catalog_entry || get_module_context_path()) {
+                throw "SANDBOX-REGISTRATION-BUSY", sprintf("publication for application %y is in progress", app);
+            }
+            # Release lck while waiting. The counter also covers completion just before the waiter starts.
+            {
+                lck.unlock();
+                on_exit defer_thread_cancel(sub () { lck.lock(); });
+                pending.done.waitForZero();
+            }
+        }
+    }
+
+    #! The destination has passed validation under lck. Other writers wait for it until the final walk ends.
+    private:internal static publishForCatalog(string app, auto value, bool can_unlock = True) {
+        if (!can_unlock) {
+            # An explicitly enclosing operation (e.g. publishQualifiedDiscovery) owns the critical section.
+            # It already excludes other writers and its caller controls when it ends.
+            DataProvider::freezePublishedObjects(value);
+            return;
+        }
+        Counter done(1);
+        publishing{app} = {"pid": getpid(), "done": done};
+        *bool prior = Priv::_publishing_catalog_entry;
+        Priv::_publishing_catalog_entry = True;
+        lck.unlock();
+        on_exit defer_thread_cancel(sub () {
+            lck.lock();
+            Priv::_publishing_catalog_entry = prior;
+            remove publishing{app};
+            done.dec();
+        });
+        DataProvider::freezePublishedObjects(value);
+    }
+
+    #! Records capability and pending state once the destination has accepted the action
+    private:internal static recordActionRegistration(hash<DataProviderActionInfo> action) {
+        DataProviderActionCatalog::removePendingAction(action.app, action.action);
+        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
     }
 
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
@@ -5554,7 +5615,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     static registerAppFileApi(string app, hash<DataProviderFileApiInfo> info) [dom=PROCESS_CONTROL] {
         # restricted code would attach a file API to an app that it does not own
-        DataProviderSandboxState::checkRegistrationAdmission("file API", app, info);
+        DataProviderSandboxState::checkRegistrationAdmission("file API", app, info, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () {
@@ -5589,7 +5650,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
         }
 
-        DataProvider::freezePublishedObjects(info);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -5598,9 +5658,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (app_fileapimap{app}) {
             throw "FILE-API-ERROR", sprintf("a file API has already been registered for application %y", app);
         }
+        DataProviderActionCatalog::publishForCatalog(app, info, needs_lock);
         app_fileapimap{app} = info;
         # the rollback of a failed module load that a lookup made for code restricted from the domain of
         # deregisterAppFileApi() removes the registration too (qore#6337)
@@ -5651,6 +5713,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         return remove app_fileapimap{app};
     }
 
@@ -6344,6 +6407,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 break;
             }
 
+            # Only host registrations retain callbacks. A governed or restricted first reader sends selectors
+            # to the catalog worker, which looks up the current callbacks and publishes their results itself.
+            if (DataProviderActionCatalog::isGoverned() || (Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
+                    || SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
+                    || !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+                if (get_module_context_path() || lck.lockOwner() || DataProviderActionCatalog::isLazyWorker()) {
+                    throw "DATA-PROVIDER-LAZY-INIT-ERROR", "cannot wait for output types from this catalog context";
+                }
+                DataProviderActionCatalog::checkFork();
+                DataProviderActionCatalog::runOnWorker({"resolve_output": True, "apps": scope_apps,
+                    "action": scope_action, "scoped": scoped});
+                return;
+            }
+
             # Output-type callbacks can lazily load provider modules whose initializers register apps or actions.
             # Never hold the catalog mutex while invoking them.  Two threads asking for the same action both call
             # its callback; the first result is published and the second finds the action resolved.
@@ -6359,15 +6436,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
             DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
             foreach hash<auto> item in (results) {
+                if (!item.ex) {
+                    try {
+                        DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
+                            item.output_type);
+                    } catch (hash<ExceptionInfo> ex) {
+                        item.ex = ex;
+                    }
+                }
                 if (item.ex) {
                     if (*hash<DataProviderInitializationFailureInfo> failure
                             = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
                                 item.get_output_type, item.ex)) {
                         failures += failure;
                     }
-                } else {
-                    DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                        item.output_type);
                 }
             }
         }
@@ -6388,11 +6470,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static publishOutputType(string app, string action, code get_output_type,
             *AbstractDataProviderType output_type) {
+        DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
         if (!top_action || !app_action || top_action.get_output_type != get_output_type) {
             return;
+        }
+        if (output_type) {
+            DataProviderActionCatalog::publishForCatalog(app, output_type);
         }
         top_action.output_type = output_type;
         app_action.output_type = output_type;
@@ -6484,6 +6570,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Deregisters an app and all its actions if an exception occurs during the other module's initialization
     private:internal static *bool deregisterAppIntern(string name) {
+        DataProviderActionCatalog::waitForPublication(name);
         bool had_state = exists appcache{name} || exists app_actionmap{name}
             || exists initactionmap{name} || exists lazyactionmap{name}
             || exists initialization_failure_map{name}
@@ -7046,6 +7133,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (job.deliver) {
             return "the delivery of catalog changes";
         }
+        if (job.resolve_output) {
+            return "the output types of the requested actions";
+        }
         return sprintf("the actions of application %y", job.app);
     }
 
@@ -7298,7 +7388,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 continue;
             }
             try {
-                DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
+                if (job.resolve_output) {
+                    DataProviderActionCatalog::resolveOutputTypes(job.apps, job.action, job.scoped);
+                } else {
+                    DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
+                }
                 result = {};
             } catch (hash<ExceptionInfo> ex) {
                 result = {"error": ex};
@@ -7716,4 +7810,7 @@ thread_local *bool _checked_registration;
 #! The lazy values that the current thread reads (\c "v:" + ID) and the apps that it initializes (\c "a:" + app),
 #! innermost last; see DataProviderActionCatalog::readLazyValue()
 thread_local *list<string> _lazy_frames;
+
+#! True while this thread publishes a catalog value outside the catalog mutex
+thread_local *bool _publishing_catalog_entry;
 }

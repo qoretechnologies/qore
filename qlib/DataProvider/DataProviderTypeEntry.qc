@@ -136,19 +136,6 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
     }
 
-    #! Freezes a type that code no sandbox governs places in the process-wide cache (qore#7728)
-    /** Every caller of the cache gets the type: freezing marks it, and the types and fields that it holds, as shared
-        objects (see AbstractDataProviderType::freeze()), so that sandboxed code that gets it from the cache cannot
-        change or delete it; the code that registered it still can
-    */
-    private:internal freezeShared(AbstractDataProviderType type) {
-        if (shared && SandboxManager::createsSharedObjects()) {
-            # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
-            # creator could delete it from the cache (qore#7740)
-            Priv::freeze_for_shared(type);
-        }
-    }
-
     #! Returns a new child entry, marked shared if this entry is
     private:internal DataProviderTypeEntry newChild(string child) {
         DataProviderTypeEntry rv(path, child);
@@ -289,23 +276,21 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     */
     bool setType(AbstractDataProviderType type, bool locked = False) {
         checkChange();
-        if (shared) {
-            DataProvider::freezePublishedObjects(type);
-        }
         if (self.type) {
             if (self.type != type) {
+                if (shared) {
+                    DataProvider::checkPublication(type);
+                }
                 throw "TYPE-ERROR", sprintf("%y already contains a type named %y; cannot set type %y", path,
                     self.type.getName(), type.getName());
             }
             return False;
         }
 
-        freezeShared(type);
-        self.type = type;
+        installType(type, NOTHING);
         self.locked = locked;
         epheremal_type_id = neg ? -seq.next() : seq.next();
         parent = True;
-        setTypeChildren();
         return True;
     }
 
@@ -320,21 +305,16 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     */
     *AbstractDataProviderType setOrReplaceType(AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange();
-        if (shared) {
-            DataProvider::freezePublishedObjects((type, info));
-        }
         if (locked && type != self.type) {
             throw "TYPE-LOCK-ERROR", sprintf("type entry %y cannot be replaced, because it is locked", path);
         }
         *AbstractDataProviderType rv = self.type;
-        freezeShared(type);
-        self.type = type;
+        installType(type, info);
         if (!rv || type != rv) {
             epheremal_type_id = id ?? (neg ? -seq.next() : seq.next());
         }
         parent = True;
         self.info = info;
-        setTypeChildren();
         return rv;
     }
 
@@ -521,11 +501,20 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     /** @return the given child and creates it if necessary
     */
     DataProviderTypeEntry getCreateChild(string child) {
+        bool created;
+        return getCreateChild(child, \created);
+    }
+
+    #! As getCreateChild(), also reporting whether this registration created the child
+    DataProviderTypeEntry getCreateChild(string child, reference<bool> created) {
         if (*DataProviderTypeEntry rv = children{child}) {
+            created = False;
             return rv;
         }
         checkChange();
-        return children{child} = newChild(child);
+        DataProviderTypeEntry rv = children{child} = newChild(child);
+        created = True;
+        return rv;
     }
 
     #! Sets the start of the sequence for epheremal IDs
@@ -551,20 +540,36 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         seq = new Sequence(n);
     }
 
-    #! Sets up attributes as children
-    private:internal setTypeChildren() {
-        *hash<string, AbstractDataField> fields = type.getFields();
-        if (fields) {
-            # the entries of the fields of the type are marked shared if this entry is (issue #7674)
-            type_children = map {$1.key: new DataProviderTypeEntry(path, $1.key, $1.value.getType(), shared)},
-                fields.pairIterator();
-            rec_children = map {$1.key: $1.value}, type_children.pairIterator(), $1.value.getType().getFields();
-            if (!rec_children) {
-                remove rec_children;
+    #! Validates and prepares derived entries before publishing and switching the live entry
+    private:internal installType(AbstractDataProviderType candidate, *hash<auto> info) {
+        if (shared) {
+            DataProvider::checkPublication((candidate, info));
+        }
+        *hash<string, DataProviderTypeEntry> children_of_type;
+        *hash<string, DataProviderTypeEntry> children_of_records;
+        prepareTypeChildren(candidate, \children_of_type, \children_of_records);
+        if (shared) {
+            # A type can construct a child on demand in getFields(). Publish the graph the cache actually keeps.
+            DataProvider::freezePublishedObjects((candidate, info, children_of_type));
+        }
+        type = candidate;
+        type_children = children_of_type;
+        rec_children = children_of_records;
+    }
+
+    private:internal prepareTypeChildren(AbstractDataProviderType candidate,
+            reference<*hash<string, DataProviderTypeEntry>> all,
+            reference<*hash<string, DataProviderTypeEntry>> records) {
+        if (*hash<string, AbstractDataField> fields = candidate.getFields()) {
+            if (shared) {
+                DataProvider::checkPublication(fields);
             }
-        } else {
-            remove type_children;
-            remove rec_children;
+            all = map {$1.key: new DataProviderTypeEntry(path, $1.key, $1.value.getType(), shared)},
+                fields.pairIterator();
+            records = map {$1.key: $1.value}, all.pairIterator(), $1.value.type_children;
+            if (!records) {
+                records = NOTHING;
+            }
         }
     }
 
@@ -578,10 +583,13 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             self.path = path + "/" + name;
         }
         self.name = name;
+        if (shared) {
+            DataProvider::checkPublication(type);
+        }
         self.type = type;
         self.shared = shared;
         epheremal_type_id = neg ? -seq.next() : seq.next();
-        setTypeChildren();
+        prepareTypeChildren(type, \type_children, \rec_children);
     }
 }
 }

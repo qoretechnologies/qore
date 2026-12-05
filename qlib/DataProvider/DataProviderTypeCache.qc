@@ -83,42 +83,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     */
     registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback) {
         checkChange(path);
-        list<string> type_path = DataProvider::getPathList(\path);
-        if (shared) {
-            DataProvider::freezePublishedObjects(type);
-        }
-
-        if ((*string p = type.getPath()).val()) {
-            if (p != path) {
-                throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", p, path);
-            }
-        } else {
-            type.setPath(path);
-        }
-        on_error type.clearPath();
-
-        DataProviderTypeEntry type_entry = root;
-
-        bool needs_lock = !rwlock.writeLockOwner();
-        if (needs_lock) {
-            rwlock.writeLock();
-        }
-        on_exit if (needs_lock) {
-            rwlock.writeUnlock();
-        }
-
-        map type_entry = type_entry.getCreateChild($1), type_path;
-
-        if (type_entry.setType(type, locked)) {
-            ++size;
-            tmap{type_entry.getEpheremalTypeId()} = trmap{type_entry.getPath()} = type_entry;
-
-        }
-
-        if (set_rollback) {
-            # deregister the app automatically if module initialization fails
-            ImplicitModuleTransaction::add(sub () { deregisterType(path); });
-        }
+        storeType(path, type, False, locked, NOTHING, NOTHING, set_rollback);
     }
 
     #! Register or replaces a data provider type in the cache
@@ -137,22 +102,15 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     */
     bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange(path);
+        return storeType(path, type, True, False, id, info);
+    }
+
+    private:internal bool storeType(string path, AbstractDataProviderType type, bool replace, bool locked,
+            *int id, *hash<auto> info, *bool set_rollback) {
         list<string> type_path = DataProvider::getPathList(\path);
         if (shared) {
-            DataProvider::freezePublishedObjects((type, info));
+            DataProvider::checkPublication((type, info));
         }
-
-        if ((*string p = type.getPath()).val()) {
-            if (p != path) {
-                throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", p, path);
-            }
-        } else {
-            type.setPath(path);
-        }
-        on_error type.clearPath();
-
-        DataProviderTypeEntry type_entry = root;
-
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
             rwlock.writeLock();
@@ -160,17 +118,57 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         on_exit if (needs_lock) {
             rwlock.writeUnlock();
         }
+        *string previous_path = type.getPath();
+        if (previous_path.val() && previous_path != path) {
+            throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", previous_path, path);
+        }
+        if (!previous_path.val()) {
+            type.setPath(path);
+        }
+        on_error if (!previous_path.val()) {
+            type.clearPath();
+        }
 
-        map type_entry = type_entry.getCreateChild($1), type_path;
-
-        *AbstractDataProviderType old_type = type_entry.setOrReplaceType(type, id, info);
-        if (!old_type) {
+        DataProviderTypeEntry entry = root;
+        *DataProviderTypeEntry new_parent;
+        *string new_child;
+        on_error if (new_parent) {
+            new_parent.removeChild(new_child);
+        }
+        foreach string child in (type_path) {
+            bool created;
+            DataProviderTypeEntry next = entry.getCreateChild(child, \created);
+            if (created && !new_parent) {
+                new_parent = entry;
+                new_child = child;
+            }
+            entry = next;
+        }
+        if (replace) {
+            *AbstractDataProviderType previous = entry.setOrReplaceType(type, id, info);
+            if (previous == type) {
+                return False;
+            }
+            if (!previous) {
+                ++size;
+            }
+        } else {
+            if (!entry.setType(type, locked)) {
+                return False;
+            }
             ++size;
         }
-        if (!old_type || old_type != type) {
-            tmap{type_entry.getEpheremalTypeId()} = trmap{type_entry.getPath()} = type_entry;
+        int installed_id = entry.getEpheremalTypeId();
+        tmap{installed_id} = trmap{entry.getPath()} = entry;
+        if (set_rollback) {
+            *AbstractDataProviderType rollback_type := type;
+            ImplicitModuleTransaction::add(sub () {
+                if (rollback_type) {
+                    deregisterType(path, rollback_type, installed_id);
+                }
+            });
         }
-        return old_type != type;
+        return True;
     }
 
     #! Removes a type from the type cache and returns the removed entry
@@ -773,7 +771,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     #! Deregisters the type at the given path
     /** @param path a \c "/" separated path for the type; this is the lookup index
     */
-    private deregisterType(string path) {
+    private deregisterType(string path, AbstractDataProviderType installed, int installed_id) {
         list<string> type_path = DataProvider::getPathList(\path);
 
         *DataProviderTypeEntry type_entry = root;
@@ -786,6 +784,10 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
+        *DataProviderTypeEntry current = trmap{path};
+        if (!current || current.getType() != installed || current.getEpheremalTypeId() != installed_id) {
+            return;
+        }
         for (int i = 0, int e = type_path.size() - 1; i < e; ++i) {
             if (!(type_entry = type_entry.getChild(type_path[i]))) {
                 return;
@@ -793,6 +795,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
 
         DataProviderTypeEntryPrivate::forceRemoveChild(type_entry, type_path.last());
+        remove trmap{path};
+        remove tmap{installed_id};
+        --size;
     }
 }
 }

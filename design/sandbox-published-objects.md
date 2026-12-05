@@ -190,6 +190,12 @@ fields and schema objects they hold. A codec replacement becomes visible after p
 catalog sets publication classes on its process-shared lazy values when it creates them. Private lazy values keep
 their existing ownership.
 
+The cache and catalog use `SandboxManager::checkPublication()` to validate inputs before calling provider methods.
+They publish the graph retained by the successful registration, including derived field types and the result of an
+action's output-type factory. The catalog reserves the application during publication and releases its catalog mutex
+for the walk. Readers can continue to read the previous entry. A failed deferred publication follows the callback's
+existing retry rules. A governed first reader requests resolution on the trusted catalog worker.
+
 A type build on a published REST schema holds the schema's build lock while resolving nested fields and recursive
 references. When the caller cannot publish, the transaction restores its cache writes before returning the private
 result. A later host build starts with the original cache and publishes its own response type.

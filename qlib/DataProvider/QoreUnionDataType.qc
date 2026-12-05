@@ -111,9 +111,11 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             throw "TYPE-ERROR", sprintf("union types require at least two alternatives; got %y", types);
         }
         # the alternatives of a frozen union are shared as well (qore#7728)
-        map freezeHeld($1), types;
+        checkHeldList(types);
+        string union_name = (map $1.getName(), types).join("|");
+        freezeHeldList(types);
         self.types = types;
-        name = (map $1.getName(), types).join("|");
+        name = union_name;
         return self;
     }
 

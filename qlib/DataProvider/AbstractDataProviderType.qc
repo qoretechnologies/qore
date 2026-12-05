@@ -1573,16 +1573,46 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         or field that it holds, cannot be marked as one, as sandboxed code created it
     */
     private freezeHeld(object held) {
+        freezeHeldList((held,));
+    }
+
+    #! A governed writer can attach an already published child, but cannot publish one through a member update
+    private:internal checkPublishedChildren(list<object> held) {
+        foreach object child in (held) {
+            if (!SandboxManager::isRegisteredObject(child) || !SandboxManager::isSharedObject(child)) {
+                throw "SANDBOX-REGISTRATION-ERROR", "a governed caller can attach only a published child to a "
+                    "registered type";
+            }
+        }
+    }
+
+    #! Validates child objects before a published type calls their accessors
+    private checkHeldList(list<object> held) {
         if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
-            DataProvider::freezePublishedObjects(held);
+            if (SandboxManager::isSandboxed()) {
+                checkPublishedChildren(held);
+            }
+            DataProvider::checkPublication(held);
+        }
+    }
+
+    #! Checks all incoming children together before freezing or attaching any of them
+    private freezeHeldList(list<object> held) {
+        if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
+            if (SandboxManager::isSandboxed()) {
+                checkPublishedChildren(held);
+            } else {
+                DataProvider::freezePublishedObjects(held);
+            }
+            return;
         }
         if (!frozen) {
             return;
         }
         if (SandboxManager::isSharedObject(self)) {
-            Priv::freeze_for_shared(held);
+            map Priv::freeze_for_shared($1), held;
         } else {
-            held.freeze();
+            map $1.freeze(), held;
         }
     }
 
@@ -1633,7 +1663,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.12
     */
     checkChange(string what) {
-        if (shared_object) {
+        if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,
                     getName()));
