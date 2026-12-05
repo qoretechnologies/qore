@@ -232,22 +232,194 @@ class MultiplexedWsHandler inherits WebSocketHandler {
     }
 }
 
-#! A WebSocket client that can abort its own connection at the TCP layer
-/** shutdown() sends a FIN without an SSL close_notify, which is what makes the server's read report
-    an EOF that violates the SSL protocol -- the error seen before the shutdown hang in CI.
+#! A plain-TCP loopback relay that aborts a TLS connection without sending a TLS close_notify alert
+/** Socket::shutdown() sends a TLS close_notify alert before ::shutdown() when no other thread
+    holds the SSL object (qore_socket_private::shutdown_direct() -> sendTlsCloseNotifyLocked()).
+    Forwarding the TLS stream through a plain-TCP relay lets the test cut the upstream TCP socket
+    directly, guaranteeing that the server receives a bare TCP FIN with no TLS close_notify alert.
 */
-class AbortableWsClient inherits WebSocketClient {
-    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+class TcpAbortProxy {
+    private {
+        Socket listener();
+        int listen_port;
+        string target;
+        Mutex m();
+        *Socket client_sock;
+        *Socket upstream_sock;
+        bool aborted = False;
+        bool stopped = False;
+        int client_to_server_bytes = 0;
+        int bytes_at_abort = -1;
+        WaitGroup wg();
     }
 
-    #! aborts the underlying connection without closing the WebSocket or the SSL session
-    bool abortConnection() {
-        *Socket sock = getActiveSocket();
-        if (sock) {
-            sock.shutdown();
-            return True;
+    constructor(int target_port) {
+        target = "127.0.0.1:" + target_port;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        listen_port = listener.getSocketInfo().port;
+        wg.add();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return listen_port;
+    }
+
+    int getClientToServerBytes() {
+        AutoLock al(m);
+        return client_to_server_bytes;
+    }
+
+    int getBytesAtAbort() {
+        AutoLock al(m);
+        return bytes_at_abort;
+    }
+
+    #! Cuts both sides of the relayed plain-TCP connection without forwarding any TLS close_notify
+    bool abortPeer() {
+        *Socket c;
+        *Socket u;
+        {
+            AutoLock al(m);
+            if (!aborted) {
+                aborted = True;
+                bytes_at_abort = client_to_server_bytes;
+            }
+            c = client_sock;
+            u = upstream_sock;
         }
-        return False;
+        if (u) {
+            try {
+                u.shutdown();
+            } catch () {
+            }
+            try {
+                u.close();
+            } catch () {
+            }
+        }
+        if (c) {
+            try {
+                c.shutdown();
+            } catch () {
+            }
+            try {
+                c.close();
+            } catch () {
+            }
+        }
+        return exists u;
+    }
+
+    #! Stops the relay and waits for all background relay threads to exit
+    stop() {
+        {
+            AutoLock al(m);
+            stopped = True;
+        }
+        abortPeer();
+        try {
+            listener.shutdown();
+        } catch () {
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        wg.wait();
+    }
+
+    private acceptLoop() {
+        on_exit wg.done();
+        *Socket c;
+        try {
+            c = listener.accept(30s);
+        } catch () {
+            return;
+        }
+        if (!c) {
+            return;
+        }
+        Socket u();
+        try {
+            u.connect(target, 10s);
+        } catch () {
+            try {
+                c.close();
+            } catch () {
+            }
+            return;
+        }
+        bool already_aborted;
+        {
+            AutoLock al(m);
+            client_sock = c;
+            upstream_sock = u;
+            already_aborted = aborted || stopped;
+        }
+        if (already_aborted) {
+            try {
+                u.shutdown();
+            } catch () {
+            }
+            try {
+                u.close();
+            } catch () {
+            }
+            try {
+                c.shutdown();
+            } catch () {
+            }
+            try {
+                c.close();
+            } catch () {
+            }
+            return;
+        }
+        wg.add(2);
+        background relay(c, u, True);
+        background relay(u, c, False);
+    }
+
+    private relay(Socket src, Socket dst, bool count_c2s) {
+        on_exit wg.done();
+        while (True) {
+            *binary data;
+            try {
+                data = src.recvBinary(0, 30s);
+            } catch () {
+                break;
+            }
+            if (!data.size()) {
+                break;
+            }
+            {
+                AutoLock al(m);
+                if (aborted || stopped) {
+                    break;
+                }
+                if (count_c2s) {
+                    client_to_server_bytes += data.size();
+                }
+            }
+            try {
+                dst.send(data, 10s);
+            } catch () {
+                break;
+            }
+        }
+        bool was_aborted;
+        {
+            AutoLock al(m);
+            was_aborted = aborted || stopped;
+        }
+        if (!was_aborted) {
+            try {
+                dst.shutdown();
+            } catch () {
+            }
+        }
     }
 }
 
@@ -966,12 +1138,12 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
 
     #! Test 7: Graceful server shutdown with active WebSocket stream
     #! Verifies that the server shuts down cleanly when a WebSocket connection is active.
-    #! A connection aborted at the TCP layer must not stop the server from shutting down
-    /** A peer that disappears without an SSL close_notify makes the server's read report an EOF
-        that violates the SSL protocol.  The error path closes the socket; if it leaves the
-        connection's handler task running, stop() waits for a task that will never finish.  A
-        WebSocket is left active at the same time, because stop() only waits for handler tasks when
-        there is one.
+    #! A connection aborted at the TCP layer without a TLS close_notify must not block server shutdown
+    /** A peer that disappears without a TLS close_notify alert ends the connection with a bare TCP
+        FIN (tested via TcpAbortProxy, since Socket::shutdown() sends a TLS close_notify first).
+        The server's read error/EOF path closes the socket; if it leaves the connection's handler
+        task running, stop() waits for a task that will never finish.  An active HTTP/2 WebSocket
+        is kept open at the same time so stop() has handler tasks to drain.
     */
     #! Waits for a backgrounded shutdown and reports every thread's call stack if it does not finish
     /** A shutdown that does not return gives no information by itself: the test just times out, and
@@ -1048,11 +1220,14 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         }).port;
         test_server.waitForAsyncIo();
 
+        TcpAbortProxy h2_proxy(test_port);
+        on_exit h2_proxy.stop();
+
         list<auto> ws_msgs();
         Mutex ws_mtx();
         Counter ws_cnt(1);
         Counter ws_closed(1);
-        AbortableWsClient wsc(sub (*data msg) {
+        WebSocketClient wsc(sub (*data msg) {
             if (exists msg) {
                 AutoLock al(ws_mtx);
                 ws_msgs += msg;
@@ -1061,7 +1236,7 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
                 ws_closed.dec();
             }
         }, {
-            "url": "wss://127.0.0.1:" + test_port + "/ws",
+            "url": "wss://127.0.0.1:" + h2_proxy.getPort() + "/ws",
             "logger": mLogger,
             "http_version": "2.0",
             "ssl_verify_cert": False,
@@ -1072,15 +1247,17 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
             return;
         }
 
-        # Upgrade a second connection to a WebSocket by hand and then abort it at the TCP layer:
-        # shutdown() sends a FIN without an SSL close_notify, which is what makes the server report
-        # an EOF that violates the SSL protocol.  It has to be an upgraded connection: an idle one
-        # has no dedicated socket handler and so no handler task for the shutdown to wait on.
+        # Upgrade a second connection to a WebSocket through a plain-TCP relay and cut the upstream
+        # TCP socket directly so the server receives a bare TCP FIN with no TLS close_notify alert
+        # (Socket::shutdown() now sends close_notify first).  It has to be an upgraded connection:
+        # an idle one has no dedicated socket handler and so no handler task for stop() to wait on.
+        TcpAbortProxy raw_proxy(test_port);
+        on_exit raw_proxy.stop();
         {
             Socket raw();
-            raw.connectSSL("127.0.0.1:" + test_port, 10s);
+            raw.connectSSL("127.0.0.1:" + raw_proxy.getPort(), 10s);
             raw.sendHTTPMessage("GET", "/ws", "1.1", {
-                "Host": "127.0.0.1:" + test_port,
+                "Host": "127.0.0.1:" + raw_proxy.getPort(),
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
                 "Sec-WebSocket-Key": make_base64_string(get_random_bytes(16)),
@@ -1088,11 +1265,24 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
             });
             hash<auto> resp = raw.readHTTPHeader(10s);
             assertEq(101, resp.status_code, "the second connection upgraded to a WebSocket");
-            raw.shutdown();
+            assertTrue(raw_proxy.abortPeer(), "the upgraded connection was aborted at the TCP layer");
+            # even if the client attempts a TLS shutdown after abort, nothing reaches the server
+            try {
+                raw.shutdown();
+            } catch () {
+            }
+            raw_proxy.stop();
+            assertTrue(raw_proxy.getBytesAtAbort() > 0, "HTTP/1.1 TLS traffic passed through the relay");
+            assertEq(raw_proxy.getBytesAtAbort(), raw_proxy.getClientToServerBytes(),
+                "no TLS close_notify bytes were forwarded to the server on the HTTP/1.1 TCP abort");
         }
 
-        # also abort the active HTTP/2 WebSocket's own connection the same way
-        assertTrue(wsc.abortConnection(), "the active WebSocket's connection was aborted");
+        # also abort the active HTTP/2 WebSocket's own connection at the TCP layer without close_notify
+        assertTrue(h2_proxy.abortPeer(), "the active WebSocket's connection was aborted");
+        h2_proxy.stop();
+        assertTrue(h2_proxy.getBytesAtAbort() > 0, "HTTP/2 TLS traffic passed through the relay");
+        assertEq(h2_proxy.getBytesAtAbort(), h2_proxy.getClientToServerBytes(),
+            "no TLS close_notify bytes were forwarded to the server on the HTTP/2 TCP abort");
 
         Queue stopped();
         background sub () {
