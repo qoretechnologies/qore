@@ -377,6 +377,11 @@ public:
         capture = out;
     }
 
+    //! Limits total raw bytes read from the stream (for Pass 2 bounding on seekable files, qore#8522)
+    void setByteLimit(int64_t limit) {
+        byte_limit = limit;
+    }
+
     //! Strips a UTF-8 BOM (EF BB BF) at offset 0 if present (qore#8507)
     /** @return true on success, false if a read error or cancellation occurred (\a *xsink is set)
     */
@@ -420,7 +425,8 @@ public:
     /** Returns true if a record (or empty line, with \a is_empty set to true) was read;
         returns false on clean EOF or on error (in which case \a *xsink is set).
     */
-    bool readRecord(std::vector<std::string>& fields, bool& is_empty, ExceptionSink* xsink) {
+    bool readRecord(std::vector<std::string>& fields, bool& is_empty, ExceptionSink* xsink,
+            bool strict_quotes = true) {
         fields.clear();
         is_empty = false;
 
@@ -558,10 +564,16 @@ public:
                     fields.push_back(std::move(field));
                     return true;
                 } else if (after_quote) {
-                    xsink->raiseException("DATAFRAME-IO-ERROR",
-                        "unexpected character after closing quote in CSV file '%s' at line " QLLD " (record " QLLD ")",
-                        path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
-                    return false;
+                    if (strict_quotes) {
+                        xsink->raiseException("DATAFRAME-IO-ERROR",
+                            "unexpected character after closing quote in CSV file '%s' at line " QLLD " (record " QLLD ")",
+                            path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                        return false;
+                    }
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
+                    after_quote = false;
                 } else {
                     if (!appendFieldChar(c)) {
                         return false;
@@ -581,11 +593,23 @@ private:
             eof = true;
             return false;
         }
+        size_t to_read = BufSize;
+        if (byte_limit >= 0) {
+            int64_t remaining = byte_limit - total_read;
+            if (remaining <= 0) {
+                eof = true;
+                return false;
+            }
+            if (remaining < static_cast<int64_t>(to_read)) {
+                to_read = static_cast<size_t>(remaining);
+            }
+        }
         errno = 0;
-        stream->read(buf.get(), static_cast<std::streamsize>(BufSize));
+        stream->read(buf.get(), static_cast<std::streamsize>(to_read));
         int saved_errno = errno;
         std::streamsize n = stream->gcount();
         if (n > 0) {
+            total_read += static_cast<int64_t>(n);
             pos = 0;
             len = static_cast<size_t>(n);
             return true;
@@ -636,6 +660,8 @@ private:
     size_t len = 0;
     bool eof = false;
     int64_t total_consumed = 0;
+    int64_t total_read = 0;
+    int64_t byte_limit = -1;
     std::string* capture = nullptr;
     int64_t record_num = 0;
     int64_t line_num = 1;
@@ -643,15 +669,29 @@ private:
 
 } // anonymous namespace
 
-//! Try to parse a string as int64; returns true on success
-static bool tryParseInt(const std::string& s, int64_t& out) {
+//! Try to parse a string as int64; returns true on success.
+//! If \a overflowed is non-null, sets \c *overflowed to true when the entire string is a valid
+//! base-10 integer that overflows int64 (ERANGE) (qore#8522).
+static bool tryParseInt(const std::string& s, int64_t& out, bool* overflowed = nullptr) {
+    if (overflowed) {
+        *overflowed = false;
+    }
     if (s.empty()) {
         return false;
     }
     char* end = nullptr;
     errno = 0;
     long long val = strtoll(s.c_str(), &end, 10);
-    if (errno != 0 || end != s.c_str() + s.size() || end == s.c_str()) {
+    if (end != s.c_str() + s.size() || end == s.c_str()) {
+        return false;
+    }
+    if (errno == ERANGE) {
+        if (overflowed) {
+            *overflowed = true;
+        }
+        return false;
+    }
+    if (errno != 0) {
         return false;
     }
     out = (int64_t)val;
@@ -800,12 +840,18 @@ struct CsvColumnInference {
 
         int64_t ival;
         if (all_int || (all_float && !has_imprecise_int)) {
-            if (tryParseInt(v, ival)) {
+            bool int_overflow = false;
+            if (tryParseInt(v, ival, &int_overflow)) {
                 if (ival < -MaxExactDoubleInt || ival > MaxExactDoubleInt) {
                     has_imprecise_int = true;
                 }
             } else {
                 all_int = false;
+                if (int_overflow) {
+                    // An integer outside int64 range exceeds +/-2^53 and cannot widen to float64 without
+                    // losing precision (qore#8522)
+                    has_imprecise_int = true;
+                }
             }
         }
         double fval;
@@ -951,6 +997,11 @@ static std::mutex g_csv_pass1_hook_mtx;
 static ResolvedCallReferenceNode* g_csv_pass1_hook = nullptr;
 
 QoreValue f_dbg_csv_set_pass1_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (!qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR",
+            "DataFrame::dbg_csv_set_pass1_hook() is not allowed under sandbox lockdown");
+        return QoreValue();
+    }
     QoreValue v = get_param_value(params, 0);
     ResolvedCallReferenceNode* new_cb = nullptr;
     if (!v.isNullOrNothing()) {
@@ -1034,15 +1085,15 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     }
 
     if (sep == '\r' || sep == '\n') {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator cannot be CR or LF");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator cannot be CR or LF");
         return nullptr;
     }
     if (quote_char == '\r' || quote_char == '\n') {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV quote_char cannot be CR or LF");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV quote_char cannot be CR or LF");
         return nullptr;
     }
     if (sep == quote_char) {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator and quote_char must be different");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator and quote_char must be different");
         return nullptr;
     }
 
@@ -1061,7 +1112,8 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     }
 
     // Detect seekability before CsvRecordReader buffers chunks from the stream
-    bool seekable = (file.tellg() != std::streampos(-1));
+    std::streampos initial_pos = file.tellg();
+    bool seekable = (initial_pos != std::streampos(-1));
 
     CsvRecordReader reader(file, path, sep, quote_char);
     if (!reader.skipUtf8Bom(xsink)) {
@@ -1070,9 +1122,10 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     std::vector<std::string> tmp_fields;
     bool is_empty = false;
 
-    // Skip rows (counting CSV records, including any with quoted newlines)
+    // Skip rows (counting CSV records, including any with quoted newlines; preamble lines are not
+    // parsed with strict post-closing-quote validation so lines like '"Report" generated ...' are skipped)
     for (int i = 0; i < skip_rows; ++i) {
-        if (!reader.readRecord(tmp_fields, is_empty, xsink)) {
+        if (!reader.readRecord(tmp_fields, is_empty, xsink, /*strict_quotes=*/false)) {
             if (*xsink) {
                 return nullptr;
             }
@@ -1157,6 +1210,7 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     if (rows_seen == 0) {
         return new QoreDataFrame();
     }
+    int64_t pass1_end_offset = reader.bytesConsumed();
 
     assert(inferences.size() == num_cols);
     std::vector<CsvColumnType> types(num_cols);
@@ -1246,7 +1300,14 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
 #endif
         file.clear();
-        file.seekg(static_cast<std::streamoff>(data_start_offset), std::ios::beg);
+        std::streampos cur_pos = file.tellg();
+        if (cur_pos == std::streampos(-1)) {
+            xsink->raiseException("DATAFRAME-IO-ERROR",
+                "cannot determine position in file '%s': %s", path.c_str(), strerror(errno));
+            return nullptr;
+        }
+        std::streamoff delta = static_cast<std::streamoff>(data_start_offset) - (cur_pos - initial_pos);
+        file.seekg(delta, std::ios::cur);
         if (!file) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "cannot seek file '%s': %s", path.c_str(), strerror(errno));
@@ -1261,6 +1322,11 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
 
         CsvRecordReader reader2(file, path, sep, quote_char);
+        if (pass1_complete) {
+            // Also cap raw bytes to Pass 1's exact end offset so a concurrent append to a partial final
+            // line without a trailing newline cannot corrupt the last cell into a silent null (qore#8522)
+            reader2.setByteLimit(pass1_end_offset - data_start_offset);
+        }
         int64_t rows_read = 0;
         while (pass2_limit < 0 || rows_read < pass2_limit) {
             // Periodic cancellation check every 10K rows
@@ -1554,12 +1620,30 @@ void QoreDataFrame::writeCSV(const std::string& path,
 
     // Parse options
     char sep = ',';
+    char quote_char = '"';
     if (options) {
         QoreValue v = options->getKeyValue("separator");
         std::string s;
         if (getDataFrameString(v, s) && !s.empty()) {
             sep = s[0];
         }
+        v = options->getKeyValue("quote_char");
+        if (getDataFrameString(v, s) && !s.empty()) {
+            quote_char = s[0];
+        }
+    }
+
+    if (sep == '\r' || sep == '\n') {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator cannot be CR or LF");
+        return;
+    }
+    if (quote_char == '\r' || quote_char == '\n') {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV quote_char cannot be CR or LF");
+        return;
+    }
+    if (sep == quote_char) {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator and quote_char must be different");
+        return;
     }
 
     // the file is written on behalf of the calling program, so its sandbox must allow it
