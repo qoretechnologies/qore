@@ -3993,7 +3993,10 @@ enum<ExecMode> Program::getExecMode() [flags=CONSTANT] {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return static_cast<int64>(p->getExecMode());
+    // the member of the enum that the method declares, not its integer value (qore#8529)
+    const QoreEnumMember* member = enumExecMode->findMemberByValue(static_cast<int64>(p->getExecMode()));
+    assert(member);
+    return QoreValue::makeEnum(member);
 }
 
 //! Sets a @ref conditional_parsing "parse define" for the current Program
