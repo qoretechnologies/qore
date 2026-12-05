@@ -180,6 +180,16 @@ code cap = SandboxManager::createSystemPolicyCall(auto sub (string func, string 
     return given ? host.callFunction(func, arg, given) : host.callFunction(func, arg);
 });
 
+# the descriptors that the async I/O controller creates for itself when it is first used are created before the
+# standard descriptor is closed: once a sandbox was activated, a descriptor of the library that is created on a closed
+# standard number is moved and the null device is put on the number (qore#8540), which would hide what the cases do
+{
+    File f();
+    AbstractPollOperation op = f.startPollRead("/dev/null");
+    Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{"sock": f, "spop": op, "owner": "warm-up"});
+    q.get();
+}
+
 # native code closes the standard descriptor, which the parent opened on /dev/null, once the sandbox is set up: a
 # standard descriptor that is closed when a sandbox manager is given to a Program is reopened on the null device
 # (stdio-std-descriptor-refill.qtest)
@@ -206,7 +216,11 @@ File sub host_file() {
 }
 
 #! returns a File of the host whose descriptor has the number of the closed standard descriptor
+/** A case that created a descriptor of the library while the number was free (the descriptor with which the policy of
+    a sandbox checks a path, for example) had the null device put on it (qore#8540): native code closes it again
+*/
 File sub std_fd_file() {
+    reclose();
     File f = host_file();
     if (f.getPollableDescriptor() != closed_fd) {
         throw "SETUP-ERROR", sprintf("the File of the host has descriptor %d, not %d", f.getPollableDescriptor(),
@@ -231,10 +245,26 @@ File sub replaced_std_fd() {
     return x;
 }
 
-#! returns "free" if the closed standard descriptor is free (an open of the host takes it), else "taken"
+#! returns "free" if the closed standard descriptor is free (an open of the host takes it), "null" if the null device
+#! was put on it again as a standard descriptor (inherited by the programs that the process starts: not close-on-exec,
+#! as no File of a case is; qore#8540), which native code then closes again, else "taken"
 string sub probe() {
+    if (reclose()) {
+        return "null";
+    }
     File f = host_file();
     return f.getPollableDescriptor() == closed_fd ? "free" : "taken";
+}
+
+#! closes the standard descriptor again if the null device was put on it as a standard descriptor (not close-on-exec,
+#! as no File of the cases is; qore#8540); returns True if it did
+bool sub reclose() {
+    int flags = cpp_api_fd_flags(closed_fd);
+    if (flags >= 0 && !(flags & 1)) {
+        hash<auto> c = cpp_api_fd_write_and_close(closed_fd, "/dev/null", "");
+        return c.same_file && !c.close_rc;
+    }
+    return False;
 }
 
 list<string> lines;

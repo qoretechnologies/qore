@@ -81,8 +81,15 @@ measures cover that case:
 - *At creation*: a descriptor that the library creates for restricted code never takes a standard number, and
   neither does a socket that it creates for any code once a sandbox was activated in the process.  Both helpers
   duplicate a descriptor numbered 0-2 above 2 (`F_DUPFD_CLOEXEC`, or `F_DUPFD` and `FD_CLOEXEC` where the system has
-  no `F_DUPFD_CLOEXEC`) and close the original; if the duplicate cannot be made, the original is closed too and the
-  creation fails (errno set), so they fail closed (`qore_move_from_standard_descriptor_intern()` in `lib/QoreFile.cpp`).
+  no `F_DUPFD_CLOEXEC`) and release the original; if the duplicate cannot be made, the original is closed and the
+  creation fails (errno set), so they fail closed (`q_std_move_dup()` in `lib/QoreFile.cpp`).  Once a sandbox was
+  activated in the process (`qore_standard_descriptors_reserved`), the standard number is not closed but given the
+  null device (`q_std_heal()`: the null device is opened, and `dup2()` puts it on the number, which the caller holds
+  until then, so that no other thread's descriptor can be replaced), as the activation does for a closed standard
+  descriptor; the descriptor is inherited by the programs that the process starts.  A standard descriptor that
+  became free after the activation (held across it by another thread, or closed by native code) is so filled again
+  by the next descriptor that the library creates on it, and no descriptor that a library or module creates
+  afterwards can take it.  If the null device cannot be put on it, the number is closed as before (qore#8540).
   - Sockets: `qore_move_from_standard_descriptor()` (`include/qore/intern/QoreLibIntern.h`) moves the descriptor when
     `qore_standard_descriptors_reserved` is set or the caller is restricted.  The flag is set when
     `qore_refill_standard_descriptors()` succeeds, and by `QoreProgram::setSandboxManager(sm)` when it sets the
@@ -104,6 +111,9 @@ measures cover that case:
     opened (the standard I/O objects read and write that number), which no check of later method calls could undo.  A
     File of code that the rule allows keeps the lowest free descriptor, as before, also with a sandbox active: a host
     that puts a File on a standard number does so on purpose, and the File is refused to restricted code (*At call*).
+    Code under a manager opens a path after the policy has pinned it, and the descriptor of the pin, an internal
+    descriptor (below), takes a closed standard number first: once a sandbox was activated, it is moved and the null
+    device put on the number, so that such a File does not take it (qore#8540).
   - Internal descriptors: `qore_move_internal_descriptor()` (`include/qore/intern/QoreLibIntern.h`) moves every
     descriptor that the library creates for itself whenever it is numbered 0-2, whether a sandbox was activated or
     not, as no such descriptor is ever meant to be a standard stream (qore#8540): the cancellation wakeup channels of

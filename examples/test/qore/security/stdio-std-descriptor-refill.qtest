@@ -37,7 +37,8 @@
 
     Another thread of the process can hold a descriptor on a closed standard number when a sandbox is activated, which
     the reopening leaves to it; once the thread closes it, the number is free with the sandbox active, and still no
-    socket that the library creates, nor a pipe or a file of restricted code, takes it (qore#8533).  The children have
+    socket that the library creates, nor a pipe or a file of restricted code, takes it (qore#8533): the first one that
+    is created on it is moved, and the null device is put on the number again (qore#8540).  The children have
     such threads of their own (the async I/O threads that run the socket operations, for example), so what a closed
     standard descriptor refers to after the activation is checked only when the record of the reopening (debug builds)
     shows that it was reopened.
@@ -315,7 +316,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
     #! a descriptor that another thread of the process holds on a closed standard number across the activation is
     #! left to the thread, which closes it afterwards; the next descriptor that the restricted code creates, by any
     #! API, still never takes the number, nor does a socket that the host creates once the sandbox is active
-    #! (qore#8533)
+    #! (qore#8533); the null device is put on the number again by that move (qore#8540)
     transientTest() {
         foreach string api in (TransientApis) {
             foreach string mode in (Modes) {
@@ -330,6 +331,9 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                         "descriptor on 1 and left it", label, api));
                 }
                 assertNotStandard(sprintf("%s: %s", label, api), r{"pgm " + api});
+                # the descriptor created on the freed number was moved, and the null device put on the number again
+                # (qore#8540)
+                assertEq("null", r."is 1", sprintf("%s %s: descriptor 1 is the null device again", label, api));
             }
         }
     }

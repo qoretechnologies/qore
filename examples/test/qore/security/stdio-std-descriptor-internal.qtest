@@ -24,7 +24,8 @@
     loads a time zone or a module or checks a path for a sandbox) and the descriptors that binary modules create for
     themselves with q_move_from_standard_descriptor() are moved above 2 when a standard descriptor is closed, whether a
     sandbox was activated or not: such a descriptor can neither become a standard stream nor hold a closed standard
-    number across the activation of a sandbox and free it afterwards.
+    number across the activation of a sandbox and free it afterwards.  Once a sandbox was activated in the process, the
+    standard descriptor that such a move frees is opened on the null device again.
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
     1, in each execution mode.
@@ -49,6 +50,7 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         addTestCase("the pipe of a command", \backquoteTest());
         addTestCase("descriptors that the library opens and closes", \transientTest());
         addTestCase("a descriptor held across the activation of a sandbox", \enablerTest());
+        addTestCase("the null device on a standard descriptor freed after the activation", \healTest());
         addTestCase("the resolver's socket", \caresTest());
         addTestCase("the socket of a QUIC connection migration", \quicMigrationTest());
         addTestCase("the module API", \moduleApiTest());
@@ -143,6 +145,8 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 assertGt(2, r."move-to".toInt(), label + ": the descriptor was moved above 2");
                 if (run_case == "policy-pin") {
                     assertEq("DIRECTORY", r.stat, label + ": the path was checked");
+                    # a sandbox was activated: the null device is on descriptor 1 again
+                    assertEq("null", r.stdout, label + ": descriptor 1 is the null device");
                 } else {
                     assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
                 }
@@ -163,6 +167,19 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         }
     }
 
+    #! native code closes descriptor 1 after the activation of a sandbox: the next descriptor that the library creates
+    #! for itself or for the sandboxed code is moved above 2, and the null device is put on descriptor 1
+    healTest() {
+        foreach string run_case in (("heal", "heal-socket")) {
+            foreach string mode in (Modes) {
+                string label = sprintf("%s/%s", run_case, mode);
+                *hash<string, string> r = runChild(run_case, mode);
+                assertNotStandard(label, r.fds);
+                assertEq("null", r.stdout, label + ": descriptor 1 is the null device");
+            }
+        }
+    }
+
     #! the socket that the resolver sends a query on (debug builds: a local DNS server)
     caresTest() {
         foreach string mode in (Modes) {
@@ -172,6 +189,7 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 continue;
             }
             assertNotStandard(label, r.fds);
+            assertEq("null", r.stdout, label + ": descriptor 1 is the null device");
         }
     }
 
@@ -183,6 +201,7 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
             assertEq("200", r.status, label + ": the request before the migration was answered");
             assertEq("done", r.migration, label + ": the connection migrated");
             assertNotStandard(label, r.fds);
+            assertEq("null", r.stdout, label + ": descriptor 1 is the null device");
         }
     }
 

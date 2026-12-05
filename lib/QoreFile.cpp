@@ -1694,7 +1694,46 @@ QoreDbgStdMoveRecord qore_dbg_std_move_take() {
 #endif
 
 #ifndef _Q_WINDOWS
-//! duplicates a descriptor numbered 0, 1 or 2 above 2 (close-on-exec) and closes it (qore#8533, qore#8540)
+//! puts the null device on standard descriptor \a fd, which the caller holds and no longer needs (qore#8540)
+/** Once a sandbox was activated, a closed standard descriptor gets the null device, as the activation does
+    (qore_refill_standard_descriptors()); this covers a standard descriptor that became free after the activation (one
+    that another thread held across it and closed afterwards, or one that native code closed).  The number is the
+    caller's until it is released, so dup2() cannot replace another thread's descriptor there.  The null device is
+    opened at the lowest free number, which may be another closed standard descriptor: it then stays there as well,
+    inherited by the programs that the process starts, as a reopened standard descriptor is (or close-on-exec if that
+    flag cannot be cleared, so that the number stays taken).
+
+    @return 0 if \a fd now refers to the null device; -1 if not (the caller then closes it)
+*/
+static int q_std_heal(int fd) {
+    int null_fd;
+    do {
+        null_fd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    } while (null_fd < 0 && errno == EINTR);
+    if (null_fd < 0) {
+        return -1;
+    }
+    int rc;
+    do {
+        // the result is not close-on-exec: a standard descriptor is inherited
+        rc = dup2(null_fd, fd);
+    } while (rc < 0 && errno == EINTR);
+    if (null_fd > 2) {
+        ::close(null_fd);
+    } else {
+        // the null device took another closed standard descriptor, which it keeps
+        int fl = fcntl(null_fd, F_GETFD);
+        if (fl >= 0) {
+            fcntl(null_fd, F_SETFD, fl & ~FD_CLOEXEC);
+        }
+    }
+    return rc < 0 ? -1 : 0;
+}
+#endif
+
+#ifndef _Q_WINDOWS
+//! duplicates a descriptor numbered 0, 1 or 2 above 2 (close-on-exec) and releases the standard number (qore#8533,
+//! qore#8540)
 /** @return the duplicate, or -1 with errno set and \a fd closed (fails closed)
 */
 static int q_std_move_dup(int fd) {
@@ -1720,7 +1759,11 @@ static int q_std_move_dup(int fd) {
     qore_dbg_std_move_record.from = fd;
     qore_dbg_std_move_record.to = nfd;
 #endif
-    ::close(fd);
+    // the standard number is closed, or, once a sandbox was activated, given the null device (qore#8540); a
+    // descriptor that could not be duplicated is closed: the creation fails closed
+    if (nfd < 0 || !qore_standard_descriptors_reserved.load(std::memory_order_acquire) || q_std_heal(fd)) {
+        ::close(fd);
+    }
     if (nfd < 0) {
         errno = err;
     }

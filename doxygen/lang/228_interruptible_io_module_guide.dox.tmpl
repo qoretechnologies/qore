@@ -228,8 +228,9 @@ while (true) {
     standard stream (see @ref sandbox_standard_descriptors).  A module passes each descriptor that it creates for its
     own use (a socket, a file or directory that it opens, a pipe, an eventfd) to
     <tt>q_move_from_standard_descriptor()</tt> right after creating it, as %Qore does with its own descriptors: a
-    descriptor numbered 0, 1 or 2 is duplicated above 2 (close-on-exec) and the original is released; if no
-    duplicate can be made, the original is closed and -1 is returned with \c errno set, so the creation fails closed.
+    descriptor numbered 0, 1 or 2 is duplicated above 2 (close-on-exec) and the original is released (closed, or,
+    once a sandbox was activated in the process, replaced by the null device); if no duplicate can be made, the
+    original is closed and -1 is returned with \c errno set, so the creation fails closed.
     Any other descriptor costs one comparison.
     @code{.cpp}
 // the module's own socket never takes a standard descriptor number

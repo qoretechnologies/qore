@@ -25,7 +25,10 @@
     - a descriptor that code restricted by the rule of the standard I/O objects opens (File::open(), open2(), the
       methods that reopen a File, File::openUnnamed(), File::getPipe(), the file streams) never takes the closed
       number, while code that the rule allows still gets the lowest free descriptor, as before; an unnamed file opened
-      on a moved descriptor is linked to its path through it
+      on a moved descriptor is linked to its path through it.  Once a sandbox was activated, the null device is put on
+      the number when a descriptor is moved off it, and a path that code under a manager opens is pinned by the
+      policy first, with a descriptor of the library, which is moved (qore#8540): the children close the number again
+      when that happened
     - a File of the host whose descriptor has the number is refused to such code as the standard I/O objects are: the
       methods that act on the open file description, the file or the terminal, the methods that close or replace its
       descriptor, and redirects of or onto it, also onto itself; the methods that act only on the object stay
@@ -151,7 +154,8 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     foreach string api in (OpenApis) {
-                        assertEq("free", r{"own " + api}, sprintf("fd %d %s/%s: a descriptor opened with %s does "
+                        # moved above 2, and the null device put on the number again (qore#8540)
+                        assertEq("null", r{"own " + api}, sprintf("fd %d %s/%s: a descriptor opened with %s does "
                             "not take the closed standard descriptor", fd, ctx, mode, api));
                     }
                 }
@@ -192,6 +196,14 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (OpenApis) {
+                        if (ctx == "trusted" && api != "getPipe") {
+                            # under a manager, the policy pins the path of an open first: the descriptor of the pin,
+                            # which the library creates for itself, is moved, and the null device put on the closed
+                            # number, which the file then does not take (qore#8540)
+                            assertEq("null", r{"own " + api}, sprintf("%s: the descriptor of the path pin of %s is "
+                                "moved", label, api));
+                            continue;
+                        }
                         assertEq("taken", r{"own " + api}, sprintf("%s: a descriptor opened with %s takes the lowest "
                             "free descriptor", label, api));
                     }
@@ -220,16 +232,17 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     foreach string api in (UnnamedApis) {
                         string res = r{"unnamed " + api};
                         if (restricted) {
-                            assertEq("free", res, sprintf("%s: an unnamed file opened with %s does not take the "
+                            assertEq("null", res, sprintf("%s: an unnamed file opened with %s does not take the "
                                 "closed standard descriptor", label, api));
                         } else if (ctx == "none") {
                             assertEq("taken", res, sprintf("%s: an unnamed file opened with %s takes the lowest "
                                 "free descriptor", label, api));
                         } else {
                             # under a manager, the directory is opened first, which holds the lowest free descriptor
-                            # while the file is created
-                            assertTrue(res == "free" || res == "taken", sprintf("%s: an unnamed file is opened with "
-                                "%s: %y", label, api, res));
+                            # while the file is created (or, when it is the descriptor of a policy pin, is moved, and the
+                            # null device put on the number: qore#8540)
+                            assertTrue(res == "free" || res == "taken" || res == "null", sprintf("%s: an unnamed file "
+                                "is opened with %s: %y", label, api, res));
                         }
                     }
                     assertEq("8347", r."linked -", sprintf("%s: the unnamed file is linked with its data", label));

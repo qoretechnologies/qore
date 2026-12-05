@@ -1967,7 +1967,8 @@ DLLLOCAL int qore_move_from_standard_descriptor_intern(int fd, bool reserved);
     process for every Program and for the programs that the process starts.  Once a sandbox was activated in the
     process (qore_standard_descriptors_reserved), whatever thread creates it, or when the code that it is created for
     is restricted by the rule of the standard I/O objects, such a descriptor is duplicated above 2 (close-on-exec) and
-    closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
+    the standard number is released: once a sandbox was activated, the null device is put on it, as the activation
+    does for a closed standard descriptor (qore#8540), otherwise it is closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
     thread holds on a closed standard number at that moment and closes afterwards, which leaves the number free with
     the sandbox active; this covers the sockets that the library creates at the time they are created.  The
     descriptors of Files use qore_qf_private::moveFromStandardDescriptor(), which applies only the second condition.
@@ -1996,7 +1997,7 @@ DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
     commands, the resolver's sockets, and the files and directories that it opens and closes again while it works) are
     never meant to be standard streams, so a descriptor numbered 0, 1 or 2 is moved above 2 whether a sandbox was
     activated in the process or not (q_move_from_standard_descriptor_intern(): duplicated close-on-exec, and the
-    original released).  Such a descriptor therefore neither becomes a standard stream of the process nor holds a
+    original released: closed, or, once a sandbox was activated in the process, replaced by the null device).  Such a descriptor therefore neither becomes a standard stream of the process nor holds a
     closed standard number across the activation of a sandbox (qore_refill_standard_descriptors() leaves an open
     descriptor to its thread, which would free the number with the sandbox active when it closes it).
 

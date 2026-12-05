@@ -7,8 +7,8 @@
 # library then creates one of its own descriptors, which would take the lowest free number; the descriptors that the
 # case got, and what descriptor 1 is afterwards, are written to the results file as "<key> <value>" lines.
 # Arguments: the results file, the case, and the directory that the case may use.  The process has no other thread
-# that creates descriptors while a case runs (signal handling is disabled with -b, and only "cares" uses the async
-# I/O controller, whose descriptors are created before descriptor 1 is closed), so the lowest free
+# that creates descriptors while a case runs (signal handling is disabled with -b, and only "cares" and "heal-socket"
+# use the async I/O controller, whose descriptors are created before descriptor 1 is closed), so the lowest free
 # number is the closed one.  The socket of a QUIC connection migration is checked by
 # stdio-std-descriptor-internal-quic.q.
 #
@@ -21,6 +21,9 @@
 # - tz, policy-pin, module: the descriptors that the library opens and closes again while it loads a time zone,
 #   checks a path for a sandbox policy, and loads a module (debug builds: the record of the last move)
 # - enabler: another thread holds an EventNotifier across the activation of a sandbox and destroys it afterwards
+# - heal: descriptor 1 is closed after the activation of a sandbox; the next descriptor that the library creates for
+#   itself is moved, and the null device is put on descriptor 1 again
+# - heal-socket: as heal, with a socket that the code of the sandboxed Program creates
 # - cares: the socket of a name lookup, with a sandbox activated (debug builds: a local DNS server)
 # - module-api: a socket of a module moved with q_move_from_standard_descriptor()
 # - module-api-fail: the move fails when no descriptor above 2 can be created, and closes the descriptor
@@ -217,6 +220,30 @@ try {
             p.setSandboxManager(sm);
             to_thread.push(True);
             lines += sprintf("holder %s", from_thread.get());
+            break;
+        }
+
+        case "heal": {
+            SandboxManager sm = new_manager();
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(CaseCode, "cases");
+            p.setSandboxManager(sm);
+            close_stdout();
+            EventNotifier n();
+            held += n;
+            lines += sprintf("fds %d", n.fd());
+            break;
+        }
+
+        case "heal-socket": {
+            SandboxManager sm = new_manager();
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(CaseCode, "cases");
+            p.setSandboxManager(sm);
+            close_stdout();
+            auto v = p.callFunction("socket_case");
+            held += v;
+            lines += sprintf("fds %s", v instanceof Socket ? cpp_api_socket_descriptor(v).toString() : v);
             break;
         }
 
