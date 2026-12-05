@@ -5430,7 +5430,7 @@ public:
         // the sets of the coordinator's locals that the transform changes: a transform that fails its verification
         // is undone, and the function is compiled un-outlined with the sets as they were (qore#6379)
         saved_local_sets = {fn->ir_only_locals, fn->reference_slot_locals, fn->real_reference_locals,
-            fn->real_reference_ir_only_locals, fn->handler_ir_locals};
+            fn->real_reference_ir_only_locals, fn->handler_ir_locals, fn->outlined_scoped_locals};
         local_sets_saved = true;
         for (size_t k = 0; k < regions.size(); ++k) {
             transformRegion(regions[k], region_blocks[k], k);
@@ -5576,6 +5576,7 @@ public:
             fn->real_reference_locals = std::move(saved_local_sets.real_reference_locals);
             fn->real_reference_ir_only_locals = std::move(saved_local_sets.real_reference_ir_only_locals);
             fn->handler_ir_locals = std::move(saved_local_sets.handler_ir_locals);
+            fn->outlined_scoped_locals = std::move(saved_local_sets.outlined_scoped_locals);
             saved_local_sets = {};
             local_sets_saved = false;
         }
@@ -5659,6 +5660,7 @@ private:
         std::unordered_set<const void*> real_reference_locals;
         std::unordered_set<const void*> real_reference_ir_only_locals;
         std::unordered_set<const void*> handler_ir_locals;
+        std::unordered_set<const void*> outlined_scoped_locals;
     };
     SavedLocalSets saved_local_sets;
     bool local_sets_saved = false;
