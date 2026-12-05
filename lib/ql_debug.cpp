@@ -1355,6 +1355,16 @@ static QoreValue f_dbg_backquote_wait_held(const QoreListNode* params, RuntimeCo
 #endif
 }
 
+//! Makes q_pipe_cloexec() create pipes as on a system without pipe2() (True) or not (False); returns the previous
+//! setting (qore#8641)
+static QoreValue f_dbg_pipe2_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(DEBUG) && !defined(_Q_WINDOWS)
+    return qore_dbg_pipe2_fallback.exchange(get_param_value(params, 0).getAsBool());
+#else
+    return false;
+#endif
+}
+
 //! Releases the thread held by dbg_backquote_hold(), if any, and disarms the hold (qore#8641)
 static QoreValue f_dbg_backquote_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -48789,6 +48799,8 @@ void init_debug_functions(QoreNamespace& qns) {
         autoHashOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_backquote_release", f_dbg_backquote_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "fallback");
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

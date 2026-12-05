@@ -22,16 +22,33 @@
 class BackquoteCloexecTest inherits QUnit::Test {
     constructor() : Test("BackquoteCloexecTest", "1.0") {
         addTestCase("the ends of the pipe are close-on-exec", \pipeFlags());
+        addTestCase("the ends of the pipe are close-on-exec without pipe2()", \pipeFlagsFallback());
         addTestCase("a process started meanwhile does not inherit the pipe", \concurrentProcess());
         addTestCase("a file redirected to another file stays close-on-exec", \redirectedFile());
         set_return_value(main());
     }
 
-    #! the ends of the pipe of a held backquote() are close-on-exec and above the standard descriptors
+    #! the ends of the pipe of a held backquote() are close-on-exec
     pipeFlags() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the pipe is checked through the debug hooks");
         }
+        checkPipeFlags();
+    }
+
+    #! the ends of the pipe are close-on-exec where the system has no pipe2() (as macOS before 27): the pipe is created
+    #! as there (dbg_pipe2_fallback(), debug builds)
+    pipeFlagsFallback() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fallback is forced and the pipe is checked through the debug hooks");
+        }
+        bool prev = call_function("dbg_pipe2_fallback", True);
+        on_exit call_function("dbg_pipe2_fallback", prev);
+        checkPipeFlags();
+    }
+
+    #! checks the flags of the ends of the pipe of a held backquote()
+    private checkPipeFlags() {
         Queue q = startHeld("echo held");
         hash<auto> pipe = call_function("dbg_backquote_wait_held");
         on_error call_function("dbg_backquote_release");
@@ -130,6 +147,8 @@ class BackquoteCloexecTest inherits QUnit::Test {
             try {
                 q.push(backquote(cmd));
             } catch (hash<ExceptionInfo> ex) {
+                # a backquote() that fails before the hold point releases the hold, so that a waiter returns
+                call_function("dbg_backquote_release");
                 q.push(sprintf("%s: %s", ex.err, ex.desc));
             }
         }();

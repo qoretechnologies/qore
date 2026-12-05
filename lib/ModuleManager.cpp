@@ -973,7 +973,8 @@ bool qore_aot_write_module_source_fingerprints(const std::string& depfile, const
     std::string path = depfile + QORE_AOT_MODULE_FINGERPRINT_SUFFIX;
     std::string tmp = path + ".tmp." + std::to_string(static_cast<long long>(getpid()));
     {
-        std::unique_ptr<FILE, int (*)(FILE*)> fp(fopen(tmp.c_str(), "wb"), fclose);
+        // close-on-exec where the C library supports it: compiler processes can be started meanwhile (qore#8641)
+        std::unique_ptr<FILE, int (*)(FILE*)> fp(fopen(tmp.c_str(), "wb" QORE_FOPEN_CLOEXEC), fclose);
         if (!fp) {
             error = "cannot open '" + tmp + "' for writing: " + strerror(errno);
             return false;
