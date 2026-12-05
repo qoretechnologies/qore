@@ -164,14 +164,14 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             assertEq((1.5, 1000.0, 7.0), col[NullPrefix..]);
         }
 
-        # int64 -> float64 on int64 overflow after 120 integer rows
+        # int64 -> string on int64 overflow after 120 integer rows (preserves exact digits, never lossy float64)
         {
             DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
                 writePrefixedColumn(NullPrefix, ("9223372036854775808",), "1"));
-            assertEq(("float64",), df.dtypes(), "int64 widens to float64 on int64 overflow");
+            assertEq(("string",), df.dtypes(), "int64 widens to string on int64 overflow");
             list<auto> col = df.getColumn("d");
-            assertEq(1.0, col[0]);
-            assertTrue(col[NullPrefix] > 9e18);
+            assertEq("1", col[0]);
+            assertEq("9223372036854775808", col[NullPrefix]);
         }
 
         # int64 -> string widening preserves exact original text (leading zeros & >2^53 ints)
@@ -225,12 +225,41 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             assertEq((9007199254740992.0, -9007199254740992.0, 1.5), df.getColumn("d"));
         }
 
-        # all-int column with values > 2^53 stays int64 with full precision
+        # all-int column with values > 2^53 stays int64 with full precision (INT64_MAX and INT64_MIN boundaries)
         {
             DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(
                 writeFile("d\n9007199254740993\n9223372036854775807\n-9223372036854775808\n"));
             assertEq(("int64",), df.dtypes(), "pure int64 > 2^53 stays int64");
             assertEq((9007199254740993, 9223372036854775807, -9223372036854775807 - 1), df.getColumn("d"));
+        }
+
+        # integers overflowing int64 must widen to string, never lossy float64 (qore#8522 fu2)
+        foreach hash<auto> tc in ((
+            {"label": "INT64_MAX+1", "val": "9223372036854775808"},
+            {"label": "UINT64_MAX", "val": "18446744073709551615"},
+            {"label": "INT64_MIN-1", "val": "-9223372036854775809"},
+            {"label": "1e23 as digits", "val": "100000000000000000000000"},
+            {"label": "30-digit integer", "val": "123456789012345678901234567890"},
+        )) {
+            # standalone column with overflowing integer
+            DataFrame::DataFrame df1 = DataFrame::DataFrame::readCSV(
+                writeFile(sprintf("d\n%s\n", tc.val)));
+            assertEq(("string",), df1.dtypes(), sprintf("%s standalone widens to string", tc.label));
+            assertEq((tc.val,), df1.getColumn("d"), sprintf("%s standalone preserves exact digits", tc.label));
+
+            # integer column with late overflowing integer after 100+ rows
+            DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(
+                writePrefixedColumn(NullPrefix, (tc.val, "1"), "0"));
+            assertEq(("string",), df2.dtypes(), sprintf("int64 + late %s widens to string", tc.label));
+            assertEq((tc.val, "1"), df2.getColumn("d")[NullPrefix..],
+                sprintf("int64 + late %s preserves exact digits", tc.label));
+
+            # float column with overflowing integer also widens to string
+            DataFrame::DataFrame df3 = DataFrame::DataFrame::readCSV(
+                writeFile(sprintf("d\n1.5\n%s\n", tc.val)));
+            assertEq(("string",), df3.dtypes(), sprintf("float + %s widens to string", tc.label));
+            assertEq(("1.5", tc.val), df3.getColumn("d"),
+                sprintf("float + %s preserves exact digits", tc.label));
         }
     }
 
@@ -365,9 +394,13 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
         }
     }
 
-    private DataFrame::DataFrame readFromFifo(string body, *hash<DataFrame::CsvOptions> opts) {
+    private DataFrame::DataFrame readFromFifo(string body, *hash<DataFrame::CsvOptions> opts,
+            *reference<bool> epipe_seen) {
         string fifo = join_paths(tmp.path, sprintf("pipe%d.fifo", ++n));
         mkfifo(fifo, 0600);
+        if (exists epipe_seen) {
+            epipe_seen = False;
+        }
         Counter done(1);
         background sub () {
             on_exit done.dec();
@@ -378,6 +411,9 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
                 f.close();
             } catch (hash<ExceptionInfo> ex) {
                 # EPIPE is expected when max_rows causes the reader to close early
+                if (ex.err == "FILE-WRITE-ERROR" && ex.arg == EPIPE && exists epipe_seen) {
+                    epipe_seen = True;
+                }
             }
         }();
         on_exit done.waitForZero(10s);
@@ -419,20 +455,23 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
             assertEq((42, 43), df.getColumn("col_1")[NullPrefix..]);
         }
 
-        # Case 3: FIFO with max_rows stopping early before a late mismatch
+        # Case 3: FIFO with max_rows stopping early before a late mismatch (exceeds 64KB pipe buffer to trigger EPIPE)
         {
             string body = "d\n";
             for (int i = 0; i < 10; ++i) {
                 body += sprintf("%d\n", i);
             }
-            # write enough trailing data to test early close / EPIPE handling
-            for (int i = 0; i < 500; ++i) {
-                body += "not_an_int_trailing_padding_line\n";
+            # write > 256 KB of trailing data so the writer blocks on the pipe buffer and hits EPIPE on early close
+            string pad_line = "not_an_int_trailing_padding_line_" + strmul("x", 60) + "\n";
+            for (int i = 0; i < 4000; ++i) {
+                body += pad_line;
             }
-            DataFrame::DataFrame df = readFromFifo(body, <DataFrame::CsvOptions>{"max_rows": 10});
+            bool epipe_seen = False;
+            DataFrame::DataFrame df = readFromFifo(body, <DataFrame::CsvOptions>{"max_rows": 10}, \epipe_seen);
             assertEq(("int64",), df.dtypes(), "FIFO max_rows excludes trailing mismatch");
             assertEq(10, df.numRows());
             assertEq(9, df.getColumn("d")[9]);
+            assertTrue(epipe_seen, "FIFO writer observed EPIPE when reader closed early");
         }
     }
 
@@ -455,8 +494,25 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
     }
 
     pass2BoundedTest() {
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("debug build required for DataFrame::dbg_csv_set_pass1_hook()");
+        if (!exists_function("DataFrame::dbg_csv_set_pass1_hook")) {
+            testSkip("debug dataframe module required for DataFrame::dbg_csv_set_pass1_hook()");
+        }
+        # Verify the debug hook is blocked under sandbox lockdown (parse-time domain restrictions + runtime SandboxManager)
+        foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_PROCESS_CONTROL, PO_LOCKDOWN & ~PO_NO_MODULES)) {
+            Program p(PO_MODERN | po);
+            assertThrows("PARSE-EXCEPTION", "dbg_csv_set_pass1_hook", \p.parse(),
+                ("%requires dataframe\nsub call_hook() { DataFrame::dbg_csv_set_pass1_hook(NOTHING); }\n",
+                    "sandbox-hook-test"),
+                sprintf("dbg_csv_set_pass1_hook blocked under parse option 0x%x", po));
+        }
+        {
+            Program p(PO_MODERN);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            p.parse("%modern\n%requires dataframe\nsub call_hook() { call_function(\"DataFrame::dbg_csv_set_pass1_hook\", NOTHING); }\n",
+                "sandbox-runtime-hook-test");
+            assertThrows("INVALID-FUNCTION-ACCESS", "dbg_csv_set_pass1_hook", \p.callFunction(), ("call_hook",),
+                "dbg_csv_set_pass1_hook blocked at runtime under SandboxManager");
         }
         string body = "d\n";
         for (int i = 0; i < 10; ++i) {
@@ -474,5 +530,18 @@ class DataFrameCsvTypeInferenceTest inherits QUnit::Test {
         assertEq(("int64",), df.dtypes(), "pass 2 stays int64");
         assertEq(10, df.numRows(), "pass 2 stops at pass 1 row count without reading appended mismatch");
         assertEq(9, df.getColumn("d")[9]);
+
+        # Concurrent append to a partial final line (no trailing newline at Pass 1 EOF) must not corrupt the last cell
+        # into a silent null in Pass 2 (qore#8522 M4)
+        string partial_path = writeFile("d\n1\n2");
+        call_function("DataFrame::dbg_csv_set_pass1_hook", sub () {
+            File f();
+            f.open2(partial_path, O_WRONLY | O_APPEND);
+            f.write("abc\n3\n");
+            f.close();
+        });
+        DataFrame::DataFrame df_partial = DataFrame::DataFrame::readCSV(partial_path);
+        assertEq(("int64",), df_partial.dtypes(), "partial-line append keeps int64");
+        assertEq((1, 2), df_partial.getColumn("d"), "partial-line append does not corrupt last cell to null");
     }
 }

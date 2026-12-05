@@ -31,6 +31,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
         addTestCase("UTF-8 BOM stripped at offset 0", \utf8BomTest());
         addTestCase("text after closing quote raises DATAFRAME-IO-ERROR", \textAfterClosingQuoteTest());
         addTestCase("invalid separator and quote_char options", \invalidOptionsTest());
+        addTestCase("64 MiB field size limit boundary", \fieldSizeLimitBoundaryTest());
         addTestCase("edge cases: quoted-empty, leading space, no trailing LF, empty/header-only, read error",
             \edgeCasesAndReadErrorTest());
         addTestCase("thread cancellation during header and huge record", \cancelDuringHeaderAndHugeRecordTest());
@@ -140,6 +141,14 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
         assertEq(1, r3.numRows(), "skip_rows skips preamble containing stray quote");
         assertEq((1,), r3.getColumn("a"), "skip_rows stray quote col a");
         assertEq(("x",), r3.getColumn("b"), "skip_rows stray quote col b");
+
+        # Preamble line starting with quoted text followed by text after closing quote must be skipped (qore#8507)
+        string p4 = nextPath("preamble-after-quote");
+        writeRaw(p4, "\"Report\" generated 2026-12-05\na,b\n1,x\n");
+        DataFrame::DataFrame r4 = DataFrame::DataFrame::readCSV(p4, <DataFrame::CsvOptions>{"skip_rows": 1});
+        assertEq(1, r4.numRows(), "skip_rows skips preamble with text after closing quote");
+        assertEq((1,), r4.getColumn("a"), "skip_rows preamble col a");
+        assertEq(("x",), r4.getColumn("b"), "skip_rows preamble col b");
     }
 
     private blankHeaderAndBareCrRecordsTest() {
@@ -334,21 +343,61 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
     private invalidOptionsTest() {
         string p = nextPath("invalid-opts");
         writeRaw(p, "a,b\n1,2\n");
-        assertThrows("DATAFRAME-IO-ERROR", "separator.*quote_char",
-            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\"", "quote_char": "\""}),
-            "separator == quote_char rejected");
-        assertThrows("DATAFRAME-IO-ERROR", "separator",
-            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\n"}),
-            "LF separator rejected");
-        assertThrows("DATAFRAME-IO-ERROR", "separator",
-            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\r"}),
-            "CR separator rejected");
-        assertThrows("DATAFRAME-IO-ERROR", "quote_char",
-            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"quote_char": "\n"}),
-            "LF quote_char rejected");
-        assertThrows("DATAFRAME-IO-ERROR", "quote_char",
-            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"quote_char": "\r"}),
-            "CR quote_char rejected");
+        DataFrame::DataFrame df({"a": (1,), "b": (2,)});
+        string out_path = nextPath("invalid-opts-out");
+
+        foreach hash<auto> tc in ((
+            {"label": "separator == quote_char", "opts": <DataFrame::CsvOptions>{"separator": "\"", "quote_char": "\""},
+                "re": "separator.*quote_char"},
+            {"label": "LF separator", "opts": <DataFrame::CsvOptions>{"separator": "\n"}, "re": "separator"},
+            {"label": "CR separator", "opts": <DataFrame::CsvOptions>{"separator": "\r"}, "re": "separator"},
+            {"label": "LF quote_char", "opts": <DataFrame::CsvOptions>{"quote_char": "\n"}, "re": "quote_char"},
+            {"label": "CR quote_char", "opts": <DataFrame::CsvOptions>{"quote_char": "\r"}, "re": "quote_char"},
+        )) {
+            assertThrows("DATAFRAME-OPTION-ERROR", tc.re,
+                \DataFrame::DataFrame::readCSV(), (p, tc.opts),
+                sprintf("readCSV() %s rejected with DATAFRAME-OPTION-ERROR", tc.label));
+            assertThrows("DATAFRAME-OPTION-ERROR", tc.re,
+                \df.writeCSV(), (out_path, tc.opts),
+                sprintf("writeCSV() %s rejected with DATAFRAME-OPTION-ERROR", tc.label));
+            assertFalse(is_file(out_path), sprintf("writeCSV() %s writes no file", tc.label));
+        }
+    }
+
+    private fieldSizeLimitBoundaryTest() {
+        int max_bytes = 64 * 1024 * 1024;
+        # Exactly 64 MiB field is accepted
+        string p_ok = nextPath("field-64mib-exact");
+        string chunk = strmul("a", 1024 * 1024);
+        {
+            File f();
+            f.open2(p_ok, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("s\n\"");
+            for (int i = 0; i < 64; ++i) {
+                f.write(chunk);
+            }
+            f.write("\"\n");
+        }
+        DataFrame::DataFrame r_ok = DataFrame::DataFrame::readCSV(p_ok);
+        assertEq(1, r_ok.numRows(), "64 MiB exact field accepted");
+        assertEq(max_bytes, r_ok.getColumn("s")[0].size(), "64 MiB exact field length preserved");
+        unlink(p_ok);
+
+        # 64 MiB + 1 byte field is rejected with DATAFRAME-IO-ERROR
+        string p_over = nextPath("field-64mib-plus1");
+        {
+            File f();
+            f.open2(p_over, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("s\n\"");
+            for (int i = 0; i < 64; ++i) {
+                f.write(chunk);
+            }
+            f.write("b\"\n");
+        }
+        assertThrows("DATAFRAME-IO-ERROR", "exceeds maximum size",
+            \DataFrame::DataFrame::readCSV(), (p_over,),
+            "64 MiB + 1 byte field raises DATAFRAME-IO-ERROR");
+        unlink(p_over);
     }
 
     private edgeCasesAndReadErrorTest() {
@@ -399,6 +448,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             string fifo = tmp.path + DirSep + sprintf("cancel-hdr-%d.fifo", ++seq);
             mkfifo(fifo, 0600);
             Queue res();
+            Queue writer_err();
             Counter started(1);
             int reader_tid = background sub () {
                 started.dec();
@@ -412,6 +462,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             started.waitForZero(5s);
             Counter writer_done(1);
             Counter chunk_sent(1);
+            Counter cancel_issued(1);
             background sub () {
                 on_exit writer_done.dec();
                 try {
@@ -424,21 +475,26 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
                         f.write(chunk);
                     }
                     chunk_sent.dec();
-                    # Keep feeding chunks until reader cancels and closes pipe (EPIPE)
-                    for (int i = 0; i < 200; ++i) {
-                        f.write(chunk);
-                    }
+                    # Wait until cancel_thread() has been issued, then write one small wake-up chunk so the
+                    # reader's fillBuffer() wakes, observes cancellation, and closes the read end (EPIPE)
+                    cancel_issued.waitForZero(10s);
+                    f.write("h");
                     f.close();
                 } catch (hash<ExceptionInfo> ex) {
                     if (chunk_sent.getCount()) {
                         chunk_sent.dec();
                     }
+                    if (ex.err != "FILE-WRITE-ERROR" || ex.arg != EPIPE) {
+                        writer_err.push(ex);
+                    }
                 }
             }();
             chunk_sent.waitForZero(10s);
             cancel_thread(reader_tid);
+            cancel_issued.dec();
             assertEq("THREAD-CANCELLED", res.get(10s), "readCSV() cancelled cleanly during header");
             writer_done.waitForZero(10s);
+            assertEq(0, writer_err.size(), "header cancel writer saw only EPIPE or clean close");
         }
 
         # Case 2: cancel during a huge quoted data record on a FIFO
@@ -446,6 +502,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             string fifo = tmp.path + DirSep + sprintf("cancel-rec-%d.fifo", ++seq);
             mkfifo(fifo, 0600);
             Queue res();
+            Queue writer_err();
             Counter started(1);
             int reader_tid = background sub () {
                 started.dec();
@@ -459,6 +516,7 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             started.waitForZero(5s);
             Counter writer_done(1);
             Counter chunk_sent(1);
+            Counter cancel_issued(1);
             background sub () {
                 on_exit writer_done.dec();
                 try {
@@ -470,20 +528,24 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
                         f.write(chunk);
                     }
                     chunk_sent.dec();
-                    for (int i = 0; i < 200; ++i) {
-                        f.write(chunk);
-                    }
+                    cancel_issued.waitForZero(10s);
+                    f.write("x");
                     f.close();
                 } catch (hash<ExceptionInfo> ex) {
                     if (chunk_sent.getCount()) {
                         chunk_sent.dec();
                     }
+                    if (ex.err != "FILE-WRITE-ERROR" || ex.arg != EPIPE) {
+                        writer_err.push(ex);
+                    }
                 }
             }();
             chunk_sent.waitForZero(10s);
             cancel_thread(reader_tid);
+            cancel_issued.dec();
             assertEq("THREAD-CANCELLED", res.get(10s), "readCSV() cancelled cleanly during huge record");
             writer_done.waitForZero(10s);
+            assertEq(0, writer_err.size(), "record cancel writer saw only EPIPE or clean close");
         }
     }
 }
