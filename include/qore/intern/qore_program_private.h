@@ -7075,13 +7075,13 @@ public:
 
     DLLLOCAL int checkDefine(const QoreProgramLocation* loc, const char* str, ExceptionSink* xsink) {
         const char* p = str;
-        if (!isalpha(*p)) {
+        if (!isalpha(static_cast<unsigned char>(*p))) {
             xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal define variable '%s'; does not begin with an alphabetic character", p);
             return -1;
         }
 
         while (*(++p)) {
-            if (!isalnum(*p) && *p != '_') {
+            if (!isalnum(static_cast<unsigned char>(*p)) && *p != '_') {
 
                 xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal character '%c' in define variable '%s'", *p, str);
                 return -1;
@@ -7094,12 +7094,14 @@ public:
     //! a define set by the Program's host, or, with \a source, defined in its source
     DLLLOCAL void parseDefine(const QoreProgramLocation* loc, const char* str, QoreValue val, bool source = false) {
         PreParseHelper pph(this);
+        ValueHolder vh(val, parseSink);
 
-        if (checkDefine(loc, str, parseSink))
+        if (checkDefine(loc, str, parseSink)) {
             return;
+        }
 
         recordSourceParseDefine(loc, str, val);
-        setDefine(str, val, parseSink);
+        setDefine(str, vh.release(), parseSink);
         // see setDefine()
         std::lock_guard<std::mutex> rl(threadContainerLock());
         if (source) {
@@ -7111,17 +7113,19 @@ public:
 
     //! a define set with Program::define(): by the Program's host unless the caller is not trusted
     DLLLOCAL void runTimeDefine(const char* str, QoreValue val, ExceptionSink* xsink) {
+        ValueHolder vh(val, xsink);
         const QoreProgramLocation* loc = get_runtime_location();
 
-        if (checkDefine(loc, str, xsink))
+        if (checkDefine(loc, str, xsink)) {
             return;
+        }
 
         // code that a trusted (governed) sandbox governs is the host (qore#7737)
         const bool untrusted = qore_caller_is_restricted_or_untrusted();
         // the value replaced is released after plock (see runTimeUnDefine())
         ValueHolder old(xsink);
         AutoLocker al(plock);
-        setDefine(str, val, xsink, &old);
+        setDefine(str, vh.release(), xsink, &old);
         // see setDefine()
         std::lock_guard<std::mutex> rl(threadContainerLock());
         if (untrusted) {
