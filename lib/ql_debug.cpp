@@ -3643,6 +3643,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
             "the types of a pending class"},
         {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
             "queued"},
+        {"class_data_registry", "class_member_add", "qore_class_private::markReachable()"},
+        {"class_data_registry", "class_data_locks", "the completion of the data of a class (qore#7702)"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -3725,7 +3727,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "dbg_start_hold", "dbg_finish_hold", "dbg_fast_release_hold", "type_wait_entry", "type_epoch_holds",
         "type_tombstones", "generic_cache_registry", "type_owner_registry", "type_info_registry", "cache_stripes",
         "function_call_names", "ir_inline_sites", "native_call_names", "class_member_add",
-        "fast_program_entries", "pending_classes",
+        "fast_program_entries", "pending_classes", "class_data_registry",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
