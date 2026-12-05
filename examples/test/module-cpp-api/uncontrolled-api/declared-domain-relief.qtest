@@ -111,6 +111,9 @@ refl_static_call: int
 refl_fn_call: int
 caller_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
 caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+refl_fn_undeclared: INVALID-FUNCTION-ACCESS: function 'get_async_io_logger(...)'; functional domain: PROCESS_CONTROL
+nodom_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
+caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -160,6 +163,9 @@ refl_static_call: int
 refl_fn_call: int
 caller_refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
 caller_refl_fn_to_mod_call: INVALID-FUNCTION-ACCESS: the parse options of the Program it was found in do not allow access to function 'getuid(...)'; functional domain: EXTERNAL_INFO
+refl_fn_undeclared: nothing
+nodom_refl_fn_call: int
+caller_call_mod_refl_fn: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -219,6 +225,9 @@ refl_static_call: int
 refl_fn_call: int
 caller_refl_fn_call: int
 caller_refl_fn_to_mod_call: int
+refl_fn_undeclared: nothing
+nodom_refl_fn_call: int
+caller_call_mod_refl_fn: int
 ";
     }
 
@@ -480,6 +489,18 @@ public string sub refl_static_call() {
         ? \"int\" : \"not int\";
 }
 
+# a reflection Function::call() of a builtin function of a domain that the module does not declare (PROCESS_CONTROL)
+# in the module code: the caller's restriction still applies (qore#8656)
+public string sub refl_fn_undeclared() {
+    return exists Function::forName(\"Qore::get_async_io_logger\").call() ? \"value\" : \"nothing\";
+}
+
+# a reflection Function of the module's Program that the module code returns to its caller, who calls it: the caller's
+# own call, checked against its restrictions (qore#8656)
+public Function sub return_refl_fn() {
+    return Function::forName(\"Qore::getuid\");
+}
+
 # a reflection Function::call() of a builtin function of the declared domain in the module code (qore#8656)
 public string sub refl_fn_call() {
     return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
@@ -519,6 +540,11 @@ public auto sub create_builtin() {
 # a reflection Class::newObject() of a builtin class of a domain that the module does not declare (qore#8643)
 public auto sub refl_create_builtin() {
     return Class::forName(\"UncontrolledProbe::InfoFieldProbe\").newObject().field;
+}
+
+# a reflection Function::call() of a builtin function of a domain that the module does not declare (qore#8656)
+public string sub refl_fn_call() {
+    return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
 }
 ";
@@ -696,6 +722,11 @@ auto sub refl_fn_call() { return InfoRelief::refl_fn_call(); }
 auto sub caller_refl_fn_call() {
     return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
 }
+auto sub refl_fn_undeclared() { return InfoRelief::refl_fn_undeclared(); }
+auto sub nodom_refl_fn_call() { return NoDomRelief::refl_fn_call(); }
+auto sub caller_call_mod_refl_fn() {
+    return InfoRelief::return_refl_fn().call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
 auto sub caller_refl_fn_to_mod_call() { return InfoRelief::call_given_refl_fn(Function::forName(\"Qore::getuid\")); }
 auto sub bypath_create() { return ByPathRelief::create_builtin(); }
 auto sub mod_ret_create_ref() {
@@ -758,7 +789,8 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\", \"thread_create_own\",
         \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
         \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\", \"refl_static_call\", \"refl_fn_call\",
-        \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\")) {
+        \"caller_refl_fn_call\", \"caller_refl_fn_to_mod_call\",
+        \"refl_fn_undeclared\", \"nodom_refl_fn_call\", \"caller_call_mod_refl_fn\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {

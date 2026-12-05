@@ -103,7 +103,11 @@ rest (class domain, builtins) is checked as before.
   instead when the caller is the running module's code and the target is the module's own Program
   (`qore_reflection_call_keeps_module_override()`, qore#8656): that override applies the sandboxed caller's
   restrictions already.  A target in any other Program, and the caller's own code (also a `Function` of the caller's
-  Program that module code calls), get the replacement override (fail closed).  The module's own code that declares a
+  Program that module code calls), get the replacement override (fail closed); so does a module's `Function` that the
+  module returns to its caller, when the caller calls it (unlike a call reference that the module creates, which keeps
+  the relief).  A `Function` of the module's own Program that the caller gives to the module, which the module calls,
+  is relieved, as `call_function()` with a name that the caller gives is: a module that calls what its caller names
+  lets the caller reach the builtin code of its declared domains.  The module's own code that declares a
   domain is still refused
   for a restricted caller through reflection (`Function::call()`, `Class::newObject()`): it is checked against the
   code that calls the module when it is entered (qore#6337, `declared-domain-relief.qtest`).  An AOT image binds variants at
