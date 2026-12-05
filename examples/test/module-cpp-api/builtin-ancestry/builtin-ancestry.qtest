@@ -92,6 +92,10 @@ class BuiltinAncestryTest inherits QUnit::Test {
             \abstractBaseLaterSharedTest());
         addTestCase("a class added to the open parent class of a published class resolved when it is registered",
             \abstractBaseLaterSharedParentTest());
+        addTestCase("a class added to an open class after its subclass was closed resolved when it is registered",
+            \abstractBaseLaterSharedClosedTest());
+        addTestCase("a parent-only class added to an open class resolved when it is registered",
+            \abstractBaseLaterSharedParentOnlyTest());
         addTestCase("a later abstract method implemented with the access of its declaration",
             \lateAbstractAccessTest());
         set_return_value(main());
@@ -1138,23 +1142,32 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
     #! implements the abstract method m() of its first parent class I, is resolved again when it is registered, before
     #! A: B reaches Q through A, so its methods are not changed (qore#7702)
     abstractBaseLaterSharedTest() {
-        *hash<auto> h = AncestryProbe::abstractBaseLaterShared(False);
-        if (!h) {
-            testSkip("the libqore debug functions are only available in debug builds");
-        }
-        checkBaseLaterShared(h);
+        checkBaseLaterShared(0);
     }
 
     #! as above, with Q added to the open parent class P of A, which is published with its subclass B (qore#7702)
     abstractBaseLaterSharedParentTest() {
-        *hash<auto> h = AncestryProbe::abstractBaseLaterShared(True);
+        checkBaseLaterShared(1);
+    }
+
+    #! as above, with Q added to A after B was closed (registered with A in the registry of ancestries, whose list of
+    #! ancestors gets Q only when A is complete) and before B was published (qore#7702)
+    abstractBaseLaterSharedClosedTest() {
+        checkBaseLaterShared(2);
+    }
+
+    #! as above, with Q added to A with QoreClass::addBuiltinBaseClass(), which puts only Q in the list of ancestors of
+    #! A (qore#7702)
+    abstractBaseLaterSharedParentOnlyTest() {
+        checkBaseLaterShared(3);
+    }
+
+    private checkBaseLaterShared(int mode) {
+        *hash<auto> h = AncestryProbe::abstractBaseLaterShared(mode);
         if (!h) {
             testSkip("the libqore debug functions are only available in debug builds");
         }
-        checkBaseLaterShared(h);
-    }
-
-    private checkBaseLaterShared(hash<auto> h) {
+        # a precondition: Q gets Impl::m() only with Impl
         assertFalse(h.q_own_m_before);
         # Q is resolved once, in a copy of its map: only a method created in Q would reach Impl::m()
         assertEq(1, h.resolutions);
@@ -1165,7 +1178,12 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         # Q is abstract, as its lookup of m() finds the abstract declaration of I first
         assertEq("ABSTRACT-CLASS-ERROR", h.q_error);
         assertEq("RUNTIME-OVERLOAD-ERROR", h.q_m);
-        # the call of m() on an object of B reaches Impl::m() without a method of Q, and B is concrete accordingly
+        # the class that Q was added to (A, or P) is resolved when it is first finalized, as a class that is not
+        # finalized yet (B uses it before it is finalized: qore#7703), with no resolution of
+        # QoreClass::runtimeResolveAbstractMethods(): it creates m(), which reaches Impl::m(), so B is concrete
+        assertEq(0, h.open_resolutions);
+        assertEq(0, h.open_writes);
+        assertTrue(h.open_own_m);
         assertEq("", h.b_error);
         assertEq(42, h.b_m);
     }

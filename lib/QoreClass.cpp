@@ -7969,6 +7969,7 @@ int QoreClass::numStaticUserMethods() const {
 }
 
 void QoreClass::addBuiltinBaseClass(QoreClass* qc) {
+    qore_class_private::BaseClassSharedMark mark(*priv, *qc->priv);
     priv->linkBaseClass(qc, false, qore_class_private::AncestryLinkMode::ParentOnly, new BCNode(&loc_builtin, qc));
 }
 
@@ -9462,7 +9463,8 @@ struct DataRegistry {
             // class and of its ancestors (also those that the class got after the subclass was published) is kept,
             // for their later resolutions (qore_class_private::methodsShared()); the walk can fail (std::bad_alloc)
             // before the flags are set, which leaves the subclasses registered.  It is made once for each class with
-            // registered subclasses, when its data are complete: a chain of n open classes costs O(n^2) once
+            // registered subclasses, when its data are complete: a chain of n open classes costs O(n^2) once (the
+            // marking of the ancestors stops at the classes marked already)
             if (x->methodsShared()) {
                 x->setSubclassShared();
                 x->markAncestorsShared();
@@ -10273,28 +10275,26 @@ void qore_class_private::addBaseClass(QoreClass* qc, bool virt) {
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d)\n", qc->priv->name.c_str(), priv->name.c_str(), virt);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    BaseClassSharedMark mark(*this, *qc->priv);
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, virt));
-    markBaseClassShared(*qc->priv);
 }
 
 void qore_class_private::addBaseClass(QoreClass* qc, ClassAccess access, bool virt) {
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d access: %d)\n", qc->priv->name.c_str(), name.c_str(), virt, access);
     // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    BaseClassSharedMark mark(*this, *qc->priv);
     linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, access, virt));
-    markBaseClassShared(*qc->priv);
 }
 
-void qore_class_private::markBaseClassShared(qore_class_private& base) {
-    // the conditions of methodsShared(), read without the lock first: a class whose base classes are being added is
-    // used by the thread that builds it only (qore#7703), so the flags of a class that is neither reachable nor
-    // reached through the registry cannot be set meanwhile by another thread, and most classes (all those created
-    // while the library and the modules are initialized) take no lock here
-    if (!isReachable() && !data_parent.load(std::memory_order_acquire)
-            && !subclass_shared.load(std::memory_order_relaxed)) {
-        return;
-    }
-    if (&base == this) {
+void qore_class_private::markBaseClassShared(qore_class_private& base) noexcept {
+    // the conditions of methodsShared(), read without the lock first, so that most classes (all those created while
+    // the library and the modules are initialized) take no lock here: a class whose base classes are being added is
+    // used by the thread that builds it only (qore#7703), and another thread that publishes or finalizes a subclass of
+    // it meanwhile, which sets these flags, uses it as well.  A subclass published after this check marks the base
+    // class itself, as it walks the lists of base classes (markAncestorsShared())
+    if (&base == this || (!isReachable() && !data_parent.load(std::memory_order_acquire)
+            && !subclass_shared.load(std::memory_order_relaxed))) {
         return;
     }
     DataRegistry& r = data_registry();
@@ -10307,10 +10307,11 @@ void qore_class_private::markBaseClassShared(qore_class_private& base) {
         // a published subclass reached it, which only makes its later resolutions staged (no method is created)
         shared = true;
     }
-    if (!shared) {
+    // a class that is marked has its ancestors marked (see markBaseClassesShared())
+    if (!shared || base.subclass_shared.load(std::memory_order_relaxed)) {
         return;
     }
-    base.setSubclassShared();
+    base.subclass_shared.store(true, std::memory_order_relaxed);
     base.markAncestorsShared();
 }
 
@@ -10318,7 +10319,8 @@ void qore_class_private::setSubclassShared() noexcept {
     assert(data_registry_held);
     // a class is published or completed far more often than the flag changes: it is written only if it is not set,
     // so that the cache line that it shares with the flags that method lookups read without a lock is not written
-    // again; a relaxed load is enough, as the flag is only written and read with the lock of the registry held
+    // again; a relaxed load is enough, as the flag is only written with the lock of the registry held, and read with
+    // it but for the check of markBaseClassShared() before it takes the lock
     if (!subclass_shared.load(std::memory_order_relaxed)) {
         subclass_shared.store(true, std::memory_order_relaxed);
     }
@@ -11169,8 +11171,10 @@ void qore_class_private::markReachable() {
 #else
     DataRegistryLock rl(r);
 #endif
-    std::lock_guard<std::mutex> l(qore_class_member_add_lock);
-    reachable.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> l(qore_class_member_add_lock);
+        reachable.store(true, std::memory_order_release);
+    }
     // the lookups of the class read the methods of its ancestors from now on (qore#7702)
     markAncestorsShared();
 }
@@ -11180,10 +11184,33 @@ void qore_class_private::markAncestorsShared() noexcept {
     if (!scl) {
         return;
     }
-    for (auto& i : scl->sml.view()) {
-        qore_class_private* p = qore_class_private::get(*i.first);
-        if (p != this) {
-            p->setSubclassShared();
+    // the lists of base classes are walked, not the list of ancestors, which does not have the base classes added to
+    // a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
+    // QoreClass::addBuiltinBaseClass(); the lists of a class whose ancestry is not final can be changed meanwhile
+    // with the lock of the registry of ancestries held (taken after the lock of the registry of the data), and the
+    // ancestries of the ancestors of a class whose ancestry is final are all final
+    std::unique_lock<std::mutex> al;
+    if (!ancestry_final.load(std::memory_order_acquire)) {
+        al = lockAncestry();
+    }
+    markBaseClassesShared();
+}
+
+void qore_class_private::markBaseClassesShared() noexcept {
+    for (BCNode* n : *scl) {
+        if (!n->sclass) {
+            continue;
+        }
+        qore_class_private* c = n->sclass->priv;
+        // the ancestors of a class that is marked are marked with it, and those that it gets later when they are
+        // added (markBaseClassShared()): the walk stops there, also in a hierarchy with a diamond, or a circular one
+        // (which raised a parse error when it was made)
+        if (c == this || c->subclass_shared.load(std::memory_order_relaxed)) {
+            continue;
+        }
+        c->subclass_shared.store(true, std::memory_order_relaxed);
+        if (c->scl) {
+            c->markBaseClassesShared();
         }
     }
 }

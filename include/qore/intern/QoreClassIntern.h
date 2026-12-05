@@ -4215,10 +4215,12 @@ public:
         when the base class is added to a class whose methods are shared (markBaseClassShared()), and for a class
         whose methods are shared (methodsShared(): the class or one of its registered subclasses is reachable) and for
         its ancestors when the links of the registry to its subclasses are dropped because its data are complete
-        (DataRegistry::complete()): a published subclass is no longer found in the registry then.  Written only when
-        not set (setSubclassShared()).  Read by methodsShared(); written
-        and read with the lock of the registry of the data held; in the padding after the flags above, so that the size
-        of the class's data does not change
+        (DataRegistry::complete()): a published subclass is no longer found in the registry then.  The ancestors of a
+        class that is marked are marked with it (markAncestorsShared()), or when they are added to it later.
+
+        Written only when not set, with the lock of the registry of the data held; read with it (methodsShared()), and
+        without it by the check of markBaseClassShared() before it takes the lock (qore#7703).  In the padding after
+        the flags above, so that the size of the class's data does not change
     */
     std::atomic<bool> subclass_shared{false};
     //! the cache of runtimeGetContextStorageMembers(): a chain of nodes, one for each class context; nodes are only added
@@ -4299,7 +4301,17 @@ public:
     //! records that code in other threads can look up and call the methods of the ancestors of the class
     //! (subclass_shared), as the class is reachable or a published subclass reaches it; the lock of the registry of the
     //! data is held (qore#7702)
+    /** Walks the lists of base classes (markBaseClassesShared()), with the lock of the registry of ancestries held if
+        the ancestry of the class is not final, as the list of ancestors of the class does not have the base classes
+        added to a parent class whose ancestry is not final yet, nor the ancestors of a parent class added with
+        QoreClass::addBuiltinBaseClass().
+    */
     DLLLOCAL void markAncestorsShared() noexcept;
+
+    //! marks the classes of the list of base classes of the class and, for each that is not marked yet, those of its
+    //! own list, recursively (subclass_shared); the lock of the registry of the data is held, and that of the registry
+    //! of ancestries if the ancestry of a class reached is not final (qore#7702)
+    DLLLOCAL void markBaseClassesShared() noexcept;
 
     //! sets subclass_shared if it is not set; the lock of the registry of the data is held (qore#7702)
     DLLLOCAL void setSubclassShared() noexcept;
@@ -4312,9 +4324,30 @@ public:
         the class in the registry of the data until the class is finalized: it is marked here, so that its resolution
         when it is registered, or a later one, is staged as well.  Takes the lock of the registry of the data, after
         the lock of the registry of ancestries is released; the base classes added to \a base later are marked when
-        they are added, as \a base is then shared.
+        they are added, as \a base is then shared.  Called by BaseClassSharedMark, also when the addition fails: a
+        class marked that is not reached is only resolved in stages.
     */
-    DLLLOCAL void markBaseClassShared(qore_class_private& base);
+    DLLLOCAL void markBaseClassShared(qore_class_private& base) noexcept;
+
+    //! calls markBaseClassShared() when it is destroyed: made before a base class is added to a builtin class, so
+    //! that the base class is marked also if the addition fails after the base class was added to the list of base
+    //! classes (qore#7702)
+    class BaseClassSharedMark {
+    public:
+        DLLLOCAL BaseClassSharedMark(qore_class_private& qc, qore_class_private& base) : qc(qc), base(base) {
+        }
+
+        DLLLOCAL ~BaseClassSharedMark() {
+            qc.markBaseClassShared(base);
+        }
+
+        BaseClassSharedMark(const BaseClassSharedMark&) = delete;
+        BaseClassSharedMark& operator=(const BaseClassSharedMark&) = delete;
+
+    private:
+        qore_class_private& qc;
+        qore_class_private& base;
+    };
 
     //! called when a builtin class is committed into a namespace: marks it reachable now, or when the module whose
     //! initialization is running returns from it (issue #6422)

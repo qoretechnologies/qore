@@ -136,9 +136,9 @@
     - <tt>AncestryProbe::abstractResolveShared(bool deferred)</tt>: a class that a published subclass reaches is
       resolved again, when it is registered or after it and its subclass are complete, without a change to its
       methods (qore#7702)
-    - <tt>AncestryProbe::abstractBaseLaterShared(bool parent)</tt>: a class added to an open class (or to its open
-      parent class) after a subclass was published is resolved when it is registered without a change to its methods
-      (qore#7702)
+    - <tt>AncestryProbe::abstractBaseLaterShared(int mode)</tt>: a class added to an open class (or to its open
+      parent class) that a published subclass reaches is resolved when it is registered without a change to its
+      methods (qore#7702)
     - <tt>AncestryProbe::lateAbstractAccess(bool published, bool own)</tt>: a later abstract method that another
       parent class of \c B, inherited privately, implements with the access of the abstract declaration, or with a
       method of \c B of its own that has another signature (qore#7702, qore#7277)
@@ -5465,19 +5465,22 @@ QoreValue f_abstract_resolve_shared(const QoreListNode* args, RuntimeConfig&, Ex
     return rv.release();
 }
 
-//! AncestryProbe::abstractBaseLaterShared(bool parent): a class \c Q added to the open class \c A after its subclass
-//! \c B was published, or to the open parent class \c P of the published \c A, is resolved when it is registered
-//! without a change to its methods (qore#7702)
+//! AncestryProbe::abstractBaseLaterShared(int mode): a class \c Q added to an open class that the published class
+//! \c B reaches is resolved when it is registered without a change to its methods (qore#7702)
 /** \c Q inherits the interface \c I (with the abstract method \c m()) first and, after it is resolved with
     QoreClass::runtimeResolveAbstractMethods(), \c Impl (which implements \c m()) second, so that the lookup of
     \c m() on an object of \c Q finds \c I::m(): only a method created in \c Q would reach \c Impl::m().  \c Q is
-    registered (and resolved again, as its generation changed) before \c A (or \c P) is: the published \c B reaches
-    \c Q through \c A (and \c P) then.
+    registered (and resolved again, as its generation changed) before the class that it was added to: the published
+    \c B reaches \c Q through it then.
 
-    Without \a parent, \c Q is added to \c A; with it, \c A inherits the open \c P and is published with \c B, and
-    \c Q is added to \c P.  Returns the change of the resolution counters for the registration of \c Q, whether \c Q
-    has a method \c m() of its own before and after it, the instantiation errors of \c Q and \c B and the values or
-    errors of calls of \c m() on objects of \c Q and \c B, or nothing in a release build
+    \a mode: 0: \c Q is added to the open \c A after its subclass \c B was published; 1: \c A inherits the open \c P
+    and is published with \c B, and \c Q is added to \c P; 2: \c Q is added to \c A after \c B was closed (registered
+    with \c A in the registry of ancestries) but before it was published; 3: as 0, with
+    QoreClass::addBuiltinBaseClass().  Returns the change of the resolution counters for the registration of \c Q,
+    whether \c Q has a method \c m() of its own before and after it, the change of the counters for the registration
+    of the class that \c Q was added to and whether it has a method \c m() of its own after it, the instantiation
+    errors of \c Q and \c B and the values or errors of calls of \c m() on objects of \c Q and \c B, or nothing in a
+    release build
 */
 QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     abstract_resolve_counters_t counters = get_abstract_resolve_counters();
@@ -5485,7 +5488,8 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     if (!counters || !staged) {
         return QoreValue();
     }
-    bool parent = HARD_QORE_VALUE_BOOL(args, 0);
+    int64 mode = HARD_QORE_VALUE_INT(args, 0);
+    bool parent = mode == 1;
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     Scenario s;
     QoreClass* iface = s.create("I");
@@ -5501,19 +5505,26 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     if (parent) {
         a->addBaseClass(p, false);
     }
+    QoreClass* q = s.create("Q");
+    add_private_data(q);
+    q->addBaseClass(iface, false);
     QoreClass* b = s.create("B");
     add_private_data(b);
     b->addBaseClass(a, false);
     b->initializeBuiltin();
+    if (mode == 2) {
+        a->addBaseClass(q, false);
+    }
     s.add(b);
     if (parent) {
         a->initializeBuiltin();
         s.add(a);
     }
-    QoreClass* q = s.create("Q");
-    add_private_data(q);
-    q->addBaseClass(iface, false);
-    (parent ? p : a)->addBaseClass(q, false);
+    if (mode == 3) {
+        a->addBuiltinBaseClass(q);
+    } else if (mode != 2) {
+        (parent ? p : a)->addBaseClass(q, false);
+    }
     // Q is resolved, as the jni module resolves a class that it creates, before it is complete
     q->runtimeResolveAbstractMethods();
     q->addBaseClass(impl, false);
@@ -5529,6 +5540,10 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     rv->setKeyValue("refused", s1.refused - s0.refused, xsink);
     rv->setKeyValue("q_own_m_after", q->findLocalMethod("m") != nullptr, xsink);
     s.add(parent ? p : a);
+    AbstractResolveCounters c2 = read_abstract_resolve_counters(counters);
+    rv->setKeyValue("open_resolutions", c2.resolutions - c1.resolutions, xsink);
+    rv->setKeyValue("open_writes", c2.writes - c1.writes, xsink);
+    rv->setKeyValue("open_own_m", (parent ? p : a)->findLocalMethod("m") != nullptr, xsink);
     rv->setKeyValue("q_error", instantiate_error(*q), xsink);
     rv->setKeyValue("q_m", call_on_unchecked_object(q, "m"), xsink);
     rv->setKeyValue("b_error", instantiate_error(*b), xsink);
@@ -5919,7 +5934,7 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("abstractResolveShared", f_abstract_resolve_shared, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "deferred");
     module_ns->addBuiltinVariant("abstractBaseLaterShared", f_abstract_base_later_shared, QCF_NO_FLAGS,
-        QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "parent");
+        QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     module_ns->addBuiltinVariant("lateAbstractAccess", f_late_abstract_access, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "published", boolTypeInfo, QORE_PARAM_NO_ARG, "own");
     module_ns->addBuiltinVariant("copyAbstractRace", f_copy_abstract_race, QCF_NO_FLAGS, QDOM_DEFAULT,
