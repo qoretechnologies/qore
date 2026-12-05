@@ -1385,10 +1385,12 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     \c null_string option) are treated as null values and skipped during type inference; a column whose cells are all
     null defaults to float64.
 
-    Quoted fields follow RFC 4180: a field is quoted only when the quote character appears at the start of the field;
-    doubled quote characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF
-    line breaks are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  An unterminated quoted
-    field at end-of-file raises \c DATAFRAME-IO-ERROR.
+    Quoted fields follow RFC 4180: a leading UTF-8 BOM (\c EF \c BB \c BF) at byte offset 0 is stripped before
+    parsing; a field is quoted only when the quote character appears at the start of the field; doubled quote
+    characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF line breaks
+    are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  Unexpected characters after a
+    closing quote, an unterminated quoted field at end-of-file, a single field exceeding 64 MiB, or invalid
+    \c separator / \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-IO-ERROR.
 
     @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
     early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), raw data bytes
