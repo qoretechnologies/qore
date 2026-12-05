@@ -10174,6 +10174,8 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
 
     size_t removed_loads = 0;
     size_t removed_stores = 0;
+    // the removed stores that were in the entry block (the clear of each slot there; qore#8317)
+    size_t removed_entry_stores = 0;
     size_t removed_calls = 0;
     size_t over_budget = 0;
     // the blocks that the walks of all slots may visit, so that the work is linear in the size of the function
@@ -10360,6 +10362,9 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
             for (auto& [b, list] : by_block) {
                 for (llvm::Instruction*& inst : list) {
                     if (inst && llvm::isa<llvm::StoreInst>(inst) && !live.count(inst)) {
+                        if (blocks[b] == &entry) {
+                            ++removed_entry_stores;
+                        }
                         inst->eraseFromParent();
                         inst = nullptr;
                         ++removed_stores;
@@ -10395,9 +10400,10 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
             }
         }
         fprintf(stderr, "%s: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
-            "removed-loads=%zu removed-stores=%zu removed-calls=%zu over-budget=%zu blocks=%zu walked=%zu%s\n",
+            "removed-loads=%zu removed-stores=%zu removed-entry-stores=%zu removed-calls=%zu over-budget=%zu "
+            "blocks=%zu walked=%zu%s\n",
             llvmStatsPrefix(), llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores,
-            removed_loads, removed_stores, removed_calls, over_budget, blocks.size(),
+            removed_loads, removed_stores, removed_entry_stores, removed_calls, over_budget, blocks.size(),
             SlotWalkPerBlock * blocks.size() + SlotWalkBudget - walk_budget, enabled ? "" : " disabled");
     }
     return removed;

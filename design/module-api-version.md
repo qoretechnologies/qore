@@ -92,7 +92,10 @@ existing declaration or layout changes.
 
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
-class layout is unchanged, and a module built with the previous headers does not use them.
+class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback
+type has no exception specification (it was `noexcept` in the first #8285 headers, which did not compile before C++17
+and mangled the setter differently); the change was recorded without an API increment because no released module
+uses the interface, and a module built against those interim headers must be rebuilt.
 
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.

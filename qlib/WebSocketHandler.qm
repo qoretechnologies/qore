@@ -861,11 +861,33 @@ public class WebSocketConnection {
         not stall a broadcast or have frames silently dropped — closing is the only stream-safe response).  When no
         limit is set, @ref AsyncSocketIo::AbstractStreamContext::sendDataWithTimeout() "sendDataWithTimeout()" waits
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
-        stream's data for the send timeout.
+        stream's data for the send timeout.  A frame that cannot be sent because the client's QUIC connection is closed
+        or the client stopped the stream (\c QUIC-STREAM-CLOSED) closes the connection too, without an error for the
+        sender.
 
         @since %WebSocketHandler 2.8
     */
     private streamSendOrDrop(binary encoded) {
+        try {
+            streamSendOrDropIntern(encoded);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client's connection is closed, or it stopped the stream: the frame cannot be sent, and the
+            # connection is stopped as for a client that takes nothing, so that a broadcast goes on to the other
+            # connections (qore#8432)
+            if (ex.err != "QUIC-STREAM-CLOSED") {
+                rethrow;
+            }
+            handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s", ex.desc);
+            try {
+                forceStop();
+            } catch (hash<ExceptionInfo> ex1) {
+                handler.logError("error disconnecting the WebSocket client: %s", get_exception_string(ex1));
+            }
+        }
+    }
+
+    #! Sends an encoded frame on the HTTP/2 or HTTP/3 stream; see @ref streamSendOrDrop()
+    private streamSendOrDropIntern(binary encoded) {
         if (handler.getMaxQueueSize() > 0) {
             if (!stream_ctx.trySendData(encoded)) {
                 handler.logWarn("WebSocket stream outbound send buffer is full (backpressure); dropping the slow "

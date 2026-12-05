@@ -28,7 +28,8 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         #! the line of QORE_IR_OPT_STATS for the slots of a function
         const StatsPattern = "^IR-OPT-LLVM: slot-simplify function=([^ ]+) slots=([0-9]+) stored-slots=([0-9]+) "
             "stores=([0-9]+) entry-stores=([0-9]+) removed-loads=([0-9]+) removed-stores=([0-9]+) "
-            "removed-calls=([0-9]+) over-budget=([0-9]+) blocks=([0-9]+) walked=([0-9]+)( disabled)?$";
+            "removed-entry-stores=([0-9]+) removed-calls=([0-9]+) over-budget=([0-9]+) blocks=([0-9]+) "
+            "walked=([0-9]+)( disabled)?$";
 
         #! the line of QORE_JIT_CHECK_SIZE_REFERENCE with QORE_JIT_TIMING
         const CheckPattern = "^\\[JIT\\] size reference check of '([^']+)': ([0-9]+) functions, ([0-9]+) mismatches$";
@@ -70,9 +71,13 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         assertTrue(on.slots >= ChainLocals, "a slot for each local at least: " + on.line);
         # without the simplification, each local is stored when it is made and reset at the exit of the function
         assertTrue(off.stores >= 2 * ChainLocals, "two stores of each local at least: " + off.line);
-        # with it, a store of zero in the entry block that no load reads is removed
-        assertTrue(on.entry_stores < off.entry_stores, "fewer stores in the entry block: " + on.line + " / "
-            + off.line);
+        # with it, a store of zero in the entry block that no load reads is removed; the others stay: the clears of
+        # the cleanup slots of the temporaries that the exits release inline, which those releases read on the paths
+        # that leave before the temporary is made (how many temporaries the exits release inline depends on
+        # QoreIRToLLVM::getExitCleanupInlineCap(); measured: 9 removed, 14 left with a cap of 128, 24 with 256)
+        assertTrue(on.removed_entry_stores > 0, "stores removed from the entry block: " + on.line);
+        assertEq(off.entry_stores - on.entry_stores, on.removed_entry_stores, "the stores removed from the entry "
+            "block: " + on.line + " / " + off.line);
         # more than a third of the stores are removed
         assertTrue(on.removed_stores * 3 > off.stores, "fewer stores: " + on.line + " / " + off.line);
         assertEq(off.stores - on.stores, on.removed_stores, "the stores removed: " + on.line + " / " + off.line);
@@ -84,7 +89,8 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         # the walks are bounded by the size of the function
         assertTrue(on.walked > 0 && on.walked <= 32 * on.blocks + 4096, "the blocks walked: " + on.line);
         assertEq(0, off.walked, "no walk when disabled: " + off.line);
-        assertEq(0, off.removed_loads + off.removed_stores + off.removed_calls, "nothing removed when disabled");
+        assertEq(0, off.removed_loads + off.removed_stores + off.removed_entry_stores + off.removed_calls,
+            "nothing removed when disabled");
 
         # the output of the function is that of the AST in each mode
         TmpFile tmp(NOTHING, ".qr");
@@ -207,11 +213,12 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
                     "entry_stores": m[4].toInt(),
                     "removed_loads": m[5].toInt(),
                     "removed_stores": m[6].toInt(),
-                    "removed_calls": m[7].toInt(),
-                    "over_budget": m[8].toInt(),
-                    "blocks": m[9].toInt(),
-                    "walked": m[10].toInt(),
-                    "disabled": exists m[11],
+                    "removed_entry_stores": m[7].toInt(),
+                    "removed_calls": m[8].toInt(),
+                    "over_budget": m[9].toInt(),
+                    "blocks": m[10].toInt(),
+                    "walked": m[11].toInt(),
+                    "disabled": exists m[12],
                 };
             }
         }

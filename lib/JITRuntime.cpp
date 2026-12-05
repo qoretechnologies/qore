@@ -2643,11 +2643,8 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         }
         // an unqualified or abstract call: SelfFunctionCallNode::evalImpl() calls exec() with the name of the method
         // without a class qualifier (issue #5933), from the call's class context or the current one as it is
-        // (qore#8359)
-        const qore_class_private* self_call_ctx = self_call->getClassContext();
-        return qore_check_object_method_call(obj, self_call->getMethodName(), self_call->getClass(),
-            self_call->getMethod(), self_call->getVariant(), xsink, &self_call->check_cache,
-            self_call_ctx ? self_call_ctx : runtime_get_class());
+        // (qore#8359); the check calls runtime_get_class() only for a lookup by name, whose cache it keys
+        return qore_check_self_method_call(obj, self_call, xsink);
     }
     if (node && node->getType() == NT_OPERATOR) {
         // the only operator that the check is emitted for is a method call (QoreIRLowering::lowerDotEval())
@@ -2703,8 +2700,10 @@ extern "C" DLLEXPORT void qore_rt_check_call_target_aot(QoreAOTContext* ctx, int
     @param method the method resolved at parse time, if any
     @param direct true if the call is made with @a method whatever the class of the object (a qualified call)
     @param self_call true for a call through self in a method (s()), whose static method has no object
-    @param self_call_ctx for an unqualified call through self, the class context that it looks the method up from as
-    it is (SelfFunctionCallNode::evalImpl(), qore#8359), if any
+    @param unqualified_self_call for an unqualified call through self, the call, which looks the method up from its
+    class context as it is, or the current one if it has none (SelfFunctionCallNode::evalImpl(), qore#8359): only
+    for an object that has been deleted does the check read the call's class context, and call runtime_get_class() if
+    the call has none
     @param xsink for the exception
 
     @return -1 if the error was raised, 0 if not
@@ -2713,7 +2712,8 @@ static int qore_check_method_call_after_args(QoreValue base, const char* name, c
         const QoreMethod* method, const AbstractQoreFunctionVariant* variant,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation, const name_vec_t* arg_names,
         bool direct, bool self_call, const QoreCallArgsSource& args, ExceptionSink* xsink,
-        const qore_class_private* self_call_ctx = nullptr) {
+        const SelfFunctionCallNode* unqualified_self_call = nullptr) {
+    assert(!unqualified_self_call || (self_call && !direct));
     QoreObject* obj = nullptr;
     switch (base.getType()) {
         case NT_OBJECT:
@@ -2731,13 +2731,16 @@ static int qore_check_method_call_after_args(QoreValue base, const char* name, c
     // the method that the call runs: as AbstractMethodCallNode::exec(), the method resolved at parse time on an object
     // of its class or of the parse-time class, otherwise the method found by name (qore_class_private::evalMethod())
     const QoreMethod* m = nullptr;
-    const qore_class_private* class_ctx = self_call_ctx ? self_call_ctx : runtime_get_class();
+    const qore_class_private* class_ctx = unqualified_self_call ? unqualified_self_call->getClassContext() : nullptr;
+    if (!class_ctx) {
+        class_ctx = runtime_get_class();
+    }
     if (method && (direct || (qc && (obj->getClass() == qc || obj->getClass() == method->getClass())))) {
         m = method;
     } else if (name) {
         // an unqualified call through self looks the method up from its class context as it is, as the check before
-        // the arguments does (qore_check_object_method_call())
-        if (!self_call_ctx && class_ctx
+        // the arguments does (qore_check_self_method_call())
+        if (!unqualified_self_call && class_ctx
                 && !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), class_ctx)) {
             class_ctx = nullptr;
         }
@@ -2788,11 +2791,11 @@ int qore_check_call_target_after_args(const QoreValue& call, const QoreValue& ta
     if (node->getType() == NT_SELF_CALL) {
         const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
         const bool qualified = qore_self_call_is_qualified(self_call);
-        const qore_class_private* self_call_ctx = qualified ? nullptr : self_call->getClassContext();
+        // an unqualified call looks the method up from its class context as it is (qore#8359), which the check reads
+        // (calling runtime_get_class() only for a call that has none) only for an object that has been deleted
         return qore_check_method_call_after_args(target, self_call->getMethodName(), self_call->getClass(),
             self_call->getMethod(), self_call->getVariant(), self_call->getExplicitTypeParamInstantiation(),
-            self_call->getRuntimeArgNames(), qualified, true, args, xsink,
-            qualified ? nullptr : (self_call_ctx ? self_call_ctx : runtime_get_class()));
+            self_call->getRuntimeArgNames(), qualified, true, args, xsink, qualified ? nullptr : self_call);
     }
     if (node->getType() == NT_OPERATOR) {
         // the only operator that the check is emitted for is a method call (QoreIRLowering::lowerDotEval())

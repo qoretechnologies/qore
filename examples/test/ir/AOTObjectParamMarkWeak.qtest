@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the executables it makes and a C++ compiler in child processes started
 # without an execution mode
+# test-platform: macos - the AOT code generation of the weak and the static reference to a runtime export
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -26,7 +27,9 @@
 
     The test checks
     - the declaration (an extern_weak declaration of the function, called through a function of the module that has the
-      fallback);
+      fallback), on every platform with qcc (qore#8436);
+    - the declaration of an executable linked statically with libqore (qcc -S), where the function is always present:
+      a strong declaration, called without a test and without the fallback (qore#8436);
     - the optimization against its parent: a preloaded library (aot-object-param-mark-weak/counter.cpp) counts the
       calls that the executable makes to the two functions: with the matching runtime every call marks with
       qore_rt_object_param_mark() and none replaces a slot;
@@ -72,6 +75,7 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         fixture = realpath(get_script_dir()) + "/aot-object-param-mark-weak/fixture.qr";
 
         addTestCase("the mark is declared weakly with the fallback", \declarationTest());
+        addTestCase("the mark of a static executable is declared strongly", \staticDeclarationTest());
         addTestCase("the matching runtime marks with qore_rt_object_param_mark()", \matchingRuntimeTest());
         addTestCase("a runtime without the export marks with qore_rt_object_slot_replace()", \absentExportTest());
         addTestCase("the real references of object parameters are the same in both cases", \realReferenceTest());
@@ -85,6 +89,18 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
 
     private static string shellQuote(string value) {
         return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private skipUnlessQcc() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+    }
+
+    #! returns the LLVM IR that qcc dumps when it compiles the fixture with \a opts into \a dir
+    private string dumpIr(TmpDir dir, string opts) {
+        return backquote(sprintf("cd %s && %s QORE_DUMP_LLVM_IR=1 %s %s -O0 -o %s %s 2>&1", shellQuote(dir.path), env,
+            shellQuote(qcc_bin), opts, shellQuote(dir.path + "/program"), shellQuote(fixture)));
     }
 
     private skipUnlessLinux() {
@@ -151,10 +167,9 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
     }
 
     private declarationTest() {
-        skipUnlessLinux();
+        skipUnlessQcc();
         TmpDir dir("qore-aot-object-param-mark-weak-ir-");
-        string ir = backquote(sprintf("cd %s && %s QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s 2>&1",
-            shellQuote(dir.path), env, shellQuote(qcc_bin), shellQuote(dir.path + "/program"), shellQuote(fixture)));
+        string ir = dumpIr(dir, "");
         assertTrue(is_file(dir.path + "/program"), "compiled: " + ir);
         assertRegex("(?m)^declare extern_weak void @qore_rt_object_param_mark\\(i64\\)", ir, "declared weakly");
         # the function of the module that has the fallback calls both, the prologues of the fast entries only it
@@ -165,6 +180,34 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         assertRegex("icmp ne ptr @qore_rt_object_param_mark, null", bodies[0], "the test of the weak reference");
         assertEq(2, (ir =~ x/(call void @qore_aot_object_param_mark\()/g).size(),
             "the prologues of unread() and readp() call it");
+    }
+
+    #! an executable linked statically with libqore always has the function: the reference is strong, and the mark is
+    #! made without a test of it and without the fallback (qore#8436)
+    private staticDeclarationTest() {
+        skipUnlessQcc();
+        TmpDir dir("qore-aot-object-param-mark-static-ir-");
+        string ir = dumpIr(dir, "-S");
+        # the IR is dumped before the link, which needs a static libqore that the build may not have
+        if (!is_file(dir.path + "/program")) {
+            assertRegex("static libqore not found", ir, "compiled up to the static link: " + ir);
+        }
+        assertRegex("(?m)^declare void @qore_rt_object_param_mark\\(i64\\)", ir, "declared strongly");
+        assertNRegex("extern_weak[^\n]*@qore_rt_object_param_mark", ir, "not declared weakly");
+        assertNRegex("icmp [^\n]*@qore_rt_object_param_mark", ir, "the reference is not tested");
+        # the prologues of unread() and readp() mark the object, directly or through the function of the module, whose
+        # entry then goes to the mark unconditionally (its fallback block has no predecessor)
+        list<string> bodies = ir =~ x/^define internal void @qore_aot_object_param_mark\([^\n]*\n([\s\S]*?)^\}/gm;
+        if (bodies) {
+            assertEq(1, bodies.size(), "one function of the module");
+            assertRegex("^entry:\\s*\n\\s*br label %have\n", bodies[0], "the entry goes to the mark unconditionally");
+            assertRegex("(?m)^have:[^\n]*\n\\s*call void @qore_rt_object_param_mark\\(", bodies[0], "the mark");
+            assertEq(2, (ir =~ x/(call void @qore_aot_object_param_mark\()/g).size(),
+                "the prologues of unread() and readp() call it");
+        } else {
+            assertEq(2, (ir =~ x/(call void @qore_rt_object_param_mark\()/g).size(),
+                "the prologues of unread() and readp() mark the object");
+        }
     }
 
     private matchingRuntimeTest() {

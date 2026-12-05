@@ -76,14 +76,21 @@ string sub set_own_env(string value) {
 
     programEnv() {
         Program host(PO_NEW_STYLE);
-        host.parse("auto sub get() { return ENV.QORE_TEST_ENV_WRITES_8013; } auto sub argv() { return ARGV; }", "host");
+        host.parse("auto sub get() { return ENV.QORE_TEST_ENV_WRITES_8013; } auto sub argv() { return ARGV; } "
+            + "auto sub qore_argv() { return QORE_ARGV; }", "host");
+        # the host's own ARGV, not this script's: QUnit removes its options (ex: -v) from the script's ARGV only
+        list<auto> host_argv = host.callFunction("argv");
+        list<auto> host_qore_argv = host.callFunction("qore_argv");
         Program noext = getProgram(PO_NO_EXTERNAL_INFO);
         foreach string name in (("ENV", "Qore::ENV", "ARGV", "QORE_ARGV")) {
             auto value = name =~ /ENV/ ? {Var: "evil"} : ("evil",);
             assertEq("SANDBOX-ACCESS-ERROR", noext.callFunction("try_set_global", host, name, value), name);
         }
         assertEq(NOTHING, host.callFunction("get"), "the host Program's ENV is unchanged");
-        assertEq(ARGV, host.callFunction("argv"), "the host Program's ARGV is unchanged");
+        assertEq(host_argv, host.callFunction("argv"), "the host Program's ARGV is unchanged");
+        assertFalse(host_argv.contains("evil"), "the host Program's ARGV was not already the written value");
+        assertEq(host_qore_argv, host.callFunction("qore_argv"), "the host Program's QORE_ARGV is unchanged");
+        assertFalse(host_qore_argv.contains("evil"), "the host Program's QORE_ARGV was not already the written value");
     }
 
     unaffected() {

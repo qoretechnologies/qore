@@ -363,7 +363,7 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
 
     |!Option|!Description
     |<tt>-b</tt>|Disables signal handling, as <tt>qore -b</tt> (<tt>--disable-signals</tt>) does: no signal thread \
-    is started and @ref Qore::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
+    is started and @ref Qore::Option::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
     intercepts signals itself, such as \c valgrind
     |<tt>-G</tt>, <tt>--enable-debug</tt>|Accepted as by \c qore and not given to the program; the \
     \c @@assert and \c @@debug statements of the compiled code are not enabled by it
