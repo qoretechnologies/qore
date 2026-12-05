@@ -140,8 +140,10 @@ string sub t(string c, hash<auto> a) {
             return m.getInfo().connections.size();
         });
         case \"x.provider.url\":
+            # live-provider-optin: Q6954CpProvider.qm defines it (127.0.0.1:1, no credentials)
             return attempt(auto sub () { return get_connection(\"q6954-provider-http\").getSafeUrl(); });
         case \"x.provider.get\":
+            # live-provider-optin: Q6954CpProvider.qm defines it (127.0.0.1:1, no credentials)
             return attempt(auto sub () { return get_connection(\"q6954-provider-http\").get(False); });
     }
     throw \"Q6954-ERROR\", c;
