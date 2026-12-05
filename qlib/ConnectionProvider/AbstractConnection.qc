@@ -1061,6 +1061,20 @@ class MyDataProvider inherits AbstractDataProvider {
         return rv;
     }
 
+    #! Returns @ref True if a string equals or contains any sensitive value
+    private:internal static bool stringMatchesSecret(string candidate, list<string> sensitive_values) {
+        foreach string sv in (sensitive_values) {
+            if (candidate == sv) {
+                return True;
+            }
+            # Byte threshold applies to each raw and derived form
+            if (sv.size() >= MinimumRedactedSecretLength && candidate.find(sv) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns @ref True if a header value equals or contains any sensitive value
     private:internal static bool headerValueContainsSecret(auto val, *list<string> sensitive_values) {
         if (!sensitive_values) {
@@ -1077,12 +1091,31 @@ class MyDataProvider inherits AbstractDataProvider {
         if (val.typeCode() != NT_STRING || !val.val()) {
             return False;
         }
-        foreach string sv in (sensitive_values) {
-            if (val == sv) {
+        if (stringMatchesSecret(val, sensitive_values)) {
+            return True;
+        }
+        # Match against +-to-space and best-effort non-throwing percent-decoded copies of the header value so any
+        # encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex) is redacted without
+        # throwing on malformed percent-escapes.
+        bool has_pct = val.find("%") >= 0;
+        bool has_plus = val.find("+") >= 0;
+        if (has_pct) {
+            hash<auto> dec = decodeUrlComponentSafe(val);
+            if (dec.decoded.val() && dec.decoded != val && stringMatchesSecret(dec.decoded, sensitive_values)) {
                 return True;
             }
-            if (sv.size() >= MinimumRedactedSecretLength && val.find(sv) >= 0) {
+        }
+        if (has_plus) {
+            string plus_space = replace(val, "+", " ");
+            if (stringMatchesSecret(plus_space, sensitive_values)) {
                 return True;
+            }
+            if (has_pct) {
+                hash<auto> dec_plus = decodeUrlComponentSafe(plus_space);
+                if (dec_plus.decoded.val() && dec_plus.decoded != plus_space
+                        && stringMatchesSecret(dec_plus.decoded, sensitive_values)) {
+                    return True;
+                }
             }
         }
         return False;
@@ -1099,10 +1132,19 @@ class MyDataProvider inherits AbstractDataProvider {
                 push sensitive_values, s;
             }
         };
+        code add_b64 = sub (data raw) {
+            string b64 = make_base64_string(raw);
+            add_val(b64);
+            # Add unpadded standard base64 and unpadded base64url (-_ instead of +/)
+            string unpadded = regex_subst(b64, "=+$", "");
+            add_val(unpadded);
+            string b64url = replace(replace(unpadded, "+", "-"), "/", "_");
+            add_val(b64url);
+        };
         code add_secret = sub (auto v) {
             if (v.typeCode() == NT_STRING && v.val()) {
                 add_val(v);
-                add_val(make_base64_string(v));
+                add_b64(v);
                 try {
                     string enc = encode_url(v, True);
                     if (enc != v) {
@@ -1149,7 +1191,7 @@ class MyDataProvider inherits AbstractDataProvider {
                 add_password(dec_pw.decoded);
             }
             if (dec_pw.raw_bin) {
-                add_val(make_base64_string(dec_pw.raw_bin));
+                add_b64(dec_pw.raw_bin);
                 push raw_passwords, dec_pw.raw_bin;
             }
         }
@@ -1181,18 +1223,18 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             foreach string u in (usernames) {
                 foreach string p in (passwords) {
-                    add_val(make_base64_string(u + ":" + p));
+                    add_b64(u + ":" + p);
                 }
                 foreach binary rp in (raw_passwords) {
-                    add_val(make_base64_string(binary(u + ":") + rp));
+                    add_b64(binary(u + ":") + rp);
                 }
             }
             foreach binary ru in (raw_usernames) {
                 foreach string p in (passwords) {
-                    add_val(make_base64_string(ru + binary(":" + p)));
+                    add_b64(ru + binary(":" + p));
                 }
                 foreach binary rp in (raw_passwords) {
-                    add_val(make_base64_string(ru + binary(":") + rp));
+                    add_b64(ru + binary(":") + rp);
                 }
             }
         }

@@ -132,6 +132,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             \sensitiveValuesAndBoundariesTest());
         addTestCase("Derived credential forms redacted (base64 Basic, base64 token, decoded URL user/password)",
             \derivedCredentialFormsTest());
+        addTestCase("Alternate percent-encoding and base64 spellings redacted; malformed percent-escapes never throw",
+            \encoderSpellingsAndMalformedPercentTest());
         addTestCase("Invalid percent-encoding in URL userinfo never throws and still redacts",
             \invalidPercentEncodingUserinfoTest());
         addTestCase("RestConnection redacts info/ping while sending real headers on the wire",
@@ -506,6 +508,89 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "base64 Basic credentials with decoded URL username must be redacted");
         assertEq("visible", enc_user_info.opts.headers."X-Safe");
         assertEq(-1, sprintf("%y", enc_user_info).find(b64_decoded_user));
+    }
+
+    encoderSpellingsAndMalformedPercentTest() {
+        # 1. JS encodeURIComponent (%23edgepass99! — leaves '!' unencoded, unlike Qore encode_url(..., True))
+        # 2. HTML form encoding (+ for space: my+tok%2Fen%40x)
+        # 3. Python quote() (leaves '/' unencoded: my%20tok/en%40x)
+        # 4. Lower-case hex escapes (tok%2fwith%40chars%3d1)
+        # 5. Unpadded standard base64 (JWT style: bXkgdG9rL2VuQHg for "my tok/en@x")
+        # 6. URL-safe base64 (-_ unpadded: YT8-fn5-Pj9i for "a?>~~~>?b", standard b64 "YT8+fn5+Pj9i")
+        # 7. Malformed percent-escapes (%ZZ, %2, trailing %) must never throw and still redact when secret present
+        string js_pw = "#edgepass99!";
+        string js_pw_encoded = "%23edgepass99%21";
+        string tok_space = "my tok/en@x";
+        string tok_lower = "tok/with@chars=1";
+        string tok_b64url = "a?>~~~>?b!";
+        string b64_unpadded = regex_subst(make_base64_string(tok_space), "=+$", "");
+        assertTrue(make_base64_string(tok_space).endsWith("="), "precondition: standard base64 has padding");
+        string b64_plus_padded = make_base64_string(tok_b64url);
+        string b64_plus_unpadded = regex_subst(b64_plus_padded, "=+$", "");
+        string b64url_val = replace(replace(b64_plus_unpadded, "+", "-"), "/", "_");
+        assertTrue(b64_plus_padded.endsWith("="), "precondition: base64 of tok_b64url has padding");
+        assertTrue(b64_plus_padded.find("+") >= 0, "precondition: standard base64 contains '+'");
+        assertTrue(b64url_val.find("-") >= 0, "precondition: base64url contains '-'");
+
+        RestConnection rc_js("enc-js-test", "test",
+            sprintf("rest://u:%s@127.0.0.1:%d", js_pw_encoded, port), {}, {
+                "token": tok_space,
+                "headers": {
+                    "X-JS-EncodeURI": "key=%23edgepass99!",
+                    "X-HTML-Form": "v=my+tok%2Fen%40x",
+                    "X-HTML-Form-PlusOnly": "my+tok/en@x",
+                    "X-Python-Quote": "v=my%20tok/en%40x",
+                    "X-B64-Unpadded": "Bearer " + b64_unpadded,
+                    "X-Malformed-Safe": "plain%ZZvalue%2trailing%",
+                    "X-Malformed-With-Secret": "bad%ZZmy%20tok/en%40x%2",
+                    "X-Safe": "visible-control",
+                },
+            });
+        hash<ConnectionInfo> info_js = rc_js.getInfo();
+        assertEq("<redacted>", info_js.opts.headers."X-JS-EncodeURI",
+            "JS encodeURIComponent spelling must be redacted");
+        assertEq("<redacted>", info_js.opts.headers."X-HTML-Form",
+            "HTML form (+ and %XX) spelling must be redacted");
+        assertEq("<redacted>", info_js.opts.headers."X-HTML-Form-PlusOnly",
+            "HTML form (+ only) spelling must be redacted");
+        assertEq("<redacted>", info_js.opts.headers."X-Python-Quote",
+            "Python quote() (safe='/') spelling must be redacted");
+        assertEq("<redacted>", info_js.opts.headers."X-B64-Unpadded",
+            "unpadded standard base64 spelling must be redacted");
+        assertEq("plain%ZZvalue%2trailing%", info_js.opts.headers."X-Malformed-Safe",
+            "malformed percent-escape without secret must not throw and remain visible");
+        assertEq("<redacted>", info_js.opts.headers."X-Malformed-With-Secret",
+            "malformed percent-escape alongside secret must not throw and must redact");
+        assertEq("visible-control", info_js.opts.headers."X-Safe");
+
+        RestConnection rc_lower("enc-lower-test", "test",
+            sprintf("rest://u:pass1234@127.0.0.1:%d", port), {}, {
+                "token": tok_lower,
+                "headers": {
+                    "X-Lower-Hex": "v=tok%2fwith%40chars%3d1",
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> info_lower = rc_lower.getInfo();
+        assertEq("<redacted>", info_lower.opts.headers."X-Lower-Hex",
+            "lower-case hex percent-encoding must be redacted");
+        assertEq("visible", info_lower.opts.headers."X-Safe");
+
+        RestConnection rc_b64url("enc-b64url-test", "test",
+            sprintf("rest://u:pass1234@127.0.0.1:%d", port), {}, {
+                "token": tok_b64url,
+                "headers": {
+                    "X-B64-Plus-Unpadded": "Sig " + b64_plus_unpadded,
+                    "X-B64Url": "Sig " + b64url_val,
+                    "X-Safe": "visible",
+                },
+            });
+        hash<ConnectionInfo> info_b64url = rc_b64url.getInfo();
+        assertEq("<redacted>", info_b64url.opts.headers."X-B64-Plus-Unpadded",
+            "unpadded standard base64 with '+' must be redacted");
+        assertEq("<redacted>", info_b64url.opts.headers."X-B64Url",
+            "base64url (-_ unpadded) spelling must be redacted");
+        assertEq("visible", info_b64url.opts.headers."X-Safe");
     }
 
     invalidPercentEncodingUserinfoTest() {
