@@ -82,6 +82,7 @@ string sub copy_h(H h) { return h.copy().r; }
 *string sub del_h(H h) { delete h; return dres; }
 string sub cast_hh() { return cast<hash<HH>>({}).r; }
 *string sub get_dres() { return dres; }
+nothing sub clear_dres() { remove dres; }
 
 RsoB::C sub mk_c() { return new RsoB::C(); }
 string sub n_c(RsoB::C c) { return c.n(); }
@@ -228,10 +229,19 @@ hash<string, list<code>> sub helper_cases() {
             auto sub () { return Class::forName(hp, "H").getCopyMethod().call(h).r; }),
         "copy-variant": (auto sub () { return hp.callFunction("copy_h", h); },
             auto sub () { return Class::forName(hp, "H").getCopyVariant().call(h).r; }),
+        # the result of the destructor is cleared before each reflection call, so that it is the reflected call's
         "destructor": (auto sub () { return hp.callFunction("del_h", hp.callFunction("mk_h")); },
-            auto sub () { auto unused = Class::forName(hp, "H").getDestructorMethod().call(h1); return hp.callFunction("get_dres"); }),
+            auto sub () {
+                hp.callFunction("clear_dres");
+                auto unused = Class::forName(hp, "H").getDestructorMethod().call(h1);
+                return hp.callFunction("get_dres") ?? "destructor not run";
+            }),
         "destructor-variant": (auto sub () { return hp.callFunction("del_h", hp.callFunction("mk_h")); },
-            auto sub () { auto unused = Class::forName(hp, "H").getDestructorVariant().call(h2); return hp.callFunction("get_dres"); }),
+            auto sub () {
+                hp.callFunction("clear_dres");
+                auto unused = Class::forName(hp, "H").getDestructorVariant().call(h2);
+                return hp.callFunction("get_dres") ?? "destructor not run";
+            }),
         "typed-hash-cast": (auto sub () { return hp.callFunction("cast_hh"); },
             auto sub () { return TypedHash::forName(hp, "HH").doCast({}).r; }),
         "typed-hash-cast-overrides": (auto sub () { return hp.callFunction("cast_hh"); },
@@ -255,10 +265,14 @@ public sub all(string tmp) {
     # callback, so each read takes the value of its own timer
     Queue q();
     code cb = hp.callFunction("mk_cb", q);
-    printf("timer-helper-code: direct: %s; ", run(auto sub () { auto unused = hp.callFunction("add_timer", cb); return q.get(60000); },
-        tmp));
-    printf("reflection: %s\n", run(auto sub () { auto unused = Function::forName(hp, "add_timer").call(cb); return q.get(60000); },
-        tmp));
+    printf("timer-helper-code: direct: %s; ", run(auto sub () {
+        auto unused = hp.callFunction("add_timer", cb);
+        return q.get(60000);
+    }, tmp));
+    printf("reflection: %s\n", run(auto sub () {
+        auto unused = Function::forName(hp, "add_timer").call(cb);
+        return q.get(60000);
+    }, tmp));
     printf("timer-reflection: %s\n", run(auto sub () {
         auto unused = Class::forName(hp, "Qore::AsyncIoController").getStaticMethod("addTimer").call(now_us(), cb);
         return q.get(60000);

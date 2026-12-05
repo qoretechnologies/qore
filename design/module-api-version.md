@@ -100,7 +100,9 @@ uses the interface, and a module built against those interim headers must be reb
 `QoreReflectionLentCallHelper` (a new opaque class in `qore/QoreReflection.h`, feature macro
 `QORE_HAS_REFLECTION_LENT_CALL_HELPER`) is added under API 2.4 (#8670): the reflection module records a call that runs
 code of another Program as a lent Program call before it enters the Program; no existing declaration or layout
-changes, and a module built with the previous headers does not use it.
+changes, and a module built with the previous headers does not use it.  The reflection module that records the call
+is built with the library: a reflection module built before #8670 still loads, but makes no record, so it must be
+rebuilt with the library that has the class.
 
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.

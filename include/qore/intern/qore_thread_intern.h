@@ -1650,6 +1650,17 @@ public:
     QoreLentProgramInfoHelper(const QoreLentProgramInfoHelper&) = delete;
     QoreLentProgramInfoHelper& operator=(const QoreLentProgramInfoHelper&) = delete;
 
+    //! returns the Program of the record that the helper made, or nullptr if it made none, and leaves the record in
+    //! place: it is then removed with popRecord() (QoreReflectionLentCallHelper, qore#8670)
+    DLLLOCAL const QoreProgram* release() {
+        const QoreProgram* rv = td ? tgt : nullptr;
+        td = nullptr;
+        return rv;
+    }
+
+    //! removes the innermost record of the current thread, which must be that of \a target (see release())
+    DLLLOCAL static void popRecord(const QoreProgram* target);
+
 private:
     ThreadData* td = nullptr;
     const QoreProgram* tgt = nullptr;

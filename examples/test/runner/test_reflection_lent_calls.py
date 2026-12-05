@@ -102,6 +102,19 @@ def function_name(header):
     return m.group(1)
 
 
+def strip_comments(text):
+    """Returns the text with its comments replaced by spaces, so that a name in a comment is not taken for code"""
+    return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+
+
+def has_helper(code, entry):
+    """Returns True if the code before the entry constructs the helper for the Program that the entry enters"""
+    m = re.match(r"QoreExternalProgramContextHelper\s+\w+\(\s*xsink\s*,\s*([^;]*?)\s*\);", code[entry.start():])
+    target = re.escape(m.group(1)) if m else r"[^;]*?"
+    return re.search(r"\b%s\s+\w+\(\s*caller\s*,\s*%s\s*,\s*xsink\s*\);" % (HELPER, target),
+        code[:entry.start()]) is not None
+
+
 def missing_helpers(rel, text):
     """Returns the functions of the source that enter a Program and run code there without the helper before"""
     rv = []
@@ -109,11 +122,11 @@ def missing_helpers(rel, text):
         name = function_name(header)
         if not name:
             continue
-        body = text[start:end]
+        body = strip_comments(text[start:end])
         entry = ENTRY.search(body)
         if not entry or not CODE_MARKERS.search(body):
             continue
-        if HELPER in body[:entry.start()]:
+        if has_helper(body, entry):
             continue
         rv.append("%s:%s" % (rel, name))
     return rv
@@ -121,7 +134,8 @@ def missing_helpers(rel, text):
 
 def sources():
     """Returns the sources to check, by path relative to the repository's root"""
-    rv = sorted((ROOT / "modules/reflection/src").glob("*.qpp")) + [ROOT / "lib/QoreReflection.cpp"]
+    src = ROOT / "modules/reflection/src"
+    rv = sorted(src.glob("*.qpp")) + sorted(src.glob("*.cpp")) + [ROOT / "lib/QoreReflection.cpp"]
     return [(str(p.relative_to(ROOT)), p.read_text()) for p in rv]
 
 
@@ -160,6 +174,24 @@ class ReflectionLentCallsTest(unittest.TestCase):
 }
 """
         self.assertEqual(["t.qpp:f"], missing_helpers("t.qpp", text))
+
+    def test_helper_in_comment_or_for_another_program(self):
+        # the helper named in a comment, or constructed for another Program than the one entered, does not count
+        text = """static QoreValue f(QoreReflectionFunction* f, ExceptionSink* xsink) {
+    QoreReflectionCaller caller;
+    // QoreReflectionLentCallHelper lent_call(caller, f->pgm, xsink);
+    QoreExternalProgramContextHelper tch(xsink, f->pgm);
+    return f->f->evalFunction(nullptr, nullptr, f->pgm, f->ns, caller, xsink);
+}
+
+static QoreValue g(QoreReflectionFunction* f, QoreProgram* other, ExceptionSink* xsink) {
+    QoreReflectionCaller caller;
+    QoreReflectionLentCallHelper lent_call(caller, other, xsink);
+    QoreExternalProgramContextHelper tch(xsink, f->pgm);
+    return f->f->evalFunction(nullptr, nullptr, f->pgm, f->ns, caller, xsink);
+}
+"""
+        self.assertEqual(["t.qpp:f", "t.qpp:g"], missing_helpers("t.qpp", text))
 
 
 if __name__ == "__main__":

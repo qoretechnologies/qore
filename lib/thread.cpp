@@ -13748,6 +13748,12 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     tgt = target;
 }
 
+void QoreLentProgramInfoHelper::popRecord(const QoreProgram* target) {
+    ThreadData* t = thread_data.get();
+    assert(t && !t->lent_program_info.empty() && t->lent_program_info.back().target == target);
+    t->lent_program_info.pop_back();
+}
+
 void QoreLentProgramInfoHelper::pop() {
     assert(td && !td->lent_program_info.empty() && td->lent_program_info.back().target == tgt);
     td->lent_program_info.pop_back();
