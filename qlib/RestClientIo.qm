@@ -4549,15 +4549,23 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             if (first_data.typeCode() == NT_HASH) {
                 if (exists first_data.body) {
-                    error_body = appendSseErrorBodyChunk(error_body, first_data.body);
+                    bool capped = False;
+                    error_body = appendSseErrorBodyChunk(error_body, first_data.body, \capped);
                     got_body = True;
+                    if (capped) {
+                        done = True;
+                    }
                 }
                 if (first_data.end_stream) {
                     done = True;
                 }
             } else {
-                error_body = appendSseErrorBodyChunk(error_body, first_data);
+                bool capped = False;
+                error_body = appendSseErrorBodyChunk(error_body, first_data, \capped);
                 got_body = True;
+                if (capped) {
+                    done = True;
+                }
             }
 
             while (!done && error_body.size() < MaxSseErrorBodyBytes) {
@@ -4578,16 +4586,24 @@ rest.addSensitiveHeaders("Qorus-Token");
                         break;
                     }
                     if (exists data.body) {
-                        error_body = appendSseErrorBodyChunk(error_body, data.body);
+                        bool capped = False;
+                        error_body = appendSseErrorBodyChunk(error_body, data.body, \capped);
                         got_body = True;
+                        if (capped) {
+                            done = True;
+                        }
                     }
                     if (data.end_stream) {
                         done = True;
                     }
                     continue;
                 }
-                error_body = appendSseErrorBodyChunk(error_body, data);
+                bool capped = False;
+                error_body = appendSseErrorBodyChunk(error_body, data, \capped);
                 got_body = True;
+                if (capped) {
+                    done = True;
+                }
             }
 
             return got_body ? error_body : NOTHING;
@@ -4612,13 +4628,24 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Appends one stream chunk to a bounded text error body buffer.
-        private string appendSseErrorBodyChunk(string error_body, auto chunk) {
-            string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
+        /** @param error_body the accumulated error body buffer
+            @param chunk the next stream chunk (binary or string)
+            @param capped optional output flag set to @ref True when the chunk reaches or is truncated at
+            @ref MaxSseErrorBodyBytes
+        */
+        private string appendSseErrorBodyChunk(string error_body, auto chunk, *reference<bool> capped) {
             int remaining = MaxSseErrorBodyBytes - error_body.size();
             if (remaining <= 0) {
+                capped = True;
                 return error_body;
             }
-            return error_body + truncate_to_byte_limit(chunk_str, remaining);
+            bool truncated = False;
+            string part = truncate_to_byte_limit(chunk, remaining, \truncated);
+            string next_body = error_body + part;
+            if (truncated || next_body.size() >= MaxSseErrorBodyBytes) {
+                capped = True;
+            }
+            return next_body;
         }
 
         #! Sets the data serialization format
@@ -6954,6 +6981,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         *hash<auto> response;
         string error_body = "";
         bool got_error_body = False;
+        bool error_body_truncated = False;
         #! The Content-Type of a successful response that is not an event stream, whose body is read before the
         #! response is refused (an empty string for a response without one)
         *string not_event_stream_type;
@@ -7389,23 +7417,27 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             if (exists item.body) {
                 appendErrorBody(item.body);
             }
-            return item.end_stream ? True : error_body.size() >= RestClientIo::MaxSseErrorBodyBytes;
+            return item.end_stream ? True : error_body_truncated;
         }
         appendErrorBody(item);
-        return error_body.size() >= RestClientIo::MaxSseErrorBodyBytes;
+        return error_body_truncated;
     }
 
     private appendErrorBody(auto chunk) {
-        if (!exists chunk) {
+        if (!exists chunk || error_body_truncated) {
             return;
         }
-        string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
         int remaining = RestClientIo::MaxSseErrorBodyBytes - error_body.size();
         if (remaining <= 0) {
+            error_body_truncated = True;
             return;
         }
         got_error_body = True;
-        error_body += truncate_to_byte_limit(chunk_str, remaining);
+        bool truncated = False;
+        error_body += truncate_to_byte_limit(chunk, remaining, \truncated);
+        if (truncated || error_body.size() >= RestClientIo::MaxSseErrorBodyBytes) {
+            error_body_truncated = True;
+        }
     }
 
     private raiseResponseError() {
@@ -8554,25 +8586,83 @@ public class RestClientSyncSseStream {
     }
 }
 
-#! Module-private helper: truncates a string at a UTF-8 character boundary so its byte length is at most \a max_bytes
-/** Always returns the longest valid UTF-8 prefix whose byte size is \<= \a max_bytes, in O(max_bytes) time.
+#! Module-private helper: truncates a binary or string chunk at a UTF-8 character boundary so its byte length is at most \a max_bytes
+/** Always returns the longest valid UTF-8 prefix whose byte size is \<= \a max_bytes in O(max_bytes) time for
+    binary and UTF-8 string inputs, without throwing on incomplete multi-byte sequences.
+
+    @param chunk the input chunk (binary, string, or value convertible to string)
+    @param max_bytes maximum byte size of the returned string
+    @param truncated optional output flag set to @ref True when \a chunk exceeded \a max_bytes and was cut
 */
-string sub truncate_to_byte_limit(string str, int max_bytes) {
+string sub truncate_to_byte_limit(auto chunk, int max_bytes, *reference<bool> truncated) {
+    bool is_bin = chunk.typeCode() == NT_BINARY;
     if (max_bytes <= 0) {
+        int sz = is_bin ? chunk.size() : (chunk.typeCode() == NT_STRING ? chunk.size() : string(chunk).size());
+        if (sz > 0) {
+            truncated = True;
+        }
         return "";
     }
-    if (str.size() <= max_bytes) {
-        return str;
+    binary b;
+    if (is_bin) {
+        if (chunk.size() <= max_bytes) {
+            return chunk.toString("UTF-8");
+        }
+        truncated = True;
+        b = chunk.substr(0, max_bytes);
+    } else {
+        string str = chunk.typeCode() == NT_STRING ? chunk : string(chunk);
+        if (str.size() <= max_bytes) {
+            return str;
+        }
+        truncated = True;
+        string enc = str.encoding().upr();
+        if (enc == "UTF-8" || enc == "UTF8" || enc == "ASCII" || enc == "US-ASCII") {
+            try {
+                b = str.substr(0, max_bytes).toBinary();
+            } catch () {
+                b = str.toBinary();
+            }
+        } else {
+            try {
+                b = convert_encoding(str.substr(0, max_bytes), "UTF-8").toBinary();
+            } catch () {
+                b = str.toBinary();
+            }
+        }
+        if (b.size() > max_bytes) {
+            b = b.substr(0, max_bytes);
+        }
     }
-    string utf8 = convert_encoding(str, "UTF-8");
-    if (utf8.size() <= max_bytes) {
-        return utf8;
+    int cut = b.size();
+    if (!cut) {
+        return "";
     }
-    binary b = utf8.toBinary();
-    int cut = max_bytes;
-    # back up over any UTF-8 continuation bytes (10xxxxxx) at the cut boundary
-    while (cut > 0 && (b[cut] & 0xC0) == 0x80) {
-        --cut;
+    int last = b[cut - 1];
+    if (last & 0x80) {
+        # Walk back over at most 3 UTF-8 continuation bytes (10xxxxxx) to reach the lead byte
+        int pos = cut - 1;
+        while (pos > 0 && (cut - 1 - pos) < 3 && (b[pos] & 0xC0) == 0x80) {
+            --pos;
+        }
+        int lead = b[pos];
+        int seq_len = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            seq_len = 2;
+        } else if ((lead & 0xF0) == 0xE0) {
+            seq_len = 3;
+        } else if ((lead & 0xF8) == 0xF0) {
+            seq_len = 4;
+        }
+        if (seq_len > 0) {
+            if (cut - pos < seq_len) {
+                # Incomplete multi-byte UTF-8 sequence at the end of the prefix: drop it
+                cut = pos;
+            }
+        } else if ((lead & 0xC0) == 0x80) {
+            # Trailing orphan continuation byte(s) with no lead byte within 4 bytes: drop them
+            cut = pos;
+        }
     }
     return cut > 0 ? b.substr(0, cut).toString("UTF-8") : "";
 }

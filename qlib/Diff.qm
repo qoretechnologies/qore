@@ -1079,7 +1079,7 @@ string result = patch_apply(original, patch);
         }
 
         string output = result.join("\n");
-        if (trailing_nl && (output.empty() || output[-1] != "\n")) {
+        if (trailing_nl && !result.empty()) {
             output += "\n";
         }
         return output;

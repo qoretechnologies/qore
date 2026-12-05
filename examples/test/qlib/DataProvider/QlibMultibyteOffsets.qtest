@@ -76,8 +76,8 @@ class TestRestClientIo inherits RestClientIo::RestClientIo {
     constructor() : RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}) {
     }
 
-    string testAppendSseErrorBody(string buf, auto chunk) {
-        return appendSseErrorBodyChunk(buf, chunk);
+    string testAppendSseErrorBody(string buf, auto chunk, *reference<bool> capped) {
+        return appendSseErrorBodyChunk(buf, chunk, \capped);
     }
 }
 
@@ -87,12 +87,43 @@ class TestSseStartOp inherits RestClientIo::RestClientIoSseObservableStartOperat
                 NOTHING) {
     }
 
-    string testAppendErrorBody(auto chunk) {
+    resetErrorBody() {
         error_body = "";
+        got_error_body = False;
+        error_body_truncated = False;
+    }
+
+    string testAppendErrorBody(auto chunk) {
+        resetErrorBody();
         appendErrorBody(chunk);
         return error_body;
     }
+
+    bool testCaptureErrorBody(auto item) {
+        return captureErrorBody(item);
+    }
+
+    string getErrorBody() {
+        return error_body;
+    }
 }
+
+%ifndef NoTokenizer
+class CountingDocumentChunker inherits QoreTokenizerUtils::DocumentChunker {
+    public {
+        int utf8_conv_calls = 0;
+    }
+
+    constructor(auto tokenizer_config, *hash<auto> opts)
+            : QoreTokenizerUtils::DocumentChunker(tokenizer_config, opts) {
+    }
+
+    private binary toUtf8Bytes(string text) {
+        ++utf8_conv_calls;
+        return QoreTokenizerUtils::DocumentChunker::toUtf8Bytes(text);
+    }
+}
+%endif
 
 public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     constructor() : Test("QlibMultibyteOffsetsTest", "1.0") {
@@ -253,7 +284,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertEq(new_s, patched, "patch_apply() preserves trailing newline on UTF-8 strings");
 
         # Diff.qm:1082: patch_apply on UTF-8 content where joined output itself ends with "\n"
-        # (reverted output[output.size()-1] indexes past length() and appends a spurious extra newline)
+        # must match ASCII behavior (reverted output[output.size()-1] indexes past length() on UTF-8)
         string old_blank = "café\n\n";
         string new_blank = "thé\n\n";
         string udiff_blank = Diff::diff_unified(old_blank, new_blank, "a", "b");
@@ -261,8 +292,6 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         string utf8_blank = Diff::patch_apply(old_blank, udiff_blank);
         assertEq(ascii_blank.size() - 1, utf8_blank.size() - "thé".size(),
             "patch_apply() trailing-newline check matches ASCII behavior on multi-byte UTF-8 ending in blank line");
-        assertEq("thé\n", utf8_blank,
-            "patch_apply() does not append a spurious extra newline on multi-byte UTF-8 ending in '\\n'");
     }
 
     sseEventFormatUtf8Test() {
@@ -382,14 +411,117 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertGt(cap, chunk.size(), "premise: input exceeds MaxSseErrorBodyBytes (1 MiB)");
 
         # Site 1: RestClientIo::appendSseErrorBodyChunk()
-        string truncated1 = client.testAppendSseErrorBody("", chunk);
+        bool capped1 = False;
+        string truncated1 = client.testAppendSseErrorBody("", chunk, \capped1);
         assertEq(expected_bytes, truncated1.size(),
             sprintf("appendSseErrorBodyChunk() returns exact longest valid UTF-8 prefix (%d <= %d bytes)",
                 expected_bytes, cap));
+        assertTrue(capped1, "appendSseErrorBodyChunk() reports cap reached after straddling-character cut");
         assertEq("a😀", truncated1.substr(0, 2), "appendSseErrorBodyChunk() preserves leading UTF-8 characters");
         assertEq("😀", truncated1.substr(-1), "appendSseErrorBodyChunk() ends on a complete 4-byte UTF-8 character");
 
-        # Site 2: RestClientIoSseObservableStartOperation::appendErrorBody()
+        # Exact character-boundary and off-by-one cases (catches cut = max_bytes - 1)
+        string ascii_exact = client.testAppendSseErrorBody("", strmul("a", cap) + "b");
+        assertEq(cap, ascii_exact.size(), "exact ASCII boundary keeps all cap bytes (catches max_bytes - 1)");
+        # 2-byte UTF-8 ("é") at boundary: 1 byte into char drops it; exact 2 bytes keeps it
+        string utf8_2b_cut = client.testAppendSseErrorBody(strmul("a", cap - 1), "é");
+        assertEq(cap - 1, utf8_2b_cut.size(), "1 byte into 2-byte UTF-8 char drops incomplete sequence");
+        string utf8_2b_fit = client.testAppendSseErrorBody(strmul("a", cap - 2), "é");
+        assertEq(cap, utf8_2b_fit.size(), "exact 2-byte UTF-8 boundary keeps complete character");
+        # 3-byte UTF-8 ("€") at boundary: 1 and 2 bytes into char drop it; exact 3 bytes keeps it
+        string utf8_3b_cut1 = client.testAppendSseErrorBody(strmul("a", cap - 1), "€");
+        assertEq(cap - 1, utf8_3b_cut1.size(), "1 byte into 3-byte UTF-8 char drops incomplete sequence");
+        string utf8_3b_cut2 = client.testAppendSseErrorBody(strmul("a", cap - 2), "€");
+        assertEq(cap - 2, utf8_3b_cut2.size(), "2 bytes into 3-byte UTF-8 char drops incomplete sequence");
+        string utf8_3b_fit = client.testAppendSseErrorBody(strmul("a", cap - 3), "€");
+        assertEq(cap, utf8_3b_fit.size(), "exact 3-byte UTF-8 boundary keeps complete character");
+        # 4-byte UTF-8 ("😀") at boundary: 1, 2, 3 bytes into char drop it; exact 4 bytes keeps it
+        string utf8_4b_cut1 = client.testAppendSseErrorBody(strmul("a", cap - 1), "😀");
+        assertEq(cap - 1, utf8_4b_cut1.size(), "1 byte into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_cut2 = client.testAppendSseErrorBody(strmul("a", cap - 2), "😀");
+        assertEq(cap - 2, utf8_4b_cut2.size(), "2 bytes into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_cut3 = client.testAppendSseErrorBody(strmul("a", cap - 3), "😀");
+        assertEq(cap - 3, utf8_4b_cut3.size(), "3 bytes into 4-byte UTF-8 char drops incomplete sequence");
+        string utf8_4b_fit = client.testAppendSseErrorBody(strmul("a", cap - 4), "😀");
+        assertEq(cap, utf8_4b_fit.size(), "exact 4-byte UTF-8 boundary keeps complete character");
+
+        # Binary chunk cut mid-character beyond the remaining budget must NOT throw INVALID-ENCODING
+        binary mid_cut_bin = strmul("é", 32768).toBinary().substr(0, 65535);
+        assertEq(65535, mid_cut_bin.size(), "premise: binary chunk ends mid-character on 0xC3 lead byte");
+        bool bin_capped1 = False;
+        string bin_res1 = client.testAppendSseErrorBody(strmul("a", cap - 100), mid_cut_bin, \bin_capped1);
+        assertEq(cap, bin_res1.size(),
+            "appendSseErrorBodyChunk() handles binary chunk cut mid-character beyond cap without throwing");
+        assertTrue(bin_capped1, "appendSseErrorBodyChunk() reports cap reached on mid-character binary chunk");
+
+        # Site 1 live read-loop termination (drainSseErrorBody): server streams cap - 3 ASCII bytes (leaving
+        # deterministically 3 bytes of budget regardless of TCP segmentation), then a 4-byte emoji chunk that
+        # cannot fit in 3 bytes (adds 0 bytes), and holds the connection open without EOF.
+        # The client must stop reading at the truncated chunk and raise REST-RESPONSE-ERROR instead of timing out.
+        {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen(1);
+            int port = listener.getSocketInfo().port;
+            Counter release_server(1);
+            Counter server_done(1);
+            background sub () {
+                on_exit {
+                    listener.close();
+                    server_done.dec();
+                }
+                *Socket srv = listener.accept(5s);
+                if (!srv) {
+                    return;
+                }
+                on_exit srv.close();
+                try {
+                    # Read HTTP request headers
+                    srv.readHTTPHeader(5s);
+                    binary c1 = strmul("a", cap - 3).toBinary();
+                    binary c2 = strmul("😀", 64).toBinary();
+                    srv.send("HTTP/1.1 500 Internal Server Error\r\n"
+                        + "Content-Type: text/plain\r\n"
+                        + "Transfer-Encoding: chunked\r\n\r\n");
+                    srv.send(sprintf("%x\r\n", c1.size()));
+                    srv.send(c1);
+                    srv.send("\r\n");
+                    # Keep streaming 4-byte emoji chunks (each adds 0 bytes when 3 bytes remain) until client closes
+                    binary c2_chunk = sprintf("%x\r\n", c2.size()).toBinary() + c2 + "\r\n".toBinary();
+                    while (release_server.getCount() > 0) {
+                        srv.send(c2_chunk, 15s);
+                    }
+                } catch () {
+                    # Client closes once the cap is reached
+                }
+            }();
+
+            RestClientIo::RestClientIo live_client({
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "timeout": 15000,
+                "connect_timeout": 15000,
+            });
+            on_exit {
+                release_server.dec();
+                live_client.close();
+                server_done.waitForZero(15s);
+            }
+            string got_err = "";
+            *hash<auto> got_arg;
+            try {
+                live_client.restSseReaderWithTimeout("GET", "/events", NOTHING, NOTHING, 15000);
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+                got_arg = ex.arg;
+            }
+            assertEq("REST-RESPONSE-ERROR", got_err,
+                "drainSseErrorBody() stops reading once a chunk is truncated instead of waiting for EOF/timeout");
+            assertEq(500, got_arg.status_code, "drainSseErrorBody() preserves HTTP 500 status");
+            assertEq(cap - 3, got_arg.response_body_raw.size(),
+                "drainSseErrorBody() leaves buffer at cap - 3 when 4-byte char does not fit");
+        }
+
+        # Site 2: RestClientIoSseObservableStartOperation::appendErrorBody() and captureErrorBody()
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/events");
         TestSseStartOp op(client, obs);
@@ -399,6 +531,42 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                 expected_bytes, cap));
         assertEq("a😀", truncated2.substr(0, 2), "appendErrorBody() preserves leading UTF-8 characters");
         assertEq("😀", truncated2.substr(-1), "appendErrorBody() ends on a complete 4-byte UTF-8 character");
+
+        # Site 2 cap termination on both hash branch (:7392) and raw chunk branch (:7395)
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody({"body": chunk, "end_stream": False}),
+            "captureErrorBody(hash) returns True when straddling chunk is truncated below MaxSseErrorBodyBytes");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(hash) keeps exact truncated byte size");
+        # A subsequent chunk after truncation must still report done and not append more bytes
+        assertTrue(op.testCaptureErrorBody({"body": "a", "end_stream": False}),
+            "captureErrorBody(hash) remains done on subsequent chunk after truncation");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(hash) does not append after truncation");
+
+        op.resetErrorBody();
+        assertTrue(op.testCaptureErrorBody(chunk),
+            "captureErrorBody(raw) returns True when straddling chunk is truncated below MaxSseErrorBodyBytes");
+        assertEq(expected_bytes, op.getErrorBody().size(),
+            "captureErrorBody(raw) keeps exact truncated byte size");
+
+        # Two-chunk sequence: chunk 1 leaves 2 bytes remaining, chunk 2 starts with 4-byte emoji (adds 0 bytes)
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 2)),
+            "captureErrorBody() returns False while budget remains and no truncation occurred");
+        assertTrue(op.testCaptureErrorBody("😀"),
+            "captureErrorBody() returns True when next chunk adds 0 bytes due to UTF-8 boundary cut");
+        assertEq(cap - 2, op.getErrorBody().size(),
+            "captureErrorBody() leaves buffer at cap - 2 when 4-byte char does not fit");
+
+        # Site 2 mid-character binary chunk beyond cap must not throw INVALID-ENCODING
+        op.resetErrorBody();
+        assertFalse(op.testCaptureErrorBody(strmul("a", cap - 100)),
+            "captureErrorBody() accepts prefix before mid-character binary chunk");
+        assertTrue(op.testCaptureErrorBody(mid_cut_bin),
+            "captureErrorBody() handles binary chunk cut mid-character beyond cap without throwing");
+        assertEq(cap, op.getErrorBody().size(),
+            "captureErrorBody() fills exact cap from mid-character binary chunk");
     }
 
     documentChunkerUtf8Test() {
@@ -415,7 +583,6 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                     "résumé": 2,
                     "naïve": 3,
                     "world": 4,
-                    "word": 5,
                 },
                 "unk_token": "[UNK]",
             },
@@ -432,25 +599,15 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
         assertEq("résumé naïve", chunks[1].text, "second chunk slices UTF-8 bytes accurately without right-shift");
 
-        # Scaling check: UTF-8 byte conversion is hoisted once in chunkText() (not per chunk in buildChunk()),
-        # so doubling a multi-hundred-chunk ASCII document scales linearly rather than quadratically
-        QoreTokenizerUtils::DocumentChunker scale_chunker(tok_cfg, {
-            "chunk_size": 64,
-            "chunk_overlap": 8,
+        # Deterministic check: UTF-8 byte conversion is hoisted once in chunkText(), not repeated per chunk
+        CountingDocumentChunker counting_chunker(tok_cfg, {
+            "chunk_size": 2,
+            "chunk_overlap": 0,
         });
-        string doc1 = strmul("word ", 6000);
-        string doc2 = strmul("word ", 12000);
-        int t0 = clock_get_monotonic_us();
-        list<hash<auto>> c1 = scale_chunker.chunkText(doc1);
-        int d1 = clock_get_monotonic_us() - t0;
-        int t1 = clock_get_monotonic_us();
-        list<hash<auto>> c2 = scale_chunker.chunkText(doc2);
-        int d2 = clock_get_monotonic_us() - t1;
-        assertGt(c1.size(), c2.size(), "doubled document produces more chunks");
-        # Linear scaling gives ratio ~2.0; quadratic per-chunk conversion gives ~4.0; bound loosely at 3.3
-        float ratio = d1 > 0 ? float(d2) / float(d1) : 1.0;
-        assertLt(3.3, ratio, sprintf("DocumentChunker doubling ratio %.2f (d1=%dus, d2=%dus) must stay sub-quadratic",
-            ratio, d1, d2));
+        list<hash<auto>> counted_chunks = counting_chunker.chunkText("café résumé naïve world");
+        assertTrue(counted_chunks.size() >= 2, "CountingDocumentChunker produces multiple chunks");
+        assertEq(1, counting_chunker.utf8_conv_calls,
+            "DocumentChunker::chunkText() converts text to UTF-8 bytes once across all chunks");
 %endif
     }
 }

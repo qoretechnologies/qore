@@ -151,7 +151,7 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
 
         list<hash<auto>> chunks();
         # Convert the document to UTF-8 bytes once for all chunks (HFTokenizer offset_mapping uses UTF-8 byte offsets)
-        binary utf8_bytes = convert_encoding(text, "UTF-8").toBinary();
+        binary utf8_bytes = toUtf8Bytes(text);
 
         # First chunk
         push chunks, buildChunk(enc, text, utf8_bytes, 0);
@@ -180,6 +180,11 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
     */
     int getChunkOverlap() {
         return chunk_overlap;
+    }
+
+    #! Converts document text to UTF-8 bytes once for offset_mapping slicing
+    private binary toUtf8Bytes(string text) {
+        return convert_encoding(text, "UTF-8").toBinary();
     }
 
     #! Builds a chunk hash from an encoding result
