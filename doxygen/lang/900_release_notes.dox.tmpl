@@ -3524,7 +3524,8 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
     - long options after short options and blanks in one argument of the \c qore command line, as a \c #! line gives
-      them, are recognized, and a word there that is not an option is an error (see @ref cmdline_grouped_options)
+      them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
+      <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options)
       (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
