@@ -4358,6 +4358,14 @@ public:
     */
     std::atomic<bool> ns_deleted{false};
 
+    //! true once the teardown of the source Program has closed it, while it waits for the threads in it to leave
+    /** A lookup of a method of the class made by another thread is refused from then on
+        (QoreProgramLookupEntry::enter()); the IR inline method cache, which skips the lookup, leaves the call to it
+        (qore#8466).  Set by QoreClassList::markSourceClosed(), for the classes whose source Program it is; never
+        cleared
+    */
+    std::atomic<bool> source_closed{false};
+
     //! true once a call has found that the source Program has module lifetime (see
     //! qore_program_has_module_lifetime()): it stays allocated while any code can run, so a call from another Program
     //! needs neither the lock nor a reference to it (see getSourceProgramForCall()); never cleared
@@ -6804,8 +6812,10 @@ public:
         for the lookup).
     */
     DLLLOCAL bool runtimeObjectCallOwnerLive() const {
-        // as getMethodForEval(): a source Program first, then a released class before the namespace
-        return spgm.load(std::memory_order_acquire) || (ns && !released_spgm_id.load(std::memory_order_acquire));
+        // as getMethodForEval(): a source Program first, then a released class before the namespace, whose atomic
+        // mark is read, as the thread that destroys the namespace writes the pointer (see namespaceDeleted())
+        return spgm.load(std::memory_order_acquire) || (!released_spgm_id.load(std::memory_order_acquire)
+            && !ns_deleted.load(std::memory_order_acquire));
     }
 
     //! Decides a call of method \a m through an object of this class, as getMethodForEval() decides a direct call

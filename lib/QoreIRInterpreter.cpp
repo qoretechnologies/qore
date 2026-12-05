@@ -8527,6 +8527,17 @@ static QORE_INTERN_ALWAYS_INLINE bool tryExecuteInterpreterInlineIRMethod(Direct
         inline_state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
+//! Returns true if a call through an object of class \a cls can use the method that a call site cached
+/** As the lookup of the method (qore_class_private::getMethodForEval()): the class is held by the Program that owns
+    it, or has no source Program and neither has released it nor lost the namespace that declared it
+    (qore_class_private::runtimeObjectCallOwnerLive()), and the teardown of its source Program has not closed it
+    (qore_class_private::source_closed); otherwise the generic path decides the call (qore#8466).  The class's flag is
+    read, not the Program, which another thread can release meanwhile
+*/
+static QORE_INTERN_ALWAYS_INLINE bool interpreterInlineObjectCallOwnerLive(const qore_class_private* cls) {
+    return cls->runtimeObjectCallOwnerLive() && !cls->source_closed.load(std::memory_order_acquire);
+}
+
 //! Makes the call of a method by name whose inline resolution found \a method but cannot run it inline (qore#8395)
 /** The generic call (dot_eval_fallback_with_args()) would look the method up again and enter its Program a second
     time; the call is made with the method found and the Program entry of the lookup instead, as the generic call
@@ -8602,12 +8613,26 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     int8_t state = inst->inline_ir_state.load(std::memory_order_acquire);
     const QoreClass* object_class = self->getClass();
     if (state > 0) {
+        // in a trusted build that sandboxed code called, the lookup decides whether the isolation of the build refuses
+        // the Program of the object's class (qore_class_private::getMethodForEval(), qore#8174), which the cached
+        // method would skip: the cache does not hold the thread's isolation, so the generic path makes the call
+        // (qore#8466)
+        if (qore_sandbox_isolation_maybe_active()) {
+            return false;
+        }
         // The cache can outlive the class it names: a call site in one Program calling an object of a class from a
         // child Program keeps its cache when that Program is destroyed, and a later class can be allocated at the
         // same address.  The serial of the live receiver's class proves that the cached class, and therefore the
         // cached method, is this receiver's and still alive.
         if (inst->cached_object_class != object_class || !inst->cached_method
                 || inst->cached_object_class_serial != qore_class_private::get(*object_class)->getInstanceSerial()) {
+            return false;
+        }
+        // the lookup refuses a call through an object whose class's Program has been deleted (qore#8098, qore#8207),
+        // or is being deleted and waits for the threads in it (made by another thread), which the cached method would
+        // skip when it runs in another Program (an inherited method): the generic path decides the call then
+        // (qore#8466)
+        if (!interpreterInlineObjectCallOwnerLive(qore_class_private::get(*object_class))) {
             return false;
         }
         if (!inst->cached_needs_class_ctx) {
