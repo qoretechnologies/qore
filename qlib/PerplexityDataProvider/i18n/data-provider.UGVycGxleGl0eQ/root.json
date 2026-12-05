@@ -484,8 +484,8 @@
           "message": "The author of the message is an assistant"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
-          "message": "Search Mode"
+          "source": "Search mode",
+          "message": "Search mode"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.short_desc": {
           "source": "The type of search to perform",
@@ -532,8 +532,8 @@
           "message": "Search US SEC regulatory filings"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
-          "message": "Search Recency Filter"
+          "source": "Search recency filter",
+          "message": "Search recency filter"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
           "source": "Filter search results by recency",
@@ -544,8 +544,8 @@
           "message": "Filter search results to only include sources from a specific time period"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
-          "message": "Last Hour"
+          "source": "Last hour",
+          "message": "Last hour"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
           "source": "Sources from the last hour",
@@ -556,8 +556,8 @@
           "message": "Only include sources from the last hour"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
-          "message": "Last Day"
+          "source": "Last day",
+          "message": "Last day"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
           "source": "Sources from the last day",
@@ -568,8 +568,8 @@
           "message": "Only include sources from the last day"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
-          "message": "Last Week"
+          "source": "Last week",
+          "message": "Last week"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
           "source": "Sources from the last week",
@@ -580,8 +580,8 @@
           "message": "Only include sources from the last week"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
-          "message": "Last Month"
+          "source": "Last month",
+          "message": "Last month"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
           "source": "Sources from the last month",
@@ -592,8 +592,8 @@
           "message": "Only include sources from the last month"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
-          "message": "Last Year"
+          "source": "Last year",
+          "message": "Last year"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
           "source": "Sources from the last year",
@@ -616,8 +616,8 @@
           "message": "The maximum number of tokens that can be generated in the chat completion. Up to 128,000 tokens supported"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
-          "message": "Sampling Temperature"
+          "source": "Sampling temperature",
+          "message": "Sampling temperature"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
           "source": "The sampling temperature to use, between 0 and 2",
@@ -652,8 +652,8 @@
           "message": "If set to `True`, partial message deltas will be sent as data-only server-sent events as they become available, with the stream terminated by a `data: [DONE]` message"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
-          "message": "Disable Search?"
+          "source": "Disable search?",
+          "message": "Disable search?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
           "source": "Restrict response to training data only",
@@ -664,8 +664,8 @@
           "message": "If set to `True`, the model will not search the web and will only use its training data to generate a response"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
-          "message": "Return Images?"
+          "source": "Return images?",
+          "message": "Return images?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.short_desc": {
           "source": "Include image results from search",
@@ -676,8 +676,8 @@
           "message": "If set to `True`, image results from the web search will be included in the response"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
-          "message": "Return Related Questions?"
+          "source": "Return related questions?",
+          "message": "Return related questions?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
           "source": "Generate follow-up question suggestions",
@@ -688,8 +688,8 @@
           "message": "If set to `True`, the response will include suggested follow-up questions"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
-          "message": "Search Domain Filter"
+          "source": "Search domain filter",
+          "message": "Search domain filter"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
           "source": "Domain allowlist or denylist for search (max 20)",
@@ -700,8 +700,8 @@
           "message": "A list of domains to include or exclude from search results. Prefix with `-` to exclude. Maximum of 20 domains"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
-          "message": "Search Language Filter"
+          "source": "Search language filter",
+          "message": "Search language filter"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
           "source": "ISO 639-1 language codes to filter search results (max 10)",
@@ -736,8 +736,8 @@
           "message": "The JSON schema definition when `type` is set to `json_schema`. Defines the structure that the model output must conform to"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
-          "message": "Schema Name"
+          "source": "Schema name",
+          "message": "Schema name"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.short_desc": {
           "source": "A name for the JSON schema",
@@ -760,8 +760,8 @@
           "message": "The JSON schema object defining the structure of the output. This follows standard JSON Schema specification"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
-          "message": "Format Type"
+          "source": "Format type",
+          "message": "Format type"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
           "source": "The format type for the response",
@@ -796,8 +796,8 @@
           "message": "Plain text output (default behavior)"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
-          "message": "Web Search Options"
+          "source": "Web search options",
+          "message": "Web search options"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
           "source": "Advanced web search configuration",
@@ -808,8 +808,8 @@
           "message": "Advanced web search configuration options such as search context size"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
-          "message": "Search Context Size"
+          "source": "Search context size",
+          "message": "Search context size"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
           "source": "Amount of web data retrieved per query",
@@ -856,8 +856,8 @@
           "message": "Maximum web context for comprehensive responses"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
           "source": "Sequences where the API will stop generating tokens",
@@ -868,8 +868,8 @@
           "message": "Up to 4 sequences where the API will stop generating further tokens"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
-          "message": "Reasoning Effort"
+          "source": "Reasoning effort",
+          "message": "Reasoning effort"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
           "source": "Control the reasoning effort for reasoning models",
@@ -928,8 +928,8 @@
           "message": "Maximum reasoning effort for thorough analysis"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
-          "message": "Stream Mode"
+          "source": "Stream mode",
+          "message": "Stream mode"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.short_desc": {
           "source": "Controls the streaming format",
@@ -964,8 +964,8 @@
           "message": "Provides separate reasoning events during streaming"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
-          "message": "Search After Date"
+          "source": "Search after date",
+          "message": "Search after date"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
           "source": "Only include sources published after this date",
@@ -976,8 +976,8 @@
           "message": "Only include sources published after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
-          "message": "Search Before Date"
+          "source": "Search before date",
+          "message": "Search before date"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
           "source": "Only include sources published before this date",
@@ -988,8 +988,8 @@
           "message": "Only include sources published before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
-          "message": "Last Updated After"
+          "source": "Last updated after",
+          "message": "Last updated after"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
           "source": "Only include sources updated after this date",
@@ -1000,8 +1000,8 @@
           "message": "Only include sources that were last updated after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
-          "message": "Last Updated Before"
+          "source": "Last updated before",
+          "message": "Last updated before"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
           "source": "Only include sources updated before this date",
@@ -1012,8 +1012,8 @@
           "message": "Only include sources that were last updated before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
-          "message": "Enable Search Classifier?"
+          "source": "Enable search classifier?",
+          "message": "Enable search classifier?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
           "source": "Use a classifier to determine if search is needed",
@@ -1024,8 +1024,8 @@
           "message": "If set to `True`, uses a classifier to determine whether a web search is needed for the query before performing one"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
-          "message": "Image Format Filter"
+          "source": "Image format filter",
+          "message": "Image format filter"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
           "source": "Filter image results by format",
@@ -1036,8 +1036,8 @@
           "message": "A list of image formats to include in image results (e.g., `png`, `jpg`). Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
-          "message": "Image Domain Filter"
+          "source": "Image domain filter",
+          "message": "Image domain filter"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
           "source": "Limit image sources to specific domains",
@@ -1048,8 +1048,8 @@
           "message": "A list of domains to limit image search results to. Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
-          "message": "Language Preference"
+          "source": "Language preference",
+          "message": "Language preference"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
           "source": "ISO 639-1 language code for the response",
@@ -1192,8 +1192,8 @@
           "message": "The contents of the message"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
-          "message": "Search Mode"
+          "source": "Search mode",
+          "message": "Search mode"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
           "source": "The type of search to perform",
@@ -1240,8 +1240,8 @@
           "message": "Search US SEC regulatory filings"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
-          "message": "Search Recency Filter"
+          "source": "Search recency filter",
+          "message": "Search recency filter"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
           "source": "Filter search results by recency",
@@ -1252,8 +1252,8 @@
           "message": "Filter search results to only include sources from a specific time period"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
-          "message": "Last Hour"
+          "source": "Last hour",
+          "message": "Last hour"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
           "source": "Sources from the last hour",
@@ -1264,8 +1264,8 @@
           "message": "Only include sources from the last hour"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
-          "message": "Last Day"
+          "source": "Last day",
+          "message": "Last day"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
           "source": "Sources from the last day",
@@ -1276,8 +1276,8 @@
           "message": "Only include sources from the last day"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
-          "message": "Last Week"
+          "source": "Last week",
+          "message": "Last week"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
           "source": "Sources from the last week",
@@ -1288,8 +1288,8 @@
           "message": "Only include sources from the last week"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
-          "message": "Last Month"
+          "source": "Last month",
+          "message": "Last month"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
           "source": "Sources from the last month",
@@ -1300,8 +1300,8 @@
           "message": "Only include sources from the last month"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
-          "message": "Last Year"
+          "source": "Last year",
+          "message": "Last year"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
           "source": "Sources from the last year",
@@ -1324,8 +1324,8 @@
           "message": "The maximum number of tokens that can be generated in the chat completion. Up to 128,000 tokens supported"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
-          "message": "Sampling Temperature"
+          "source": "Sampling temperature",
+          "message": "Sampling temperature"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
           "source": "The sampling temperature to use, between 0 and 2",
@@ -1360,8 +1360,8 @@
           "message": "If set to `True`, partial message deltas will be sent as data-only server-sent events as they become available, with the stream terminated by a `data: [DONE]` message"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
-          "message": "Disable Search?"
+          "source": "Disable search?",
+          "message": "Disable search?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
           "source": "Restrict response to training data only",
@@ -1372,8 +1372,8 @@
           "message": "If set to `True`, the model will not search the web and will only use its training data to generate a response"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
-          "message": "Return Images?"
+          "source": "Return images?",
+          "message": "Return images?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
           "source": "Include image results from search",
@@ -1384,8 +1384,8 @@
           "message": "If set to `True`, image results from the web search will be included in the response"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
-          "message": "Return Related Questions?"
+          "source": "Return related questions?",
+          "message": "Return related questions?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
           "source": "Generate follow-up question suggestions",
@@ -1396,8 +1396,8 @@
           "message": "If set to `True`, the response will include suggested follow-up questions"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
-          "message": "Search Domain Filter"
+          "source": "Search domain filter",
+          "message": "Search domain filter"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
           "source": "Domain allowlist or denylist for search (max 20)",
@@ -1408,8 +1408,8 @@
           "message": "A list of domains to include or exclude from search results. Prefix with `-` to exclude. Maximum of 20 domains"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
-          "message": "Search Language Filter"
+          "source": "Search language filter",
+          "message": "Search language filter"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
           "source": "ISO 639-1 language codes to filter search results (max 10)",
@@ -1444,8 +1444,8 @@
           "message": "The JSON schema definition when `type` is set to `json_schema`. Defines the structure that the model output must conform to"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
-          "message": "Schema Name"
+          "source": "Schema name",
+          "message": "Schema name"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
           "source": "A name for the JSON schema",
@@ -1468,8 +1468,8 @@
           "message": "The JSON schema object defining the structure of the output. This follows standard JSON Schema specification"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
-          "message": "Format Type"
+          "source": "Format type",
+          "message": "Format type"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
           "source": "The format type for the response",
@@ -1504,8 +1504,8 @@
           "message": "Plain text output (default behavior)"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
-          "message": "Web Search Options"
+          "source": "Web search options",
+          "message": "Web search options"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
           "source": "Advanced web search configuration",
@@ -1516,8 +1516,8 @@
           "message": "Advanced web search configuration options such as search context size"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
-          "message": "Search Context Size"
+          "source": "Search context size",
+          "message": "Search context size"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
           "source": "Amount of web data retrieved per query",
@@ -1564,8 +1564,8 @@
           "message": "Maximum web context for comprehensive responses"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
           "source": "Sequences where the API will stop generating tokens",
@@ -1576,8 +1576,8 @@
           "message": "Up to 4 sequences where the API will stop generating further tokens"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
-          "message": "Reasoning Effort"
+          "source": "Reasoning effort",
+          "message": "Reasoning effort"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
           "source": "Control the reasoning effort for reasoning models",
@@ -1636,8 +1636,8 @@
           "message": "Maximum reasoning effort for thorough analysis"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
-          "message": "Stream Mode"
+          "source": "Stream mode",
+          "message": "Stream mode"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
           "source": "Controls the streaming format",
@@ -1672,8 +1672,8 @@
           "message": "Provides separate reasoning events during streaming"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
-          "message": "Search After Date"
+          "source": "Search after date",
+          "message": "Search after date"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
           "source": "Only include sources published after this date",
@@ -1684,8 +1684,8 @@
           "message": "Only include sources published after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
-          "message": "Search Before Date"
+          "source": "Search before date",
+          "message": "Search before date"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
           "source": "Only include sources published before this date",
@@ -1696,8 +1696,8 @@
           "message": "Only include sources published before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
-          "message": "Last Updated After"
+          "source": "Last updated after",
+          "message": "Last updated after"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
           "source": "Only include sources updated after this date",
@@ -1708,8 +1708,8 @@
           "message": "Only include sources that were last updated after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
-          "message": "Last Updated Before"
+          "source": "Last updated before",
+          "message": "Last updated before"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
           "source": "Only include sources updated before this date",
@@ -1720,8 +1720,8 @@
           "message": "Only include sources that were last updated before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
-          "message": "Enable Search Classifier?"
+          "source": "Enable search classifier?",
+          "message": "Enable search classifier?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
           "source": "Use a classifier to determine if search is needed",
@@ -1732,8 +1732,8 @@
           "message": "If set to `True`, uses a classifier to determine whether a web search is needed for the query before performing one"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
-          "message": "Image Format Filter"
+          "source": "Image format filter",
+          "message": "Image format filter"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
           "source": "Filter image results by format",
@@ -1744,8 +1744,8 @@
           "message": "A list of image formats to include in image results (e.g., `png`, `jpg`). Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
-          "message": "Image Domain Filter"
+          "source": "Image domain filter",
+          "message": "Image domain filter"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
           "source": "Limit image sources to specific domains",
@@ -1756,8 +1756,8 @@
           "message": "A list of domains to limit image search results to. Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
-          "message": "Language Preference"
+          "source": "Language preference",
+          "message": "Language preference"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
           "source": "ISO 639-1 language code for the response",
@@ -1912,8 +1912,8 @@
           "message": "The author of the message is an assistant"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
-          "message": "Search Mode"
+          "source": "Search mode",
+          "message": "Search mode"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
           "source": "The type of search to perform",
@@ -1960,8 +1960,8 @@
           "message": "Search US SEC regulatory filings"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
-          "message": "Search Recency Filter"
+          "source": "Search recency filter",
+          "message": "Search recency filter"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
           "source": "Filter search results by recency",
@@ -1972,8 +1972,8 @@
           "message": "Filter search results to only include sources from a specific time period"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
-          "message": "Last Hour"
+          "source": "Last hour",
+          "message": "Last hour"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
           "source": "Sources from the last hour",
@@ -1984,8 +1984,8 @@
           "message": "Only include sources from the last hour"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
-          "message": "Last Day"
+          "source": "Last day",
+          "message": "Last day"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
           "source": "Sources from the last day",
@@ -1996,8 +1996,8 @@
           "message": "Only include sources from the last day"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
-          "message": "Last Week"
+          "source": "Last week",
+          "message": "Last week"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
           "source": "Sources from the last week",
@@ -2008,8 +2008,8 @@
           "message": "Only include sources from the last week"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
-          "message": "Last Month"
+          "source": "Last month",
+          "message": "Last month"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
           "source": "Sources from the last month",
@@ -2020,8 +2020,8 @@
           "message": "Only include sources from the last month"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
-          "message": "Last Year"
+          "source": "Last year",
+          "message": "Last year"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
           "source": "Sources from the last year",
@@ -2044,8 +2044,8 @@
           "message": "The maximum number of tokens that can be generated in the chat completion. Up to 128,000 tokens supported"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
-          "message": "Sampling Temperature"
+          "source": "Sampling temperature",
+          "message": "Sampling temperature"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
           "source": "The sampling temperature to use, between 0 and 2",
@@ -2068,8 +2068,8 @@
           "message": "An alternative to sampling with temperature, called nucleus sampling, where the model considers the results of the tokens with `top_p` probability mass. So `0.1` means only the tokens comprising the top 10% probability mass are considered"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
-          "message": "Disable Search?"
+          "source": "Disable search?",
+          "message": "Disable search?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
           "source": "Restrict response to training data only",
@@ -2080,8 +2080,8 @@
           "message": "If set to `True`, the model will not search the web and will only use its training data to generate a response"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
-          "message": "Return Images?"
+          "source": "Return images?",
+          "message": "Return images?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
           "source": "Include image results from search",
@@ -2092,8 +2092,8 @@
           "message": "If set to `True`, image results from the web search will be included in the response"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
-          "message": "Return Related Questions?"
+          "source": "Return related questions?",
+          "message": "Return related questions?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
           "source": "Generate follow-up question suggestions",
@@ -2104,8 +2104,8 @@
           "message": "If set to `True`, the response will include suggested follow-up questions"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
-          "message": "Search Domain Filter"
+          "source": "Search domain filter",
+          "message": "Search domain filter"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
           "source": "Domain allowlist or denylist for search (max 20)",
@@ -2116,8 +2116,8 @@
           "message": "A list of domains to include or exclude from search results. Prefix with `-` to exclude. Maximum of 20 domains"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
-          "message": "Search Language Filter"
+          "source": "Search language filter",
+          "message": "Search language filter"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
           "source": "ISO 639-1 language codes to filter search results (max 10)",
@@ -2152,8 +2152,8 @@
           "message": "The JSON schema definition when `type` is set to `json_schema`. Defines the structure that the model output must conform to"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
-          "message": "Schema Name"
+          "source": "Schema name",
+          "message": "Schema name"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
           "source": "A name for the JSON schema",
@@ -2176,8 +2176,8 @@
           "message": "The JSON schema object defining the structure of the output. This follows standard JSON Schema specification"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
-          "message": "Format Type"
+          "source": "Format type",
+          "message": "Format type"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
           "source": "The format type for the response",
@@ -2212,8 +2212,8 @@
           "message": "Plain text output (default behavior)"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
-          "message": "Web Search Options"
+          "source": "Web search options",
+          "message": "Web search options"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
           "source": "Advanced web search configuration",
@@ -2224,8 +2224,8 @@
           "message": "Advanced web search configuration options such as search context size"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
-          "message": "Search Context Size"
+          "source": "Search context size",
+          "message": "Search context size"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
           "source": "Amount of web data retrieved per query",
@@ -2272,8 +2272,8 @@
           "message": "Maximum web context for comprehensive responses"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.short_desc": {
           "source": "Sequences where the API will stop generating tokens",
@@ -2284,8 +2284,8 @@
           "message": "Up to 4 sequences where the API will stop generating further tokens"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
-          "message": "Reasoning Effort"
+          "source": "Reasoning effort",
+          "message": "Reasoning effort"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
           "source": "Control the reasoning effort for reasoning models",
@@ -2344,8 +2344,8 @@
           "message": "Maximum reasoning effort for thorough analysis"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
-          "message": "Stream Mode"
+          "source": "Stream mode",
+          "message": "Stream mode"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
           "source": "Controls the streaming format",
@@ -2380,8 +2380,8 @@
           "message": "Provides separate reasoning events during streaming"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
-          "message": "Search After Date"
+          "source": "Search after date",
+          "message": "Search after date"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
           "source": "Only include sources published after this date",
@@ -2392,8 +2392,8 @@
           "message": "Only include sources published after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
-          "message": "Search Before Date"
+          "source": "Search before date",
+          "message": "Search before date"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
           "source": "Only include sources published before this date",
@@ -2404,8 +2404,8 @@
           "message": "Only include sources published before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
-          "message": "Last Updated After"
+          "source": "Last updated after",
+          "message": "Last updated after"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
           "source": "Only include sources updated after this date",
@@ -2416,8 +2416,8 @@
           "message": "Only include sources that were last updated after this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
-          "message": "Last Updated Before"
+          "source": "Last updated before",
+          "message": "Last updated before"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
           "source": "Only include sources updated before this date",
@@ -2428,8 +2428,8 @@
           "message": "Only include sources that were last updated before this date. Format: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
-          "message": "Enable Search Classifier?"
+          "source": "Enable search classifier?",
+          "message": "Enable search classifier?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
           "source": "Use a classifier to determine if search is needed",
@@ -2440,8 +2440,8 @@
           "message": "If set to `True`, uses a classifier to determine whether a web search is needed for the query before performing one"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
-          "message": "Image Format Filter"
+          "source": "Image format filter",
+          "message": "Image format filter"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
           "source": "Filter image results by format",
@@ -2452,8 +2452,8 @@
           "message": "A list of image formats to include in image results (e.g., `png`, `jpg`). Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
-          "message": "Image Domain Filter"
+          "source": "Image domain filter",
+          "message": "Image domain filter"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
           "source": "Limit image sources to specific domains",
@@ -2464,8 +2464,8 @@
           "message": "A list of domains to limit image search results to. Only applies when `return_images` is set to `True`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
-          "message": "Language Preference"
+          "source": "Language preference",
+          "message": "Language preference"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
           "source": "ISO 639-1 language code for the response",
@@ -2500,8 +2500,8 @@
           "message": "The search query string; automatically wrapped in an array for the API"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
-          "message": "Max Results"
+          "source": "Max results",
+          "message": "Max results"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
           "source": "Maximum number of results to return (1-20)",
@@ -2524,8 +2524,8 @@
           "message": "Maximum tokens per search response. Default: 10,000, maximum: 1,000,000"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.display_name": {
-          "source": "Max Tokens Per Page",
-          "message": "Max Tokens Per Page"
+          "source": "Max tokens per page",
+          "message": "Max tokens per page"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.short_desc": {
           "source": "Maximum tokens extracted per page",
@@ -2548,8 +2548,8 @@
           "message": "ISO country code to localize search results"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
-          "message": "Search Domain Filter"
+          "source": "Search domain filter",
+          "message": "Search domain filter"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
           "source": "Domain allowlist or denylist for search",
@@ -2560,8 +2560,8 @@
           "message": "A list of domains to include or exclude from search results. Prefix with `-` to exclude"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
-          "message": "Search Language Filter"
+          "source": "Search language filter",
+          "message": "Search language filter"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
           "source": "ISO 639-1 language codes to filter results",
@@ -2572,8 +2572,8 @@
           "message": "A list of ISO 639-1 language codes to filter search results"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
-          "message": "Search Recency Filter"
+          "source": "Search recency filter",
+          "message": "Search recency filter"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
           "source": "Filter search results by recency",
@@ -2584,8 +2584,8 @@
           "message": "Filter search results to only include sources from a specific time period"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
-          "message": "Last Hour"
+          "source": "Last hour",
+          "message": "Last hour"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
           "source": "Sources from the last hour",
@@ -2596,8 +2596,8 @@
           "message": "Only include sources from the last hour"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
-          "message": "Last Day"
+          "source": "Last day",
+          "message": "Last day"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
           "source": "Sources from the last day",
@@ -2608,8 +2608,8 @@
           "message": "Only include sources from the last day"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
-          "message": "Last Week"
+          "source": "Last week",
+          "message": "Last week"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
           "source": "Sources from the last week",
@@ -2620,8 +2620,8 @@
           "message": "Only include sources from the last week"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
-          "message": "Last Month"
+          "source": "Last month",
+          "message": "Last month"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
           "source": "Sources from the last month",
@@ -2632,8 +2632,8 @@
           "message": "Only include sources from the last month"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
-          "message": "Last Year"
+          "source": "Last year",
+          "message": "Last year"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
           "source": "Sources from the last year",

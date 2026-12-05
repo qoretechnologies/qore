@@ -79,13 +79,13 @@ public class Cin7CoreProductsDataProvider inherits Cin7CoreDataProviderBase {
                 "desc": "Filter products by brand",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return products modified after this date/time",
             },
             "IncludeDeprecated": <DataProviderOptionInfo>{
-                "display_name": "Include Deprecated",
+                "display_name": "Include deprecated",
                 "short_desc": "Include deprecated products",
                 "type": AbstractDataProviderType::get(BoolOrNothingType),
                 "desc": "Include deprecated/inactive products in results",

@@ -50,7 +50,7 @@ public class DeelTimesheetDataType inherits HashDataType {
             },
             "quantity": {
                 "type": NumberOrNothingType,
-                "display_name": "Hours (Quantity)",
+                "display_name": "Hours (quantity)",
                 "short_desc": "The number of hours worked",
                 "desc": "The number of hours worked (returned as `quantity` by the Deel API)",
                 "example_value": 8.0,
@@ -95,7 +95,7 @@ public class DeelTimesheetDataType inherits HashDataType {
             },
             "rejection_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Rejection Reason",
+                "display_name": "Rejection reason",
                 "short_desc": "Reason for rejection",
                 "desc": "The reason the timesheet was rejected, if applicable",
             },

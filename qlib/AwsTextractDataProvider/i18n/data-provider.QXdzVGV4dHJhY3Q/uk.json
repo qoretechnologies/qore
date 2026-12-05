@@ -352,7 +352,7 @@
           "message": "Викликає API `DetectDocumentText` Texttract для вилучення текстового вмісту документа. Синхронні вхідні дані PDF і TIFF повинні мати одну сторінку. Повертає список об’єктів `Block` (`PAGE`, `LINE`, `WORD`) із текстом, впевненістю та геометрією обмежувальної рамки.\n\n**Передайте документ одним із способів:**\n- `document_bytes` — необроблені байти (PNG / JPEG / PDF / TIFF, макс. 10 МБ)\n- `document_path` — локальний шлях до файлу (зчитується та завантажується як байти)\n- `s3_bucket` + `s3_name` — посилання на об’єкт S3 (також обмежено до 10 МБ)"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "Байти документа"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Шлях до локального файлу. Файл зчитується та вивантажується як `Bytes`. Взаємовиключно з полем `document_bytes` та полями `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "Бакет S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Ім'я бакета S3, що містить документ. Використовуйте разом із `s3_name`. Взаємовиключно з `document_bytes` та `document_path`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "Ім'я об'єкта S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Ключ об'єкта S3 (шлях усередині бакета)."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "Версія об'єкта S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Викликає API Textract `AnalyzeDocument` для вилучення тексту та структурних елементів. `feature_types` вибирає елементи для вилучення — передайте принаймні одне з таких значень: `TABLES`, `FORMS`, `SIGNATURES`, `LAYOUT`, `QUERIES`.\n\nЯкщо включено `QUERIES`, також передайте список `queries` — кожен запит має поле `Text` із запитанням."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.display_name": {
-          "source": "Feature Types",
+          "source": "Feature types",
           "message": "Типи елементів"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Питання, на яке потрібно відповісти, наприклад `What is the invoice total?`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "Байти документа"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Шлях до локального файлу. Файл зчитується та вивантажується як `Bytes`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "Бакет S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.short_desc": {
@@ -540,7 +540,7 @@
           "message": "Ім'я бакета S3, що містить документ."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "Ім'я об'єкта S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "Ключ об'єкта S3 (шлях усередині бакета)."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "Версія об'єкта S3"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Необов'язковий ідентифікатор версії об'єкта S3 для версіонованих бакетів."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.display_name": {
-          "source": "Human Review",
+          "source": "Human review",
           "message": "Перевірка людиною"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.short_desc": {

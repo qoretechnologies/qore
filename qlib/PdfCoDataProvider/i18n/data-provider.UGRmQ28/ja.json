@@ -364,7 +364,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -632,7 +632,7 @@
           "message": "バックグラウンドジョブとして実行して`jobId`を受け取るには`True`に設定します"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "テーブルセル内の行の折り返しを解除するには`True`に設定します"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.display_name": {
-          "source": "Extraction Area",
+          "source": "Extraction area",
           "message": "抽出領域"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.short_desc": {
@@ -692,7 +692,7 @@
           "message": "抽出領域の座標"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.display_name": {
-          "source": "OCR Language",
+          "source": "OCR language",
           "message": "OCR言語"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.short_desc": {
@@ -704,7 +704,7 @@
           "message": "OCR言語コード（デフォルト: `eng`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.display_name": {
-          "source": "Line Grouping",
+          "source": "Line grouping",
           "message": "行のグループ化"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.short_desc": {
@@ -760,7 +760,7 @@
           "message": "変換された出力をbase64エンコードされたコンテンツとして返す"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -772,7 +772,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -832,7 +832,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "PDFに変換するHTMLファイル。指定された場合、ファイルはアップロードされ、URL経由で変換されます。"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "カスタムページ余白（例: `5mm`、`px`、`mm`、`cm`、`in`に対応）"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.display_name": {
-          "source": "Paper Size",
+          "source": "Paper size",
           "message": "用紙サイズ"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "ページフッター用のカスタムHTML。\n\n特殊なCSSクラスをサポート: `pageNumber`（現在のページ）および`totalPages`（総ページ数）。\n\n**例**: `<div style=\"text-align:center\"><span class=\"pageNumber\"></span> of <span class=\"totalPages\"></span></div>`"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.display_name": {
-          "source": "Print Background",
+          "source": "Print background",
           "message": "背景を印刷"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "背景色と画像を含めるには `True` に設定します"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.display_name": {
-          "source": "Media Type",
+          "source": "Media type",
           "message": "メディアタイプ"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.display_name": {
-          "source": "Do Not Wait Full Load",
+          "source": "Do not wait full load",
           "message": "完全な読み込みを待機しない"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "ページの完全な読み込みを待たずに変換するには`True`に設定します。長時間実行されるスクリプトやアナリティクスリクエストが原因でアイドル状態にならないページに便利です。"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.display_name": {
-          "source": "Render Timeout",
+          "source": "Render timeout",
           "message": "レンダリングタイムアウト"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "ページレンダリングを待機する最大ミリ秒数 (`177000` まで)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.display_name": {
-          "source": "Legacy Rendition",
+          "source": "Legacy rendition",
           "message": "レガシーレンダリング"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "変換されたファイルをBase64エンコードされたコンテンツとして返す"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "画像ファイル (JPEG、PNG、またはTIFF) のソースURL"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2036,7 +2036,7 @@
           "message": "ソースドキュメント（DOC、DOCX、XLS、XLSX、PPT、PPTX、CSV、EML、MSG、または画像）のURL"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "結合する PDF ファイルのソース URL"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.display_name": {
-          "source": "Rename Matching Fields During Merge",
+          "source": "Rename matching fields during merge",
           "message": "結合中に一致するフィールド名を変更"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "結合中に一致するフォームフィールド名を変更するには `True` に設定します (デフォルト: `True`)"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.display_name": {
-          "source": "Generate Bookmarks",
+          "source": "Generate bookmarks",
           "message": "しおりの生成"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "結合された各ドキュメントにしおりを追加するには `True` に設定します"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.display_name": {
-          "source": "Merged Document Title",
+          "source": "Merged document title",
           "message": "結合ドキュメントのタイトル"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "結合ドキュメントのカスタムタイトル"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.short_desc": {
@@ -2612,7 +2612,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2684,7 +2684,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "ソースPDFファイルのURL"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.display_name": {
-          "source": "JPEG Quality",
+          "source": "JPEG quality",
           "message": "JPEG 品質"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "バックグラウンドジョブとして実行し、直ちに `jobId` を返すには `True` に設定します。結果をポーリングするには `job-check` アクションを使用してください。"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "圧縮されたファイルをbase64エンコードされたコンテンツとして返す"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.display_name": {
-          "source": "Annotations String",
+          "source": "Annotations string",
           "message": "注釈文字列"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "セミコロン区切りのテキストオブジェクト（`annotations`の代替）。\n\n**形式**: `x;y;pages;text;size+styles;fontName;color`\n\nスタイル: `bold`、`italic`、`underline`、`strikeout`（`+`で結合）\n\n**例**: `100;200;0;Hello;14+bold;Arial;#FF0000`"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.display_name": {
-          "source": "Images String",
+          "source": "Images string",
           "message": "画像文字列"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "PDFに追加するテキストおよびフォーム注釈"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.display_name": {
-          "source": "Rotation Angle",
+          "source": "Rotation angle",
           "message": "回転角度"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": " `True` に設定して斜体テキストを指定する"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "フォント名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "ページインデックス（例：`0, 2-5`）。デフォルト：すべてのページ"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "フォントサイズ"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "`False` に設定して不透明な背景を指定（デフォルト：`True`）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Annotation Type",
+          "source": "Annotation type",
           "message": "注釈タイプ"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "プレーンテキスト"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -3380,7 +3380,7 @@
           "message": "単一行テキスト入力フィールド"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "複数行テキストフィールド"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -3396,7 +3396,7 @@
           "message": "チェックされていないチェックボックス"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "選択済みチェックボックス"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -3416,7 +3416,7 @@
           "message": "テキストボックスの幅（ポイント単位）（テキストの折り返しを有効化）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 座標"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "左端からのポイント単位の水平位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 座標"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -3500,7 +3500,7 @@
           "message": "ポイント単位の画像幅（省略された場合、自動スケーリング）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 座標"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "左端からのポイント単位の水平位置"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 座標"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -3584,7 +3584,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -3644,7 +3644,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.display_name": {
-          "source": "Form Fields",
+          "source": "Form fields",
           "message": "フォームフィールド"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": " `True` に設定して斜体テキストを指定する"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "フォント名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "ページインデックス（例：`0, 2-5`）。デフォルト：すべてのページ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "フォントサイズ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "フィールドのデフォルトテキスト値"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.display_name": {
-          "source": "Title / Label",
+          "source": "Title / label",
           "message": "タイトル / ラベル"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": " `True` に設定して斜体テキストを指定する"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "フォント名"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": " `True` に設定して下線付きテキストを指定する"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "フォントサイズ"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "ポイント単位のフォントサイズ（デフォルト: `12`）"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.display_name": {
-          "source": "Title Text",
+          "source": "Title text",
           "message": "タイトルテキスト"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "フォームフィールドの上に表示するラベルテキスト"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 座標"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.short_desc": {
@@ -4028,7 +4028,7 @@
           "message": "ポイント単位のカスタム水平位置（デフォルト：フィールドと同じ）"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 座標"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "ポイント単位のカスタム垂直位置（デフォルト：フィールドの上）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "フィールドタイプ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "作成するフォームフィールドのタイプ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -4060,7 +4060,7 @@
           "message": "単一行テキスト入力"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "複数行テキストフィールド"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -4076,7 +4076,7 @@
           "message": "チェックされていないチェックボックス"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "選択済みチェックボックス"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -4096,7 +4096,7 @@
           "message": "フィールドの幅（ポイント単位）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 座標"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -4108,7 +4108,7 @@
           "message": "左端からのポイント単位の水平位置"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 座標"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4252,7 +4252,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "ソース PDF フォームの URL"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.display_name": {
-          "source": "Fields String",
+          "source": "Fields string",
           "message": "フィールド文字列"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.short_desc": {
@@ -4468,7 +4468,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.short_desc": {
@@ -4492,7 +4492,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4504,7 +4504,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4564,7 +4564,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4720,7 +4720,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4732,7 +4732,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "ソースPDFファイルのURL"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.display_name": {
-          "source": "Regex Search",
+          "source": "Regex search",
           "message": "正規表現検索"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "`searchString` を正規表現として解釈する場合は `True` に設定します (デフォルト: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.display_name": {
-          "source": "Word Matching Mode",
+          "source": "Word matching mode",
           "message": "単語一致モード"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.short_desc": {
@@ -4968,7 +4968,7 @@
           "message": "完全部分文字列一致 (デフォルト)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.display_name": {
-          "source": "Smart Match",
+          "source": "Smart match",
           "message": "スマート一致"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.desc": {
@@ -4976,7 +4976,7 @@
           "message": "柔軟な単語境界一致"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.display_name": {
-          "source": "Exact Match",
+          "source": "Exact match",
           "message": "完全一致"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.desc": {
@@ -5032,7 +5032,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5128,7 +5128,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "検索文字列"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5284,7 +5284,7 @@
           "message": "`searchStrings` の各エントリを正規表現として解釈するには `True` に設定します (デフォルト: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "大文字と小文字を区別"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "大文字と小文字を区別する一致を無効にするには `False` に設定します (デフォルト: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "置換制限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5308,7 +5308,7 @@
           "message": "各エントリに対して実行する削除の最大数。`0` は無制限を意味します (デフォルト: `0`)。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.display_name": {
-          "source": "Make Unsearchable",
+          "source": "Make unsearchable",
           "message": "検索不可にする"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.short_desc": {
@@ -5356,7 +5356,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.short_desc": {
@@ -5380,7 +5380,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5392,7 +5392,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5452,7 +5452,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "検索文字列"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5584,7 +5584,7 @@
           "message": "PDF ドキュメント内で検索する文字列の配列。各エントリはインデックス順に `replaceStrings` の対応するエントリと一致します。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.display_name": {
-          "source": "Replace Strings",
+          "source": "Replace strings",
           "message": "置換文字列"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.short_desc": {
@@ -5620,7 +5620,7 @@
           "message": "`searchStrings` の各エントリを正規表現として解釈するには `True` に設定します (デフォルト: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "大文字と小文字を区別"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "大文字と小文字を区別する一致を無効にするには `False` に設定します (デフォルト: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "置換制限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5704,7 +5704,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5716,7 +5716,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "検索するテキスト文字列"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.display_name": {
-          "source": "Replace Image",
+          "source": "Replace image",
           "message": "置換画像"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.short_desc": {
@@ -5944,7 +5944,7 @@
           "message": "`searchString` を正規表現として解釈する場合は `True` に設定します (デフォルト: `False`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "大文字と小文字を区別"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": "大文字と小文字を区別する一致を無効にするには `False` に設定します (デフォルト: `True`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "置換制限"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "ソース請求書ファイル（PDF、画像、またはスキャンされたドキュメント）へのURL"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.display_name": {
-          "source": "Line Item Structure",
+          "source": "Line item structure",
           "message": "明細項目構造"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.short_desc": {
@@ -6268,7 +6268,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6280,7 +6280,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6340,7 +6340,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6580,7 +6580,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.short_desc": {
@@ -6604,7 +6604,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6616,7 +6616,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6676,7 +6676,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6820,7 +6820,7 @@
           "message": "CSV 形式のカスタム分類ルール。\n\n**形式**: `className,logicType,keyword1,keyword2,...`\n\n- `className` — 一致時に返されるクラス名\n- `logicType` — `OR` (いずれかのキーワードに一致、デフォルト) または `AND` (すべてに一致)\n- キーワードは正規表現をサポート: `/pattern/flags`\n\n**例**:\n`Invoice,OR,Invoice Number,Invoice #,Tax Invoice`\n`Purchase Order,OR,PO Number,Order Number`\n`Bank Statement,OR,/Account Statement/i,Business Checking`"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "大文字と小文字を区別"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -6880,7 +6880,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6892,7 +6892,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6940,7 +6940,7 @@
           "message": "指定された形式でバーコード画像を生成します。\n\nサポートされている形式: QRCode、Code128、Code39、Datamatrix、PDF417、EAN13、EAN8、UPCA、UPCE。"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "バーコードタイプ"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.short_desc": {
@@ -6952,7 +6952,7 @@
           "message": "生成するバーコードのタイプ。PDF.co は幅広いリニア、2次元、郵便バーコード形式をサポートしています。"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QRコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7176,7 +7176,7 @@
           "message": "GS1-128 バーコード（旧UCC/EAN-128）"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar 全方向型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7184,7 +7184,7 @@
           "message": "GS1 DataBar 全方向バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar 多段型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7192,7 +7192,7 @@
           "message": "GS1 DataBar 多段バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar 限定型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7200,7 +7200,7 @@
           "message": "GS1 DataBar 限定バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar 拡張型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7208,7 +7208,7 @@
           "message": "GS1 DataBar 拡張バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar 拡張多段型"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7216,7 +7216,7 @@
           "message": "GS1 DataBar 拡張多段バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7232,7 +7232,7 @@
           "message": "USPS PostNet 郵便番号バーコード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7240,7 +7240,7 @@
           "message": "Royal Mail 4ステートバーコード（RM4SCC）"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7276,7 +7276,7 @@
           "message": "バーコード内にエンコードする文字列値"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.display_name": {
-          "source": "Decoration Image",
+          "source": "Decoration image",
           "message": "装飾画像"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.short_desc": {
@@ -7300,7 +7300,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.short_desc": {
@@ -7336,7 +7336,7 @@
           "message": "バーコード画像をインラインで返すには`True`に設定します"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7348,7 +7348,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7408,7 +7408,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -7528,7 +7528,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "バーコードタイプ"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "検出する主要なバーコードタイプ。複数のタイプを一度に検出するには `types` を使用します。"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QRコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7764,7 +7764,7 @@
           "message": "GS1-128 バーコード（旧UCC/EAN-128）"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar 全方向型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7772,7 +7772,7 @@
           "message": "GS1 DataBar 全方向バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar 多段型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7780,7 +7780,7 @@
           "message": "GS1 DataBar 多段バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar 限定型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7788,7 +7788,7 @@
           "message": "GS1 DataBar 限定バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar 拡張型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7796,7 +7796,7 @@
           "message": "GS1 DataBar 拡張バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar 拡張多段型"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7804,7 +7804,7 @@
           "message": "GS1 DataBar 拡張多段バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7820,7 +7820,7 @@
           "message": "USPS PostNet 郵便番号バーコード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7828,7 +7828,7 @@
           "message": "Royal Mail 4ステートバーコード（RM4SCC）"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7864,7 +7864,7 @@
           "message": "バーコードを含むソースファイルのURL"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.display_name": {
-          "source": "Additional Barcode Types",
+          "source": "Additional barcode types",
           "message": "追加のバーコードタイプ"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7912,7 +7912,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7972,7 +7972,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8092,7 +8092,7 @@
           "message": "ファイル名"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.display_name": {
-          "source": "Owner Password",
+          "source": "Owner password",
           "message": "オーナーパスワード"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.short_desc": {
@@ -8116,7 +8116,7 @@
           "message": "ソースPDFファイルのURL"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.display_name": {
-          "source": "User Password",
+          "source": "User password",
           "message": "ユーザーパスワード"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "ドキュメントを開くために必要なユーザーパスワード"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.display_name": {
-          "source": "Encryption Algorithm",
+          "source": "Encryption algorithm",
           "message": "暗号化アルゴリズム"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.short_desc": {
@@ -8172,7 +8172,7 @@
           "message": "AES 256ビット (最強)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.display_name": {
-          "source": "Allow Printing",
+          "source": "Allow printing",
           "message": "印刷を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.short_desc": {
@@ -8184,7 +8184,7 @@
           "message": "ドキュメントの印刷を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.display_name": {
-          "source": "Allow Filling Forms",
+          "source": "Allow filling forms",
           "message": "フォーム入力を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.short_desc": {
@@ -8196,7 +8196,7 @@
           "message": "インタラクティブなフォームフィールドへの入力を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.display_name": {
-          "source": "Allow Modifying Document",
+          "source": "Allow modifying document",
           "message": "ドキュメントの変更を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.short_desc": {
@@ -8208,7 +8208,7 @@
           "message": "ドキュメントの変更を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.display_name": {
-          "source": "Allow Content Extraction",
+          "source": "Allow content extraction",
           "message": "コンテンツ抽出を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.short_desc": {
@@ -8220,7 +8220,7 @@
           "message": "ドキュメントからのテキストおよびグラフィックのコピーを許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.display_name": {
-          "source": "Allow Modifying Annotations",
+          "source": "Allow modifying annotations",
           "message": "注釈の変更を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.short_desc": {
@@ -8232,7 +8232,7 @@
           "message": "注釈およびフォームフィールドの操作を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.display_name": {
-          "source": "Allow Accessibility Support",
+          "source": "Allow accessibility support",
           "message": "アクセシビリティサポートを許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.short_desc": {
@@ -8244,7 +8244,7 @@
           "message": "アクセシビリティツールによるコンテンツ抽出を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.display_name": {
-          "source": "Allow Assembling Document",
+          "source": "Allow assembling document",
           "message": "ドキュメントのアセンブリを許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.short_desc": {
@@ -8256,7 +8256,7 @@
           "message": "ページの挿入、回転、削除、およびブックマークとサムネイルの作成を許可するには `True` に設定します (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.display_name": {
-          "source": "Print Quality",
+          "source": "Print quality",
           "message": "印刷品質"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.short_desc": {
@@ -8268,7 +8268,7 @@
           "message": "許可される最大印刷品質 (`ownerPassword` が必要)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.display_name": {
-          "source": "High Resolution",
+          "source": "High resolution",
           "message": "高解像度"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.desc": {
@@ -8276,7 +8276,7 @@
           "message": "高解像度印刷を許可"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.display_name": {
-          "source": "Low Resolution",
+          "source": "Low resolution",
           "message": "低解像度"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.desc": {
@@ -8296,7 +8296,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8320,7 +8320,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8332,7 +8332,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8392,7 +8392,7 @@
           "message": "処理するファイル。これまたはソース URL のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "バックグラウンドジョブとして実行するには`True`に設定します"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "出力リンクの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8692,7 +8692,7 @@
           "message": "SMTP サーバーアドレス (例: `smtp.gmail.com`)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.display_name": {
-          "source": "SMTP Port",
+          "source": "SMTP port",
           "message": "SMTP ポート"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.short_desc": {
@@ -8704,7 +8704,7 @@
           "message": "SMTP サーバーのポート番号 (例: TLS の場合は `587`、SSL の場合は `465`)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.display_name": {
-          "source": "SMTP Username",
+          "source": "SMTP username",
           "message": "SMTP ユーザー名"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.short_desc": {
@@ -8716,7 +8716,7 @@
           "message": "SMTP 認証ユーザー名。\n\n**注意:** この資格情報はメール配信のために PDF.co サーバーに送信されます"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.display_name": {
-          "source": "SMTP Password",
+          "source": "SMTP password",
           "message": "SMTP パスワード"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.short_desc": {
@@ -8728,7 +8728,7 @@
           "message": "SMTP 認証パスワード。\n\n**注意:** この資格情報はメール配信のために PDF.co サーバーに送信されます"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "本文テキスト"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "メールをバックグラウンドジョブとして送信する場合は `True` に設定します"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8776,7 +8776,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8836,7 +8836,7 @@
           "message": "PDF.coの一時ストレージにアップロードするファイル。これまたはソースURLのいずれかを指定してください。"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8968,7 +8968,7 @@
           "message": "PDF.coの一時ストレージにアップロードするファイルのURL。これまたはファイル内容のいずれかを指定してください。"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "出力ファイル名"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.short_desc": {
@@ -8992,7 +8992,7 @@
           "message": "アップロードされたファイルの有効期限（分単位、デフォルト: `60`）"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTPユーザー名"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -9004,7 +9004,7 @@
           "message": "ソース`url`で認証が必要な場合のHTTP基本認証ユーザー名"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP パスワード"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -9064,7 +9064,7 @@
           "message": "非同期 API 呼び出しによって返されたジョブ識別子"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.display_name": {
-          "source": "Force Check",
+          "source": "Force check",
           "message": "強制確認"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.short_desc": {

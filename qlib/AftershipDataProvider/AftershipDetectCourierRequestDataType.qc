@@ -61,13 +61,13 @@ public class AftershipDetectCourierRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_country_region": {
-                "display_name": "Destination Country",
+                "display_name": "Destination country",
                 "short_desc": "Destination country code (ISO Alpha-3)",
                 "desc": "ISO Alpha-3 destination country code to improve detection accuracy",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "slug": {
-                "display_name": "Courier Slugs",
+                "display_name": "Courier slugs",
                 "short_desc": "Filter by courier codes",
                 "desc": "List of courier codes to narrow detection (e.g., `fedex`, `ups`)",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
@@ -85,7 +85,7 @@ public class AftershipDetectCourierRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "slug_group": {
-                "display_name": "Courier Group",
+                "display_name": "Courier group",
                 "short_desc": "Courier group code",
                 "desc": "Courier group code for multi-slug detection (e.g., `fedex-group`)",
                 "type": AbstractDataProviderTypeMap."*string",

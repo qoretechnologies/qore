@@ -40,7 +40,7 @@ public class BitlyBitlinkClicksRequestDataType inherits HashDataType {
             },
             "unit": {
                 "type": StringOrNothingType,
-                "display_name": "Time Unit",
+                "display_name": "Time unit",
                 "short_desc": "The time unit for aggregation",
                 "desc": "The time unit to use for aggregating click data",
                 "allowed_values": (
@@ -54,7 +54,7 @@ public class BitlyBitlinkClicksRequestDataType inherits HashDataType {
             },
             "units": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Number of Units",
+                "display_name": "Number of units",
                 "short_desc": "How many time units to query",
                 "desc": "The number of time units to query. Use `-1` for all available data",
                 "preselected": True,

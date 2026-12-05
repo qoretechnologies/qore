@@ -71,13 +71,13 @@ public class TallyUserDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "isDeleted": {
-                "display_name": "Is Deleted",
+                "display_name": "Is deleted",
                 "short_desc": "Whether the user is deleted",
                 "desc": "`True` if the user account has been deleted",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "hasTwoFactorEnabled": {
-                "display_name": "Two-Factor Enabled",
+                "display_name": "Two-factor enabled",
                 "short_desc": "Whether 2FA is enabled",
                 "desc": "`True` if the user has two-factor authentication enabled",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -95,7 +95,7 @@ public class TallyUserDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "subscriptionPlan": {
-                "display_name": "Subscription Plan",
+                "display_name": "Subscription plan",
                 "short_desc": "User subscription plan",
                 "desc": "The user's subscription plan",
                 "type": AbstractDataProviderTypeMap."*string",

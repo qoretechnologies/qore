@@ -158,7 +158,7 @@ public class LinkedInPostArticleDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "thumbnail": {
-                "display_name": "Thumbnail Image URN",
+                "display_name": "Thumbnail image URN",
                 "short_desc": "The image URN used as the article's thumbnail",
                 "desc": "The image URN used as the article's thumbnail",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -288,7 +288,7 @@ public class LinkedInPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "lifecycle_state": {
-                "display_name": "Lifecycle State",
+                "display_name": "Lifecycle state",
                 "short_desc": "The publication state of the post",
                 "desc": "The publication state of the post: `PUBLISHED`, `DRAFT`, "
                     "`PUBLISH_REQUESTED` or `PUBLISH_FAILED`",
@@ -301,49 +301,49 @@ public class LinkedInPostDataType inherits HashDataType {
                 "type": LinkedInPostContentDataType,
             },
             "feed_distribution": {
-                "display_name": "Feed Distribution",
+                "display_name": "Feed distribution",
                 "short_desc": "Where the post is distributed",
                 "desc": "Where the post is distributed: `MAIN_FEED` or `NONE`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "third_party_distribution_channels": {
-                "display_name": "Third-Party Distribution Channels",
+                "display_name": "Third-party distribution channels",
                 "short_desc": "Third-party channels the post is distributed to",
                 "desc": "Third-party channels the post is distributed to",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "is_reshare_disabled_by_author": {
-                "display_name": "Reshare Disabled",
+                "display_name": "Reshare disabled",
                 "short_desc": "True if the author disabled resharing",
                 "desc": "True if the author disabled resharing",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "is_edited_by_author": {
-                "display_name": "Edited By Author",
+                "display_name": "Edited by author",
                 "short_desc": "True if the author has edited the post since publishing it",
                 "desc": "True if the author has edited the post since publishing it",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "content_call_to_action_label": {
-                "display_name": "Call-To-Action Label",
+                "display_name": "Call-to-action label",
                 "short_desc": "The call-to-action label shown with the content",
                 "desc": "The call-to-action label shown with the content",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "content_landing_page": {
-                "display_name": "Landing Page",
+                "display_name": "Landing page",
                 "short_desc": "The URL the call to action opens",
                 "desc": "The URL the call to action opens",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "reshare_parent": {
-                "display_name": "Reshared Post URN",
+                "display_name": "Reshared post URN",
                 "short_desc": "The URN of the post this post reshares",
                 "desc": "The URN of the post this post reshares",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "reshare_root": {
-                "display_name": "Reshare Root URN",
+                "display_name": "Reshare root URN",
                 "short_desc": "The URN of the original post at the root of the reshare chain",
                 "desc": "The URN of the original post at the root of the reshare chain",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -362,7 +362,7 @@ public class LinkedInPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "last_modified_at": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the post was last modified",
                 "desc": "When the post was last modified",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -444,7 +444,7 @@ public class LinkedInUserInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "sub": {
-                "display_name": "Subject Identifier",
+                "display_name": "Subject identifier",
                 "short_desc": "The member's stable OpenID Connect subject identifier",
                 "desc": "The member's stable OpenID Connect subject identifier",
                 "type": AbstractDataProviderTypeMap."string",
@@ -474,7 +474,7 @@ public class LinkedInUserInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*email",
             },
             "email_verified": {
-                "display_name": "Email Verified",
+                "display_name": "Email verified",
                 "short_desc": "True if LinkedIn has verified the email address",
                 "desc": "True if LinkedIn has verified the email address",
                 "type": AbstractDataProviderTypeMap."*bool",

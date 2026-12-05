@@ -448,7 +448,7 @@
           "message": "Un objet clé-valeur contenant les paramètres de configuration spécifiques au type de source ; les clés disponibles dépendent du `metadataId` sélectionné (par exemple, une source d'API HTTP peut accepter `{\"trackUtmTags\": True}` tandis qu'une source JavaScript peut accepter `{\"writeKey\": \"...\"}`) ; consultez le catalogue des sources pour connaître le schéma exact"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.display_name": {
-          "source": "Disconnect All Warehouses",
+          "source": "Disconnect all warehouses",
           "message": "Déconnecter tous les entrepôts"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Un nom d'affichage lisible pour l'entrepôt"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.display_name": {
-          "source": "Disconnect All Sources",
+          "source": "Disconnect all sources",
           "message": "Déconnecter toutes les sources"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "Plan de suivi Live"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Bibliothèque de propriétés"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1024,7 +1024,7 @@
           "message": "Bibliothèque de propriétés"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Bibliothèque de règles"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1052,7 +1052,7 @@
           "message": "Récupérer un plan de suivi Segment unique par son ID unique."
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID du plan de suivi"
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Plan de suivi Live"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Bibliothèque de propriétés"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1124,7 +1124,7 @@
           "message": "Bibliothèque de propriétés"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Bibliothèque de règles"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1164,7 +1164,7 @@
           "message": "Mettre à jour un plan de suivi Segment existant par son ID."
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID du plan de suivi"
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Supprimer un plan de suivi Segment par son ID."
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID du plan de suivi"
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {

@@ -496,8 +496,8 @@
           "message": "A list of contact tag IDs to apply to the contact. Any valid array will overwrite existing values"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
-          "message": "Custom Attributes"
+          "source": "Custom attributes",
+          "message": "Custom attributes"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
           "source": "Custom key-value attributes",
@@ -676,8 +676,8 @@
           "message": "A list of contact tag IDs to apply to the contact. Any valid array will overwrite existing values"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
-          "message": "Custom Attributes"
+          "source": "Custom attributes",
+          "message": "Custom attributes"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
           "source": "Custom key-value attributes",
@@ -880,8 +880,8 @@
           "message": "A list of contact tag IDs to apply to the contact. Any valid array will overwrite existing values"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
-          "message": "Custom Attributes"
+          "source": "Custom attributes",
+          "message": "Custom attributes"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
           "source": "Custom key-value attributes",
@@ -928,8 +928,8 @@
           "message": "Filter by email"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -1168,8 +1168,8 @@
           "message": "Filter by name"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -1308,8 +1308,8 @@
           "message": "Select the contact whose applied tag you want to remove"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag",
-          "message": "Applied Tag"
+          "source": "Applied tag",
+          "message": "Applied tag"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.short_desc": {
           "source": "The applied tag to remove",
@@ -1368,16 +1368,16 @@
           "message": "The type of the order to create"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOm9uZS10aW1lLW9yZGVy.display_name": {
-          "source": "One-Time Order",
-          "message": "One-Time Order"
+          "source": "One-time order",
+          "message": "One-time order"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbi1vcmRlcg.display_name": {
-          "source": "Subscription Order",
-          "message": "Subscription Order"
+          "source": "Subscription order",
+          "message": "Subscription order"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.display_name": {
-          "source": "Live Mode",
-          "message": "Live Mode"
+          "source": "Live mode",
+          "message": "Live mode"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.short_desc": {
           "source": "Whether this is a live order",
@@ -1400,8 +1400,8 @@
           "message": "A list of line items for the order. Each item requires `variant_id`, `products_price_id`, and `quantity`.\n\n**Note**: for one-time orders, line items must reference one-time products. For subscription orders, line items can include both one-time and subscription products"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.display_name": {
-          "source": "Products Price ID",
-          "message": "Products Price ID"
+          "source": "Products price ID",
+          "message": "Products price ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.short_desc": {
           "source": "The product price ID",
@@ -1448,8 +1448,8 @@
           "message": "The currency code for the order (e.g., `USD`)"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.display_name": {
-          "source": "Origination Channel ID",
-          "message": "Origination Channel ID"
+          "source": "Origination channel ID",
+          "message": "Origination channel ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.short_desc": {
           "source": "The origination channel",
@@ -1460,8 +1460,8 @@
           "message": "The ID of the origination channel"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.display_name": {
-          "source": "Origination Channel Type",
-          "message": "Origination Channel Type"
+          "source": "Origination channel type",
+          "message": "Origination channel type"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.short_desc": {
           "source": "The origination channel type",
@@ -1568,8 +1568,8 @@
           "message": "Filter by contact"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -1676,8 +1676,8 @@
           "message": "The URL path for the product"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
-          "message": "Visible in Store"
+          "source": "Visible in store",
+          "message": "Visible in store"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
           "source": "Whether visible in store",
@@ -1688,8 +1688,8 @@
           "message": "Whether the product is visible in the store"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
-          "message": "Visible in Customer Center"
+          "source": "Visible in customer center",
+          "message": "Visible in customer center"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
           "source": "Whether visible in customer center",
@@ -1700,8 +1700,8 @@
           "message": "Whether the product is visible in the customer center"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
-          "message": "SEO Title"
+          "source": "SEO title",
+          "message": "SEO title"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
           "source": "The SEO title",
@@ -1808,8 +1808,8 @@
           "message": "The new URL path for the product"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
-          "message": "Visible in Store"
+          "source": "Visible in store",
+          "message": "Visible in store"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
           "source": "Whether visible in store",
@@ -1820,8 +1820,8 @@
           "message": "Whether the product is visible in the store"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
-          "message": "Visible in Customer Center"
+          "source": "Visible in customer center",
+          "message": "Visible in customer center"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
           "source": "Whether visible in customer center",
@@ -1832,8 +1832,8 @@
           "message": "Whether the product is visible in the customer center"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
-          "message": "SEO Title"
+          "source": "SEO title",
+          "message": "SEO title"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
           "source": "The SEO title",
@@ -1908,8 +1908,8 @@
           "message": "Filter by product ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -2044,8 +2044,8 @@
           "message": "Filter by funnel ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -2132,8 +2132,8 @@
           "message": "Filter by course ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -2252,8 +2252,8 @@
           "message": "Whether the enrollment should be suspended"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.display_name": {
-          "source": "Suspension Reason",
-          "message": "Suspension Reason"
+          "source": "Suspension reason",
+          "message": "Suspension reason"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.short_desc": {
           "source": "Reason for suspension",
@@ -2360,8 +2360,8 @@
           "message": "Filter by course"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -2468,8 +2468,8 @@
           "message": "The ID of the fulfillment location where items are shipped from"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.display_name": {
-          "source": "Line Items to Fulfill",
-          "message": "Line Items to Fulfill"
+          "source": "Line items to fulfill",
+          "message": "Line items to fulfill"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.short_desc": {
           "source": "Invoice line items to fulfill",
@@ -2480,8 +2480,8 @@
           "message": "A list of invoice line items to fulfill. Each item requires `invoices_line_item_id` and `quantity`"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.display_name": {
-          "source": "Invoice Line Item ID",
-          "message": "Invoice Line Item ID"
+          "source": "Invoice line item ID",
+          "message": "Invoice line item ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.short_desc": {
           "source": "The invoice line item to fulfill",
@@ -2528,8 +2528,8 @@
           "message": "The shipment tracking URL"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
-          "message": "Shipping Provider"
+          "source": "Shipping provider",
+          "message": "Shipping provider"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
           "source": "The shipping provider",
@@ -2552,8 +2552,8 @@
           "message": "Whether to send an email notification to the customer about the fulfillment"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Ignore Out of Stock",
-          "message": "Ignore Out of Stock"
+          "source": "Ignore out of stock",
+          "message": "Ignore out of stock"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.short_desc": {
           "source": "Override inventory checks",
@@ -2624,8 +2624,8 @@
           "message": "The new tracking URL"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
-          "message": "Shipping Provider"
+          "source": "Shipping provider",
+          "message": "Shipping provider"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
           "source": "The shipping provider",
@@ -2756,8 +2756,8 @@
           "message": "Filter by contact"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -2988,8 +2988,8 @@
           "message": "Filter by form ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -3084,8 +3084,8 @@
           "message": "Filter by form"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",
@@ -3164,8 +3164,8 @@
           "message": "ClickFunnels workspace ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag ID",
-          "message": "Applied Tag ID"
+          "source": "Applied tag ID",
+          "message": "Applied tag ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.short_desc": {
           "source": "Filter by applied tag ID",
@@ -3188,8 +3188,8 @@
           "message": "Filter by tag"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
-          "message": "After Cursor"
+          "source": "After cursor",
+          "message": "After cursor"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.short_desc": {
           "source": "Pagination cursor",

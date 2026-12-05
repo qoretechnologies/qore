@@ -4176,7 +4176,7 @@
           "message": "이 작업에 사용하는 리소스가 포함된 가상 사설 클라우드(VPC)의 구성입니다. 자세한 내용은 [VPC를 사용하여 모델 사용자 정의 작업 보호](https://docs.aws.amazon.com/bedrock/latest/userguide/vpc-model-customization.html)을 참조하세요."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "보안 그룹 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "사용할 VPC의 각 보안 그룹에 대한 ID 배열"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "서브넷 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4416,7 +4416,7 @@
           "message": "가져오기 작업에 사용하는 리소스가 포함된 개인 가상 프라이빗 클라우드(VPC)의 VPC 구성 매개변수입니다."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "보안 그룹 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "사용할 VPC의 각 보안 그룹에 대한 ID 배열"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "서브넷 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4572,7 +4572,7 @@
           "message": "데이터 배치 추론 작업에 대한 가상 사설 클라우드(VPC)의 구성입니다. 자세한 내용은 [배치 추론 작업을 VPC를 사용하여 보호](https://docs.aws.amazon.com/bedrock/latest/userguide/batch-vpc)를 참조하세요."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "보안 그룹 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4584,7 +4584,7 @@
           "message": "사용할 VPC의 각 보안 그룹에 대한 ID 배열"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "서브넷 ID"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -9076,7 +9076,7 @@
           "message": "빌드 워크플로우 식별자입니다. 테스트를 실행하기 전에 빌드 워크플로우는 `COMPLETED` 상태를 보여야 합니다."
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.display_name": {
-          "source": "Test case ids",
+          "source": "Test case IDs",
           "message": "테스트 케이스 ID"
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.short_desc": {
@@ -14112,7 +14112,7 @@
           "message": "Bedrock 임베딩 모델 ID입니다. 예: `amazon.titan-embed-text-v2:0`(Titan), `cohere.embed-english-v3`, `cohere.embed-multilingual-v3`"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "입력 텍스트"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.short_desc": {
@@ -14136,7 +14136,7 @@
           "message": "Cohere `embed-*` 모델 사용 시 임베딩할 텍스트입니다(배치). 액션이 모델 제품군에 따라 올바른 본문 형식을 자동으로 선택합니다."
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Cohere Input Type",
+          "source": "Cohere input type",
           "message": "Cohere 입력 유형"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -14148,11 +14148,11 @@
           "message": "Cohere 임베딩 입력 유형 힌트"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document",
+          "source": "Search document",
           "message": "검색 문서"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "검색 쿼리"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -15336,7 +15336,7 @@
           "message": "엔드포인트의 VPC 구성."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "보안 그룹 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -15348,7 +15348,7 @@
           "message": "사용할 VPC의 각 보안 그룹에 대한 ID 배열"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "서브넷 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {
@@ -16172,7 +16172,7 @@
           "message": "개선이나 수정을 위한 제안을 포함하여 규칙 성능에 대한 피드백 정보입니다."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "규칙 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16196,7 +16196,7 @@
           "message": "식별된 문제나 개선 사항을 포함하여 시나리오 성능에 대한 피드백 정보입니다."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "규칙 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16580,7 +16580,7 @@
           "message": "개선이나 수정을 위한 제안을 포함하여 규칙 성능에 대한 피드백 정보입니다."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "규칙 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16604,7 +16604,7 @@
           "message": "식별된 문제나 개선 사항을 포함하여 시나리오 성능에 대한 피드백 정보입니다."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "규칙 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16740,7 +16740,7 @@
           "message": "엔드포인트의 VPC 구성."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "보안 그룹 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -16752,7 +16752,7 @@
           "message": "사용할 VPC의 각 보안 그룹에 대한 ID 배열"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "서브넷 ID"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {

@@ -268,7 +268,7 @@ public class WaveAccountTypeRefDataType inherits HashDataType {
             },
             "normalBalanceType": {
                 "type": StringOrNothingType,
-                "display_name": "Normal Balance Type",
+                "display_name": "Normal balance type",
                 "short_desc": "The normal balance type",
                 "desc": "The normal balance type of the account",
                 "example_value": "DEBIT",
@@ -428,7 +428,7 @@ public class WaveInvoiceItemTaxRefDataType inherits HashDataType {
         const Fields = {
             "salesTax": {
                 "type": new WaveSalesTaxRefDataType(),
-                "display_name": "Sales Tax",
+                "display_name": "Sales tax",
                 "short_desc": "The sales tax applied",
                 "desc": "The sales tax applied to this invoice item (id, name)",
             },

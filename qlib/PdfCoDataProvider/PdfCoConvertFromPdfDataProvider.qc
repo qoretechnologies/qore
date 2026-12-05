@@ -88,7 +88,7 @@ public class PdfCoConvertFromPdfRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },
@@ -112,19 +112,19 @@ public class PdfCoConvertFromPdfRequestDataType inherits HashDataType {
             },
             "rect": {
                 "type": StringOrNothingType,
-                "display_name": "Extraction Area",
+                "display_name": "Extraction area",
                 "short_desc": "Extraction area coordinates",
                 "desc": "Extraction area coordinates",
             },
             "lang": {
                 "type": StringOrNothingType,
-                "display_name": "OCR Language",
+                "display_name": "OCR language",
                 "short_desc": "OCR language code",
                 "desc": "OCR language code (default: `eng`)",
             },
             "lineGrouping": {
                 "type": StringOrNothingType,
-                "display_name": "Line Grouping",
+                "display_name": "Line grouping",
                 "short_desc": "Line grouping mode",
                 "desc": "Line grouping mode for text extraction",
                 "allowed_values": (

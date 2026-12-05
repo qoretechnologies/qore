@@ -244,7 +244,7 @@
           "message": "검색 조건과 일치하는 구체화된 뷰의 레코드를 찾습니다.\n\n구체화된 뷰의 저장된 데이터는 **새로 고치지 않고** 그대로 읽힙니다. 새로 고치려면 `refresh-materialized-view` 작업을 사용하십시오. 레코드를 생성, 업데이트 또는 삭제할 수 없습니다."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "구체화된 뷰"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "검색 조건과 일치하는 구체화된 뷰의 단일 레코드를 찾습니다. 일치하는 레코드가 둘 이상이면 오류입니다.\n\n구체화된 뷰의 저장된 데이터는 **새로 고치지 않고** 그대로 읽힙니다. 새로 고치려면 `refresh-materialized-view` 작업을 사용하십시오. 레코드를 생성, 업데이트 또는 삭제할 수 없습니다."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "구체화된 뷰"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "구체화된 뷰의 저장된 데이터를 정의 쿼리로부터 새로 고칩니다.\n\n옵션은 데이터베이스에 따라 다릅니다:\n- **PostgreSQL**: `concurrent`는 읽는 쪽을 차단하지 않고 새로 고치며, 구체화된 뷰에 고유 인덱스가 필요합니다\n- **Oracle**: `method` 및 `atomic_refresh`; 새로 고침은 암시적으로 커밋하므로 트랜잭션 안에서 수행할 수 없습니다\n\nPostgreSQL에서는 이미 진행 중인 트랜잭션이 없으면 새로 고침이 커밋됩니다."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "구체화된 뷰"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "데이터베이스가 나열하는 구체화된 뷰 이름"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "동시 새로 고침"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "PostgreSQL 전용: `True`이면 구체화된 뷰가 `REFRESH MATERIALIZED VIEW CONCURRENTLY`로 새로 고쳐지며 읽는 쪽을 차단하지 않습니다.\n\n**요구 사항:** 구체화된 뷰에는 열 이름만 사용하고 `WHERE` 절이 없는 고유 인덱스가 있어야 하며, 이미 데이터가 채워져 있어야 합니다.\n\n`False`(기본값)이면 새로 고침이 완료될 때까지 구체화된 뷰의 읽기가 잠깁니다."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "새로 고침 방법"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "마지막 새로 고침 이후 구체화된 뷰 로그에 기록된 변경 사항이 적용됩니다. 구체화된 뷰가 빠른 새로 고침을 지원해야 합니다"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "원자적 새로 고침"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

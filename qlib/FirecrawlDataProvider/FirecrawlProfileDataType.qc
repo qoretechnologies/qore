@@ -34,7 +34,7 @@ public class FirecrawlProfileDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "name": {
-                "display_name": "Profile Name",
+                "display_name": "Profile name",
                 "short_desc": "Name of the browser profile",
                 "desc": "Name of the browser profile to use. The first scrape with a given "
                     "name creates the profile; subsequent scrapes reuse its session state",
@@ -42,7 +42,7 @@ public class FirecrawlProfileDataType inherits HashDataType {
                 "example_value": "default",
             },
             "saveChanges": {
-                "display_name": "Save Changes",
+                "display_name": "Save changes",
                 "short_desc": "Persist changes back to the profile",
                 "desc": "If `True`, changes made during the scrape (cookies, local storage, "
                     "etc.) are saved back to the named profile. Defaults to `False`",

@@ -104,7 +104,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
     // \C matches one byte, which can be part of a character, and so gives a string that is not valid UTF-8: it is
     // refused when the pattern is compiled (qore#6554)
     p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), PCRE2_ZERO_TERMINATED,
-        options | PCRE2_NEVER_BACKSLASH_C, &errorcode, &eo, nullptr);
+        options | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options(), &errorcode, &eo, nullptr);
     if (!p) {
         PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
         pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
@@ -184,6 +184,8 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
     // subsequent calls skip the O(N) UTF-8 rescan.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match")) {
@@ -195,7 +197,7 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
         }
 
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md);
+            match_options, md, &scan);
         //printd(5, "QoreRegex::extractSubstrings('%s') =~ /xxx/ = %d (global: %d)\n", subject + offset, rc, global);
         // rc == 0 means the ovector was not large enough, which should not happen when using
         // pcre2_match_data_create_from_pattern()
@@ -286,6 +288,8 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     // subject is known good.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a split over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression split")) {
@@ -302,7 +306,7 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
         }
 
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(t->c_str()), t->size(), search_offset,
-            match_options, md);
+            match_options, md, &scan);
         printd(5, "QoreRegex::extractWithPattern('%s') = %d\n", t->c_str() + offset, rc);
 
         assert(rc);
@@ -356,6 +360,8 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
     // subsequent calls pass PCRE2_NO_UTF_CHECK to avoid O(N^2) UTF-8 rescans.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match count")) {
@@ -367,7 +373,7 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
         }
 
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(t->c_str()), t->size(), offset,
-            match_options, md);
+            match_options, md, &scan);
         if (rc < 1) {
             if (qore_pcre2_check_match_error(rc, xsink, t->c_str(), t->size())) {
                 assert(*xsink);
@@ -425,6 +431,8 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
     // See extractWithPattern() for the rationale.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression named group match")) {
@@ -436,7 +444,7 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
         }
 
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md);
+            match_options, md, &scan);
         if (rc < 1) {
             if (qore_pcre2_check_match_error(rc, xsink, subject, subject_len)) {
                 assert(*xsink);
@@ -520,6 +528,8 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
     // See extractWithPattern() for the rationale.
     uint32_t match_options = 0;
 
+    // the matches of the loop look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression detailed match")) {
@@ -531,7 +541,7 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
         }
 
         int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md);
+            match_options, md, &scan);
         if (rc < 1) {
             if (qore_pcre2_check_match_error(rc, xsink, subject, subject_len)) {
                 assert(*xsink);

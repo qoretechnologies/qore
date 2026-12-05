@@ -403,7 +403,7 @@ struct QoreDbgStreamCreditStats {
     //! bytes reported as consumed after their session was gone
     std::atomic<int64_t> orphaned{0};
 };
-DLLLOCAL extern QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
+DLLLOCAL extern QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats;
 //! the bytes held by the extended-CONNECT stream buffers of all QUIC sessions (QuicSession::connect_stream_data_),
 //! for dbg_quic_connect_buffered_bytes() (issue #5821)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_connect_buffered;
@@ -459,7 +459,8 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
 DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
 
-//! one-shot: returns true if the HTTP/1 client response header read operation about to be created at \a site must fail
+//! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
+//! must fail
 //! (Http1ClientPollOperationPriv::dbgFailHeaderReadOp() then closes the socket); armed by
 //! dbg_fail_http1_header_read_op(), which names the site or none for any
 DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
@@ -597,9 +598,17 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
-    //! an HTTP/3 client poll operation took buffered responses for a stream being registered and is about to
-    //! dispatch them on the registering thread (qore#8513)
+    //! a read pass of an HTTP/3 client poll operation found the connection closed, recorded the error, and released
+    //! the state of the requests that are not registered (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8200)
+    Http3ReadClosed,
+    //! an HTTP/3 client poll operation registered a request that took buffered responses and is about to dispatch them
+    //! (the registering thread, after registerStream() released stream_lock; a later response or a reset of the stream
+    //! that arrives meanwhile is queued behind them; qore#8220, qore#8513)
     Http3BufferedDispatch,
+    //! an HTTP/3 client poll operation took a stream's action on the I/O thread in handleReading() and is about to
+    //! dispatch the response outside stream_lock (the I/O thread; qore#8221)
+    Http3IoDispatch,
     //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
     //! operation's socket takes it over (the I/O thread)
     Http3RaceWinner,
@@ -660,6 +669,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! outcome (the shutting-down thread, without the operation's lock; armed for the server operation's object;
     //! qore#8496)
     ServerShutdownNotice,
+    //! an HTTP/1.1 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header, a part of its body, or the end of the response of a protocol switch) and
+    //! released its lock, before it delivers it; armed for the operation's object (qore#8552)
+    Http1IoDispatch,
+    //! an HTTP/2 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
+    //! the operation's object (qore#8552)
+    Http2IoDispatch,
     //! the number of hold points
     Count,
 };

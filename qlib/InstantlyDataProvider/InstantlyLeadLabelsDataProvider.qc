@@ -52,7 +52,7 @@ public class InstantlyLeadLabelsDataProvider inherits InstantlyDataProviderBase 
                 "desc": "Filter labels by name (e.g., `Hot Lead`)",
             },
             "interest_status": <DataProviderOptionInfo>{
-                "display_name": "Interest Status",
+                "display_name": "Interest status",
                 "short_desc": "Filter by interest status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by interest status: `positive`, `neutral`, or `negative`",

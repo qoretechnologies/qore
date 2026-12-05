@@ -28,7 +28,7 @@
           "message": "クライアントシークレット"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
-          "source": "Client Credentials",
+          "source": "Client credentials",
           "message": "クライアント資格情報"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.short_desc": {

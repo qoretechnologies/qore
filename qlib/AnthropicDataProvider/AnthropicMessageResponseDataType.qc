@@ -59,25 +59,25 @@ public class AnthropicUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "input_tokens": {
-                "display_name": "Input Tokens",
+                "display_name": "Input tokens",
                 "short_desc": "Number of input tokens",
                 "desc": "The number of input tokens consumed",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "output_tokens": {
-                "display_name": "Output Tokens",
+                "display_name": "Output tokens",
                 "short_desc": "Number of output tokens",
                 "desc": "The number of output tokens generated",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "cache_creation_input_tokens": {
-                "display_name": "Cache Creation Input Tokens",
+                "display_name": "Cache creation input tokens",
                 "short_desc": "Tokens used to create cache entries",
                 "desc": "The number of input tokens used to create cache entries",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "cache_read_input_tokens": {
-                "display_name": "Cache Read Input Tokens",
+                "display_name": "Cache read input tokens",
                 "short_desc": "Tokens read from cache",
                 "desc": "The number of input tokens read from cache",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -101,7 +101,7 @@ public class AnthropicToolCallDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tool Use ID",
+                "display_name": "Tool use ID",
                 "short_desc": "Unique identifier for this tool use",
                 "desc": "Unique identifier for this tool use block",
                 "type": AbstractDataProviderTypeMap."string",
@@ -113,7 +113,7 @@ public class AnthropicToolCallDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "Name of the tool being called",
                 "desc": "The name of the tool being called",
                 "type": AbstractDataProviderTypeMap."string",
@@ -138,7 +138,7 @@ public class AnthropicContentBlockDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Block Type",
+                "display_name": "Block type",
                 "short_desc": "The type of content block",
                 "desc": "The type of content block",
                 "type": AbstractDataProviderTypeMap."string",
@@ -146,11 +146,11 @@ public class AnthropicContentBlockDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "text", "display_name": "Text",
                         "short_desc": "A text content block"},
-                    <AllowedValueInfo>{"value": "tool_use", "display_name": "Tool Use",
+                    <AllowedValueInfo>{"value": "tool_use", "display_name": "Tool use",
                         "short_desc": "A tool invocation block"},
                     <AllowedValueInfo>{"value": "thinking", "display_name": "Thinking",
                         "short_desc": "An extended thinking block"},
-                    <AllowedValueInfo>{"value": "redacted_thinking", "display_name": "Redacted Thinking",
+                    <AllowedValueInfo>{"value": "redacted_thinking", "display_name": "Redacted thinking",
                         "short_desc": "A redacted extended thinking block"},
                 ),
             },
@@ -161,19 +161,19 @@ public class AnthropicContentBlockDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "id": {
-                "display_name": "Tool Use ID",
+                "display_name": "Tool use ID",
                 "short_desc": "Unique identifier for a tool use block",
                 "desc": "Unique identifier for this tool use block. Present when `type` is `tool_use`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Tool Name",
+                "display_name": "Tool name",
                 "short_desc": "Name of the tool being called",
                 "desc": "The name of the tool being called. Present when `type` is `tool_use`",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "input": {
-                "display_name": "Tool Input",
+                "display_name": "Tool input",
                 "short_desc": "Tool input parameters",
                 "desc": "The input parameters for the tool call. Present when `type` is `tool_use`",
                 "type": AbstractDataProviderTypeMap."*hash",
@@ -236,23 +236,23 @@ public class AnthropicMessageResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "stop_reason": {
-                "display_name": "Stop Reason",
+                "display_name": "Stop reason",
                 "short_desc": "The reason the model stopped generating",
                 "desc": "The reason the model stopped generating tokens",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "end_turn", "display_name": "End Turn",
+                    <AllowedValueInfo>{"value": "end_turn", "display_name": "End turn",
                         "short_desc": "Natural stop", "desc": "The model reached a natural stopping point"},
                     <AllowedValueInfo>{"value": "max_tokens", "display_name": "Max Tokens",
                         "short_desc": "Hit max_tokens limit", "desc": "Output capped by the `max_tokens` parameter"},
-                    <AllowedValueInfo>{"value": "stop_sequence", "display_name": "Stop Sequence",
+                    <AllowedValueInfo>{"value": "stop_sequence", "display_name": "Stop sequence",
                         "short_desc": "Matched a stop sequence", "desc": "One of the provided `stop_sequences` was generated"},
-                    <AllowedValueInfo>{"value": "tool_use", "display_name": "Tool Use",
+                    <AllowedValueInfo>{"value": "tool_use", "display_name": "Tool use",
                         "short_desc": "Model invoked a tool", "desc": "The model invoked one or more tools"},
                 ),
             },
             "stop_sequence": {
-                "display_name": "Stop Sequence",
+                "display_name": "Stop sequence",
                 "short_desc": "Which custom stop sequence was generated, if any",
                 "desc": "Which custom stop sequence was generated. Only present if `stop_reason` is "
                     "`stop_sequence`",
@@ -272,14 +272,14 @@ public class AnthropicMessageResponseDataType inherits HashDataType {
                 "type": new AnthropicContainerDataType(AutoHashOrNothingType),
             },
             "output_text": {
-                "display_name": "Output Text",
+                "display_name": "Output text",
                 "short_desc": "Extracted text content (convenience)",
                 "desc": "Convenience field: all text content blocks concatenated. Not part of the raw API "
                     "response; added by the data provider for easier downstream use",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Extracted tool use blocks (convenience)",
                 "desc": "Convenience field: all `tool_use` content blocks extracted. Not part of the raw API "
                     "response; added by the data provider",

@@ -400,7 +400,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -412,7 +412,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -424,7 +424,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -496,7 +496,7 @@
           "message": "文章連結的 URL"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.display_name": {
-          "source": "Article Title",
+          "source": "Article title",
           "message": "文章標題"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "文章卡片上顯示的標題。\n\nLinkedIn **不會**從 URL 抓取標題，因此發布沒有標題的文章會顯示沒有標頭的卡片。"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Article Description",
+          "source": "Article description",
           "message": "文章說明"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.short_desc": {
@@ -544,7 +544,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -556,7 +556,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.display_name": {
-          "source": "Thumbnail Image URN",
+          "source": "Thumbnail image URN",
           "message": "縮圖圖片 URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.short_desc": {
@@ -568,7 +568,7 @@
           "message": "顯示為文章縮圖的已上傳圖片 URN (`urn:li:image:...`)；請先使用「**Upload Image**」動作上傳圖片。LinkedIn 不會從 URL 抓取圖片"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -580,7 +580,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -604,7 +604,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -652,7 +652,7 @@
           "message": "要發布的圖片；LinkedIn 接受像素少於 36,152,320 的 JPG、PNG 和 GIF"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -808,7 +808,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -820,7 +820,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Image Title",
+          "source": "Image title",
           "message": "圖片標題"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "與圖片一同顯示的標題"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -844,7 +844,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -916,7 +916,7 @@
           "message": "要發布的影片；LinkedIn 接受介於 75 KB 至 500 MB 之間，且長度介於 3 秒至 30 分鐘之間的 MP4 格式"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "檔案名稱"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Video Title",
+          "source": "Video title",
           "message": "影片標題"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "要發布的圖片，依顯示順序排列；LinkedIn 要求 2 至 20 張圖片"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "檔案名稱"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.display_name": {
-          "source": "Alt Texts",
+          "source": "Alt texts",
           "message": "替代文字"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "對 LinkedIn 站內及站外的所有人可見"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "僅限聯絡人"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "僅對已驗證會員的聯絡人可見"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "動態發布設定"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "貼文的發布位置。`NONE` 會建立僅能透過其 URN 存取且不會出現在任何動態時報中的貼文"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "主動態時報"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "貼文不會發布至任何動態時報；僅能透過其 URN 存取"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "停用轉分享"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "要擷取的貼文 URN"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.display_name": {
-          "source": "View Context",
+          "source": "View context",
           "message": "檢視情境"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "要上傳的圖片；LinkedIn 接受像素少於 36,152,320 的 JPG、PNG 及 GIF 格式"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "要上傳的影片；LinkedIn 接受介於 75 KB 至 500 MB 之間，且長度介於 3 秒至 30 分鐘之間的 MP4 格式"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.short_desc": {

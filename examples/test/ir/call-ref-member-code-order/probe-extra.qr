@@ -1,0 +1,223 @@
+%modern
+%no-child-restrictions
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# more calls through a call reference to a member that holds code, and direct calls of such a member, whose arguments
+# change the member, the object or the context that the call is made in (qore#8409, qore#8419): the output of each
+# execution mode and of AOT executables is that of the AST interpreter
+
+string sub first(*int x) {
+    return "function first";
+}
+
+string sub second(*int x) {
+    return "function second";
+}
+
+class B {
+    public {
+        auto mc;
+        int runs = 0;
+    }
+
+    private {
+        auto pm;
+    }
+
+    constructor() {
+        mc = \first();
+        pm = string sub(*int x) { return "private first"; };
+    }
+
+    int unsetMember() {
+        ++runs;
+        remove mc;
+        return 1;
+    }
+
+    int replaceMember() {
+        ++runs;
+        mc = \second();
+        return 2;
+    }
+
+    int unsetPrivate() {
+        ++runs;
+        remove pm;
+        return 1;
+    }
+
+    # a call reference to a private member, made and called in the class
+    string viaReference() {
+        code c = \self.pm();
+        return c(unsetPrivate());
+    }
+
+    # a direct call of a private member, made in the class
+    string direct() {
+        return self.pm(unsetPrivate());
+    }
+
+    # a direct call of the member in the class, through an object
+    string directOther(B other) {
+        return other.pm(other.unsetPrivate());
+    }
+
+    int deleteMe() {
+        delete self;
+        return 1;
+    }
+}
+
+# a member that holds a call reference to a function, not a closure
+sub functionMember() {
+    B b();
+    code c = \b.mc();
+    try {
+        printf("functionMember: %y (argument runs: %d)\n", c(b.unsetMember()), b.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("functionMember: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
+sub functionMemberReplaced() {
+    B b();
+    code c = \b.mc();
+    try {
+        printf("functionMemberReplaced: %y (argument runs: %d)\n", c(b.replaceMember()), b.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("functionMemberReplaced: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
+sub directFunctionMember() {
+    B b();
+    try {
+        printf("directFunctionMember: %y (argument runs: %d)\n", b.mc(b.replaceMember()), b.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("directFunctionMember: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
+# the argument deletes the object
+sub deletedByArgument() {
+    B b();
+    code c = \b.mc();
+    try {
+        printf("deletedByArgument: %y\n", c(b.deleteMe()));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("deletedByArgument: %s\n", ex.err);
+    }
+}
+
+sub directDeletedByArgument() {
+    B b();
+    try {
+        printf("directDeletedByArgument: %y\n", b.mc(b.deleteMe()));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("directDeletedByArgument: %s\n", ex.err);
+    }
+}
+
+# the object was deleted before the call
+sub deletedBeforeCall() {
+    B b();
+    code c = \b.mc();
+    delete b;
+    try {
+        printf("deletedBeforeCall: %y\n", c(1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("deletedBeforeCall: %s\n", ex.err);
+    }
+}
+
+# the member of the name is private: a call from outside the class
+sub privateOutside() {
+    B b();
+    try {
+        code c = \b.pm();
+        printf("privateOutside: %y\n", c(b.unsetPrivate()));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("privateOutside: %s\n", ex.err);
+    }
+}
+
+sub privateOutsideDirect() {
+    B b();
+    try {
+        printf("privateOutsideDirect: %y\n", b.pm(b.unsetPrivate()));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("privateOutsideDirect: %s\n", ex.err);
+    }
+}
+
+sub privateInside() {
+    B b();
+    try {
+        printf("privateInside: %y\n", b.viaReference());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("privateInside: %s\n", ex.err);
+    }
+}
+
+sub privateDirectInside() {
+    B b();
+    try {
+        printf("privateDirectInside: %y\n", b.direct());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("privateDirectInside: %s\n", ex.err);
+    }
+}
+
+sub privateDirectOther() {
+    B b();
+    B other();
+    try {
+        printf("privateDirectOther: %y\n", b.directOther(other));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("privateDirectOther: %s\n", ex.err);
+    }
+}
+
+# a hash whose member holds code: the call is not on an object
+int sub removeMc(reference<hash<auto>> h) {
+    remove h.mc;
+    return 1;
+}
+
+sub hashMember() {
+    hash<auto> h = {"mc": string sub(*int x) { return "hash member"; }};
+    try {
+        printf("hashMember: %y\n", h.mc(removeMc(\h)));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("hashMember: %s\n", ex.err);
+    }
+}
+
+# direct calls in code that has no exception handler
+sub noHandlerDirect() {
+    B b();
+    printf("noHandlerDirect: %y (argument runs: %d)\n", b.mc(b.replaceMember()), b.runs);
+}
+
+sub noHandlerReference() {
+    B b();
+    code c = \b.mc();
+    printf("noHandlerReference: %y (argument runs: %d)\n", c(b.replaceMember()), b.runs);
+}
+
+functionMember();
+functionMemberReplaced();
+directFunctionMember();
+deletedByArgument();
+directDeletedByArgument();
+deletedBeforeCall();
+privateOutside();
+privateOutsideDirect();
+privateInside();
+privateDirectInside();
+privateDirectOther();
+hashMember();
+noHandlerDirect();
+noHandlerReference();

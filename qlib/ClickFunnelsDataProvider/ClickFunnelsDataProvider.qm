@@ -161,7 +161,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -289,7 +289,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -389,7 +389,7 @@ module ClickFunnelsDataProvider {
                     "on_change": ("refetch",),
                 },
                 "applied_tag_id": <ActionOptionInfo>{
-                    "display_name": "Applied Tag",
+                    "display_name": "Applied tag",
                     "short_desc": "The applied tag to remove",
                     "desc": "The applied tag to remove from the contact",
                     "type": AbstractDataProviderTypeMap."string",
@@ -464,7 +464,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -572,7 +572,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "products",
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -665,7 +665,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "funnels",
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -743,7 +743,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "courses",
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -858,7 +858,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1003,7 +1003,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1126,7 +1126,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "forms",
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1211,7 +1211,7 @@ module ClickFunnelsDataProvider {
                     "preselected": True,
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1282,7 +1282,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "workspaces",
                 },
                 "applied_tag_id": <ActionOptionInfo>{
-                    "display_name": "Applied Tag ID",
+                    "display_name": "Applied tag ID",
                     "short_desc": "Filter by applied tag ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -1301,7 +1301,7 @@ module ClickFunnelsDataProvider {
                     "ref_data": "contact_tags",
                 },
                 "after": <ActionOptionInfo>{
-                    "display_name": "After Cursor",
+                    "display_name": "After cursor",
                     "short_desc": "Pagination cursor",
                     "type": AbstractDataProviderTypeMap."*string",
                 },

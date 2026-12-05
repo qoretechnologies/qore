@@ -364,7 +364,7 @@
           "message": "검색에 사용할 쿼리 문자열입니다."
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "검색 심도"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "자동"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtbGl0ZQ.display_name": {
-          "source": "Deep (Lite)",
+          "source": "Deep (lite)",
           "message": "심층(경량)"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXA.display_name": {
@@ -396,7 +396,7 @@
           "message": "심층"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtcmVhc29uaW5n.display_name": {
-          "source": "Deep with Reasoning",
+          "source": "Deep with reasoning",
           "message": "심층(추론 포함)"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.display_name": {
@@ -424,11 +424,11 @@
           "message": "뉴스"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "개인 사이트"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "재무 보고서"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -436,7 +436,7 @@
           "message": "인물"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "결과 수"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.short_desc": {
@@ -848,7 +848,7 @@
           "message": "전체"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "이 도메인만"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -860,7 +860,7 @@
           "message": "검색에 포함할 도메인 또는 도메인 경로 목록입니다. 각 항목은 호스트 이름(예: `example.com`), 경로 접두사가 있는 호스트 이름(예: `example.com/docs`), 와일드카드 하위 도메인(예: `*.example.com`)일 수 있습니다. 지정하면 일치하는 도메인이나 경로에서만 결과가 나옵니다. 도메인이나 경로로 필터링할 때는 쿼리에 `site:` 연산자를 추가하는 대신 이 매개변수를 사용하세요."
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "제외할 도메인"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -872,7 +872,7 @@
           "message": "검색 결과에서 제외할 도메인 또는 도메인 경로 목록입니다. 각 항목은 호스트 이름(예: `example.com`), 경로 접두사가 있는 호스트 이름(예: `example.com/docs`), 와일드카드 하위 도메인(예: `*.example.com`)일 수 있습니다. 지정하면 일치하는 도메인이나 경로에서는 결과가 반환되지 않습니다. 도메인이나 경로로 필터링할 때는 쿼리에 `site:` 연산자를 추가하는 대신 이 매개변수를 사용하세요."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "크롤링 시작일"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "더 이상 사용되지 않으며 효과가 없습니다. API에서 무시됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "크롤링 종료일"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -896,7 +896,7 @@
           "message": "더 이상 사용되지 않으며 효과가 없습니다. API에서 무시됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "게시 시작일"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -908,7 +908,7 @@
           "message": "이 시점보다 게시일이 늦은 링크만 반환됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "게시 종료일"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -956,7 +956,7 @@
           "message": "콘텐츠 검토를 활성화해 검색 결과에서 안전하지 않은 콘텐츠를 걸러냅니다."
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.display_name": {
-          "source": "Additional Queries",
+          "source": "Additional queries",
           "message": "추가 쿼리"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.short_desc": {
@@ -980,7 +980,7 @@
           "message": "사용자의 두 글자 ISO 국가 코드입니다(예: US)."
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "규정 준수 모드"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "객체"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "시스템 프롬프트"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "리서치"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.display_name": {
-          "source": "Include Page Text",
+          "source": "Include page text",
           "message": "페이지 본문 포함"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "응답을 서버 전송 이벤트 스트림으로 반환합니다.  호출자가 SSE를 처리하지 않는 한 꺼 두세요. 액션은 응답 전체를 반환합니다."
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "시스템 프롬프트"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "요약에서 구조화된 출력을 위한 JSON 스키마. JSON 스키마 문서를 참조하세요. https://json-schema.org/overview/what-is-jsonschema JSON 스키마 문서를 참조하세요."
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.display_name": {
-          "source": "Live Crawl",
+          "source": "Live crawl",
           "message": "라이브 크롤"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "항상 크롤"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "규정 준수 모드"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "비공식화됨. 컨텍스트 문자열의 최대 문자 제한. 지원되는 최대 값은 10000입니다."
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.display_name": {
-          "source": "Live Crawl Timeout",
+          "source": "Live crawl timeout",
           "message": "라이브 크롤 제한 시간"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "라이브 크롤의 제한 시간(밀리초)입니다."
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.display_name": {
-          "source": "Maximum Age",
+          "source": "Maximum age",
           "message": "최대 경과 시간"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "크롤링할 하위 페이지 수입니다. 실제로 크롤링되는 수는 시스템 제약에 따라 제한될 수 있습니다."
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.display_name": {
-          "source": "Subpage Target",
+          "source": "Subpage target",
           "message": "하위 페이지 대상"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.short_desc": {
@@ -1728,11 +1728,11 @@
           "message": "뉴스"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "개인 사이트"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "재무 보고서"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -1740,7 +1740,7 @@
           "message": "인물"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "결과 수"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "반환할 결과 수입니다. 한도는 검색 유형에 따라 다릅니다. 공개된 최대 한도는 100건입니다. 더 높은 한도가 필요하면 영업팀(hello@exa.ai)에 문의하세요."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.display_name": {
-          "source": "Exclude the Source Domain",
+          "source": "Exclude the source domain",
           "message": "원본 도메인 제외"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "전체"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "이 도메인만"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "검색에 포함할 도메인 또는 도메인 경로 목록입니다. 각 항목은 호스트 이름(예: `example.com`), 경로 접두사가 있는 호스트 이름(예: `example.com/docs`), 와일드카드 하위 도메인(예: `*.example.com`)일 수 있습니다. 지정하면 일치하는 도메인이나 경로에서만 결과가 나옵니다. 도메인이나 경로로 필터링할 때는 쿼리에 `site:` 연산자를 추가하는 대신 이 매개변수를 사용하세요."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "제외할 도메인"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "검색 결과에서 제외할 도메인 또는 도메인 경로 목록입니다. 각 항목은 호스트 이름(예: `example.com`), 경로 접두사가 있는 호스트 이름(예: `example.com/docs`), 와일드카드 하위 도메인(예: `*.example.com`)일 수 있습니다. 지정하면 일치하는 도메인이나 경로에서는 결과가 반환되지 않습니다. 도메인이나 경로로 필터링할 때는 쿼리에 `site:` 연산자를 추가하는 대신 이 매개변수를 사용하세요."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "크롤링 시작일"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "더 이상 사용되지 않으며 효과가 없습니다. API에서 무시됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "크롤링 종료일"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "더 이상 사용되지 않으며 효과가 없습니다. API에서 무시됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "게시 시작일"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "이 시점보다 게시일이 늦은 링크만 반환됩니다. ISO 8601 형식으로 지정해야 합니다."
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "게시 종료일"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "높음"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOnhoaWdo.display_name": {
-          "source": "Very High",
+          "source": "Very high",
           "message": "매우 높음"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -2312,7 +2312,7 @@
           "message": "`output.structured`의 검증된 구조화 출력을 위한 JSON 스키마입니다. 근거가 뒷받침하지 못하는 필드는 `null`로 반환될 수 있습니다. `$schema`를 통해 draft-07, 2019-09, 2020-12를 지원합니다."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "시스템 프롬프트"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "에이전트가 반환하지 말아야 할 기록 또는 엔티티."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.display_name": {
-          "source": "Continue From",
+          "source": "Continue from",
           "message": "이어서 진행할 실행"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "호출자가 제공해 실행과 함께 저장되는 메타데이터입니다."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.display_name": {
-          "source": "Data Sources",
+          "source": "Data sources",
           "message": "데이터 소스"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "비활성화됨"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "모의 실행"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "`true`이면 작업을 수행하지 않고 영향을 받을 모니터를 반환합니다. 기본값은 `true`입니다."
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.display_name": {
-          "source": "Maximum Monitors",
+          "source": "Maximum monitors",
           "message": "최대 모니터 수"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.short_desc": {

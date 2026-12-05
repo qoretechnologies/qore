@@ -28,7 +28,7 @@
           "message": "Odbierz komunikat Server Sent Event (SSE)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Limit czasu połączenia"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Limit czasu połączenia w milisekundach"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializacja danych"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.ZGF0YQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Logger do użycia na potrzeby informacji o operacjach dostawcy danych"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max HTTP Redirects",
+          "source": "Max HTTP redirects",
           "message": "Maks. liczba przekierowań HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Hasło do uwierzytelniania podstawowego HTTP; używane tylko wtedy, gdy w adresie URL nie ustawiono nazwy użytkownika ani hasła i gdy użyta jest również opcja `username`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Serwer proxy HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.cHJveHk.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Automatycznie połącz ponownie, gdy połączenie zostanie zamknięte lub utracone"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metoda HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bWV0aG9k.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Treść żądania wysyłana z żądaniem połączenia SSE; jeśli serializacja jest ustawiona na „json”, a treść nie jest ciągiem znaków, zostanie ona automatycznie zserializowana do formatu JSON. Prawidłowe tylko dla metod innych niż GET. Treść jest wysyłana ponownie przy każdej próbie ponownego połączenia"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Schemat AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGk.short_desc": {
@@ -212,7 +212,7 @@
           "message": "Adres URL schematu AsyncAPI lub ścieżka do pliku używana do walidacji odebranych danych zdarzenia SSE"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Kanał AsyncAPI"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Nazwa kanału AsyncAPI do użycia, gdy skonfigurowana jest opcja `asyncapi`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Limit czasu we/wy"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dGltZW91dA.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Maksymalny czas trwania pojedynczej operacji we/wy w milisekundach"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token autoryzacji"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW4.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Token nośnika (bearer token) do użycia dla połączenia; zostanie przekazany jako `Authorization: Bearer ...` (przy założeniu, że `token_type` to `Bearer`) w nagłówkach żądania; tej opcji nie można używać wraz z opcjami nazwy użytkownika i hasła ani informacjami uwierzytelniającymi w adresie URL; jeśli ta opcja jest ustawiona, opcje OAuth2 są ignorowane przy logowaniu"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ tokena autoryzacji"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Nazwa użytkownika do uwierzytelniania podstawowego HTTP; używana tylko wtedy, gdy w adresie URL nie ustawiono nazwy użytkownika ani hasła i gdy użyta jest również opcja `password`"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.display_name": {
-          "source": "ServerSentEvent Client",
+          "source": "ServerSentEvent client",
           "message": "Klient ServerSentEvent"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.c3NlY2xpZW50.short_desc": {

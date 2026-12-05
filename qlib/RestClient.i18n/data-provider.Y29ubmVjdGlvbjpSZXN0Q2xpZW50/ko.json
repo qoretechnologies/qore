@@ -8,7 +8,7 @@
           "message": "REST 서버에 대한 연결"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "REST Connection",
+          "source": "REST connection",
           "message": "REST 연결"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y29udGVudF9lbmNvZGluZw.allowed_values.c3RyaW5nOmJ6aXAy.desc": {
@@ -492,7 +492,7 @@
           "message": "토큰 요청 시 클라이언트 ID 및 클라이언트 시크릿으로 기본 인증을 사용합니다"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "OAuth2 토큰에 기본 인증을 사용하시겠습니까?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {

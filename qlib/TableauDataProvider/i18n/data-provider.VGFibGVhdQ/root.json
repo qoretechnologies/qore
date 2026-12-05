@@ -456,8 +456,8 @@
           "message": "The ID of the project to move the datasource to"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.display_name": {
-          "source": "Is Certified",
-          "message": "Is Certified"
+          "source": "Is certified",
+          "message": "Is certified"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.aXNfY2VydGlmaWVk.short_desc": {
           "source": "Whether the datasource is certified",
@@ -468,8 +468,8 @@
           "message": "Whether the datasource is certified"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.display_name": {
-          "source": "Certification Note",
-          "message": "Certification Note"
+          "source": "Certification note",
+          "message": "Certification note"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLWRhdGFzb3VyY2U.option.Y2VydGlmaWNhdGlvbl9ub3Rl.short_desc": {
           "source": "The certification note",
@@ -716,8 +716,8 @@
           "message": "The ID of the parent project, if creating a nested project"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
-          "message": "Content Permissions"
+          "source": "Content permissions",
+          "message": "Content permissions"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
           "source": "The content permissions mode",
@@ -728,16 +728,16 @@
           "message": "The content permissions mode for the project"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
-          "message": "Managed By Owner"
+          "source": "Managed by owner",
+          "message": "Managed by owner"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
-          "message": "Locked To Project"
+          "source": "Locked to project",
+          "message": "Locked to project"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
-          "message": "Locked To Project Without Nested"
+          "source": "Locked to project without nested",
+          "message": "Locked to project without nested"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.display_name": {
           "source": "Update a project",
@@ -800,8 +800,8 @@
           "message": "The new parent project ID for moving the project"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.display_name": {
-          "source": "Content Permissions",
-          "message": "Content Permissions"
+          "source": "Content permissions",
+          "message": "Content permissions"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.short_desc": {
           "source": "The content permissions mode",
@@ -812,16 +812,16 @@
           "message": "The content permissions mode for the project"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOk1hbmFnZWRCeU93bmVy.display_name": {
-          "source": "Managed By Owner",
-          "message": "Managed By Owner"
+          "source": "Managed by owner",
+          "message": "Managed by owner"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdA.display_name": {
-          "source": "Locked To Project",
-          "message": "Locked To Project"
+          "source": "Locked to project",
+          "message": "Locked to project"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.Y29udGVudF9wZXJtaXNzaW9ucw.allowed-value.c3RyaW5nOkxvY2tlZFRvUHJvamVjdFdpdGhvdXROZXN0ZWQ.display_name": {
-          "source": "Locked To Project Without Nested",
-          "message": "Locked To Project Without Nested"
+          "source": "Locked to project without nested",
+          "message": "Locked to project without nested"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXByb2plY3Q.display_name": {
           "source": "Delete a project",
@@ -884,8 +884,8 @@
           "message": "Filter users by name"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
-          "message": "Site Role"
+          "source": "Site role",
+          "message": "Site role"
         },
         "app.VGFibGVhdQ.action.c2VhcmNoLXVzZXJz.option.c2l0ZV9yb2xl.short_desc": {
           "source": "Filter by site role",
@@ -980,8 +980,8 @@
           "message": "The username for the new user"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
-          "message": "Site Role"
+          "source": "Site role",
+          "message": "Site role"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
           "source": "The site role for the user",
@@ -1020,8 +1020,8 @@
           "message": "Viewer"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
-          "message": "Auth Setting"
+          "source": "Auth setting",
+          "message": "Auth setting"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
           "source": "The authentication setting",
@@ -1096,8 +1096,8 @@
           "message": "The new email address of the user"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.display_name": {
-          "source": "Site Role",
-          "message": "Site Role"
+          "source": "Site role",
+          "message": "Site role"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.c2l0ZV9yb2xl.short_desc": {
           "source": "The user's site role",
@@ -1136,8 +1136,8 @@
           "message": "Viewer"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.display_name": {
-          "source": "Auth Setting",
-          "message": "Auth Setting"
+          "source": "Auth setting",
+          "message": "Auth setting"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.YXV0aF9zZXR0aW5n.short_desc": {
           "source": "The authentication setting",

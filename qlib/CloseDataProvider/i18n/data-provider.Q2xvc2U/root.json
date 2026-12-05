@@ -412,8 +412,8 @@
           "message": "A list of contact objects to create and associate with this lead. Each contact can include `name`, `title`, `emails`, and `phones` fields"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
-          "message": "Email Addresses"
+          "source": "Email addresses",
+          "message": "Email addresses"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.ZW1haWxz.short_desc": {
           "source": "The contact email addresses",
@@ -628,8 +628,8 @@
           "message": "The state or province name or abbreviation"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.display_name": {
-          "source": "Zip Code",
-          "message": "Zip Code"
+          "source": "Zip code",
+          "message": "Zip code"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.emlwY29kZQ.short_desc": {
           "source": "The zip or postal code",
@@ -848,8 +848,8 @@
           "message": "The job title of the contact"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
-          "message": "Email Addresses"
+          "source": "Email addresses",
+          "message": "Email addresses"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
           "source": "The contact email addresses",
@@ -1000,8 +1000,8 @@
           "message": "The new job title of the contact"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
-          "message": "Email Addresses"
+          "source": "Email addresses",
+          "message": "Email addresses"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxz.short_desc": {
           "source": "The contact email addresses",
@@ -1200,8 +1200,8 @@
           "message": "The monetary value of the opportunity in cents (e.g., 10000 = $100.00)"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
           "source": "The value period",
@@ -1260,8 +1260,8 @@
           "message": "The primary contact for this opportunity"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Value Currency",
-          "message": "Value Currency"
+          "source": "Value currency",
+          "message": "Value currency"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfY3VycmVuY3k.short_desc": {
           "source": "The currency code",
@@ -1284,8 +1284,8 @@
           "message": "The user to assign this opportunity to"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.display_name": {
-          "source": "Date Won",
-          "message": "Date Won"
+          "source": "Date won",
+          "message": "Date won"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV93b24.short_desc": {
           "source": "Date the opportunity was won",
@@ -1296,8 +1296,8 @@
           "message": "The date won in YYYY-MM-DD format"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.display_name": {
-          "source": "Date Lost",
-          "message": "Date Lost"
+          "source": "Date lost",
+          "message": "Date lost"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZGF0ZV9sb3N0.short_desc": {
           "source": "Date the opportunity was lost",
@@ -1352,8 +1352,8 @@
           "message": "The new monetary value in cents"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.display_name": {
-          "source": "Value Period",
-          "message": "Value Period"
+          "source": "Value period",
+          "message": "Value period"
         },
         "app.Q2xvc2U.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.dmFsdWVfcGVyaW9k.short_desc": {
           "source": "The value period",
@@ -1452,8 +1452,8 @@
           "message": "Filter opportunities by the lead they belong to"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.display_name": {
-          "source": "Status Type",
-          "message": "Status Type"
+          "source": "Status type",
+          "message": "Status type"
         },
         "app.Q2xvc2U.action.ZmluZC1vcHBvcnR1bml0aWVz.option.c3RhdHVzX3R5cGU.short_desc": {
           "source": "Filter by status type",
@@ -1564,8 +1564,8 @@
           "message": "The lead to associate the task with"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.display_name": {
-          "source": "Task Type",
-          "message": "Task Type"
+          "source": "Task type",
+          "message": "Task type"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.X3R5cGU.short_desc": {
           "source": "The task type",
@@ -1608,8 +1608,8 @@
           "message": "The due date of the task in YYYY-MM-DD format"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
           "source": "The user to assign the task to",
@@ -1640,8 +1640,8 @@
           "message": "The task to update"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRfdG8.short_desc": {
           "source": "The user to assign the task to",
@@ -1664,8 +1664,8 @@
           "message": "The new due date in YYYY-MM-DD format"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
-          "message": "Is Complete"
+          "source": "Is complete",
+          "message": "Is complete"
         },
         "app.Q2xvc2U.action.dXBkYXRlLXRhc2s.option.aXNfY29tcGxldGU.short_desc": {
           "source": "Whether the task is complete",
@@ -1740,8 +1740,8 @@
           "message": "Filter tasks by the lead they are associated with"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.display_name": {
-          "source": "Task Type",
-          "message": "Task Type"
+          "source": "Task type",
+          "message": "Task type"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.X3R5cGU.short_desc": {
           "source": "Task type filter",
@@ -1760,8 +1760,8 @@
           "message": "Outgoing call task"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.display_name": {
-          "source": "Is Complete",
-          "message": "Is Complete"
+          "source": "Is complete",
+          "message": "Is complete"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.aXNfY29tcGxldGU.short_desc": {
           "source": "Filter by completion status",
@@ -1772,8 +1772,8 @@
           "message": "Filter tasks by completion status"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.display_name": {
-          "source": "Assigned To",
-          "message": "Assigned To"
+          "source": "Assigned to",
+          "message": "Assigned to"
         },
         "app.Q2xvc2U.action.ZmluZC10YXNrcw.option.YXNzaWduZWRfdG8.short_desc": {
           "source": "Filter by assigned user",
@@ -1868,8 +1868,8 @@
           "message": "Call duration in seconds"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.display_name": {
-          "source": "Phone Number",
-          "message": "Phone Number"
+          "source": "Phone number",
+          "message": "Phone number"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNhbGw.option.cGhvbmU.short_desc": {
           "source": "The phone number",
@@ -2160,8 +2160,8 @@
           "message": "The subject line of the email"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWVtYWls.option.Ym9keV90ZXh0.short_desc": {
           "source": "Email body as plain text",
@@ -2664,8 +2664,8 @@
           "message": "The lead to associate the SMS with"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.display_name": {
-          "source": "Local Phone",
-          "message": "Local Phone"
+          "source": "Local phone",
+          "message": "Local phone"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.bG9jYWxfcGhvbmU.short_desc": {
           "source": "Local phone number",
@@ -2676,8 +2676,8 @@
           "message": "The local phone number to send the SMS from"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.display_name": {
-          "source": "Remote Phone",
-          "message": "Remote Phone"
+          "source": "Remote phone",
+          "message": "Remote phone"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLXNtcw.option.cmVtb3RlX3Bob25l.short_desc": {
           "source": "Remote phone number",

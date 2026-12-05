@@ -31,13 +31,13 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Instantly data providers
         const BaseConstructorOptions = {
             "instantlyrestclient": <DataProviderOptionInfo>{
-                "display_name": "Instantly REST Client",
+                "display_name": "Instantly REST client",
                 "short_desc": "The InstantlyRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("InstantlyRestClient::InstantlyRestClientIo")),
                 "desc": "The `InstantlyRestClientIo` object to use for API calls",
             },
             "instantlyrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Instantly REST Client Options",
+                "display_name": "Instantly REST client options",
                 "short_desc": "Options for creating an InstantlyRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an `InstantlyRestClientIo` object if one is not provided "

@@ -148,7 +148,7 @@
           "message": "Шлях URI"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Аргументи запиту"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -956,7 +956,7 @@
           "message": "URL-адреса токена для потоків OAuth2; ігнорується для входів, якщо встановлено параметр `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "Використовувати базову автентифікацію для токена OAuth2?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Тип `token` для використання в заголовку `Authorization`; ігнорується, якщо параметр `token` не встановлено"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenApi 3 schema",
           "message": "Схема OpenApi 3"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.short_desc": {

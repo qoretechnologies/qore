@@ -45,7 +45,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
             },
             "excludePaths": {
-                "display_name": "Exclude Paths",
+                "display_name": "Exclude paths",
                 "short_desc": "URL pathname regex patterns to exclude",
                 "desc": "List of URL pathname regex patterns; matching URLs are excluded "
                     "from the crawl (e.g., `^/admin/.*`, `\\.pdf$`)",
@@ -53,7 +53,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "example_value": ("^/admin/.*", "\\.pdf$"),
             },
             "includePaths": {
-                "display_name": "Include Paths",
+                "display_name": "Include paths",
                 "short_desc": "URL pathname regex patterns to include",
                 "desc": "List of URL pathname regex patterns; only matching URLs are "
                     "crawled (e.g., `^/blog/.*`, `^/docs/.*`)",
@@ -61,7 +61,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "example_value": ("^/blog/.*",),
             },
             "maxDiscoveryDepth": {
-                "display_name": "Max Discovery Depth",
+                "display_name": "Max discovery depth",
                 "short_desc": "Maximum link depth to follow",
                 "desc": "Maximum depth of links to follow from the starting URL",
                 "type": SoftIntOrNothingType,
@@ -84,13 +84,13 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 ),
             },
             "ignoreQueryParameters": {
-                "display_name": "Ignore Query Parameters",
+                "display_name": "Ignore query parameters",
                 "short_desc": "Ignore URL query parameters",
                 "desc": "If `True`, URLs with different query parameters are treated as the same page",
                 "type": SoftBoolOrNothingType,
             },
             "deduplicateSimilarURLs": {
-                "display_name": "Deduplicate Similar URLs",
+                "display_name": "Deduplicate similar URLs",
                 "short_desc": "Treat URL variants as duplicates",
                 "desc": "If `True`, URL variants (`www.`/non-`www.`, `http`/`https`, trailing "
                     "slashes, `index.html`) are normalized and treated as duplicates. "
@@ -98,19 +98,19 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "crawlEntireDomain": {
-                "display_name": "Crawl Entire Domain",
+                "display_name": "Crawl entire domain",
                 "short_desc": "Crawl the entire domain",
                 "desc": "If `True`, the entire domain is crawled, including all subdomains",
                 "type": SoftBoolOrNothingType,
             },
             "allowExternalLinks": {
-                "display_name": "Allow External Links",
+                "display_name": "Allow external links",
                 "short_desc": "Follow external links",
                 "desc": "If `True`, links to external domains are followed",
                 "type": SoftBoolOrNothingType,
             },
             "allowSubdomains": {
-                "display_name": "Allow Subdomains",
+                "display_name": "Allow subdomains",
                 "short_desc": "Allow subdomain crawling",
                 "desc": "If `True`, subdomains of the starting URL are included in crawling",
                 "type": SoftBoolOrNothingType,
@@ -122,7 +122,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "maxConcurrency": {
-                "display_name": "Max Concurrency",
+                "display_name": "Max concurrency",
                 "short_desc": "Maximum concurrent requests",
                 "desc": "Maximum number of concurrent requests during crawling",
                 "type": SoftIntOrNothingType,
@@ -134,7 +134,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": new FirecrawlWebhookDataType(AutoHashOrNothingType),
             },
             "regexOnFullURL": {
-                "display_name": "Regex on Full URL",
+                "display_name": "Regex on full URL",
                 "short_desc": "Match patterns against full URL",
                 "desc": "If `True`, `includePaths` and `excludePaths` patterns are matched "
                     "against the full URL including query parameters. If `False` (default), "
@@ -142,7 +142,7 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "scrapeOptions": {
-                "display_name": "Scrape Options",
+                "display_name": "Scrape options",
                 "short_desc": "Options for scraping each page",
                 "desc": "Options applied when scraping each crawled page, such as `formats`, "
                     "`onlyMainContent`, `includeTags`, `excludeTags`",
@@ -156,14 +156,14 @@ public class FirecrawlCrawlRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "robotsUserAgent": {
-                "display_name": "robots.txt User Agent",
+                "display_name": "robots.txt user agent",
                 "short_desc": "User-agent for robots.txt evaluation",
                 "desc": "User-agent string used when evaluating `robots.txt` rules. "
                     "Enterprise feature — contact Firecrawl support to enable",
                 "type": StringOrNothingType,
             },
             "zeroDataRetention": {
-                "display_name": "Zero Data Retention",
+                "display_name": "Zero data retention",
                 "short_desc": "Disable Firecrawl-side data retention",
                 "desc": "If `True`, Firecrawl does not retain any crawl data on its "
                     "servers after returning the response. Enterprise feature — contact "

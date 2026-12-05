@@ -56,13 +56,13 @@ public class TableauUpdateDatasourceRequestDataType inherits HashDataType {
             },
             "is_certified": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Certified",
+                "display_name": "Is certified",
                 "short_desc": "Whether the datasource is certified",
                 "desc": "Whether the datasource is certified",
             },
             "certification_note": {
                 "type": StringOrNothingType,
-                "display_name": "Certification Note",
+                "display_name": "Certification note",
                 "short_desc": "The certification note",
                 "desc": "A note about the datasource certification",
                 "example_value": "Verified by the data team",

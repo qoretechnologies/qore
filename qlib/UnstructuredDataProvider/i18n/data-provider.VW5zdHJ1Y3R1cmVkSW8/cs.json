@@ -352,7 +352,7 @@
           "message": "Odešle dokument službě [Unstructured.io](https://unstructured.io) a vrátí jej jako seznam typovaných prvků — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` a dalších — z nichž každý má vlastní metadata.\n\nToto je akce určená pro **PDF, dokumenty Office, obrázky a e-maily** a pro každý další formát, který Unstructured podporuje; pro obsah, který už je textem, použijte `partition-text`.\n\n**Typické použití**:\n- Převod archivu dokumentů na záznamy, které dokáže indexovat RAG pipeline, přičemž `chunking_strategy` rovnou vytváří části vhodné velikosti pro vyhledávání\n- Získání tabulek ze zpráv jako HTML pomocí `pdf_infer_table_structure`\n- Čtení skenů a fotografií pomocí strategií `ocr_only` nebo `hi_res`\n\nDokument zadejte buď přímo jako `file_data`, nebo pomocí `file_path`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -420,19 +420,19 @@
           "message": "Rychlé"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "Vysoké rozlišení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "Pouze OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "Pouze detekce objektů"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "Vizuálně-jazykový model"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -448,7 +448,7 @@
           "message": "Typ MIME obsahu dokumentu ve tvaru `type/subtype`.\n\nUnstructured podle něj rozhoduje, jak vstup analyzovat, takže je důležitý pro každý textový formát, který nese strukturu.  Obsah odeslaný jako `text/plain` se na značky neanalyzuje: HTML se vrátí jako jediný prvek obsahující nezpracované značky a Markdown si ponechá znaky `#` a `-` v textu prvku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "Strategie dělení na části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -464,15 +464,15 @@
           "message": "Základní"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "Podle názvu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "Podle stránky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "Podle podobnosti"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bGFuZ3VhZ2Vz.display_name": {
@@ -500,7 +500,7 @@
           "message": "Je-li `True`, každý prvek obsahuje svůj ohraničující obdélník v `metadata.coordinates`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "Typy obrazových bloků k extrakci"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Typy prvků, které se extrahují jako obrázky a vracejí zakódované v base64 v `metadata.image_base64`.\n\nSlouží k tomu, aby se vedle textu zachovaly obrázky a tabulky, jejichž význam žádná textová extrakce neobnoví — grafy, schémata, naskenované tabulky."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "Zahrnout předěly stránek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Je-li `True`, na každém předělu stránky se vygeneruje prvek `PageBreak`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "Číslo první stránky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Číslo stránky, které se přiřadí první stránce odeslaného dokumentu.  Nastavte je, pokud odesíláte výřez většího dokumentu, aby `metadata.page_number` zůstalo správné."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "Jedinečná ID prvků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Je-li `True`, každý prvek dostane UUID.  Ve výchozím stavu je ID hash textu prvku, takže shodný text dává shodná ID."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "Odvodit strukturu tabulek v PDF"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Je-li `True` (výchozí hodnota API), prvky `Table` z PDF nesou v `metadata.text_as_html` vykreslení tabulky v HTML.  Vyžaduje strategii `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "Přeskočit odvození tabulek pro"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Typy dokumentů, u nichž se extrakce tabulek přeskočí, například `pdf`, `jpg` nebo `heic`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "Název modelu pro vysoké rozlišení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Název modelu pro odvození rozvržení, který se použije, když je `strategy` rovno `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "Poskytovatel VLM"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -624,7 +624,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "Model VLM"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Vizuálně-jazykový model, který se použije, když je `strategy` rovno `vlm`; musí být dostupný u `vlm_model_provider`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "Zachovat značky XML"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Je-li `True`, značky XML se v extrahovaném textu zachovají místo odstranění."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "Zahrnout poznámky ke snímkům"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Je-li `True` (výchozí hodnota API), poznámky přednášejícího v dokumentech PPTX se rozdělují spolu se snímky."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "Kódování textu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Kódování znaků použité k dekódování textu dokumentu; výchozí je `utf-8`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "Maximální velikost části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Pevný maximální počet znaků v části; větší prvek se rozdělí.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "Měkká velikost části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Měkké maximum: část se uzavře, jakmile dosáhne této délky, aniž by se rozdělil prvek, který hranici překračuje.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "Sloučit pod N znaků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Po sobě jdoucí části se slučují, dokud nedosáhnou této délky, aby se krátký oddíl nestal samostatnou částí.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "Překryv částí"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Počet znaků převzatých z konce jedné části a předřazených části následující, aby se na hranici částí neztratil kontext.  Ve výchozím stavu se to týká pouze částí vzniklých rozdělením nadměrného prvku; viz `overlap_all`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "Překrývat všechny části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Je-li `True`, `overlap` se uplatní mezi každou dvojicí sousedních částí, nejen u těch, které vznikly rozdělením nadměrného prvku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "Oddíly přes více stránek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Je-li `True` (výchozí hodnota API), část se může rozprostírat přes více než jednu stránku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "Zahrnout původní prvky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Je-li `True` (výchozí hodnota API), každá část nese v `metadata.orig_elements` prvky, z nichž byla sestavena."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "Práh podobnosti"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Hodnota mezi `0.0` a `1.0` udávající minimální podobnost, kterou musí dva prvky mít, aby se dostaly do téže části.  Uplatní se pouze tehdy, je-li `chunking_strategy` rovno `by_similarity`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "Přeskočit dělení tabulek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -836,19 +836,19 @@
           "message": "Rychlá"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "Vysoké rozlišení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "Pouze OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "Pouze detekce objektů"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "Vizuálně-jazykový model"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
@@ -864,7 +864,7 @@
           "message": "Typ MIME obsahu dokumentu ve tvaru `type/subtype`.\n\nUnstructured podle něj rozhoduje, jak vstup analyzovat, takže je důležitý pro každý textový formát, který nese strukturu.  Obsah odeslaný jako `text/plain` se na značky neanalyzuje: HTML se vrátí jako jediný prvek obsahující nezpracované značky a Markdown si ponechá znaky `#` a `-` v textu prvku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "Strategie dělení na bloky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -880,15 +880,15 @@
           "message": "Základní"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "Podle názvu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "Podle stránky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "Podle podobnosti"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bGFuZ3VhZ2Vz.display_name": {
@@ -916,7 +916,7 @@
           "message": "Je-li `True`, každý prvek obsahuje svůj ohraničující obdélník v `metadata.coordinates`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "Typy obrazových bloků k extrakci"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Typy prvků, které se extrahují jako obrázky a vracejí zakódované v base64 v `metadata.image_base64`.\n\nSlouží k tomu, aby se vedle textu zachovaly obrázky a tabulky, jejichž význam žádná textová extrakce neobnoví — grafy, schémata, naskenované tabulky."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "Zahrnout předěly stránek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Je-li `True`, na každém předělu stránky se vygeneruje prvek `PageBreak`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "Číslo první stránky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Číslo stránky, které se přiřadí první stránce odeslaného dokumentu.  Nastavte je, pokud odesíláte výřez většího dokumentu, aby `metadata.page_number` zůstalo správné."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "Jedinečná ID prvků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Je-li `True`, každý prvek dostane UUID.  Ve výchozím stavu je ID hash textu prvku, takže shodný text dává shodná ID."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "Odvodit strukturu tabulek v PDF"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Je-li `True` (výchozí hodnota API), prvky `Table` z PDF nesou v `metadata.text_as_html` vykreslení tabulky v HTML.  Vyžaduje strategii `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "Přeskočit odvození tabulek pro"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Typy dokumentů, u nichž se extrakce tabulek přeskočí, například `pdf`, `jpg` nebo `heic`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "Název modelu pro vysoké rozlišení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Název modelu pro odvození rozvržení, který se použije, když je `strategy` rovno `hi_res`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "Poskytovatel VLM"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "Model VLM"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Vizuálně-jazykový model, který se použije, když je `strategy` rovno `vlm`; musí být dostupný u `vlm_model_provider`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "Zachovat značky XML"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "Je-li `True`, značky XML se v extrahovaném textu zachovají místo odstranění."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "Zahrnout poznámky ke snímkům"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "Je-li `True` (výchozí hodnota API), poznámky přednášejícího v dokumentech PPTX se rozdělují spolu se snímky."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "Kódování textu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Kódování znaků použité k dekódování textu dokumentu; výchozí je `utf-8`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "Maximální velikost části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Pevný maximální počet znaků v části; větší prvek se rozdělí.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "Měkká velikost části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Měkké maximum: část se uzavře, jakmile dosáhne této délky, aniž by se rozdělil prvek, který hranici překračuje.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "Sloučit pod N znaků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Po sobě jdoucí části se slučují, dokud nedosáhnou této délky, aby se krátký oddíl nestal samostatnou částí.  Uplatní se pouze tehdy, je-li nastavena `chunking_strategy`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "Překryv částí"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Počet znaků převzatých z konce jedné části a předřazených části následující, aby se na hranici částí neztratil kontext.  Ve výchozím stavu se to týká pouze částí vzniklých rozdělením nadměrného prvku; viz `overlap_all`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "Překrývat všechny části"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Je-li `True`, `overlap` se uplatní mezi každou dvojicí sousedních částí, nejen u těch, které vznikly rozdělením nadměrného prvku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "Oddíly přes více stránek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Je-li `True` (výchozí hodnota API), část se může rozprostírat přes více než jednu stránku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "Zahrnout původní prvky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Je-li `True` (výchozí hodnota API), každá část nese v `metadata.orig_elements` prvky, z nichž byla sestavena."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "Práh podobnosti"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Hodnota mezi `0.0` a `1.0` udávající minimální podobnost, kterou musí dva prvky mít, aby se dostaly do téže části.  Uplatní se pouze tehdy, je-li `chunking_strategy` rovno `by_similarity`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "Přeskočit dělení tabulek"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Neaktivní"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "Vrátit pouze workflow, která čtou z tohoto zdrojového konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Vrátit pouze workflow, která zapisují do tohoto cílového konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Vytvořeno od"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Počet workflow vrácených na stránku"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Node Configuration ID",
+          "source": "Node configuration ID",
           "message": "ID konfigurace uzlu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Vrátí pouze pracovní postupy používající tuto konfiguraci uzlu.\n\nUnstructured nezveřejňuje žádný seznam konfigurací uzlů, takže tato hodnota musí pocházet z pracovního postupu, který ji už používá – z `workflow_nodes` pracovního postupu vráceného akcí **Get Workflow**."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.display_name": {
-          "source": "Only Deleted",
+          "source": "Only deleted",
           "message": "Pouze smazaná"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Název workflow"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "Typ workflow"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Vlastní"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Konektor, ze kterého se čtou dokumenty"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Jak často se workflow spouští samo.  Nechte nevyplněné pro workflow, které se spustí jen tehdy, když je spuštěno výslovně."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDE1IG1pbnV0ZXM.display_name": {
-          "source": "Every 15 Minutes",
+          "source": "Every 15 minutes",
           "message": "Každých 15 minut"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IGhvdXI.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "Každou hodinu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDYgaG91cnM.display_name": {
-          "source": "Every 6 Hours",
+          "source": "Every 6 hours",
           "message": "Každých 6 hodin"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmRhaWx5.display_name": {
@@ -1604,7 +1604,7 @@
           "message": "Šablona workflow, ze které se má vycházet"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.display_name": {
-          "source": "Processing Nodes",
+          "source": "Processing nodes",
           "message": "Zpracovatelské uzly"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Typ"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.display_name": {
-          "source": "Reprocess All",
+          "source": "Reprocess all",
           "message": "Zpracovat vše znovu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Znovu zpracovat dokumenty, které již byly zpracovány"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabilní klíč"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Název"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "Konektor, ze kterého se čtou dokumenty"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Konektor, do kterého se zapisují výsledky"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "Typ workflow"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Workflow, které se má spustit"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.display_name": {
-          "source": "Input Files",
+          "source": "Input files",
           "message": "Vstupní soubory"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Naplánováno"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "Probíhá"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
@@ -2004,7 +2004,7 @@
           "message": "Úloha, která soubor vytvořila"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.display_name": {
-          "source": "Output File",
+          "source": "Output file",
           "message": "Výstupní soubor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "Výstupní soubor ke stažení; seznam pochází z `output_node_files` vybrané úlohy."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.display_name": {
-          "source": "Processing Node",
+          "source": "Processing node",
           "message": "Zpracovatelský uzel"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Vypíše zdrojové konektory, volitelně zúžené na jeden typ konektoru.\n\nZdrojový konektor je místo, ze kterého workflow čte dokumenty."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Typ konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -2196,7 +2196,7 @@
           "message": "Vrátí jeden zdrojový konektor a jeho konfiguraci.  Tajné údaje v konfiguraci se vracejí skryté."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Název konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Typ konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -3068,7 +3068,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabilní klíč"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "Aktualizuje konfiguraci zdrojového konektoru.  Typ konektoru změnit nelze; vytvořte místo toho nový konektor."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "Smaže zdrojový konektor.  Workflow, které jej stále používá, při dalším běhu selže."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Požádá Unstructured, aby se pokusil připojit ke zdroji a oznámil, zda přihlašovací údaje a umístění fungují.  Kontrola běží asynchronně; výsledek přečtěte pomocí **Get Source Connector Check**."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Vrátí nejnovější kontrolu připojení konektoru s jejím stavem a případnou hlášenou chybou."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "Zdrojový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "Vypíše cílové konektory, volitelně zúžené na jeden typ konektoru.\n\nCílový konektor je místo, kam workflow zapisuje zpracovaný výstup – obvykle vektorové úložiště pro vyhledávání."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Typ konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4032,7 +4032,7 @@
           "message": "Vrátí jeden cílový konektor a jeho konfiguraci.  Tajné údaje v konfiguraci se vracejí skryté."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "Název konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Typ konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.short_desc": {
@@ -4116,7 +4116,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4816,7 +4816,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "Stabilní klíč"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "Aktualizuje konfiguraci cílového konektoru.  Typ konektoru změnit nelze; vytvořte místo toho nový konektor."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "Smaže cílový konektor.  Workflow, které jej stále používá, při dalším běhu selže."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5500,7 +5500,7 @@
           "message": "Požádá Unstructured, aby se pokusil připojit k cíli a oznámil, zda přihlašovací údaje a umístění fungují.  Kontrola běží asynchronně; výsledek přečtěte pomocí **Get Destination Connector Check**."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "Vrátí nejnovější kontrolu připojení konektoru s jejím stavem a případnou hlášenou chybou."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "Cílový konektor"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "Vypíše kanály oznámení jednoho druhu.  Kanál je místo, kam Unstructured posílá oznámení o úlohách: URL webhooku nebo e-mailová adresa."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "Typ kanálu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "Typy událostí k odběru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Tajný klíč pro podepisování"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "Kanál, který se má aktualizovat"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "Typ kanálu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "Popis kanálu, až 255 znaků."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Typy událostí"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.short_desc": {
@@ -5832,27 +5832,27 @@
           "message": "Události úloh, o kterých je tento kanál informován; je vyžadována alespoň jedna."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zY2hlZHVsZWQ.display_name": {
-          "source": "Job Scheduled",
+          "source": "Job scheduled",
           "message": "Úloha naplánována"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5pbl9wcm9ncmVzcw.display_name": {
-          "source": "Job In Progress",
+          "source": "Job in progress",
           "message": "Úloha probíhá"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5wcm9ncmVzcw.display_name": {
-          "source": "Job Progress",
+          "source": "Job progress",
           "message": "Průběh úlohy"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5jb21wbGV0ZWQ.display_name": {
-          "source": "Job Completed",
+          "source": "Job completed",
           "message": "Úloha dokončena"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zdG9wcGVk.display_name": {
-          "source": "Job Stopped",
+          "source": "Job stopped",
           "message": "Úloha zastavena"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5mYWlsZWQ.display_name": {
-          "source": "Job Failed",
+          "source": "Job failed",
           "message": "Úloha selhala"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW5hYmxlZA.display_name": {
@@ -5880,7 +5880,7 @@
           "message": "Kam se odesílají oznámení webhooku.  Vyžaduje se HTTPS."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Podpisové tajemství"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.short_desc": {
@@ -5892,7 +5892,7 @@
           "message": "Tajemství, kterým Unstructured podepisuje data webhooku, 24 až 75 bajtů.  Odesláním prázdného řetězce odstraníte již nastavené tajemství."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.display_name": {
-          "source": "Email Settings",
+          "source": "Email settings",
           "message": "Nastavení e-mailu"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "Kanál, který se má ověřit"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.display_name": {
-          "source": "Verification Code",
+          "source": "Verification code",
           "message": "Ověřovací kód"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "Vypíše konfigurační pole, která daný typ konektoru přijímá, aby bylo možné konektor vytvořit bez hádání obsahu jeho hashe `config`.\n\nUnstructured typuje konfiguraci konektoru jako sjednocení jednoho schématu na každý typ konektoru — zdroj S3 vyžaduje URL bucketu a přihlašovací údaje, zdroj Confluence URL webu a API token — takže neexistuje jediný seznam polí, který by šlo zobrazit, dokud není typ znám.\n\nTato akce odpovídá z popisu API dodaného s tímto modulem a neposílá do Unstructured žádný požadavek."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "Typ konektoru"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {

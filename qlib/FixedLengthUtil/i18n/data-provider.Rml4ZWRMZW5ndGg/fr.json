@@ -28,7 +28,7 @@
           "message": "Lire les données d'un fichier à longueur fixe à partir d'un emplacement de fichier spécifique"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "Input Location",
+          "source": "Input location",
           "message": "Emplacement d'entrée"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Descriptions des enregistrements"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Le hash de spécification des enregistrements à longueur fixe"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input Stream",
+          "source": "Input stream",
           "message": "Flux d'entrée"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Le format de date par défaut pour l'analyse des champs `date` ; consultez [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) pour plus d'informations sur cette option (ex. : `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
+          "source": "Input character encoding",
           "message": "Encodage de caractères d'entrée"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Encodage des caractères pour le fichier d'entrée (et les données de sortie)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Erreurs d'encodage"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Ce que donne un texte d'entrée qui n'est pas valide dans son encodage de caractères : `raise` (la valeur par défaut) lève une erreur `INVALID-ENCODING`, `latin1` lit le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, et `keep` le conserve dans l'encodage d'entrée sans vérification"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Lever une erreur"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -116,7 +116,7 @@
           "message": "Lire le texte non valide (une ligne entière, pour les données lues par ligne) en `ISO-8859-1`, avec ses octets"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Conserver sans vérification"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -124,7 +124,7 @@
           "message": "Conserver le texte dans l'encodage d'entrée tel qu'il a été lu, sans vérification"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW9s.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Le ou les caractères de fin de ligne ; s'ils ne sont pas spécifiés, les caractères de fin de ligne seront détectés automatiquement"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
+          "source": "Ignore empty lines",
           "message": "Ignorer les lignes vides"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Le format par défaut pour les champs `int`, `float` et `number` sous forme d'une chaîne indiquant le caractère séparateur des milliers suivi du caractère séparateur décimal (ex. : `.,` pour les nombres au format européen continental)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
+          "source": "Timezone region",
           "message": "Région du fuseau horaire"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Écrire les données d'un fichier à longueur fixe vers un emplacement de fichier spécifique"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output Path",
+          "source": "Output path",
           "message": "Chemin de sortie"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
-          "source": "Record Descriptions",
+          "source": "Record descriptions",
           "message": "Descriptions des enregistrements"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Le hash de spécification des enregistrements à longueur fixe"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
+          "source": "Output stream",
           "message": "Flux de sortie"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Le masque par défaut pour le formatage de sortie des valeurs `date` ; consultez [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) pour plus d'informations"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Encodage de caractères"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -244,7 +244,7 @@
           "message": "L'encodage des caractères en sortie pour les données"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
+          "source": "End of line chars",
           "message": "Caractères de fin de ligne"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW9s.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Caractères de fin de ligne ou d'enregistrement ; par défaut selon la plateforme"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.display_name": {
-          "source": "File Flags",
+          "source": "File flags",
           "message": "Indicateurs de fichier"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZmlsZV9mbGFncw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Indicateurs d'ouverture de fichier supplémentaires pour l'écriture ; `O_WRONLY | O_CREAT` est utilisé par défaut ; utilisez `O_EXCL` pour vous assurer de ne pas écraser la cible, `O_TRUNC` pour remplacer tout fichier existant ou `O_APPEND` pour ajouter à un fichier existant"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
+          "source": "Output number format",
           "message": "Format numérique de sortie"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Le format de sortie par défaut pour les champs `int`, `float` et `number` ; il s'agit d'une chaîne de format numérique comportant 1 à 3 champs comme suit : *<séparateur_milliers>*[*<séparateur_décimal>*[*<décimales>*]] ; ex. : `\".,3\"` (= `.` pour le séparateur de milliers, `,` pour le séparateur décimal, et 3 chiffres après la virgule)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.display_name": {
-          "source": "Truncate Long Fields",
+          "source": "Truncate long fields",
           "message": "Tronquer les champs longs"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dHJ1bmNhdGU.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Détermine s'il faut tronquer la valeur d'un champ de sortie si elle dépasse sa `length` spécifiée ; la valeur par défaut est `false`"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.display_name": {
-          "source": "Convert Tabs to Spaces",
+          "source": "Convert tabs to spaces",
           "message": "Convertir les tabulations en espaces"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.dGFiMnNwYWNl.short_desc": {

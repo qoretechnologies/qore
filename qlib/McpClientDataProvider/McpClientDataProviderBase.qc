@@ -30,13 +30,13 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "mcp": <DataProviderOptionInfo>{
-                "display_name": "MCP Client",
+                "display_name": "MCP client",
                 "short_desc": "The MCP client object",
                 "type": AbstractDataProviderType::get(new Type("McpClient")),
                 "desc": "The MCP client object to use for API calls",
             },
             "mcpconnection": <DataProviderOptionInfo>{
-                "display_name": "MCP Connection",
+                "display_name": "MCP connection",
                 "short_desc": "The name of the MCP connection",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The name of the MCP connection to use",

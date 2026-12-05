@@ -31,7 +31,7 @@ public class InsightlyProductDataType inherits HashDataType {
                 "desc": "A description of the product",
             },
             "PRODUCT_FAMILY": {
-                "type": SoftStringOrNothingType, "display_name": "Product Family",
+                "type": SoftStringOrNothingType, "display_name": "Product family",
                 "short_desc": "Product family name",
                 "desc": "The product family this product belongs to",
             },
@@ -46,14 +46,14 @@ public class InsightlyProductDataType inherits HashDataType {
                 "desc": "The ISO 4217 currency code for the product",
             },
             "DEFAULT_PRICE": {
-                "type": SoftFloatOrNothingType, "display_name": "Default Price",
+                "type": SoftFloatOrNothingType, "display_name": "Default price",
                 "short_desc": "The default price",
                 "desc": "The default price of the product",
             },
             "PRODUCT_PRICEBOOKS": {
                 "type": new ListDataType("InsightlyProdRespPricebookList",
                     new InsightlyProductPricebookDataType(), True),
-                "display_name": "Product Pricebooks",
+                "display_name": "Product pricebooks",
                 "short_desc": "Pricebook entries",
                 "desc": "A list of pricebook entries for the product",
             },
@@ -70,7 +70,7 @@ public class InsightlyProductDataType inherits HashDataType {
                 "desc": "The UTC timestamp when the product was created",
             },
             "DATE_UPDATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Updated",
+                "type": SoftDateOrNothingType, "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the product was last updated",
             },
@@ -106,7 +106,7 @@ public class InsightlyCreateProductRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "PRODUCT_FAMILY": {
-                "type": SoftStringOrNothingType, "display_name": "Product Family",
+                "type": SoftStringOrNothingType, "display_name": "Product family",
                 "short_desc": "Product family name",
                 "desc": "The product family this product belongs to",
             },
@@ -116,7 +116,7 @@ public class InsightlyCreateProductRequestDataType inherits HashDataType {
                 "desc": "The ISO 4217 currency code (e.g., `USD`)",
             },
             "DEFAULT_PRICE": {
-                "type": SoftFloatOrNothingType, "display_name": "Default Price",
+                "type": SoftFloatOrNothingType, "display_name": "Default price",
                 "short_desc": "The default price",
                 "desc": "The default price of the product",
                 "preselected": True,
@@ -124,7 +124,7 @@ public class InsightlyCreateProductRequestDataType inherits HashDataType {
             "PRODUCT_PRICEBOOKS": {
                 "type": new ListDataType("InsightlyProductPricebookList",
                     new InsightlyProductPricebookDataType(), True),
-                "display_name": "Product Pricebooks",
+                "display_name": "Product pricebooks",
                 "short_desc": "Pricebook entries",
                 "desc": "A list of pricebook entries for the product",
             },

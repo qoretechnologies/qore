@@ -364,8 +364,8 @@
           "message": "List of texts to convert into embedding vectors.\n\n**Example**: `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
-          "message": "Return Dense Vectors"
+          "source": "Return dense vectors",
+          "message": "Return dense vectors"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
           "source": "Whether to return dense vectors",
@@ -376,8 +376,8 @@
           "message": "If `True` (the default), the response includes a `dense` array with one float vector per input text.  Set to `False` only if you want sparse vectors exclusively."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
-          "message": "Return Sparse Vectors"
+          "source": "Return sparse vectors",
+          "message": "Return sparse vectors"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {
           "source": "Whether to return sparse vectors for hybrid retrieval",

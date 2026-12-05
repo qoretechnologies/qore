@@ -65,26 +65,26 @@ public class StabilityAiGenerateImageRequestDataType inherits HashDataType {
                 ),
             },
             "aspect_ratio": {
-                "display_name": "Aspect Ratio",
+                "display_name": "Aspect ratio",
                 "short_desc": "Output aspect ratio",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Output aspect ratio.  Common values: `1:1` (square), "
                     "`16:9` (landscape video), `9:16` (portrait video), `5:4`, "
                     "`4:5`, `21:9` (cinemascope).",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "1:1",   "display_name": "1:1 (Square)"},
-                    <AllowedValueInfo>{"value": "16:9",  "display_name": "16:9 (Landscape Video)"},
-                    <AllowedValueInfo>{"value": "9:16",  "display_name": "9:16 (Portrait Video)"},
-                    <AllowedValueInfo>{"value": "5:4",   "display_name": "5:4 (Standard)"},
-                    <AllowedValueInfo>{"value": "4:5",   "display_name": "4:5 (Portrait)"},
+                    <AllowedValueInfo>{"value": "1:1",   "display_name": "1:1 (square)"},
+                    <AllowedValueInfo>{"value": "16:9",  "display_name": "16:9 (landscape video)"},
+                    <AllowedValueInfo>{"value": "9:16",  "display_name": "9:16 (portrait video)"},
+                    <AllowedValueInfo>{"value": "5:4",   "display_name": "5:4 (standard)"},
+                    <AllowedValueInfo>{"value": "4:5",   "display_name": "4:5 (portrait)"},
                     <AllowedValueInfo>{"value": "21:9",  "display_name": "21:9 (Cinemascope)"},
-                    <AllowedValueInfo>{"value": "9:21",  "display_name": "9:21 (Tall Cinemascope)"},
-                    <AllowedValueInfo>{"value": "2:3",   "display_name": "2:3 (Tall Portrait)"},
-                    <AllowedValueInfo>{"value": "3:2",   "display_name": "3:2 (Wide Landscape)"},
+                    <AllowedValueInfo>{"value": "9:21",  "display_name": "9:21 (tall Cinemascope)"},
+                    <AllowedValueInfo>{"value": "2:3",   "display_name": "2:3 (tall portrait)"},
+                    <AllowedValueInfo>{"value": "3:2",   "display_name": "3:2 (wide landscape)"},
                 ),
             },
             "negative_prompt": {
-                "display_name": "Negative Prompt",
+                "display_name": "Negative prompt",
                 "short_desc": "What you don't want in the image",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Text describing what to avoid in the image — e.g. "
@@ -100,7 +100,7 @@ public class StabilityAiGenerateImageRequestDataType inherits HashDataType {
                     "uses a random seed.",
             },
             "style_preset": {
-                "display_name": "Style Preset",
+                "display_name": "Style preset",
                 "short_desc": "Visual style preset for the generated image",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Apply a documented style preset with Core, Ultra, or SD3.5.",
@@ -108,20 +108,20 @@ public class StabilityAiGenerateImageRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "enhance", "display_name": "Enhanced"},
                     <AllowedValueInfo>{"value": "photographic",       "display_name": "Photographic"},
                     <AllowedValueInfo>{"value": "cinematic",          "display_name": "Cinematic"},
-                    <AllowedValueInfo>{"value": "digital-art",        "display_name": "Digital Art"},
+                    <AllowedValueInfo>{"value": "digital-art",        "display_name": "Digital art"},
                     <AllowedValueInfo>{"value": "anime",              "display_name": "Anime"},
-                    <AllowedValueInfo>{"value": "comic-book",         "display_name": "Comic Book"},
-                    <AllowedValueInfo>{"value": "fantasy-art",        "display_name": "Fantasy Art"},
-                    <AllowedValueInfo>{"value": "line-art",           "display_name": "Line Art"},
-                    <AllowedValueInfo>{"value": "analog-film",        "display_name": "Analog Film"},
-                    <AllowedValueInfo>{"value": "neon-punk",          "display_name": "Neon Punk"},
+                    <AllowedValueInfo>{"value": "comic-book",         "display_name": "Comic book"},
+                    <AllowedValueInfo>{"value": "fantasy-art",        "display_name": "Fantasy art"},
+                    <AllowedValueInfo>{"value": "line-art",           "display_name": "Line art"},
+                    <AllowedValueInfo>{"value": "analog-film",        "display_name": "Analog film"},
+                    <AllowedValueInfo>{"value": "neon-punk",          "display_name": "Neon punk"},
                     <AllowedValueInfo>{"value": "isometric",          "display_name": "Isometric"},
-                    <AllowedValueInfo>{"value": "low-poly",           "display_name": "Low Poly"},
+                    <AllowedValueInfo>{"value": "low-poly",           "display_name": "Low poly"},
                     <AllowedValueInfo>{"value": "origami",            "display_name": "Origami"},
-                    <AllowedValueInfo>{"value": "modeling-compound",  "display_name": "Modeling Compound"},
-                    <AllowedValueInfo>{"value": "3d-model",           "display_name": "3D Model"},
-                    <AllowedValueInfo>{"value": "pixel-art",          "display_name": "Pixel Art"},
-                    <AllowedValueInfo>{"value": "tile-texture",       "display_name": "Tile Texture"},
+                    <AllowedValueInfo>{"value": "modeling-compound",  "display_name": "Modeling compound"},
+                    <AllowedValueInfo>{"value": "3d-model",           "display_name": "3D model"},
+                    <AllowedValueInfo>{"value": "pixel-art",          "display_name": "Pixel art"},
+                    <AllowedValueInfo>{"value": "tile-texture",       "display_name": "Tile texture"},
                 ),
             },
         };
@@ -133,7 +133,7 @@ public class StabilityAiGenerateImageRequestDataType inherits HashDataType {
             addField(fields{name}.getRenamedField(name).setAttributes({"depends_on": ("model=sd3",)}));
         }
         addField(fields.representation);
-        addField(fields.model.getRenamedField("sd3_model", "SD3.5 Model")
+        addField(fields.model.getRenamedField("sd3_model", "SD3.5 model")
             .setAttributes({"depends_on": ("model=sd3",)}));
         # Ultra accepts an initial image without SD3's mode selector. Copy fields before changing attributes,
         # so the separately published Ultra and SD3 action forms remain immutable.
@@ -147,7 +147,7 @@ public class StabilityAiGenerateImageResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "image": {
-                "display_name": "Image Bytes",
+                "display_name": "Image bytes",
                 "desc": "Raw image bytes in the requested format.",
                 "type": AbstractDataProviderTypeMap."binary",
             },

@@ -376,7 +376,7 @@
           "message": "Ідентифікатор папки, елементи якої потрібно отримати. Якщо не вказано, виводить елементи з кореня диска"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Пошуковий запит"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Унікальний ідентифікатор елемента для отримання. Вкажіть або `id`, або `path`"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Шлях до елемента"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Створити нову папку в OneDrive, за бажанням у зазначеній батьківській папці"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Назва папки"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Необов’язковий опис папки"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID батьківської папки"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Ідентифікатор батьківської папки. Якщо пропущено, папка створюється в корені диска"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Поведінка в разі конфлікту"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Файл для завантаження в OneDrive, включно з назвою файлу, вмістом і типом MIME. Для файлів розміром понад 4 МБ використовуйте дію `create-upload-session`"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Ім’я файлу"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID батьківської папки"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Назва файлу для завантаження (наприклад, `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID батьківської папки"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Ідентифікатор батьківської папки. Якщо не вказано, файл завантажується в корінь диска"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Поведінка в разі конфлікту"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Унікальний ідентифікатор елемента для оновлення"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Нова назва"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Надає видимий користувачеві опис елемента"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "Ідентифікатор нової батьківської папки"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Унікальний ідентифікатор файлу або папки для копіювання"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Нова назва"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Нова назва для скопійованого елемента. Якщо не вказано, використовується та сама назва, що й в оригіналу"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "Ідентифікатор цільової папки"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Ідентифікатор цільової папки. Якщо пропущено, елемент копіюється в корінь диска"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "Ідентифікатор цільового диска"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Унікальний ідентифікатор цільового диска. Обов’язковий під час копіювання на інший диск"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Поведінка в разі конфлікту"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Унікальний ідентифікатор елемента, для якого створюється посилання спільного доступу"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Тип посилання"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Посилання для вбудовування"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Область дії посилання"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {

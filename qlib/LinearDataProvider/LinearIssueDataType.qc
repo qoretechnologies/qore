@@ -117,7 +117,7 @@ public class LinearIssueDataType inherits HashDataType {
             },
             "parent": {
                 "type": new LinearParentIssueRefDataType(),
-                "display_name": "Parent Issue",
+                "display_name": "Parent issue",
                 "short_desc": "The parent issue",
                 "desc": "The parent issue if this is a sub-issue (id, identifier)",
             },
@@ -216,7 +216,7 @@ public class LinearIssueDataType inherits HashDataType {
             },
             "archivedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Archived At",
+                "display_name": "Archived at",
                 "short_desc": "When the issue was archived",
                 "desc": "The date and time when the issue was archived (if archived)",
             },
@@ -480,7 +480,7 @@ public class LinearIssueUpdateRequestDataType inherits HashDataType {
             },
             "parentId": {
                 "type": StringOrNothingType,
-                "display_name": "Parent Issue",
+                "display_name": "Parent issue",
                 "short_desc": "The parent issue",
                 "desc": "The parent issue ID (to make this a sub-issue)",
                 "example_value": "parent-issue-uuid",

@@ -255,7 +255,7 @@ public class PineconeDataProviderTest inherits QUnit::Test {
         # a value the user picks from a list needs a name, not a raw token
         map assertTrue($1.display_name.val(), $1.value),
             by_id."create-index-for-model".options.metric.allowed_values;
-        assertEq(("Cosine", "Dot Product", "Euclidean"),
+        assertEq(("Cosine", "Dot product", "Euclidean"),
             (map $1.display_name, by_id."create-index-for-model".options.metric.allowed_values));
 
         # "region" is the one value set that does not come from the document: Pinecone declares it as a

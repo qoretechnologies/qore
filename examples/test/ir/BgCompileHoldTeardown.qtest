@@ -1,0 +1,369 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT background compile thread, Program teardown and process exit across threads
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+# the process module bounds the time a child can run; without it, a child that hangs stalls the test until the test
+# runner's limit
+%try-module process
+%define NoProcess
+%endtry
+
+%exec-class BgCompileHoldTeardownTest
+
+#! A background compile hold of the debug build cannot outlive the Program that armed it (issue #8597)
+/** dbg_hold_bg_compile() arms a hold for the next background compile (of a function, if one is named).  A hold that
+    never fired, because the code of the Program that armed it is not compiled or the function named is never
+    compiled, stayed armed: the next compile, of any Program, stopped at it for good, and the teardown that waited for
+    that compile (a Program's, or that of the process) waited for ever.
+
+    The teardown of the Program that armed a hold disarms it, and a teardown that would wait for a compile held by a
+    hold whose Program is gone, or the stop of the compiler at the end of the process, lets the compile go.
+    dbg_cancel_bg_compile_hold() disarms every hold and lets a held compile go.
+
+    Each case runs in a child process, so that a hang fails the case (the child is ended after ChildTimeout) instead of
+    stalling the run.
+*/
+class BgCompileHoldTeardownTest inherits QUnit::Test {
+    public {
+        #! milliseconds to wait for each step of a child
+        const StepTimeout = 60000;
+
+        #! the longest that a child can run; a child that hangs fails its case
+        const ChildTimeout = 120s;
+
+        #! the execution modes of the child Programs whose code is compiled
+        const Modes = ("tiered", "jit");
+
+        #! the hold points at which a teardown waits for the compile held there
+        const OrphanPoints = ("lowering", "install", "finish");
+
+        #! the execution modes of the Programs that arm a hold that cannot fire in them
+        const ArmModes = ("ast", "ir");
+
+        #! the start of a child script; the function f of a Program made by make() is compiled in the background
+        const Header = "%modern
+%no-child-restrictions
+
+const T = " + StepTimeout + ";
+ExecMode em = ARGV[0] == \"jit\" ? EM_JIT : EM_TIERED;
+
+Program sub make(ExecMode em, string name) {
+    Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+    p.setExecMode(em);
+    p.parse(\"int sub f(int x) { int s = 0; for (int i = 0; i < x; ++i) { s += i; } return s; }\", name);
+    return p;
+}
+
+#! a Program in the given mode that arms a hold when it runs
+Program sub arm(string em_name, string point) {
+    Program a(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+    a.setExecMode(em_name == \"ir\" ? EM_IR : EM_AST);
+    a.parse(sprintf(\"call_function(\\\"dbg_hold_bg_compile\\\", %y);\", point), \"arm\");
+    a.run();
+    return a;
+}
+";
+    }
+
+    private {
+        string qore_bin;
+    }
+
+    constructor() : QUnit::Test("BgCompileHoldTeardownTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (Modes) {
+            foreach string arm_mode in (ArmModes) {
+                addTestCase(sprintf("%s: an unfired hold of a deleted %s Program is disarmed", mode, arm_mode),
+                    \unfiredHoldDisarmed(), (mode, arm_mode));
+            }
+            addTestCase(mode + ": an unfired hold for a function never compiled is disarmed",
+                \unfiredFunctionHoldDisarmed(), (mode,));
+            addTestCase(mode + ": a compile held for a deleted Program is let go by the teardown that waits",
+                \heldForDeletedProgram(), (mode,));
+            foreach string point in (OrphanPoints) {
+                addTestCase(sprintf("%s: a teardown that waits for a compile held at %y lets it go when the hold's "
+                    "Program is deleted", mode, point), \orphanedWhileTeardownWaits(), (mode, point));
+            }
+            addTestCase(mode + ": dbg_wait_bg_compile_idle() lets a compile held for a deleted Program go",
+                \orphanedIdleWait(), (mode,));
+            addTestCase(mode + ": the main Program's teardown lets its held compile go", \mainProgramHeld(),
+                (mode,));
+            addTestCase(mode + ": exit() with a compile held in the lowering", \exitWithLoweringHeld(), (mode,));
+            addTestCase(mode + ": dbg_cancel_bg_compile_hold() disarms the holds", \cancelArmed(), (mode,));
+            addTestCase(mode + ": dbg_cancel_bg_compile_hold() lets a held compile go", \cancelHeld(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! a hold armed by a Program whose code is not compiled is disarmed when the Program is deleted
+    /** Without that, the compile of another Program's function stopped at the hold, and nothing let it go
+    */
+    unfiredHoldDisarmed(string mode, string arm_mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program a = arm(ARGV[1], \"lowering\");
+delete a;
+Program p = make(em, \"p\");
+int sum = p.callFunction(\"f\", 10);
+# waits until the compile has ended
+call_function(\"dbg_wait_bg_compile_idle\");
+bool held = call_function(\"dbg_bg_compile_held\");
+delete p;
+printf(\"sum=%d held=%y done\\n\", sum, held);
+", mode, arm_mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=False done", r.output, "the compile did not stop at the hold of the deleted Program");
+        assertRegex("\\[BG-JIT\\] compiled 'f@[^']*' and promoted", r.output, "f was compiled");
+    }
+
+    #! a hold armed for a function that is never compiled is disarmed when the Program that armed it is deleted
+    unfiredFunctionHoldDisarmed(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+# a Program that compiles its code arms a hold for f, but calls nothing
+Program a(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+a.setExecMode(em);
+a.parse(\"call_function(\\\"dbg_hold_bg_compile\\\", \\\"lowering\\\", \\\"f\\\");\", \"arm\");
+a.run();
+delete a;
+Program p = make(em, \"p\");
+int sum = p.callFunction(\"f\", 10);
+call_function(\"dbg_wait_bg_compile_idle\");
+bool held = call_function(\"dbg_bg_compile_held\");
+delete p;
+printf(\"sum=%d held=%y done\\n\", sum, held);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=False done", r.output, "the compile of f did not stop at the hold of the deleted "
+            "Program");
+    }
+
+    #! the teardown of a Program waits for a compile held by a hold whose Program is deleted: it lets it go
+    heldForDeletedProgram(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program a = arm(\"ast\", \"lowering\");
+Program p = make(em, \"p\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+# the compile stays held: the Program that armed the hold is deleted
+delete a;
+bool still_held = call_function(\"dbg_bg_compile_held\");
+# the teardown would wait for the lowering for ever
+delete p;
+call_function(\"dbg_wait_bg_compile_idle\");
+printf(\"sum=%d held=%y still_held=%y deleted\\n\", sum, held, still_held);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True still_held=True deleted", r.output,
+            "the teardown let the compile of the deleted Program's hold go");
+    }
+
+    #! a teardown waits for a compile held by a hold whose Program lives; the deletion of that Program lets it go
+    /** The deletion orphaned the held compile without waking the teardown that waited already, which then waited for
+        ever.  The child lets the compile go itself (dbg_cancel_bg_compile_hold()) if the teardown does not end, so that
+        it ends
+    */
+    orphanedWhileTeardownWaits(string mode, string point) {
+        checkDebug();
+        hash<auto> r = runChild(Header + sprintf("const Point = %y;\n", point) + "
+our Program p = make(em, \"p\");
+Program a = arm(\"ast\", Point);
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", Point, T);
+Counter c(1);
+background sub () {
+    on_exit c.dec();
+    delete p;
+}();
+# the teardown waits for the held compile, as the Program that armed the hold lives
+bool waiting = call_function(\"dbg_wait_bg_compile_teardown_waiting\", T);
+# the held compile is orphaned: the teardown that waits for it lets it go
+delete a;
+bool done = !c.waitForZero(T);
+if (!done) {
+    call_function(\"dbg_cancel_bg_compile_hold\");
+    c.waitForZero();
+}
+printf(\"sum=%d held=%y waiting=%y done=%y\\n\", sum, held, waiting, done);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True waiting=True done=True", r.output, "the waiting teardown let the compile go");
+    }
+
+    #! dbg_wait_bg_compile_idle() lets a compile held by a hold whose Program is deleted go
+    /** The child lets the compile go itself (dbg_cancel_bg_compile_hold()) if the wait does not end, so that it ends
+    */
+    orphanedIdleWait(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p = make(em, \"p\");
+Program a = arm(\"ast\", \"lowering\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+delete a;
+Counter c(1);
+background sub () {
+    on_exit c.dec();
+    call_function(\"dbg_wait_bg_compile_idle\");
+}();
+bool done = !c.waitForZero(T);
+if (!done) {
+    call_function(\"dbg_cancel_bg_compile_hold\");
+    c.waitForZero();
+}
+delete p;
+printf(\"sum=%d held=%y done=%y\\n\", sum, held, done);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True done=True", r.output, "the wait let the compile go");
+        assertRegex("\\[BG-JIT\\] compiled 'f@[^']*' and promoted", r.output, "f was compiled");
+    }
+
+    #! the main Program armed the hold and ends with the compile held in the lowering of a Program it deletes
+    mainProgramHeld(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+# deleted in the teardown of the main Program, after the main Program's compile holds are disarmed
+our Program p = make(em, \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+printf(\"sum=%d held=%y\\n\", sum, held);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True", r.output, "the compile was held when the script ended");
+    }
+
+    #! exit() stops the compiler while a compile is held in its lowering: the stop lets it go
+    exitWithLoweringHeld(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p = make(em, \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+printf(\"sum=%d held=%y\\n\", sum, held);
+flush();
+exit(0);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True", r.output, "the compile was held at exit()");
+    }
+
+    #! dbg_cancel_bg_compile_hold() disarms the holds that have not fired
+    cancelArmed(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+bool none = call_function(\"dbg_cancel_bg_compile_hold\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+call_function(\"dbg_hold_bg_compile\", \"llvm\", \"f\");
+bool cancelled = call_function(\"dbg_cancel_bg_compile_hold\");
+# a hold can be armed again at the same point once cancelled
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+bool again = call_function(\"dbg_cancel_bg_compile_hold\");
+Program p = make(em, \"p\");
+int sum = p.callFunction(\"f\", 10);
+call_function(\"dbg_wait_bg_compile_idle\");
+bool held = call_function(\"dbg_bg_compile_held\");
+bool after = call_function(\"dbg_cancel_bg_compile_hold\");
+printf(\"none=%y cancelled=%y again=%y sum=%d held=%y after=%y\\n\", none, cancelled, again, sum, held, after);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("none=False cancelled=True again=True sum=45 held=False after=False", r.output,
+            "the cancelled holds did not stop the compile");
+        assertRegex("\\[BG-JIT\\] compiled 'f@[^']*' and promoted", r.output, "f was compiled");
+    }
+
+    #! dbg_cancel_bg_compile_hold() lets a held compile go, and disarms the holds armed at its later points
+    cancelHeld(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p = make(em, \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+call_function(\"dbg_hold_bg_compile\", \"install\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+bool cancelled = call_function(\"dbg_cancel_bg_compile_hold\");
+call_function(\"dbg_wait_bg_compile_idle\");
+bool still_held = call_function(\"dbg_bg_compile_held\");
+bool after = call_function(\"dbg_cancel_bg_compile_hold\");
+string err;
+try {
+    call_function(\"dbg_continue_bg_compile\", 0);
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"sum=%d held=%y cancelled=%y still_held=%y after=%y err=%s\\n\", sum, held, cancelled, still_held, after,
+    err);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True cancelled=True still_held=False after=False err=DBG-ARGUMENT-ERROR", r.output,
+            "the held compile was let go and ran to its end");
+        assertRegex("\\[BG-JIT\\] compiled 'f@[^']*' and promoted", r.output, "f was compiled");
+    }
+
+    #! returns the argument quoted for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the background compile holds require a debug build");
+        }
+    }
+
+    #! runs a child script and returns its exit status and output
+    /** @param code the script
+        @param mode the execution mode of the child Programs whose code is compiled, given to the script as its first
+        argument
+        @param arm_mode the execution mode of a Program that arms a hold, given to the script as its second argument
+
+        The child process's own Program runs in the AST interpreter, so that only the child Programs' functions are
+        compiled in the background
+    */
+    private hash<auto> runChild(string code, string mode, string arm_mode = "ast") {
+        TmpDir tmp("qore-bg-compile-hold-teardown-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        # every function is submitted for native compilation at its first call
+        hash<string, string> env = {"QORE_JIT_THRESHOLD": "1", "QORE_JIT_TIMING": "1"};
+        list<string> args = ("--enable-debug", "--exec-mode=ast", script, mode, arm_mode);
+%ifdef NoProcess
+        # the variables are assigned by the shell, which runs the child itself
+        string output = backquote(sprintf("%s %s %s 2>&1; echo \"rc=$?\"",
+            (map sprintf("%s=%s", $1.key, $1.value), env.pairIterator()).join(" "), shellQuote(qore_bin),
+            (map shellQuote($1), args).join(" ")));
+        *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
+        assertTrue(exists rc, "the child's status is known: " + output);
+        return {"rc": rc[0].toInt(), "output": output};
+%else
+        StringOutputStream out();
+        StringOutputStream err();
+        Process p(qore_bin, args, {"stdout": out, "stderr": err, "env": Process::getEnvironment() + env});
+        # a hang fails the case instead of stalling the run
+        bool done = p.wait(ChildTimeout);
+        if (!done) {
+            p.terminate();
+            p.wait();
+        }
+        string output = out.getData() + err.getData();
+        assertTrue(done, "the child ended: " + output);
+        return {"rc": p.exitCode(), "output": output};
+%endif
+    }
+}

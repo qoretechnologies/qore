@@ -712,16 +712,16 @@
           "message": "Optimize for retrieval, similarity, classification, clustering, or code search. The selected `model` determines which tasks are accepted."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnJldHJpZXZhbC5xdWVyeQ.display_name": {
-          "source": "Retrieval Query",
-          "message": "Retrieval Query"
+          "source": "Retrieval query",
+          "message": "Retrieval query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnJldHJpZXZhbC5wYXNzYWdl.display_name": {
-          "source": "Retrieval Passage",
-          "message": "Retrieval Passage"
+          "source": "Retrieval passage",
+          "message": "Retrieval passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnRleHQtbWF0Y2hpbmc.display_name": {
-          "source": "Text Matching",
-          "message": "Text Matching"
+          "source": "Text matching",
+          "message": "Text matching"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
           "source": "Classification",
@@ -736,52 +736,52 @@
           "message": "Clustering"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUucXVlcnk.display_name": {
-          "source": "Code Query",
-          "message": "Code Query"
+          "source": "Code query",
+          "message": "Code query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUucGFzc2FnZQ.display_name": {
-          "source": "Code Passage",
-          "message": "Code Passage"
+          "source": "Code passage",
+          "message": "Code passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOm5sMmNvZGUucXVlcnk.display_name": {
-          "source": "Nl2Code Query",
-          "message": "Nl2Code Query"
+          "source": "Nl2Code query",
+          "message": "Nl2Code query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOm5sMmNvZGUucGFzc2FnZQ.display_name": {
-          "source": "Nl2Code Passage",
-          "message": "Nl2Code Passage"
+          "source": "Nl2Code passage",
+          "message": "Nl2Code passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnFhLnF1ZXJ5.display_name": {
-          "source": "Qa Query",
-          "message": "Qa Query"
+          "source": "Qa query",
+          "message": "Qa query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnFhLnBhc3NhZ2U.display_name": {
-          "source": "Qa Passage",
-          "message": "Qa Passage"
+          "source": "Qa passage",
+          "message": "Qa passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUyY29kZS5xdWVyeQ.display_name": {
-          "source": "Code2Code Query",
-          "message": "Code2Code Query"
+          "source": "Code2Code query",
+          "message": "Code2Code query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUyY29kZS5wYXNzYWdl.display_name": {
-          "source": "Code2Code Passage",
-          "message": "Code2Code Passage"
+          "source": "Code2Code passage",
+          "message": "Code2Code passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUybmwucXVlcnk.display_name": {
-          "source": "Code2Nl Query",
-          "message": "Code2Nl Query"
+          "source": "Code2Nl query",
+          "message": "Code2Nl query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUybmwucGFzc2FnZQ.display_name": {
-          "source": "Code2Nl Passage",
-          "message": "Code2Nl Passage"
+          "source": "Code2Nl passage",
+          "message": "Code2Nl passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUyY29tcGxldGlvbi5xdWVyeQ.display_name": {
-          "source": "Code2Completion Query",
-          "message": "Code2Completion Query"
+          "source": "Code2Completion query",
+          "message": "Code2Completion query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNvZGUyY29tcGxldGlvbi5wYXNzYWdl.display_name": {
-          "source": "Code2Completion Passage",
-          "message": "Code2Completion Passage"
+          "source": "Code2Completion passage",
+          "message": "Code2Completion passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZGltZW5zaW9ucw.display_name": {
           "source": "Dimensions",
@@ -1760,16 +1760,16 @@
           "message": "Task optimization: retrieval, text-matching, clustering, or classification."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnJldHJpZXZhbC5xdWVyeQ.display_name": {
-          "source": "Retrieval Query",
-          "message": "Retrieval Query"
+          "source": "Retrieval query",
+          "message": "Retrieval query"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnJldHJpZXZhbC5wYXNzYWdl.display_name": {
-          "source": "Retrieval Passage",
-          "message": "Retrieval Passage"
+          "source": "Retrieval passage",
+          "message": "Retrieval passage"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOnRleHQtbWF0Y2hpbmc.display_name": {
-          "source": "Text Matching",
-          "message": "Text Matching"
+          "source": "Text matching",
+          "message": "Text matching"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.dGFzaw.allowed-value.c3RyaW5nOmNsdXN0ZXJpbmc.display_name": {
           "source": "Clustering",
@@ -1912,8 +1912,8 @@
           "message": "The web page or document to read; also resolves relative links in uploaded HTML."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.aHRtbA.display_name": {
-          "source": "HTML Content",
-          "message": "HTML Content"
+          "source": "HTML content",
+          "message": "HTML content"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.aHRtbA.short_desc": {
           "source": "Convert HTML directly, optionally using 'url' as its base",
@@ -1924,8 +1924,8 @@
           "message": "Convert HTML directly, optionally using `url` as its base."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.display_name": {
-          "source": "Document File",
-          "message": "Document File"
+          "source": "Document file",
+          "message": "Document file"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.short_desc": {
           "source": "A PDF or Office document to convert",
@@ -1936,8 +1936,8 @@
           "message": "A PDF or Office document to convert. Supply its `name`, `mime_type`, and binary or base64 `content`."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2056,8 +2056,8 @@
           "message": "The filename"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVnaW9u.display_name": {
-          "source": "Processing Region",
-          "message": "Processing Region"
+          "source": "Processing region",
+          "message": "Processing region"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVnaW9u.short_desc": {
           "source": "Select 'global' or 'eu' infrastructure for Reader and Search",
@@ -2076,8 +2076,8 @@
           "message": "European Union"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0dXJuX2Zvcm1hdA.display_name": {
-          "source": "Content Format",
-          "message": "Content Format"
+          "source": "Content format",
+          "message": "Content format"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0dXJuX2Zvcm1hdA.short_desc": {
           "source": "Choose the returned content format",
@@ -2104,12 +2104,12 @@
           "message": "Screenshot"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0dXJuX2Zvcm1hdA.allowed-value.c3RyaW5nOnBhZ2VzaG90.display_name": {
-          "source": "Full Page Screenshot",
-          "message": "Full Page Screenshot"
+          "source": "Full page screenshot",
+          "message": "Full page screenshot"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZW5naW5l.display_name": {
-          "source": "Browser Engine",
-          "message": "Browser Engine"
+          "source": "Browser engine",
+          "message": "Browser engine"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZW5naW5l.short_desc": {
           "source": "Choose 'browser' for rendered pages, 'direct' for speed, or the experimental…",
@@ -2132,8 +2132,8 @@
           "message": "Cloudflare Browser Rendering"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9saW5rc19zdW1tYXJ5.display_name": {
-          "source": "Links Summary",
-          "message": "Links Summary"
+          "source": "Links summary",
+          "message": "Links summary"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9saW5rc19zdW1tYXJ5.short_desc": {
           "source": "Include unique links or all links in the output",
@@ -2152,8 +2152,8 @@
           "message": "All"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9pbWFnZXNfc3VtbWFyeQ.display_name": {
-          "source": "Images Summary",
-          "message": "Images Summary"
+          "source": "Images summary",
+          "message": "Images summary"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9pbWFnZXNfc3VtbWFyeQ.short_desc": {
           "source": "Include unique images or all images in the output",
@@ -2172,8 +2172,8 @@
           "message": "All"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bm9fY2FjaGU.display_name": {
-          "source": "Bypass Cache",
-          "message": "Bypass Cache"
+          "source": "Bypass cache",
+          "message": "Bypass cache"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bm9fY2FjaGU.short_desc": {
           "source": "Use 'True' to fetch current content instead of a cached response",
@@ -2184,8 +2184,8 @@
           "message": "Use `True` to fetch current content instead of a cached response."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9nZW5lcmF0ZWRfYWx0.display_name": {
-          "source": "Generate Image Captions",
-          "message": "Generate Image Captions"
+          "source": "Generate image captions",
+          "message": "Generate image captions"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9nZW5lcmF0ZWRfYWx0.short_desc": {
           "source": "Use 'True' to describe images that lack alternative text",
@@ -2196,8 +2196,8 @@
           "message": "Use `True` to describe images that lack alternative text."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2ltYWdlcw.display_name": {
-          "source": "Retain Images",
-          "message": "Retain Images"
+          "source": "Retain images",
+          "message": "Retain images"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2ltYWdlcw.short_desc": {
           "source": "Control whether image URLs or alternative text remain in the content",
@@ -2216,20 +2216,20 @@
           "message": "All"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsdA.display_name": {
-          "source": "Alternative Text Only",
-          "message": "Alternative Text Only"
+          "source": "Alternative text only",
+          "message": "Alternative text only"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsbF9w.display_name": {
-          "source": "Images with Generated Captions",
-          "message": "Images with Generated Captions"
+          "source": "Images with generated captions",
+          "message": "Images with generated captions"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsdF9w.display_name": {
-          "source": "Generated Captions Only",
-          "message": "Generated Captions Only"
+          "source": "Generated captions only",
+          "message": "Generated captions only"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bG9jYWxl.display_name": {
-          "source": "Browser Locale",
-          "message": "Browser Locale"
+          "source": "Browser locale",
+          "message": "Browser locale"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bG9jYWxl.short_desc": {
           "source": "Browser locale for localized pages, such as 'en-US'",
@@ -2240,8 +2240,8 @@
           "message": "Browser locale for localized pages, such as `en-US`."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.c2V0X2Nvb2tpZQ.display_name": {
-          "source": "Forward Cookies",
-          "message": "Forward Cookies"
+          "source": "Forward cookies",
+          "message": "Forward cookies"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.c2V0X2Nvb2tpZQ.short_desc": {
           "source": "Cookies to send when fetching a page that requires an authenticated session",
@@ -2264,8 +2264,8 @@
           "message": "Proxy URL for fetching the requested page. May contain proxy credentials."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dGltZW91dA.display_name": {
-          "source": "Page Timeout",
-          "message": "Page Timeout"
+          "source": "Page timeout",
+          "message": "Page timeout"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dGltZW91dA.short_desc": {
           "source": "Maximum seconds to load a page",
@@ -2276,8 +2276,8 @@
           "message": "Maximum seconds to load a page."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dG9rZW5fYnVkZ2V0.display_name": {
-          "source": "Token Budget",
-          "message": "Token Budget"
+          "source": "Token budget",
+          "message": "Token budget"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dG9rZW5fYnVkZ2V0.short_desc": {
           "source": "Maximum tokens this content request may consume",
@@ -2288,8 +2288,8 @@
           "message": "Maximum tokens this content request may consume."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cGFnZQ.display_name": {
-          "source": "Document Page",
-          "message": "Document Page"
+          "source": "Document page",
+          "message": "Document page"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cGFnZQ.short_desc": {
           "source": "Read one page of an uploaded document, starting at 1",
@@ -2300,8 +2300,8 @@
           "message": "Read one page of an uploaded document, starting at 1."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dmlld3BvcnQ.display_name": {
-          "source": "Browser Viewport",
-          "message": "Browser Viewport"
+          "source": "Browser viewport",
+          "message": "Browser viewport"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dmlld3BvcnQ.short_desc": {
           "source": "Browser dimensions as 'width' and 'height' in pixels",
@@ -2336,8 +2336,8 @@
           "message": "Browser width in pixels."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.aW5qZWN0UGFnZVNjcmlwdA.display_name": {
-          "source": "Page Preparation Script",
-          "message": "Page Preparation Script"
+          "source": "Page preparation script",
+          "message": "Page preparation script"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.aW5qZWN0UGFnZVNjcmlwdA.short_desc": {
           "source": "JavaScript source or a script URL to run before extracting content",
@@ -2348,8 +2348,8 @@
           "message": "JavaScript source or a script URL to run before extracting content."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cHJlc2V0.display_name": {
-          "source": "Extraction Preset",
-          "message": "Extraction Preset"
+          "source": "Extraction preset",
+          "message": "Extraction preset"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cHJlc2V0.short_desc": {
           "source": "Apply a group of extraction settings for reading, indexing, research, agents,…",
@@ -2380,8 +2380,8 @@
           "message": "Spider"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF93aXRo.display_name": {
-          "source": "Reader Model",
-          "message": "Reader Model"
+          "source": "Reader model",
+          "message": "Reader model"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF93aXRo.short_desc": {
           "source": "Use 'readerlm-v2' for model-assisted HTML conversion, or 'vlm' for visual…",
@@ -2400,8 +2400,8 @@
           "message": "Vlm"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2xpbmtz.display_name": {
-          "source": "Retain Links",
-          "message": "Retain Links"
+          "source": "Retain links",
+          "message": "Retain links"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX2xpbmtz.short_desc": {
           "source": "Keep links, keep anchor text only, omit links, or use model citation formatting",
@@ -2428,8 +2428,8 @@
           "message": "Gpt Oss"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX21lZGlh.display_name": {
-          "source": "Retain Media",
-          "message": "Retain Media"
+          "source": "Retain media",
+          "message": "Retain media"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmV0YWluX21lZGlh.short_desc": {
           "source": "Control how embedded audio and video appear in the returned content",
@@ -2460,8 +2460,8 @@
           "message": "HTML"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.display_name": {
-          "source": "Page Ready Event",
-          "message": "Page Ready Event"
+          "source": "Page ready event",
+          "message": "Page ready event"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.short_desc": {
           "source": "Choose when rendering is complete enough to extract the page",
@@ -2476,28 +2476,28 @@
           "message": "HTML"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.allowed-value.c3RyaW5nOnZpc2libGUtY29udGVudA.display_name": {
-          "source": "Visible Content",
-          "message": "Visible Content"
+          "source": "Visible content",
+          "message": "Visible content"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.allowed-value.c3RyaW5nOm11dGF0aW9uLWlkbGU.display_name": {
-          "source": "Mutation Idle",
-          "message": "Mutation Idle"
+          "source": "Mutation idle",
+          "message": "Mutation idle"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.allowed-value.c3RyaW5nOnJlc291cmNlLWlkbGU.display_name": {
-          "source": "Resource Idle",
-          "message": "Resource Idle"
+          "source": "Resource idle",
+          "message": "Resource idle"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.allowed-value.c3RyaW5nOm1lZGlhLWlkbGU.display_name": {
-          "source": "Media Idle",
-          "message": "Media Idle"
+          "source": "Media idle",
+          "message": "Media idle"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVzcG9uZF90aW1pbmc.allowed-value.c3RyaW5nOm5ldHdvcmstaWRsZQ.display_name": {
-          "source": "Network Idle",
-          "message": "Network Idle"
+          "source": "Network idle",
+          "message": "Network idle"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.YmFzZQ.display_name": {
-          "source": "Link Base",
-          "message": "Link Base"
+          "source": "Link base",
+          "message": "Link base"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.YmFzZQ.short_desc": {
           "source": "Resolve relative links using the initial or final URL after redirects",
@@ -2516,8 +2516,8 @@
           "message": "Final"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWFya2Rvd25fY2h1bmtpbmc.display_name": {
-          "source": "Markdown Chunking",
-          "message": "Markdown Chunking"
+          "source": "Markdown chunking",
+          "message": "Markdown chunking"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWFya2Rvd25fY2h1bmtpbmc.short_desc": {
           "source": "Split Markdown by heading level or by structural depth",
@@ -2576,8 +2576,8 @@
           "message": "S5"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dGFyZ2V0X3NlbGVjdG9y.display_name": {
-          "source": "Include CSS Selectors",
-          "message": "Include CSS Selectors"
+          "source": "Include CSS selectors",
+          "message": "Include CSS selectors"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dGFyZ2V0X3NlbGVjdG9y.short_desc": {
           "source": "Extract only elements matching these CSS selectors",
@@ -2588,8 +2588,8 @@
           "message": "Extract only elements matching these CSS selectors."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2FpdF9mb3Jfc2VsZWN0b3I.display_name": {
-          "source": "Wait for CSS Selector",
-          "message": "Wait for CSS Selector"
+          "source": "Wait for CSS selector",
+          "message": "Wait for CSS selector"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2FpdF9mb3Jfc2VsZWN0b3I.short_desc": {
           "source": "Extract after the selected page element appears",
@@ -2600,8 +2600,8 @@
           "message": "Extract after the selected page element appears."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVtb3ZlX3NlbGVjdG9y.display_name": {
-          "source": "Exclude CSS Selectors",
-          "message": "Exclude CSS Selectors"
+          "source": "Exclude CSS selectors",
+          "message": "Exclude CSS selectors"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVtb3ZlX3NlbGVjdG9y.short_desc": {
           "source": "Remove navigation, banners, or other selected elements",
@@ -2612,8 +2612,8 @@
           "message": "Remove navigation, banners, or other selected elements."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cHJveHk.display_name": {
-          "source": "Proxy Country",
-          "message": "Proxy Country"
+          "source": "Proxy country",
+          "message": "Proxy country"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cHJveHk.short_desc": {
           "source": "A country code, 'auto', or 'none' for the fetching proxy",
@@ -2624,8 +2624,8 @@
           "message": "A country code, `auto`, or `none` for the fetching proxy."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dXNlcl9hZ2VudA.display_name": {
-          "source": "User Agent",
-          "message": "User Agent"
+          "source": "User agent",
+          "message": "User agent"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.dXNlcl9hZ2VudA.short_desc": {
           "source": "Override the browser identification sent to the page",
@@ -2648,8 +2648,8 @@
           "message": "Referer URL to send when fetching the page."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cm9ib3RzX3R4dA.display_name": {
-          "source": "Robots User Agent",
-          "message": "Robots User Agent"
+          "source": "Robots user agent",
+          "message": "Robots user agent"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cm9ib3RzX3R4dA.short_desc": {
           "source": "Check robots.txt using this bot name",
@@ -2660,8 +2660,8 @@
           "message": "Check robots.txt using this bot name."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaHI.display_name": {
-          "source": "Markdown Horizontal Rule",
-          "message": "Markdown Horizontal Rule"
+          "source": "Markdown horizontal rule",
+          "message": "Markdown horizontal rule"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaHI.short_desc": {
           "source": "Markdown text to use for horizontal rules",
@@ -2672,8 +2672,8 @@
           "message": "Markdown text to use for horizontal rules."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9pZnJhbWU.display_name": {
-          "source": "Include Iframes",
-          "message": "Include Iframes"
+          "source": "Include iframes",
+          "message": "Include iframes"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9pZnJhbWU.short_desc": {
           "source": "Extract content from embedded frames",
@@ -2684,8 +2684,8 @@
           "message": "Extract content from embedded frames."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9zaGFkb3dfZG9t.display_name": {
-          "source": "Include Shadow DOM",
-          "message": "Include Shadow DOM"
+          "source": "Include shadow DOM",
+          "message": "Include shadow DOM"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.d2l0aF9zaGFkb3dfZG9t.short_desc": {
           "source": "Extract content from shadow DOM elements",
@@ -2696,8 +2696,8 @@
           "message": "Extract content from shadow DOM elements."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.a2VlcF9pbWdfZGF0YV91cmw.display_name": {
-          "source": "Keep Inline Images",
-          "message": "Keep Inline Images"
+          "source": "Keep inline images",
+          "message": "Keep inline images"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.a2VlcF9pbWdfZGF0YV91cmw.short_desc": {
           "source": "Retain inline base64 image URLs",
@@ -2708,8 +2708,8 @@
           "message": "Retain inline base64 image URLs."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZG9fbm90X3RyYWNr.display_name": {
-          "source": "Do Not Cache or Track",
-          "message": "Do Not Cache or Track"
+          "source": "Do not cache or track",
+          "message": "Do not cache or track"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZG9fbm90X3RyYWNr.short_desc": {
           "source": "Prevent caching and tracking of this request by Jina",
@@ -2720,8 +2720,8 @@
           "message": "Prevent caching and tracking of this request by Jina."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVtb3ZlX292ZXJsYXk.display_name": {
-          "source": "Remove Overlays",
-          "message": "Remove Overlays"
+          "source": "Remove overlays",
+          "message": "Remove overlays"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.cmVtb3ZlX292ZXJsYXk.short_desc": {
           "source": "Remove page overlays before extraction",
@@ -2732,8 +2732,8 @@
           "message": "Remove page overlays before extraction."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZGV0YWNoX2ludmlzaWJsZXM.display_name": {
-          "source": "Remove Invisible Elements",
-          "message": "Remove Invisible Elements"
+          "source": "Remove invisible elements",
+          "message": "Remove invisible elements"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZGV0YWNoX2ludmlzaWJsZXM.short_desc": {
           "source": "Remove invisible elements before extraction",
@@ -2744,8 +2744,8 @@
           "message": "Remove invisible elements before extraction."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.Y2FjaGVfdG9sZXJhbmNl.display_name": {
-          "source": "Cache Tolerance",
-          "message": "Cache Tolerance"
+          "source": "Cache tolerance",
+          "message": "Cache tolerance"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.Y2FjaGVfdG9sZXJhbmNl.short_desc": {
           "source": "Accept cached content no older than this many seconds",
@@ -2756,8 +2756,8 @@
           "message": "Accept cached content no older than this many seconds; zero requests fresh content."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bm9fZ2Zt.display_name": {
-          "source": "GitHub Markdown Features",
-          "message": "GitHub Markdown Features"
+          "source": "GitHub Markdown features",
+          "message": "GitHub Markdown features"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bm9fZ2Zt.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2780,8 +2780,8 @@
           "message": "Table"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaGVhZGluZ19zdHlsZQ.display_name": {
-          "source": "Markdown Heading Style",
-          "message": "Markdown Heading Style"
+          "source": "Markdown heading style",
+          "message": "Markdown heading style"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaGVhZGluZ19zdHlsZQ.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2792,16 +2792,16 @@
           "message": "Choose how this Markdown feature is represented."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaGVhZGluZ19zdHlsZQ.allowed-value.c3RyaW5nOmF0eA.display_name": {
-          "source": "Hash Headings (ATX)",
-          "message": "Hash Headings (ATX)"
+          "source": "Hash headings (ATX)",
+          "message": "Hash headings (ATX)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfaGVhZGluZ19zdHlsZQ.allowed-value.c3RyaW5nOnNldGV4dA.display_name": {
-          "source": "Underlined Headings (Setext)",
-          "message": "Underlined Headings (Setext)"
+          "source": "Underlined headings (Setext)",
+          "message": "Underlined headings (Setext)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfYnVsbGV0X2xpc3RfbWFya2Vy.display_name": {
-          "source": "Markdown Bullet Marker",
-          "message": "Markdown Bullet Marker"
+          "source": "Markdown bullet marker",
+          "message": "Markdown bullet marker"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfYnVsbGV0X2xpc3RfbWFya2Vy.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2824,8 +2824,8 @@
           "message": "Plus (+)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfZW1fZGVsaW1pdGVy.display_name": {
-          "source": "Markdown Emphasis Marker",
-          "message": "Markdown Emphasis Marker"
+          "source": "Markdown emphasis marker",
+          "message": "Markdown emphasis marker"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfZW1fZGVsaW1pdGVy.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2844,8 +2844,8 @@
           "message": "Asterisk (*)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfc3Ryb25nX2RlbGltaXRlcg.display_name": {
-          "source": "Markdown Strong Marker",
-          "message": "Markdown Strong Marker"
+          "source": "Markdown strong marker",
+          "message": "Markdown strong marker"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfc3Ryb25nX2RlbGltaXRlcg.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2856,16 +2856,16 @@
           "message": "Choose how this Markdown feature is represented."
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfc3Ryb25nX2RlbGltaXRlcg.allowed-value.c3RyaW5nOioq.display_name": {
-          "source": "Double Asterisk (**)",
-          "message": "Double Asterisk (**)"
+          "source": "Double asterisk (**)",
+          "message": "Double asterisk (**)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfc3Ryb25nX2RlbGltaXRlcg.allowed-value.c3RyaW5nOl9f.display_name": {
-          "source": "Double Underscore (__)",
-          "message": "Double Underscore (__)"
+          "source": "Double underscore (__)",
+          "message": "Double underscore (__)"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfbGlua19zdHlsZQ.display_name": {
-          "source": "Markdown Link Style",
-          "message": "Markdown Link Style"
+          "source": "Markdown link style",
+          "message": "Markdown link style"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfbGlua19zdHlsZQ.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2888,8 +2888,8 @@
           "message": "Discarded"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfbGlua19yZWZlcmVuY2Vfc3R5bGU.display_name": {
-          "source": "Markdown Reference Style",
-          "message": "Markdown Reference Style"
+          "source": "Markdown reference style",
+          "message": "Markdown reference style"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.bWRfbGlua19yZWZlcmVuY2Vfc3R5bGU.short_desc": {
           "source": "Choose how this Markdown feature is represented",
@@ -2924,8 +2924,8 @@
           "message": "Search for `q` and return source URLs, descriptions, and readable content. Set `respond_with` to `no-content` for fast result metadata, or use content extraction options to prepare sources for analysis."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cQ.display_name": {
-          "source": "Search Query",
-          "message": "Search Query"
+          "source": "Search query",
+          "message": "Search query"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cQ.short_desc": {
           "source": "What to find on the web",
@@ -2936,8 +2936,8 @@
           "message": "What to find on the web. Standard search operators are supported."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmVnaW9u.display_name": {
-          "source": "Processing Region",
-          "message": "Processing Region"
+          "source": "Processing region",
+          "message": "Processing region"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmVnaW9u.short_desc": {
           "source": "Select 'global' or 'eu' infrastructure for Reader and Search",
@@ -2956,8 +2956,8 @@
           "message": "European Union"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0dXJuX2Zvcm1hdA.display_name": {
-          "source": "Content Format",
-          "message": "Content Format"
+          "source": "Content format",
+          "message": "Content format"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0dXJuX2Zvcm1hdA.short_desc": {
           "source": "Choose the returned content format",
@@ -2984,12 +2984,12 @@
           "message": "Screenshot"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0dXJuX2Zvcm1hdA.allowed-value.c3RyaW5nOnBhZ2VzaG90.display_name": {
-          "source": "Full Page Screenshot",
-          "message": "Full Page Screenshot"
+          "source": "Full page screenshot",
+          "message": "Full page screenshot"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.ZW5naW5l.display_name": {
-          "source": "Browser Engine",
-          "message": "Browser Engine"
+          "source": "Browser engine",
+          "message": "Browser engine"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.ZW5naW5l.short_desc": {
           "source": "Choose 'browser' for rendered pages, 'direct' for speed, or the experimental…",
@@ -3012,8 +3012,8 @@
           "message": "Cloudflare Browser Rendering"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9saW5rc19zdW1tYXJ5.display_name": {
-          "source": "Links Summary",
-          "message": "Links Summary"
+          "source": "Links summary",
+          "message": "Links summary"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9saW5rc19zdW1tYXJ5.short_desc": {
           "source": "Include unique links or all links in the output",
@@ -3032,8 +3032,8 @@
           "message": "All"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9pbWFnZXNfc3VtbWFyeQ.display_name": {
-          "source": "Images Summary",
-          "message": "Images Summary"
+          "source": "Images summary",
+          "message": "Images summary"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9pbWFnZXNfc3VtbWFyeQ.short_desc": {
           "source": "Include unique images or all images in the output",
@@ -3052,8 +3052,8 @@
           "message": "All"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bm9fY2FjaGU.display_name": {
-          "source": "Bypass Cache",
-          "message": "Bypass Cache"
+          "source": "Bypass cache",
+          "message": "Bypass cache"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bm9fY2FjaGU.short_desc": {
           "source": "Use 'True' to fetch current content instead of a cached response",
@@ -3064,8 +3064,8 @@
           "message": "Use `True` to fetch current content instead of a cached response."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9nZW5lcmF0ZWRfYWx0.display_name": {
-          "source": "Generate Image Captions",
-          "message": "Generate Image Captions"
+          "source": "Generate image captions",
+          "message": "Generate image captions"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9nZW5lcmF0ZWRfYWx0.short_desc": {
           "source": "Use 'True' to describe images that lack alternative text",
@@ -3076,8 +3076,8 @@
           "message": "Use `True` to describe images that lack alternative text."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0YWluX2ltYWdlcw.display_name": {
-          "source": "Retain Images",
-          "message": "Retain Images"
+          "source": "Retain images",
+          "message": "Retain images"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0YWluX2ltYWdlcw.short_desc": {
           "source": "Control whether image URLs or alternative text remain in the content",
@@ -3096,20 +3096,20 @@
           "message": "All"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsdA.display_name": {
-          "source": "Alternative Text Only",
-          "message": "Alternative Text Only"
+          "source": "Alternative text only",
+          "message": "Alternative text only"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsbF9w.display_name": {
-          "source": "Images with Generated Captions",
-          "message": "Images with Generated Captions"
+          "source": "Images with generated captions",
+          "message": "Images with generated captions"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmV0YWluX2ltYWdlcw.allowed-value.c3RyaW5nOmFsdF9w.display_name": {
-          "source": "Generated Captions Only",
-          "message": "Generated Captions Only"
+          "source": "Generated captions only",
+          "message": "Generated captions only"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bG9jYWxl.display_name": {
-          "source": "Browser Locale",
-          "message": "Browser Locale"
+          "source": "Browser locale",
+          "message": "Browser locale"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bG9jYWxl.short_desc": {
           "source": "Browser locale for localized pages, such as 'en-US'",
@@ -3120,8 +3120,8 @@
           "message": "Browser locale for localized pages, such as `en-US`."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.c2V0X2Nvb2tpZQ.display_name": {
-          "source": "Forward Cookies",
-          "message": "Forward Cookies"
+          "source": "Forward cookies",
+          "message": "Forward cookies"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.c2V0X2Nvb2tpZQ.short_desc": {
           "source": "Cookies to send when fetching a page that requires an authenticated session",
@@ -3144,8 +3144,8 @@
           "message": "Proxy URL for fetching the requested page. May contain proxy credentials."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.dGltZW91dA.display_name": {
-          "source": "Page Timeout",
-          "message": "Page Timeout"
+          "source": "Page timeout",
+          "message": "Page timeout"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.dGltZW91dA.short_desc": {
           "source": "Maximum seconds to load a page",
@@ -3156,8 +3156,8 @@
           "message": "Maximum seconds to load a page."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.dG9rZW5fYnVkZ2V0.display_name": {
-          "source": "Token Budget",
-          "message": "Token Budget"
+          "source": "Token budget",
+          "message": "Token budget"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.dG9rZW5fYnVkZ2V0.short_desc": {
           "source": "Maximum tokens this content request may consume",
@@ -3168,8 +3168,8 @@
           "message": "Maximum tokens this content request may consume."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.c2l0ZQ.display_name": {
-          "source": "Website Filter",
-          "message": "Website Filter"
+          "source": "Website filter",
+          "message": "Website filter"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.c2l0ZQ.short_desc": {
           "source": "Restrict results to this website",
@@ -3180,8 +3180,8 @@
           "message": "Restrict results to this website."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.Z2w.display_name": {
-          "source": "Search Country",
-          "message": "Search Country"
+          "source": "Search country",
+          "message": "Search country"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.Z2w.short_desc": {
           "source": "Two-letter country code for search results",
@@ -3192,8 +3192,8 @@
           "message": "Two-letter country code for search results."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.aGw.display_name": {
-          "source": "Search Language",
-          "message": "Search Language"
+          "source": "Search language",
+          "message": "Search language"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.aGw.short_desc": {
           "source": "Language code for search results",
@@ -3204,8 +3204,8 @@
           "message": "Language code for search results."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bG9jYXRpb24.display_name": {
-          "source": "Search Location",
-          "message": "Search Location"
+          "source": "Search location",
+          "message": "Search location"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bG9jYXRpb24.short_desc": {
           "source": "City or region from which the search should originate",
@@ -3216,8 +3216,8 @@
           "message": "City or region from which the search should originate."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bnVt.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.bnVt.short_desc": {
           "source": "Maximum number of search results",
@@ -3228,8 +3228,8 @@
           "message": "Maximum number of search results."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cGFnZQ.display_name": {
-          "source": "Result Offset",
-          "message": "Result Offset"
+          "source": "Result offset",
+          "message": "Result offset"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cGFnZQ.short_desc": {
           "source": "Skip this many results for pagination",
@@ -3240,8 +3240,8 @@
           "message": "Skip this many results for pagination."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmVzcG9uZF93aXRo.display_name": {
-          "source": "Result Content",
-          "message": "Result Content"
+          "source": "Result content",
+          "message": "Result content"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmVzcG9uZF93aXRo.short_desc": {
           "source": "Choose 'no-content' to return search metadata without reading the result pages",
@@ -3252,12 +3252,12 @@
           "message": "Choose `no-content` to return search metadata without reading the result pages."
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.cmVzcG9uZF93aXRo.allowed-value.c3RyaW5nOm5vLWNvbnRlbnQ.display_name": {
-          "source": "No Content",
-          "message": "No Content"
+          "source": "No content",
+          "message": "No content"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9mYXZpY29ucw.display_name": {
-          "source": "Include Favicons",
-          "message": "Include Favicons"
+          "source": "Include favicons",
+          "message": "Include favicons"
         },
         "app.SmluYUFp.action.c2VhcmNoLXdlYg.option.d2l0aF9mYXZpY29ucw.short_desc": {
           "source": "Include site icons with the results",
@@ -3280,8 +3280,8 @@
           "message": "Prepare long documents for embeddings or language models by splitting `content` into chunks. Request token IDs when needed and use `head` or `tail` to select part of the text."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.Y29udGVudA.display_name": {
-          "source": "Text Content",
-          "message": "Text Content"
+          "source": "Text content",
+          "message": "Text content"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.Y29udGVudA.short_desc": {
           "source": "Text to count or split into chunks",
@@ -3304,32 +3304,32 @@
           "message": "Tokenizer used to count the input."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOmNsMTAwa19iYXNl.display_name": {
-          "source": "Cl100K Base",
-          "message": "Cl100K Base"
+          "source": "Cl100K base",
+          "message": "Cl100K base"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOm8yMDBrX2Jhc2U.display_name": {
-          "source": "O200K Base",
-          "message": "O200K Base"
+          "source": "O200K base",
+          "message": "O200K base"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOnA1MGtfYmFzZQ.display_name": {
-          "source": "P50K Base",
-          "message": "P50K Base"
+          "source": "P50K base",
+          "message": "P50K base"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOnI1MGtfYmFzZQ.display_name": {
-          "source": "R50K Base",
-          "message": "R50K Base"
+          "source": "R50K base",
+          "message": "R50K base"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOnA1MGtfZWRpdA.display_name": {
-          "source": "P50K Edit",
-          "message": "P50K Edit"
+          "source": "P50K edit",
+          "message": "P50K edit"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dG9rZW5pemVy.allowed-value.c3RyaW5nOmdwdDI.display_name": {
           "source": "Gpt2",
           "message": "Gpt2"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.cmV0dXJuX3Rva2Vucw.display_name": {
-          "source": "Return Tokens",
-          "message": "Return Tokens"
+          "source": "Return tokens",
+          "message": "Return tokens"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.cmV0dXJuX3Rva2Vucw.short_desc": {
           "source": "Include tokens and their numeric IDs",
@@ -3340,8 +3340,8 @@
           "message": "Include tokens and their numeric IDs."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.cmV0dXJuX2NodW5rcw.display_name": {
-          "source": "Return Chunks",
-          "message": "Return Chunks"
+          "source": "Return chunks",
+          "message": "Return chunks"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.cmV0dXJuX2NodW5rcw.short_desc": {
           "source": "Include semantically grouped text chunks",
@@ -3352,8 +3352,8 @@
           "message": "Include semantically grouped text chunks."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.bWF4X2NodW5rX2xlbmd0aA.display_name": {
-          "source": "Maximum Chunk Length",
-          "message": "Maximum Chunk Length"
+          "source": "Maximum chunk length",
+          "message": "Maximum chunk length"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.bWF4X2NodW5rX2xlbmd0aA.short_desc": {
           "source": "Maximum characters per chunk",
@@ -3364,8 +3364,8 @@
           "message": "Maximum characters per chunk."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.aGVhZA.display_name": {
-          "source": "First Tokens",
-          "message": "First Tokens"
+          "source": "First tokens",
+          "message": "First tokens"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.aGVhZA.short_desc": {
           "source": "Return only this many leading tokens",
@@ -3376,8 +3376,8 @@
           "message": "Return only this many leading tokens."
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dGFpbA.display_name": {
-          "source": "Last Tokens",
-          "message": "Last Tokens"
+          "source": "Last tokens",
+          "message": "Last tokens"
         },
         "app.SmluYUFp.action.c2VnbWVudC10ZXh0.option.dGFpbA.short_desc": {
           "source": "Return only this many trailing tokens",
@@ -3460,8 +3460,8 @@
           "message": "Text when `type` is `text`."
         },
         "app.SmluYUFp.type.YWN0aW9uOlkyaGhkQTpKaW5hQ2hhdFBhcnREYXRhVHlwZTpKaW5hQ2hhdFBhcnQjZjFmZmJhZTk3ZmJhMDQ5Y2ExYzMxYjk0OGZkMzNhMWVkMjVjYzM4OGM4ZThjMjRiZjhlYTk1ODQyZjk3MGQ3MQ.field.dHlwZQ.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.SmluYUFp.type.YWN0aW9uOlkyaGhkQTpKaW5hQ2hhdFBhcnREYXRhVHlwZTpKaW5hQ2hhdFBhcnQjZjFmZmJhZTk3ZmJhMDQ5Y2ExYzMxYjk0OGZkMzNhMWVkMjVjYzM4OGM4ZThjMjRiZjhlYTk1ODQyZjk3MGQ3MQ.field.dHlwZQ.short_desc": {
           "source": "Choose text or an image for this part",
@@ -3516,8 +3516,8 @@
           "message": "Jina OCR v1"
         },
         "app.SmluYUFp.action.Y2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Maximum Output Tokens",
-          "message": "Maximum Output Tokens"
+          "source": "Maximum output tokens",
+          "message": "Maximum output tokens"
         },
         "app.SmluYUFp.action.Y2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "Maximum length of the generated response",
@@ -3612,8 +3612,8 @@
           "message": "Text when `type` is `text`."
         },
         "app.SmluYUFp.type.YWN0aW9uOlpHVmxjQzF6WldGeVkyZzpKaW5hQ2hhdFBhcnREYXRhVHlwZTpKaW5hQ2hhdFBhcnQjZjFmZmJhZTk3ZmJhMDQ5Y2ExYzMxYjk0OGZkMzNhMWVkMjVjYzM4OGM4ZThjMjRiZjhlYTk1ODQyZjk3MGQ3MQ.field.dHlwZQ.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.SmluYUFp.type.YWN0aW9uOlpHVmxjQzF6WldGeVkyZzpKaW5hQ2hhdFBhcnREYXRhVHlwZTpKaW5hQ2hhdFBhcnQjZjFmZmJhZTk3ZmJhMDQ5Y2ExYzMxYjk0OGZkMzNhMWVkMjVjYzM4OGM4ZThjMjRiZjhlYTk1ODQyZjk3MGQ3MQ.field.dHlwZQ.short_desc": {
           "source": "Choose text or an image for this part",
@@ -3672,8 +3672,8 @@
           "message": "Jina Deepsearch V1"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Research Effort",
-          "message": "Research Effort"
+          "source": "Research effort",
+          "message": "Research effort"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
           "source": "Choose a preset balance between response quality, time, and token usage",
@@ -3696,8 +3696,8 @@
           "message": "High"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.YnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Token Budget",
-          "message": "Token Budget"
+          "source": "Token budget",
+          "message": "Token budget"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.YnVkZ2V0X3Rva2Vucw.short_desc": {
           "source": "Maximum tokens for the complete research process",
@@ -3708,8 +3708,8 @@
           "message": "Maximum tokens for the complete research process."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bWF4X2F0dGVtcHRz.display_name": {
-          "source": "Maximum Attempts",
-          "message": "Maximum Attempts"
+          "source": "Maximum attempts",
+          "message": "Maximum attempts"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bWF4X2F0dGVtcHRz.short_desc": {
           "source": "Maximum attempts to refine an answer",
@@ -3720,8 +3720,8 @@
           "message": "Maximum attempts to refine an answer."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.dGVhbV9zaXpl.display_name": {
-          "source": "Research Team Size",
-          "message": "Research Team Size"
+          "source": "Research team size",
+          "message": "Research team size"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.dGVhbV9zaXpl.short_desc": {
           "source": "Number of research workers sharing the token budget",
@@ -3732,8 +3732,8 @@
           "message": "Number of research workers sharing the token budget."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bm9fZGlyZWN0X2Fuc3dlcg.display_name": {
-          "source": "Always Search",
-          "message": "Always Search"
+          "source": "Always search",
+          "message": "Always search"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bm9fZGlyZWN0X2Fuc3dlcg.short_desc": {
           "source": "Force a web search before answering",
@@ -3744,8 +3744,8 @@
           "message": "Force a web search before answering."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.c2VhcmNoX3Byb3ZpZGVy.display_name": {
-          "source": "Search Provider",
-          "message": "Search Provider"
+          "source": "Search provider",
+          "message": "Search provider"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.c2VhcmNoX3Byb3ZpZGVy.short_desc": {
           "source": "Restrict research to arXiv when selected",
@@ -3760,8 +3760,8 @@
           "message": "arXiv"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Structured Output",
-          "message": "Structured Output"
+          "source": "Structured output",
+          "message": "Structured output"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "JSON Schema response format for structured answers and fact-checking",
@@ -3800,8 +3800,8 @@
           "message": "JSON Schema"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.c2VhcmNoX2xhbmd1YWdlX2NvZGU.display_name": {
-          "source": "Search Language",
-          "message": "Search Language"
+          "source": "Search language",
+          "message": "Search language"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.c2VhcmNoX2xhbmd1YWdlX2NvZGU.short_desc": {
           "source": "Language code for search queries",
@@ -3812,8 +3812,8 @@
           "message": "Language code for search queries."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Answer Language",
-          "message": "Answer Language"
+          "source": "Answer language",
+          "message": "Answer language"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bGFuZ3VhZ2VfY29kZQ.short_desc": {
           "source": "Language code for the answer and reasoning",
@@ -3824,8 +3824,8 @@
           "message": "Language code for the answer and reasoning."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bWF4X3JldHVybmVkX3VybHM.display_name": {
-          "source": "Maximum Source URLs",
-          "message": "Maximum Source URLs"
+          "source": "Maximum source URLs",
+          "message": "Maximum source URLs"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.bWF4X3JldHVybmVkX3VybHM.short_desc": {
           "source": "Maximum source URLs to include with the answer",
@@ -3836,8 +3836,8 @@
           "message": "Maximum source URLs to include with the answer."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.Ym9vc3RfaG9zdG5hbWVz.display_name": {
-          "source": "Preferred Domains",
-          "message": "Preferred Domains"
+          "source": "Preferred domains",
+          "message": "Preferred domains"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.Ym9vc3RfaG9zdG5hbWVz.short_desc": {
           "source": "Prefer these domains when reading sources",
@@ -3848,8 +3848,8 @@
           "message": "Prefer these domains when reading sources."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.YmFkX2hvc3RuYW1lcw.display_name": {
-          "source": "Excluded Domains",
-          "message": "Excluded Domains"
+          "source": "Excluded domains",
+          "message": "Excluded domains"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.YmFkX2hvc3RuYW1lcw.short_desc": {
           "source": "Exclude these domains from source reading",
@@ -3860,8 +3860,8 @@
           "message": "Exclude these domains from source reading."
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.b25seV9ob3N0bmFtZXM.display_name": {
-          "source": "Allowed Domains",
-          "message": "Allowed Domains"
+          "source": "Allowed domains",
+          "message": "Allowed domains"
         },
         "app.SmluYUFp.action.ZGVlcC1zZWFyY2g.option.b25seV9ob3N0bmFtZXM.short_desc": {
           "source": "Read sources only from these domains",

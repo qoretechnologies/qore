@@ -68,7 +68,7 @@ public class SegmentSourceDataType inherits HashDataType {
             },
             "writeKeys": {
                 "type": new SoftListDataType(AbstractDataProviderTypeMap."string", True),
-                "display_name": "Write Keys",
+                "display_name": "Write keys",
                 "short_desc": "Source write keys",
                 "desc": "The write keys associated with this source for sending data",
             },

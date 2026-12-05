@@ -1,0 +1,455 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - loads compiled AOT qmods in-process across exec modes and also runs qcc child executables
+# test-platform: macos - AOT qmod and executable compilation and closure flag deserialization
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AotClosureFlagsTest
+
+#! Tests that qcc AOT compilation preserves closure synchronized and deprecated flags (qore#8236)
+public class AotClosureFlagsTest inherits QUnit::Test {
+    private {
+        string libqore_dir;
+        string qlib_dir;
+    }
+
+    constructor() : QUnit::Test("AotClosureFlagsTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = dirname(qore_bin);
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../qlib");
+
+        addTestCase("source deprecated closure is not synchronized; synchronized deprecated is both", \testSourceDeprecatedNotSynced());
+        addTestCase("qcc -O0 and -O3 qmod preserves closure synchronized flag", \testQmodClosureSync());
+        addTestCase("qcc -O0 and -O3 standalone executable preserves closure synchronized flag", \testExecClosureSync());
+        addTestCase("v57 CLOSURE_CREATE format, round-trip, truncation, and malformed rejection", \testFormatAndReader());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\"'\"'") + "'";
+    }
+
+    private string buildEnvPrefix() {
+        string mod_env = ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir;
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ",
+            shellQuote(libqore_dir),
+            shellQuote(libqore_dir),
+            shellQuote(libqore_dir),
+            shellQuote(mod_env));
+    }
+
+    #! Deterministically probes whether closure c holds a per-closure VRMutex without sleeps or timeouts.
+    #! Uses call_function_args so the check tests closure gate deserialization independently of fast-call dispatch.
+    private bool isClosureSynchronized(code c, bool use_default_direct = False) {
+        Gate probe_gate();
+        Gate noop_gate();
+        Counter t2_locked(1);
+        Counter t1_inside(1);
+        Counter noop_inside(1);
+        Counter done(1);
+        bool deadlocked = False;
+
+        background sub () {
+            on_exit done.dec();
+            probe_gate.enter();
+            on_exit probe_gate.exit();
+            t2_locked.dec();
+            t1_inside.waitForZero();
+            try {
+                if (use_default_direct) {
+                    c(noop_gate, noop_inside);
+                } else {
+                    call_function_args(c, (noop_gate, noop_inside));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-DEADLOCK") {
+                    deadlocked = True;
+                } else {
+                    rethrow;
+                }
+            }
+        }();
+
+        t2_locked.waitForZero();
+        try {
+            if (use_default_direct) {
+                c(probe_gate, t1_inside);
+            } else {
+                call_function_args(c, (probe_gate, t1_inside));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-DEADLOCK") {
+                deadlocked = True;
+            } else {
+                rethrow;
+            }
+        }
+        done.waitForZero();
+        return deadlocked;
+    }
+
+    testSourceDeprecatedNotSynced() {
+        # Both parser grammar rules for closures with modifiers: without return type (parser.ypp ~6627) and with
+        # return type (parser.ypp ~6646).
+        code dep_untyped = deprecated sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+        };
+        code dep_typed = deprecated int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 1;
+        };
+        code sync_dep_untyped = synchronized deprecated sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+        };
+        code sync_dep_typed = synchronized deprecated("both") int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 2;
+        };
+
+        assertFalse(isClosureSynchronized(dep_untyped), "source: deprecated untyped closure is NOT synchronized");
+        assertFalse(isClosureSynchronized(dep_typed), "source: deprecated typed closure is NOT synchronized");
+        assertTrue(isClosureSynchronized(sync_dep_untyped), "source: synchronized deprecated untyped closure IS synchronized");
+        assertTrue(isClosureSynchronized(sync_dep_typed), "source: synchronized deprecated typed closure IS synchronized");
+
+%ifdef QoreDebug
+        hash<auto> fu = dbg_get_closure_flags(dep_untyped);
+        assertFalse(fu.synced, "source: deprecated untyped synced flag is False");
+        assertTrue(fu.deprecated, "source: deprecated untyped deprecated flag is True");
+
+        hash<auto> ft = dbg_get_closure_flags(dep_typed);
+        assertFalse(ft.synced, "source: deprecated typed synced flag is False");
+        assertTrue(ft.deprecated, "source: deprecated typed deprecated flag is True");
+
+        hash<auto> fsu = dbg_get_closure_flags(sync_dep_untyped);
+        assertTrue(fsu.synced, "source: synchronized deprecated untyped synced flag is True");
+        assertTrue(fsu.deprecated, "source: synchronized deprecated untyped deprecated flag is True");
+
+        hash<auto> fst = dbg_get_closure_flags(sync_dep_typed);
+        assertTrue(fst.synced, "source: synchronized deprecated typed synced flag is True");
+        assertTrue(fst.deprecated, "source: synchronized deprecated typed deprecated flag is True");
+        assertEq("both", fst.deprecation_message, "source: synchronized deprecated typed message preserved");
+%endif
+    }
+
+    private string writeModSource(string src_dir, string mod_name) {
+        string src = sprintf("%%modern
+module %s {
+    version = '1.0';
+    desc = 'AOT closure flags test module (qore#8236)';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace %s {
+    # Normal CLOSURE_CREATE slot (write_slot_CLOSURE_CREATE / buildContextFromSlotMap)
+    public code sub makeSyncSlot() {
+        return synchronized int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 1;
+        };
+    }
+
+    # Synchronized closure with optional default arg (exercising direct call with omitted default)
+    public code sub makeSyncDefault() {
+        return synchronized int sub (Gate g, Counter inside, int extra = 7) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return extra;
+        };
+    }
+
+    # Plain non-synchronized, non-deprecated closure (negative case)
+    public code sub makePlainSlot() {
+        return int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 2;
+        };
+    }
+
+    # Inline CLOSURE_CREATE inside a hash literal (classifyAndWriteExpr / read_expr_closure_create)
+    public hash<string, code> sub makeInlineClosures() {
+        return {
+            'sync': synchronized int sub (Gate g, Counter inside) {
+                inside.dec();
+                g.enter();
+                on_exit g.exit();
+                return 3;
+            },
+            'plain': int sub (Gate g, Counter inside) {
+                inside.dec();
+                g.enter();
+                on_exit g.exit();
+                return 4;
+            },
+            'dep': deprecated int sub (int x) { return x + 10; },
+            'dep_msg': deprecated('use replacement') int sub (int x) { return x + 20; },
+        };
+    }
+
+    public code sub makeDeprecatedSlot() {
+        return deprecated('use new closure') int sub (int x) { return x + 30; };
+    }
+
+    public code sub makeDeprecatedNotSynced() {
+        return deprecated('not synced') int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 5;
+        };
+    }
+
+    public code sub makeSyncDeprecated() {
+        return synchronized deprecated('both') int sub (Gate g, Counter inside) {
+            inside.dec();
+            g.enter();
+            on_exit g.exit();
+            return 6;
+        };
+    }
+}
+", mod_name, mod_name);
+        string path = src_dir + "/" + mod_name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        return path;
+    }
+
+    testQmodClosureSync() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-8236-qmod-");
+        string env_prefix = buildEnvPrefix();
+
+        int idx = 0;
+        foreach string opt in ("-O0", "-O3") {
+            ++idx;
+            string mod_name = sprintf("AotClosureFlagsMod%d", idx);
+            string src_dir = tmp.path + "/src" + opt;
+            string aot_dir = tmp.path + "/aot" + opt;
+            mkdir(src_dir);
+            mkdir(aot_dir);
+            string mod_path = writeModSource(src_dir, mod_name);
+            string qmod_path = aot_dir + "/" + mod_name + ".qmod";
+
+            string cmd = sprintf("%s%s %s -m %s -o %s",
+                env_prefix, shellQuote(qcc_bin), opt, shellQuote(mod_path), shellQuote(qmod_path));
+            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(cmd);
+            assertEq(0, cr.rc, sprintf("qcc %s -m failed: %s", opt, cr.stderr));
+
+            # Verify qcc --dump-info parses v57 CLOSURE_CREATE records (including deprecation messages) cleanly
+            string dump_cmd = sprintf("%s%s --dump-info %s", env_prefix, shellQuote(qcc_bin), shellQuote(qmod_path));
+            hash<ExecModeHarness::ModeRunResult> dr = ExecModeHarness::run_command(dump_cmd);
+            assertEq(0, dr.rc, sprintf("qcc --dump-info %s failed: %s", opt, dr.stderr));
+            assertTrue(dr.stdout =~ /malformed=0\b/, sprintf("qcc --dump-info %s expected malformed=0: %s", opt, dr.stdout));
+
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires %s\n"
+                "code sub getSyncSlot() { return %s::makeSyncSlot(); }\n"
+                "code sub getSyncDefault() { return %s::makeSyncDefault(); }\n"
+                "code sub getPlainSlot() { return %s::makePlainSlot(); }\n"
+                "hash<string, code> sub getInline() { return %s::makeInlineClosures(); }\n"
+                "code sub getDepSlot() { return %s::makeDeprecatedSlot(); }\n"
+                "code sub getDepNotSynced() { return %s::makeDeprecatedNotSynced(); }\n"
+                "code sub getSyncDep() { return %s::makeSyncDeprecated(); }\n",
+                aot_dir, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name),
+                "load-" + mod_name);
+
+            code sync_slot = p.callFunction("getSyncSlot");
+            code sync_def = p.callFunction("getSyncDefault");
+            code plain_slot = p.callFunction("getPlainSlot");
+            hash<string, code> inl = p.callFunction("getInline");
+            code dep_slot = p.callFunction("getDepSlot");
+            code dep_nosync = p.callFunction("getDepNotSynced");
+            code sync_dep = p.callFunction("getSyncDep");
+
+            assertTrue(isClosureSynchronized(sync_slot),
+                sprintf("qmod %s: synchronized closure slot stays synchronized", opt));
+            assertTrue(isClosureSynchronized(sync_def, True),
+                sprintf("qmod %s: synchronized closure with default arg stays synchronized", opt));
+            assertFalse(isClosureSynchronized(plain_slot),
+                sprintf("qmod %s: plain closure stays non-synchronized", opt));
+            assertFalse(isClosureSynchronized(dep_nosync),
+                sprintf("qmod %s: deprecated closure is NOT synchronized", opt));
+            assertTrue(isClosureSynchronized(sync_dep),
+                sprintf("qmod %s: synchronized deprecated closure IS synchronized", opt));
+
+            assertTrue(isClosureSynchronized(inl.sync),
+                sprintf("qmod %s: inline synchronized closure stays synchronized", opt));
+            assertFalse(isClosureSynchronized(inl.plain),
+                sprintf("qmod %s: inline plain closure stays non-synchronized", opt));
+            assertEq(15, inl.dep(5), sprintf("qmod %s: inline deprecated closure executes", opt));
+            assertEq(25, inl.dep_msg(5), sprintf("qmod %s: inline deprecated(msg) closure executes", opt));
+            assertEq(35, dep_slot(5), sprintf("qmod %s: deprecated(msg) closure slot executes", opt));
+
+%ifdef QoreDebug
+            # Directly verify serialized closure flags and deprecation messages on both slot-map and inline closures
+            hash<auto> f_sync = dbg_get_closure_flags(sync_slot);
+            assertTrue(f_sync.synced, sprintf("qmod %s: sync slot synced flag", opt));
+            assertFalse(f_sync.deprecated, sprintf("qmod %s: sync slot not deprecated", opt));
+            assertEq(NOTHING, f_sync.deprecation_message, sprintf("qmod %s: sync slot no dep msg", opt));
+
+            hash<auto> f_plain = dbg_get_closure_flags(plain_slot);
+            assertFalse(f_plain.synced, sprintf("qmod %s: plain slot not synced", opt));
+            assertFalse(f_plain.deprecated, sprintf("qmod %s: plain slot not deprecated", opt));
+            assertEq(CF_NO_FLAGS, f_plain.flags, sprintf("qmod %s: plain slot CF_NO_FLAGS", opt));
+            assertEq(NOTHING, f_plain.deprecation_message, sprintf("qmod %s: plain slot no dep msg", opt));
+
+            hash<auto> f_inl_sync = dbg_get_closure_flags(inl.sync);
+            assertTrue(f_inl_sync.synced, sprintf("qmod %s: inline sync synced flag", opt));
+            assertFalse(f_inl_sync.deprecated, sprintf("qmod %s: inline sync not deprecated", opt));
+
+            hash<auto> f_inl_plain = dbg_get_closure_flags(inl.plain);
+            assertFalse(f_inl_plain.synced, sprintf("qmod %s: inline plain not synced", opt));
+            assertFalse(f_inl_plain.deprecated, sprintf("qmod %s: inline plain not deprecated", opt));
+            assertEq(CF_NO_FLAGS, f_inl_plain.flags, sprintf("qmod %s: inline plain CF_NO_FLAGS", opt));
+
+            hash<auto> f_inl_dep = dbg_get_closure_flags(inl.dep);
+            assertTrue(f_inl_dep.deprecated, sprintf("qmod %s: inline dep has QCF_DEPRECATED", opt));
+            assertEq(NOTHING, f_inl_dep.deprecation_message, sprintf("qmod %s: inline dep no msg", opt));
+
+            hash<auto> f_inl_dep_msg = dbg_get_closure_flags(inl.dep_msg);
+            assertTrue(f_inl_dep_msg.deprecated, sprintf("qmod %s: inline dep_msg has QCF_DEPRECATED", opt));
+            assertEq("use replacement", f_inl_dep_msg.deprecation_message,
+                sprintf("qmod %s: inline dep_msg message", opt));
+
+            hash<auto> f_dep_slot = dbg_get_closure_flags(dep_slot);
+            assertFalse(f_dep_slot.synced, sprintf("qmod %s: dep slot is NOT synced", opt));
+            assertTrue(f_dep_slot.deprecated, sprintf("qmod %s: dep slot has QCF_DEPRECATED", opt));
+            assertEq("use new closure", f_dep_slot.deprecation_message,
+                sprintf("qmod %s: dep slot message", opt));
+
+            hash<auto> f_sync_dep = dbg_get_closure_flags(sync_dep);
+            assertTrue(f_sync_dep.synced, sprintf("qmod %s: sync_dep is synced", opt));
+            assertTrue(f_sync_dep.deprecated, sprintf("qmod %s: sync_dep has QCF_DEPRECATED", opt));
+            assertEq("both", f_sync_dep.deprecation_message,
+                sprintf("qmod %s: sync_dep message", opt));
+%endif
+        }
+    }
+
+    testExecClosureSync() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-8236-exec-");
+        string env_prefix = buildEnvPrefix();
+        string src_path = tmp.path + "/prog.q";
+        File f();
+        f.open2(src_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+bool sub probe(code c) {
+    Gate probe_gate();
+    Gate noop_gate();
+    Counter t2_locked(1);
+    Counter t1_inside(1);
+    Counter noop_inside(1);
+    Counter done(1);
+    bool deadlocked = False;
+
+    background sub () {
+        on_exit done.dec();
+        probe_gate.enter();
+        on_exit probe_gate.exit();
+        t2_locked.dec();
+        t1_inside.waitForZero();
+        try {
+            call_function_args(c, (noop_gate, noop_inside));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == 'THREAD-DEADLOCK') {
+                deadlocked = True;
+            } else {
+                rethrow;
+            }
+        }
+    }();
+
+    t2_locked.waitForZero();
+    try {
+        call_function_args(c, (probe_gate, t1_inside));
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'THREAD-DEADLOCK') {
+            deadlocked = True;
+        } else {
+            rethrow;
+        }
+    }
+    done.waitForZero();
+    return deadlocked;
+}
+
+code sync_c = synchronized int sub (Gate g, Counter inside) {
+    inside.dec();
+    g.enter();
+    on_exit g.exit();
+    return 1;
+};
+code plain_c = int sub (Gate g, Counter inside) {
+    inside.dec();
+    g.enter();
+    on_exit g.exit();
+    return 2;
+};
+code dep_c = deprecated('old') int sub (int x) { return x + 1; };
+code dep_nosync_c = deprecated sub (Gate g, Counter inside) {
+    inside.dec();
+    g.enter();
+    on_exit g.exit();
+};
+code sync_dep_c = synchronized deprecated('both') int sub (Gate g, Counter inside) {
+    inside.dec();
+    g.enter();
+    on_exit g.exit();
+    return 3;
+};
+
+printf('%d,%d,%d,%d,%d\n', probe(sync_c) ? 1 : 0, probe(plain_c) ? 1 : 0,
+    probe(dep_nosync_c) ? 1 : 0, probe(sync_dep_c) ? 1 : 0, dep_c(41));
+");
+
+        foreach string opt in ("-O0", "-O3") {
+            string bin_path = tmp.path + "/prog" + opt;
+            string compile_cmd = sprintf("%s%s %s %s -o %s",
+                env_prefix, shellQuote(qcc_bin), opt, shellQuote(src_path), shellQuote(bin_path));
+            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(compile_cmd);
+            assertEq(0, cr.rc, sprintf("qcc %s compile failed: %s", opt, cr.stderr));
+
+            hash<ExecModeHarness::ModeRunResult> rr = ExecModeHarness::run_command(env_prefix + shellQuote(bin_path));
+            assertEq(0, rr.rc, sprintf("qcc %s exec failed: %s", opt, rr.stderr));
+            assertEq("1,0,0,1,42\n", rr.stdout, sprintf("qcc %s standalone exec output", opt));
+        }
+    }
+
+    testFormatAndReader() {
+%ifdef QoreDebug
+        hash<auto> r = dbg_run_aot_value_reader_tests();
+        assertEq(0, r.fail_count, sprintf("AOT value/closure reader unit tests failed: %y", r));
+        assertGt(0, r.pass_count);
+%else
+        testSkip("debug build required for dbg_run_aot_value_reader_tests()");
+%endif
+    }
+}

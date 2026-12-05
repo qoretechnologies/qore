@@ -147,7 +147,7 @@ public class GitLabRecordTables {
         #! The merge requests table
         const MergeRequestsTable = <RestSchemaRecordTableInfo>{
             "name": "merge-requests",
-            "display_name": "Merge Requests",
+            "display_name": "Merge requests",
             "short_desc": "the merge requests in one project",
             "desc": "The merge requests in one project, as records",
             "list_action": "getApiV4ProjectsIdMergeRequests",
@@ -244,7 +244,7 @@ public class GitLabRecordTables {
         #! The project members table
         const ProjectMembersTable = <RestSchemaRecordTableInfo>{
             "name": "project-members",
-            "display_name": "Project Members",
+            "display_name": "Project members",
             "short_desc": "the members of one project",
             "desc": "The members of one project, as records",
             "list_action": "getApiV4ProjectsIdMembers",
@@ -268,7 +268,7 @@ public class GitLabRecordTables {
         #! The group members table
         const GroupMembersTable = <RestSchemaRecordTableInfo>{
             "name": "group-members",
-            "display_name": "Group Members",
+            "display_name": "Group members",
             "short_desc": "the members of one group",
             "desc": "The members of one group, as records",
             "list_action": "getApiV4GroupsIdMembers",
@@ -295,7 +295,7 @@ public class GitLabRecordTables {
         */
         const ProjectVariablesTable = <RestSchemaRecordTableInfo>{
             "name": "project-variables",
-            "display_name": "Project Variables",
+            "display_name": "Project variables",
             "short_desc": "the CI/CD variables of one project",
             "desc": "The CI/CD variables of one project, as records; a variable is addressed by its key",
             "list_action": "getApiV4ProjectsIdVariables",
@@ -311,7 +311,7 @@ public class GitLabRecordTables {
         #! The group CI/CD variables table
         const GroupVariablesTable = <RestSchemaRecordTableInfo>{
             "name": "group-variables",
-            "display_name": "Group Variables",
+            "display_name": "Group variables",
             "short_desc": "the CI/CD variables of one group",
             "desc": "The CI/CD variables of one group, as records; a variable is addressed by its key",
             "list_action": "getApiV4GroupsIdVariables",
@@ -347,7 +347,7 @@ public class GitLabRecordTables {
         #! The deploy keys table
         const DeployKeysTable = <RestSchemaRecordTableInfo>{
             "name": "deploy-keys",
-            "display_name": "Deploy Keys",
+            "display_name": "Deploy keys",
             "short_desc": "the deploy keys of one project",
             "desc": "The deploy keys of one project, as records",
             "list_action": "getApiV4ProjectsIdDeployKeys",
@@ -366,7 +366,7 @@ public class GitLabRecordTables {
         */
         const WikisTable = <RestSchemaRecordTableInfo>{
             "name": "wikis",
-            "display_name": "Wiki Pages",
+            "display_name": "Wiki pages",
             "short_desc": "the wiki pages of one project",
             "desc": "The wiki pages of one project, as records; GitLab returns them all in one response "
                 "rather than paging them",
@@ -383,7 +383,7 @@ public class GitLabRecordTables {
         #! The commit comments table
         const CommitCommentsTable = <RestSchemaRecordTableInfo>{
             "name": "commit-comments",
-            "display_name": "Commit Comments",
+            "display_name": "Commit comments",
             "short_desc": "the comments on one commit",
             "desc": "The comments on one commit, as records",
             "list_action": "getApiV4ProjectsIdRepositoryCommitsShaComments",

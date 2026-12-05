@@ -113,7 +113,7 @@ module LinearDataProvider {
                     "desc": "The priority of the issue",
                     "type": AbstractDataProviderTypeMap."*int",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": 0, "display_name": "No Priority", "desc": "No priority"},
+                        <AllowedValueInfo>{"value": 0, "display_name": "No priority", "desc": "No priority"},
                         <AllowedValueInfo>{"value": 1, "display_name": "Urgent", "desc": "Urgent priority"},
                         <AllowedValueInfo>{"value": 2, "display_name": "High", "desc": "High priority"},
                         <AllowedValueInfo>{"value": 3, "display_name": "Normal", "desc": "Normal priority"},
@@ -163,7 +163,7 @@ module LinearDataProvider {
                     "element_ref_data": "labels",
                 },
                 "parentId": <ActionOptionInfo>{
-                    "display_name": "Parent Issue",
+                    "display_name": "Parent issue",
                     "short_desc": "The parent issue",
                     "desc": "The parent issue for creating a sub-issue",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -227,7 +227,7 @@ module LinearDataProvider {
                     "desc": "Filter issues by priority level",
                     "type": AbstractDataProviderTypeMap."*int",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": 0, "display_name": "No Priority"},
+                        <AllowedValueInfo>{"value": 0, "display_name": "No priority"},
                         <AllowedValueInfo>{"value": 1, "display_name": "Urgent"},
                         <AllowedValueInfo>{"value": 2, "display_name": "High"},
                         <AllowedValueInfo>{"value": 3, "display_name": "Normal"},
@@ -308,7 +308,7 @@ module LinearDataProvider {
                     "desc": "The new priority of the issue",
                     "type": AbstractDataProviderTypeMap."*int",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": 0, "display_name": "No Priority", "desc": "No priority"},
+                        <AllowedValueInfo>{"value": 0, "display_name": "No priority", "desc": "No priority"},
                         <AllowedValueInfo>{"value": 1, "display_name": "Urgent", "desc": "Urgent priority"},
                         <AllowedValueInfo>{"value": 2, "display_name": "High", "desc": "High priority"},
                         <AllowedValueInfo>{"value": 3, "display_name": "Normal", "desc": "Normal priority"},
@@ -359,7 +359,7 @@ module LinearDataProvider {
                     "element_ref_data": "labels",
                 },
                 "parentId": <ActionOptionInfo>{
-                    "display_name": "Parent Issue",
+                    "display_name": "Parent issue",
                     "short_desc": "The parent issue",
                     "desc": "The parent issue ID (to make this a sub-issue)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -490,7 +490,7 @@ module LinearDataProvider {
                     "example_value": 2025-01-15,
                 },
                 "targetDate": <ActionOptionInfo>{
-                    "display_name": "Target Date",
+                    "display_name": "Target date",
                     "short_desc": "The project target date",
                     "desc": "The target completion date of the project",
                     "type": AbstractDataProviderTypeMap."*date",
@@ -566,14 +566,14 @@ module LinearDataProvider {
                     "example_value": "Sprint 23",
                 },
                 "startsAt": <ActionOptionInfo>{
-                    "display_name": "Starts At",
+                    "display_name": "Starts at",
                     "short_desc": "When the cycle starts",
                     "desc": "The start date of the cycle",
                     "type": AbstractDataProviderTypeMap."*date",
                     "example_value": 2025-01-15,
                 },
                 "endsAt": <ActionOptionInfo>{
-                    "display_name": "Ends At",
+                    "display_name": "Ends at",
                     "short_desc": "When the cycle ends",
                     "desc": "The end date of the cycle",
                     "type": AbstractDataProviderTypeMap."*date",

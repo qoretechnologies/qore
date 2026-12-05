@@ -561,6 +561,29 @@ Inputs of an aggregated `.qmod` (`qcc -m --from-objects`) are not checked
 individually: the glue object records the identity of the aggregating qcc, and
 the build-system contract below keeps the `.qo` inputs current.
 
+### RPM Dependencies on the Identity
+
+RPM packaging reads the referenced identity from allocated, read-only ELF
+sections: `.qore.aot.runtime.v1` in libqore and `.qore.aot.module.v1` in compiled
+modules. Each record is 64 lowercase hexadecimal SHA-256 characters followed
+by NUL, with byte alignment. Linking objects can concatenate identical records;
+conflicting identities are rejected. The compiler assigns the module section
+after resolving the output target, leaving non-ELF formats unchanged. Normal
+stripping preserves both sections and the strings used by the loader.
+
+The RPM generator reads artifact data without executing it. libqore provides
+`qore-aot-runtime(<digest>)(<ISA>)`; AOT modules require the exact same capability.
+The digest is in the name, since RPM's numeric version normalization does not
+preserve hash equality. Native-only modules keep their ABI and SDK version-floor
+requirements. The SDK requires matching RPM helpers. A mandatory post-install
+validation command rejects old or malformed AOT artifacts before RPM processing;
+dependency-generator failures alone are nonfatal in RPM. See `rpm/README.rst`
+for the build and transaction tests. The generator and the validation cover
+libqore and the `.qmod` files of both module directories that the loader
+searches: the system module directory (`%{_libdir}/qore-modules`) and the user
+module directory (`%{_datadir}/qore-modules`), where packages built with a
+`QORE_AOT_MODULE_DIR` override install them.
+
 ## AOT Module Builtin API Identity
 
 A qmod's code can have the metadata of the builtin classes, functions and
@@ -1221,11 +1244,12 @@ compiler's outlining pass no longer calls into it.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v56,
-whose format changes the AOT5 batch shares (among them the civil fields of
+range. Each format bump sets the minimum to the version that it writes: v57,
+whose format changes the AOT6 batch shares (among them the opcodes of a loop's
+implicit-argument context, qore#7917; v56, the AOT5 batch, had the civil fields of
 ambient date literals, qore#8045, and the exit releases of foldr's reverse
 iterator, qore#8076), is the minimum, so artifacts from
-v55 and earlier require recompilation; a qcc executable checks the version of the
+v56 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 

@@ -31,14 +31,14 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Base constructor options for Systeme.io data providers
         const BaseConstructorOptions = {
             "systemeiorestclient": <DataProviderOptionInfo>{
-                "display_name": "Systeme.io REST Client",
+                "display_name": "Systeme.io REST client",
                 "short_desc": "The SystemeIoRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The RestClientIo object to use for API calls",
             },
             "systemeiorestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Systeme.io REST Client Options",
+                "display_name": "Systeme.io REST client options",
                 "short_desc": "Options for creating a SystemeIoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a SystemeIoRestClientIo object if one is not "

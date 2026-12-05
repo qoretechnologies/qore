@@ -640,7 +640,7 @@
           "message": "維基"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "父頁面"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "所屬空間的 ID。\n\n目前**不支援將頁面移動至其他空間**。"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "父頁面"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "分頁游標：從先前回應中的 `_links.next` URL 取出 `cursor` 查詢引數並傳入此處。\n\n此值為不透明值，不可手動構建。"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
+          "source": "Blog posts",
           "message": "部落格文章"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "擷取部落格文章。與頁面相同，內文與 `include-*` 額外項目僅在有要求時才會傳回。"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "部落格文章"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "更新部落格文章。\n\n與頁面相同，這是一個讀取-修改-寫入：`version.number` 必須比目前版本大 1，且即使未變更，`title`、`body` 和 `status` 也是必填項。"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "部落格文章"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "刪除部落格文章。與頁面相同，除非設定了 `purge`，否則會移至垃圾桶。"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "部落格文章"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "分頁游標：從先前回應中的 `_links.next` URL 取出 `cursor` 查詢引數並傳入此處。\n\n此值為不透明值，不可手動構建。"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
+          "source": "IDs",
           "message": "ID"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {

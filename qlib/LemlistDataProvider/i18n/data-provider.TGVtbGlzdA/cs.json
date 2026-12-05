@@ -424,7 +424,7 @@
           "message": "Vytvořit novou kampaň v Lemlist se zadaným názvem."
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNhbXBhaWdu.option.bmFtZQ.display_name": {
-          "source": "Campaign Name",
+          "source": "Campaign name",
           "message": "Název kampaně"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNhbXBhaWdu.option.bmFtZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Aktualizovaná URL adresa webu pro leada"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNQYXVzZWQ.display_name": {
-          "source": "Is Paused",
+          "source": "Is paused",
           "message": "Je pozastaveno"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNQYXVzZWQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Nastavte na `True` pro pozastavení oslovování tohoto leada, `False` pro obnovení"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNJbnRlcmVzdGVk.display_name": {
-          "source": "Is Interested",
+          "source": "Is interested",
           "message": "Má zájem"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.aXNJbnRlcmVzdGVk.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Získat seznam aktivit v Lemlistu s volitelným filtrováním podle typu, kampaně nebo leadu."
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "Typ aktivity"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Filtrovat aktivity podle identifikátoru leadu"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.aXNGaXJzdA.display_name": {
-          "source": "First Occurrence Only",
+          "source": "First occurrence only",
           "message": "Pouze první výskyt"
         },
         "app.TGVtbGlzdA.action.bGlzdC1hY3Rpdml0aWVz.option.aXNGaXJzdA.short_desc": {
@@ -956,7 +956,7 @@
           "message": "Vytvořit nový manuální úkol v Lemlist pro leada (např. e-mail, zpráva na LinkedIn, hovor)."
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.dHlwZQ.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Typ úkolu"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.dHlwZQ.short_desc": {

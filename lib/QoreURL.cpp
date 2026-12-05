@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/QoreURL.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreUriReference.h"
@@ -41,7 +42,9 @@
 #include <regex>
 #include <vector>
 
-static std::regex check_port("[0-9]{1,5}(/|$)", std::regex::extended);
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::regex> check_port_storage("[0-9]{1,5}(/|$)", std::regex::extended);
+static std::regex& check_port = check_port_storage.value;
 
 struct qore_url_private {
 public:

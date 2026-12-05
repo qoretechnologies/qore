@@ -111,7 +111,7 @@ public class UnleashedUpdateSalesOrderRequestDataType inherits HashDataType {
         const Fields = {
             "guid": {
                 "type": StringType,
-                "display_name": "Sales Order GUID",
+                "display_name": "Sales order GUID",
                 "short_desc": "The sales order GUID",
                 "desc": "The unique identifier (GUID) of the sales order to update",
                 "required": True,
@@ -146,7 +146,7 @@ public class UnleashedUpdateSalesOrderRequestDataType inherits HashDataType {
             },
             "SalesOrderLines": {
                 "type": new ListDataType("SalesOrderLines", new UnleashedSalesOrderLineDataType(), True),
-                "display_name": "Sales Order Lines",
+                "display_name": "Sales order lines",
                 "short_desc": "Order line items",
                 "desc": "List of line items for this sales order",
                 "preselected": True,

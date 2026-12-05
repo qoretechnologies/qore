@@ -77,13 +77,13 @@ public class LemlistUpdateLeadRequestDataType inherits HashDataType {
             },
             "isPaused": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Paused",
+                "display_name": "Is paused",
                 "short_desc": "Pause or resume outreach to this lead",
                 "desc": "Set to `True` to pause outreach to this lead, `False` to resume",
             },
             "isInterested": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Interested",
+                "display_name": "Is interested",
                 "short_desc": "Mark the lead as interested or not",
                 "desc": "Set to `True` to mark this lead as interested in your offer",
             },

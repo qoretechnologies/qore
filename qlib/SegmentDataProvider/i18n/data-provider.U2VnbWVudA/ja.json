@@ -448,7 +448,7 @@
           "message": "ソースタイプに固有の構成設定を保持するキー/値オブジェクト。利用可能なキーは選択した`metadataId`によって異なります（例えば、HTTP APIソースは`{\"trackUtmTags\": True}`を受け入れる場合があり、JavaScriptソースは`{\"writeKey\": \"...\"}`を受け入れる場合があります）。正確なスキーマについては、ソースカタログを参照してください"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.display_name": {
-          "source": "Disconnect All Warehouses",
+          "source": "Disconnect all warehouses",
           "message": "すべてのウェアハウスを切断"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.short_desc": {
@@ -868,7 +868,7 @@
           "message": "ウェアハウスの人間が読みやすい表示名"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.display_name": {
-          "source": "Disconnect All Sources",
+          "source": "Disconnect all sources",
           "message": "すべてのソースを切断"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "ライブトラッキングプラン"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "プロパティライブラリ"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1024,7 +1024,7 @@
           "message": "プロパティライブラリ"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "ルールライブラリ"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1052,7 +1052,7 @@
           "message": "一意のIDで単一のSegmentトラッキングプランを取得します。"
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "トラッキングプランID"
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "ライブトラッキングプラン"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "プロパティライブラリ"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1124,7 +1124,7 @@
           "message": "プロパティライブラリ"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "ルールライブラリ"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1164,7 +1164,7 @@
           "message": "ID を指定して既存の Segment トラッキングプランを更新します。"
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "トラッキングプランID"
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "IDでSegmentトラッキングプランを削除します。"
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "トラッキングプランID"
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {

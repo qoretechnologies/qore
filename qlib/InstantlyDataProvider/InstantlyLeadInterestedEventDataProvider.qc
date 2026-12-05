@@ -30,7 +30,7 @@ public class InstantlyLeadInterestedEventDataProvider inherits InstantlyBaseEven
     public {
         const ProviderInfo = <DataProviderInfo>{
             "type": "InstantlyLeadInterestedEventDataProvider",
-            "display_name": "Lead Interested",
+            "display_name": "Lead interested",
             "short_desc": "Watch for lead interest events",
             "desc": "Triggers when a lead is marked as interested",
             "constructor_options": ConstructorOptions,

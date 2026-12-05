@@ -136,7 +136,7 @@ public class Cin7CoreUpdateSalePaymentRequestDataType inherits HashDataType {
             },
             "DatePaid": {
                 "type": DateOrNothingType,
-                "display_name": "Date Paid",
+                "display_name": "Date paid",
                 "short_desc": "Payment date",
                 "desc": "The date the payment was made",
             },

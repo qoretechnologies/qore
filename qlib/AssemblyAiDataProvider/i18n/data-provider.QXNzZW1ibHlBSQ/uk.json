@@ -2420,7 +2420,7 @@
           "message": "ID стенограми"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.display_name": {
-          "source": "Subtitle Format",
+          "source": "Subtitle format",
           "message": "Формат субтитрів"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "Отримати агента за ідентифікатором. Секретні значення заголовка інструмента маскуються службою."
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Голосовий агент"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "Оновлюйте лише надані вами поля агента. Пропущені поля зберігають свої існуючі значення."
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Голосовий агент"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "Видалити вибраного агента. Успішний запит не повертає жодного тіла."
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Голосовий агент"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Повернути лише сесії з таким статусом."
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Голосовий агент"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Ця дія повертає завершену відповідь. Використовуйте рідний клієнт для подій, надісланих сервером."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Completed Response",
+          "source": "Completed response",
           "message": "Завершена відповідь"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dG9vbHM.display_name": {
@@ -4736,7 +4736,7 @@
           "message": "Події"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Секретний ключ підпису"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.short_desc": {
@@ -4748,7 +4748,7 @@
           "message": "Секрет підпису, 32–256 друкованих символів ASCII (без пробілів). Тільки для запису; ніколи не повертався."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "Голосовий агент"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.short_desc": {
@@ -4824,7 +4824,7 @@
           "message": "Події"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "Секретний ключ підпису"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.ZW5hYmxlZA.display_name": {
@@ -4872,7 +4872,7 @@
           "message": "Аудіобайти у форматі WAV або необроблений 16-розрядний PCM з прямим порядком байтів із частотою дискретизації та конфігурацією каналу."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "Чи обчислювати позначки часу `start`/`end` для кожного слова. Коли `false` (за замовчуванням), мітки часу не обчислюються, а `start`/`end` пропускаються в об’єктах `words`. Коли `true`, для кожного слова обчислюється точний час за додаткову вартість затримки. Слова, які не можна вирівняти, `start`/`end` пропущено, а не оцінено. Точність найкраща для аудіо англійською мовою."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Модель мовлення"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "Аудіобайти у форматі WAV або необроблений 16-розрядний PCM з прямим порядком байтів із частотою дискретизації та конфігурацією каналу."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5416,7 +5416,7 @@
           "message": "Ім’я файлу"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "Модель мовлення"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "Аудіобайти у форматі WAV або необроблений 16-розрядний PCM з прямим порядком байтів із частотою дискретизації та конфігурацією каналу."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -7544,7 +7544,7 @@
           "message": "Цей параметр наразі не має жодних функцій."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Polling Interval",
+          "source": "Polling interval",
           "message": "Інтервал опитування"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -7556,7 +7556,7 @@
           "message": "Позитивний інтервал між перевірками стану. За замовчуванням три секунди."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.display_name": {
-          "source": "Overall Transcription Timeout",
+          "source": "Overall transcription timeout",
           "message": "Загальний таймаут транскрибування"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.short_desc": {

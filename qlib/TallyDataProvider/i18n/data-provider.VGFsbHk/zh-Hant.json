@@ -352,7 +352,7 @@
           "message": "建立包含內容區塊和設定的新表單，可選擇以範本為基礎或在特定工作區內建立"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "表單標題"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.dGl0bGU.short_desc": {
@@ -436,7 +436,7 @@
           "message": "依類型設定的組態物件，其結構取決於區塊 `type`。\n\n**常見欄位**（大多數輸入區塊）：`isRequired`（布林值），`isHidden`（布林值），`placeholder`（字串），`hasDefaultAnswer`（布林值），`defaultAnswer`，`name`（字串）\n\n**文字區塊**（`INPUT_TEXT`，`TEXTAREA`）：`hasMinCharacters`，`minCharacters`，`hasMaxCharacters`，`maxCharacters`\n\n**選項區塊**（`MULTIPLE_CHOICE`，`CHECKBOX`，`DROPDOWN`）：`index`（數字），`isFirst`（布林值），`isLast`（布林值），`allowMultiple`，`hasOtherOption`，`randomize`，`image`，`text`\n\n**評分／量表**（`RATING`）：`stars`；（`LINEAR_SCALE`）：`start`，`end`，`step`，`leftLabel`，`rightLabel`\n\n**檔案上傳**（`FILE_UPLOAD`）：`hasMultipleFiles`，`maxFiles`，`maxFileSize`，`allowedFiles`\n\n**豐富文字**（`TEXT`，`TITLE`，標題）：`html`（含豐富文字內容的字串）\n\n**範例**（`INPUT_TEXT`）：\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "阻擋類型"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "決定區塊行為與有效載荷結構的區塊類型識別碼"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "表單標題"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -480,7 +480,7 @@
           "message": "分隔線"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "頁面分隔"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -492,11 +492,11 @@
           "message": "內嵌"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "嵌入影片"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "嵌入音訊"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -508,43 +508,43 @@
           "message": "矩陣"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "文字輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "數字輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "電子郵件輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "連結輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "電話號碼輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "日期輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "時間輸入"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "文字方塊"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "檔案上傳"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "線性比例"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -552,11 +552,11 @@
           "message": "評分"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "隱藏欄位"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "多選選項"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -564,15 +564,15 @@
           "message": "核取方塊"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "下拉選單選項"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "排名選項"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "多選選項"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -584,23 +584,23 @@
           "message": "簽名"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "矩陣列"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "矩陣欄位"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "錢包連接"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "條件邏輯"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "計算欄位"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -608,7 +608,7 @@
           "message": "驗證碼"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "受訪者國家"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -660,7 +660,7 @@
           "message": "表單設定，包括關閉、通知和顯示選項"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "關閉日期"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -672,7 +672,7 @@
           "message": "表單自動關閉的日期，格式為 `YYYY-MM-DD`（例如 `2025-12-31`）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "關閉訊息描述"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -684,7 +684,7 @@
           "message": "當使用者嘗試存取已關閉表單時顯示的說明"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "關閉訊息標題"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "使用者嘗試存取關閉表單時顯示的標題"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "關閉時間"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -708,7 +708,7 @@
           "message": "表單自動關閉的時間，以 24 小時制 `HH:mm` 格式表示（例如 `23:59`）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "關閉時區"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -720,7 +720,7 @@
           "message": "排程表單關閉日期/時間的時區"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "有部分提交"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`True` 在回應者未完成表單時儲存部分提交內容"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "有進度條"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -744,7 +744,7 @@
           "message": "`True` 在多頁表單中顯示進度條"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "受訪者電子郵件通知"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -756,7 +756,7 @@
           "message": "`True` 在提交後向回應者發送確認郵件"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "自我電子郵件通知"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -768,7 +768,7 @@
           "message": "`True` 在新提交時向表單所有者發送電子郵件通知"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "已關閉"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "表單的語言代碼（最多 12 個字元）"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "頁面自動跳轉"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -816,7 +816,7 @@
           "message": "存取表單所需的可選密碼"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "完成後重新導向"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -828,7 +828,7 @@
           "message": "表單提交後重定向受訪者的網址"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "受訪者電子郵件內容"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -840,7 +840,7 @@
           "message": "回應者確認郵件的內容"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "受訪者電子郵件寄件人名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -852,7 +852,7 @@
           "message": "回應者確認郵件的發送者顯示名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "受訪者電子郵件回覆至"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -864,7 +864,7 @@
           "message": "回應者確認郵件的回覆郵件地址"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "受訪者電子郵件主旨"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -876,7 +876,7 @@
           "message": "回應者確認郵件的主旨"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "受訪者電子郵件收件人"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -888,7 +888,7 @@
           "message": "用於傳送回應者確認郵件的電子郵件地址"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "稍後儲存"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -900,7 +900,7 @@
           "message": "`True` 以允許回應者儲存進度並稍後返回"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "自我電子郵件內容"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "表單所有者通知郵件的內容"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "自我電子郵件寄件人名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -924,7 +924,7 @@
           "message": "表單所有者通知郵件的發送者顯示名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "自我電子郵件回覆至"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -936,7 +936,7 @@
           "message": "所有者通知郵件的回覆郵件地址"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "自我電子郵件主旨"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -948,7 +948,7 @@
           "message": "表單所有者通知郵件的主旨"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "自我電子郵件收件人"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -972,7 +972,7 @@
           "message": "套用至表單的自訂 CSS 樣式"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "資料保留期限"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -984,7 +984,7 @@
           "message": "提交資料保留的持續時間值"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "資料保留單位"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "年"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "提交次數限制"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "表單自動關閉前允許的最大提交次數"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "唯一提交金鑰"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "依類型設定的組態物件，其結構取決於區塊 `type`。\n\n**常見欄位**（大多數輸入區塊）：`isRequired`（布林值），`isHidden`（布林值），`placeholder`（字串），`hasDefaultAnswer`（布林值），`defaultAnswer`，`name`（字串）\n\n**文字區塊**（`INPUT_TEXT`，`TEXTAREA`）：`hasMinCharacters`，`minCharacters`，`hasMaxCharacters`，`maxCharacters`\n\n**選項區塊**（`MULTIPLE_CHOICE`，`CHECKBOX`，`DROPDOWN`）：`index`（數字），`isFirst`（布林值），`isLast`（布林值），`allowMultiple`，`hasOtherOption`，`randomize`，`image`，`text`\n\n**評分／量表**（`RATING`）：`stars`；（`LINEAR_SCALE`）：`start`，`end`，`step`，`leftLabel`，`rightLabel`\n\n**檔案上傳**（`FILE_UPLOAD`）：`hasMultipleFiles`，`maxFiles`，`maxFileSize`，`allowedFiles`\n\n**豐富文字**（`TEXT`，`TITLE`，標題）：`html`（含豐富文字內容的字串）\n\n**範例**（`INPUT_TEXT`）：\n```json\n{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n```"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.display_name": {
-          "source": "Block Type",
+          "source": "Block type",
           "message": "阻擋類型"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "決定區塊行為與有效載荷結構的區塊類型識別碼"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZPUk1fVElUTEU.display_name": {
-          "source": "Form Title",
+          "source": "Form title",
           "message": "表單標題"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFQ.display_name": {
@@ -1224,7 +1224,7 @@
           "message": "分隔線"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBR0VfQlJFQUs.display_name": {
-          "source": "Page Break",
+          "source": "Page break",
           "message": "頁面分隔"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklNQUdF.display_name": {
@@ -1236,11 +1236,11 @@
           "message": "內嵌"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX1ZJREVP.display_name": {
-          "source": "Embed Video",
+          "source": "Embed video",
           "message": "嵌入影片"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkVNQkVEX0FVRElP.display_name": {
-          "source": "Embed Audio",
+          "source": "Embed audio",
           "message": "嵌入音訊"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlFVRVNUSU9O.display_name": {
@@ -1252,43 +1252,43 @@
           "message": "矩陣"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RFWFQ.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "文字輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX05VTUJFUg.display_name": {
-          "source": "Number Input",
+          "source": "Number input",
           "message": "數字輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0VNQUlM.display_name": {
-          "source": "Email Input",
+          "source": "Email input",
           "message": "電子郵件輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0xJTks.display_name": {
-          "source": "Link Input",
+          "source": "Link input",
           "message": "連結輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1BIT05FX05VTUJFUg.display_name": {
-          "source": "Phone Number Input",
+          "source": "Phone number input",
           "message": "電話號碼輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX0RBVEU.display_name": {
-          "source": "Date Input",
+          "source": "Date input",
           "message": "日期輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOklOUFVUX1RJTUU.display_name": {
-          "source": "Time Input",
+          "source": "Time input",
           "message": "時間輸入"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlRFWFRBUkVB.display_name": {
-          "source": "Text Area",
+          "source": "Text area",
           "message": "文字方塊"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkZJTEVfVVBMT0FE.display_name": {
-          "source": "File Upload",
+          "source": "File upload",
           "message": "檔案上傳"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkxJTkVBUl9TQ0FMRQ.display_name": {
-          "source": "Linear Scale",
+          "source": "Linear scale",
           "message": "線性比例"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBVElORw.display_name": {
@@ -1296,11 +1296,11 @@
           "message": "評分"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkhJRERFTl9GSUVMRFM.display_name": {
-          "source": "Hidden Fields",
+          "source": "Hidden fields",
           "message": "隱藏欄位"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJUExFX0NIT0lDRV9PUFRJT04.display_name": {
-          "source": "Multiple Choice Option",
+          "source": "Multiple choice option",
           "message": "多選選項"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNIRUNLQk9Y.display_name": {
@@ -1308,15 +1308,15 @@
           "message": "核取方塊"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkRST1BET1dOX09QVElPTg.display_name": {
-          "source": "Dropdown Option",
+          "source": "Dropdown option",
           "message": "下拉選單選項"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJBTktJTkdfT1BUSU9O.display_name": {
-          "source": "Ranking Option",
+          "source": "Ranking option",
           "message": "排名選項"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1VTFRJX1NFTEVDVF9PUFRJT04.display_name": {
-          "source": "Multi Select Option",
+          "source": "Multi select option",
           "message": "多選選項"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlBBWU1FTlQ.display_name": {
@@ -1328,23 +1328,23 @@
           "message": "簽名"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9ST1c.display_name": {
-          "source": "Matrix Row",
+          "source": "Matrix row",
           "message": "矩陣列"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOk1BVFJJWF9DT0xVTU4.display_name": {
-          "source": "Matrix Column",
+          "source": "Matrix column",
           "message": "矩陣欄位"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOldBTExFVF9DT05ORUNU.display_name": {
-          "source": "Wallet Connect",
+          "source": "Wallet connect",
           "message": "錢包連接"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNPTkRJVElPTkFMX0xPR0lD.display_name": {
-          "source": "Conditional Logic",
+          "source": "Conditional logic",
           "message": "條件邏輯"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBTENVTEFURURfRklFTERT.display_name": {
-          "source": "Calculated Fields",
+          "source": "Calculated fields",
           "message": "計算欄位"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOkNBUFRDSEE.display_name": {
@@ -1352,7 +1352,7 @@
           "message": "驗證碼"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dHlwZQ.allowed-value.c3RyaW5nOlJFU1BPTkRFTlRfQ09VTlRSWQ.display_name": {
-          "source": "Respondent Country",
+          "source": "Respondent country",
           "message": "受訪者國家"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.dXVpZA.display_name": {
@@ -1380,7 +1380,7 @@
           "message": "已更新的表單設定"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.display_name": {
-          "source": "Close Date",
+          "source": "Close date",
           "message": "關閉日期"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VEYXRl.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "表單自動關閉的日期，格式為 `YYYY-MM-DD`（例如 `2025-12-31`）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.display_name": {
-          "source": "Close Message Description",
+          "source": "Close message description",
           "message": "關閉訊息描述"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlRGVzY3JpcHRpb24.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "當使用者嘗試存取已關閉表單時顯示的說明"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.display_name": {
-          "source": "Close Message Title",
+          "source": "Close message title",
           "message": "關閉訊息標題"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VNZXNzYWdlVGl0bGU.short_desc": {
@@ -1416,7 +1416,7 @@
           "message": "使用者嘗試存取關閉表單時顯示的標題"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.display_name": {
-          "source": "Close Time",
+          "source": "Close time",
           "message": "關閉時間"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1l.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "表單自動關閉的時間，以 24 小時制 `HH:mm` 格式表示（例如 `23:59`）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.display_name": {
-          "source": "Close Timezone",
+          "source": "Close timezone",
           "message": "關閉時區"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.Y2xvc2VUaW1lem9uZQ.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "排程表單關閉日期/時間的時區"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.display_name": {
-          "source": "Has Partial Submissions",
+          "source": "Has partial submissions",
           "message": "有部分提交"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUGFydGlhbFN1Ym1pc3Npb25z.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "`True` 在回應者未完成表單時儲存部分提交內容"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.display_name": {
-          "source": "Has Progress Bar",
+          "source": "Has progress bar",
           "message": "有進度條"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUHJvZ3Jlc3NCYXI.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "`True` 在多頁表單中顯示進度條"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Respondent Email Notifications",
+          "source": "Respondent email notifications",
           "message": "受訪者電子郵件通知"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzUmVzcG9uZGVudEVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "`True` 在提交後向回應者發送確認郵件"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.display_name": {
-          "source": "Self Email Notifications",
+          "source": "Self email notifications",
           "message": "自我電子郵件通知"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aGFzU2VsZkVtYWlsTm90aWZpY2F0aW9ucw.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "`True` 在新提交時向表單所有者發送電子郵件通知"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.display_name": {
-          "source": "Is Closed",
+          "source": "Is closed",
           "message": "已關閉"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.aXNDbG9zZWQ.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "表單的語言代碼（最多 12 個字元）"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.display_name": {
-          "source": "Page Auto Jump",
+          "source": "Page auto jump",
           "message": "頁面自動跳轉"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cGFnZUF1dG9KdW1w.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "存取表單所需的可選密碼"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.display_name": {
-          "source": "Redirect on Completion",
+          "source": "Redirect on completion",
           "message": "完成後重新導向"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVkaXJlY3RPbkNvbXBsZXRpb24.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "表單提交後重定向受訪者的網址"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.display_name": {
-          "source": "Respondent Email Body",
+          "source": "Respondent email body",
           "message": "受訪者電子郵件內容"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsQm9keQ.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "回應者確認郵件的內容"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Respondent Email From Name",
+          "source": "Respondent email from name",
           "message": "受訪者電子郵件寄件人名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "回應者確認郵件的發送者顯示名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Respondent Email Reply-To",
+          "source": "Respondent email Reply-To",
           "message": "受訪者電子郵件回覆至"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsUmVwbHlUbw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "回應者確認郵件的回覆郵件地址"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.display_name": {
-          "source": "Respondent Email Subject",
+          "source": "Respondent email subject",
           "message": "受訪者電子郵件主旨"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsU3ViamVjdA.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "回應者確認郵件的主旨"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.display_name": {
-          "source": "Respondent Email To",
+          "source": "Respondent email to",
           "message": "受訪者電子郵件收件人"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.cmVzcG9uZGVudEVtYWlsVG8.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "用於傳送回應者確認郵件的電子郵件地址"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.display_name": {
-          "source": "Save for Later",
+          "source": "Save for later",
           "message": "稍後儲存"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2F2ZUZvckxhdGVy.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "`True` 以允許回應者儲存進度並稍後返回"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.display_name": {
-          "source": "Self Email Body",
+          "source": "Self email body",
           "message": "自我電子郵件內容"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsQm9keQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "表單所有者通知郵件的內容"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.display_name": {
-          "source": "Self Email From Name",
+          "source": "Self email from name",
           "message": "自我電子郵件寄件人名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsRnJvbU5hbWU.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "表單所有者通知郵件的發送者顯示名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.display_name": {
-          "source": "Self Email Reply-To",
+          "source": "Self email Reply-To",
           "message": "自我電子郵件回覆至"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsUmVwbHlUbw.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "所有者通知郵件的回覆郵件地址"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.display_name": {
-          "source": "Self Email Subject",
+          "source": "Self email subject",
           "message": "自我電子郵件主旨"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsU3ViamVjdA.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "表單所有者通知郵件的主旨"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.display_name": {
-          "source": "Self Email To",
+          "source": "Self email to",
           "message": "自我電子郵件收件人"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c2VsZkVtYWlsVG8.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "套用至表單的自訂 CSS 樣式"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.display_name": {
-          "source": "Data Retention Duration",
+          "source": "Data retention duration",
           "message": "資料保留期限"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uRHVyYXRpb24.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "提交資料保留的持續時間值"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.display_name": {
-          "source": "Data Retention Unit",
+          "source": "Data retention unit",
           "message": "資料保留單位"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNEYXRhUmV0ZW50aW9uVW5pdA.short_desc": {
@@ -1740,7 +1740,7 @@
           "message": "年"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.display_name": {
-          "source": "Submissions Limit",
+          "source": "Submissions limit",
           "message": "提交次數限制"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.c3VibWlzc2lvbnNMaW1pdA.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "表單自動關閉前允許的最大提交次數"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.display_name": {
-          "source": "Unique Submission Key",
+          "source": "Unique submission key",
           "message": "唯一提交金鑰"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.c2V0dGluZ3M.field.dW5pcXVlU3VibWlzc2lvbktleQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "傳遞 Webhook 事件的目的地 URL"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "事件類型"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2088,11 +2088,11 @@
           "message": "要訂閱的事件類型清單；唯一有效的值為 `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "表單回覆"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽署密鑰"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "用於簽署 Webhook 承載資料以進行驗證的選用密鑰"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP 標頭"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "隨 Webhook 請求發送的自訂 HTTP 標頭物件（名稱/值對）的選用清單"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "標頭名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "自訂 HTTP 標頭名稱"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "標頭值"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "自訂 HTTP 標頭的值"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.display_name": {
-          "source": "External Subscriber",
+          "source": "External subscriber",
           "message": "外部訂閱者"
         },
         "app.VGFsbHk.action.Y3JlYXRlLXdlYmhvb2s.option.ZXh0ZXJuYWxTdWJzY3JpYmVy.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "傳遞 Webhook 事件的目的地 URL"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "事件類型"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.short_desc": {
@@ -2212,11 +2212,11 @@
           "message": "要訂閱的事件類型清單；唯一有效的值為 `FORM_RESPONSE`"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.ZXZlbnRUeXBlcw.allowed-value.c3RyaW5nOkZPUk1fUkVTUE9OU0U.display_name": {
-          "source": "Form Response",
+          "source": "Form response",
           "message": "表單回覆"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.display_name": {
-          "source": "Is Enabled",
+          "source": "Is enabled",
           "message": "已啟用"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aXNFbmFibGVk.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "設為 `True` 以啟用或 `False` 以停用 Webhook"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽署密鑰"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.c2lnbmluZ1NlY3JldA.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "用於有效負載簽署的更新密鑰"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP 標頭"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "自訂 HTTP 標頭物件的更新清單"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.display_name": {
-          "source": "Header Name",
+          "source": "Header name",
           "message": "標頭名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.bmFtZQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "自訂 HTTP 標頭名稱"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.display_name": {
-          "source": "Header Value",
+          "source": "Header value",
           "message": "標頭值"
         },
         "app.VGFsbHk.action.dXBkYXRlLXdlYmhvb2s.option.aHR0cEhlYWRlcnM.field.dmFsdWU.short_desc": {

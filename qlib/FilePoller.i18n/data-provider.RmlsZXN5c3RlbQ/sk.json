@@ -28,7 +28,7 @@
           "message": "Obsluha udalosti musí súbor presunúť, premenovať alebo odstrániť, inak sa pri ďalšej kontrole doručí znova. Presuňte ho mimo sledovaného adresára alebo ho premenujte tak, aby už nezodpovedal maske súborov."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "Maska dotazovania"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Interval v sekundách medzi kontrolami súborov"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Zhoda s regulárnym výrazom"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Ak `true`, potom sa `mask` považuje za regulárny výraz namiesto vzoru glob"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Možnosti regulárneho výrazu"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Bitové pole možností regulárneho výrazu (`1` = ignorovať veľkosť písmen, `2` = považovať EOL za bežný znak); ignoruje sa, ak `regex` nie je `true`"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Minimálny vek na sledovanie"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Celé číslo udávajúce minimálny vek súboru v sekundách pred jeho sledovaním; slúži to ako obchádzka pri neatomických operáciách prenosu súborov.\n\nAk je táto možnosť potrebná, nastavte ju na hodnotu vyššiu, než je najdlhší čas, ktorý by mal prenos súboru trvať"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Triediť zostupne"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

@@ -34,7 +34,7 @@ public class TabularProfileRequestDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "path": {
-                "display_name": "Spreadsheet Location",
+                "display_name": "Spreadsheet location",
                 "short_desc": "The location of the spreadsheet to profile",
                 "type": StringOrNothingType,
                 "desc": "The location of the spreadsheet to profile, for example `file:///data/stock.xlsx` or an "
@@ -42,13 +42,13 @@ public class TabularProfileRequestDataType inherits HashDataType {
                 "example_value": "file:///data/po-confirmations.xlsx",
             },
             "data": {
-                "display_name": "Spreadsheet Data",
+                "display_name": "Spreadsheet data",
                 "short_desc": "The spreadsheet content to profile",
                 "type": AbstractDataProviderTypeMap."*base64binary",
                 "desc": "The spreadsheet content to profile, as bytes or as a Base64 string; conflicts with `path`",
             },
             "max_rows": {
-                "display_name": "Maximum Rows",
+                "display_name": "Maximum rows",
                 "short_desc": "The maximum number of rows read per sheet",
                 "type": SoftIntOrNothingType,
                 "desc": "The maximum number of rows read and profiled per sheet; the total row count is still "
@@ -56,14 +56,14 @@ public class TabularProfileRequestDataType inherits HashDataType {
                 "default_value": AbstractTabularProfileDataProvider::DefaultMaxRows,
             },
             "sample_rows": {
-                "display_name": "Sample Rows",
+                "display_name": "Sample rows",
                 "short_desc": "The number of sample rows returned per sheet",
                 "type": SoftIntOrNothingType,
                 "desc": "The number of sample data rows returned per sheet",
                 "default_value": 5,
             },
             "header_row": {
-                "display_name": "Header Row",
+                "display_name": "Header row",
                 "short_desc": "The row holding the column names, or 0 for none",
                 "type": SoftIntOrNothingType,
                 "desc": "The 1-based row holding the column names in every sheet, or `0` if the sheets have none; "
@@ -71,7 +71,7 @@ public class TabularProfileRequestDataType inherits HashDataType {
                     "knows the file says where the column names are",
             },
             "redact": {
-                "display_name": "Redact Samples",
+                "display_name": "Redact samples",
                 "short_desc": "Return sample values redacted to their shape",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True` (the default), sample values and counter-examples are redacted to their shape: "

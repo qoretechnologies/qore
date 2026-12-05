@@ -441,6 +441,13 @@ public:
 
     DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink);
 
+    //! Sets the SSL verification mode, raising SOCKET-SSL-ERROR if a live TLS session cannot apply it (qore#8538)
+    DLLLOCAL void setSslVerifyMode(int mode, ExceptionSink* xsink);
+
+    //! Sets whether all peer certificates are accepted, raising SOCKET-SSL-ERROR if a live TLS session cannot apply
+    //! verification settings when disabling accept-all (qore#8538)
+    DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
+
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 
     //! Sets the maximum size in bytes of an HTTP/2 or HTTP/3 response body received into memory (0 = unlimited)
@@ -643,6 +650,10 @@ public:
 
     //! Debug-only: the next SSL write fails with SSL_ERROR_SSL while errno holds EPIPE
     DLLLOCAL void dbgForceSslErrorSslAtNextWrite();
+
+    //! Debug-only: the next SSL read fails with SSL_ERROR_SSL and an empty error queue, as OpenSSL 4.0 refuses an
+    //! operation on a connection that an earlier fatal error ended
+    DLLLOCAL void dbgForceSslReadRefused();
 
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection

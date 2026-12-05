@@ -73,7 +73,7 @@ public class GeminiContentPartDataType inherits HashDataType {
         addQoreFields(Fields);
         addField(new QoreDataField({
             "name": "inline_data",
-            "display_name": "Inline Data",
+            "display_name": "Inline data",
             "short_desc": "Inline media data",
             "desc": "Inline media data such as images, audio, or video; mutually exclusive with `text`",
             "type": new GeminiInlineDataDataType(AutoHashOrNothingType),
@@ -135,7 +135,7 @@ public class GeminiThinkingConfigDataType inherits HashDataType {
     public {
         const Fields = {
             "thinkingLevel": {
-                "display_name": "Thinking Level",
+                "display_name": "Thinking level",
                 "short_desc": "Reasoning effort for Gemini 3 and 4 models",
                 "desc": "Choose reasoning depth for Gemini 3.x and 4.x. Omit to use the model default. Levels "
                     "depend on the model. Gemini 4 maps MINIMAL to LOW. Hydrogen and Neon support XHIGH.",
@@ -146,11 +146,11 @@ public class GeminiThinkingConfigDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "LOW", "display_name": "Low"},
                     <AllowedValueInfo>{"value": "MEDIUM", "display_name": "Medium"},
                     <AllowedValueInfo>{"value": "HIGH", "display_name": "High"},
-                    <AllowedValueInfo>{"value": "XHIGH", "display_name": "Extra High"},
+                    <AllowedValueInfo>{"value": "XHIGH", "display_name": "Extra high"},
                 ),
             },
             "thinkingBudget": {
-                "display_name": "Thinking Budget",
+                "display_name": "Thinking budget",
                 "short_desc": "Legacy reasoning token budget for Gemini 2.5",
                 "desc": "Reasoning token budget for Gemini 2.5. Omitted on Gemini 3.x and 4.x; set `thinkingLevel` "
                     "instead. Numeric budgets have no exact thinking-level equivalent.",
@@ -158,7 +158,7 @@ public class GeminiThinkingConfigDataType inherits HashDataType {
                 "example_value": 1024,
             },
             "includeThoughts": {
-                "display_name": "Include Thoughts",
+                "display_name": "Include thoughts",
                 "short_desc": "Include reasoning summaries in the response",
                 "desc": "Set `True` to include thought summaries for inspecting the model's reasoning.",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -182,7 +182,7 @@ public class GeminiGenerationConfigDataType inherits HashDataType {
     public {
         const Fields = {
             "thinkingConfig": {
-                "display_name": "Thinking Config",
+                "display_name": "Thinking config",
                 "short_desc": "Control reasoning depth and cost",
                 "desc": "Use `thinkingLevel` for Gemini 3.x and 4.x or `thinkingBudget` for Gemini 2.5.",
                 "type": new GeminiThinkingConfigDataType(AutoHashOrNothingType),
@@ -208,19 +208,19 @@ public class GeminiGenerationConfigDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "maxOutputTokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "Maximum number of tokens to generate",
                 "desc": "The maximum number of tokens to generate in the response",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "candidateCount": {
-                "display_name": "Candidate Count",
+                "display_name": "Candidate count",
                 "short_desc": "Number of response candidates",
                 "desc": "Number of generated responses to return. Currently only 1 is supported",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "stopSequences": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Sequences that stop generation",
                 "desc": "A list of strings that, if encountered, will stop generation",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -232,7 +232,7 @@ public class GeminiGenerationConfigDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Plain Text",
+                        "display_name": "Plain text",
                         "value": "text/plain",
                         "desc": "Plain text output",
                     },
@@ -287,22 +287,22 @@ public class GeminiSafetySettingDataType inherits HashDataType {
                         "desc": "Harassment content",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Hate Speech",
+                        "display_name": "Hate speech",
                         "value": "HARM_CATEGORY_HATE_SPEECH",
                         "desc": "Hate speech content",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Sexually Explicit",
+                        "display_name": "Sexually explicit",
                         "value": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
                         "desc": "Sexually explicit content",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Dangerous Content",
+                        "display_name": "Dangerous content",
                         "value": "HARM_CATEGORY_DANGEROUS_CONTENT",
                         "desc": "Dangerous content",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Civic Integrity",
+                        "display_name": "Civic integrity",
                         "value": "HARM_CATEGORY_CIVIC_INTEGRITY",
                         "desc": "Civic integrity content",
                     },
@@ -315,22 +315,22 @@ public class GeminiSafetySettingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Block None",
+                        "display_name": "Block none",
                         "value": "BLOCK_NONE",
                         "desc": "Always show regardless of probability of unsafe content",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Block Low and Above",
+                        "display_name": "Block low and above",
                         "value": "BLOCK_LOW_AND_ABOVE",
                         "desc": "Block when low probability of unsafe content or higher",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Block Medium and Above",
+                        "display_name": "Block medium and above",
                         "value": "BLOCK_MEDIUM_AND_ABOVE",
                         "desc": "Block when medium probability of unsafe content or higher",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Block Only High",
+                        "display_name": "Block only high",
                         "value": "BLOCK_ONLY_HIGH",
                         "desc": "Block when high probability of unsafe content",
                     },
@@ -359,7 +359,7 @@ public class GeminiCandidateDataType inherits HashDataType {
                         "desc": "Natural stop point reached",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "value": "MAX_TOKENS",
                         "desc": "Maximum token limit reached",
                     },
@@ -408,13 +408,13 @@ public class GeminiUsageMetadataDataType inherits HashDataType {
     public {
         const Fields = {
             "promptTokenCount": {
-                "display_name": "Prompt Token Count",
+                "display_name": "Prompt token count",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "Number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "candidatesTokenCount": {
-                "display_name": "Candidates Token Count",
+                "display_name": "Candidates token count",
                 "short_desc": "Number of tokens in the generated candidates",
                 "desc": "Total number of tokens across the generated candidates",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -481,7 +481,7 @@ public class GeminiGenerateContentRequestDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "systemInstruction",
-            "display_name": "System Instruction",
+            "display_name": "System instruction",
             "short_desc": "System instruction for the model",
             "desc": "Optional system instruction text that sets the behavior and context for the model. "
                 "For example: `You are a helpful customer support agent for TechStore`",
@@ -490,21 +490,21 @@ public class GeminiGenerateContentRequestDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "generationConfig",
-            "display_name": "Generation Config",
+            "display_name": "Generation config",
             "short_desc": "Configuration for generation",
             "desc": "Configuration options for model generation and outputs",
             "type": new GeminiGenerationConfigDataType(AutoHashOrNothingType),
         }));
         addField(new QoreDataField({
             "name": "safetySettings",
-            "display_name": "Safety Settings",
+            "display_name": "Safety settings",
             "short_desc": "Safety settings for content filtering",
             "desc": "A list of unique safety settings for blocking unsafe content",
             "type": new ListDataType("SafetySettingList", new GeminiSafetySettingDataType(), True),
         }));
         addField(new QoreDataField({
             "name": "fileSearchStore",
-            "display_name": "File Search Store",
+            "display_name": "File search store",
             "short_desc": "File search store for RAG grounding",
             "desc": "The name of a file search store to use for retrieval-augmented generation (RAG). "
                 "The model will search the store's documents to ground its response with relevant content",
@@ -521,7 +521,7 @@ public class GeminiGenerateContentResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "modelVersion": {
-                "display_name": "Model Version",
+                "display_name": "Model version",
                 "short_desc": "The model version used",
                 "desc": "The model version used for generation",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -540,7 +540,7 @@ public class GeminiGenerateContentResponseDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "usageMetadata",
-            "display_name": "Usage Metadata",
+            "display_name": "Usage metadata",
             "short_desc": "Token usage metadata",
             "desc": "Metadata on the generation request's token usage",
             "type": new GeminiUsageMetadataDataType(),
@@ -554,7 +554,7 @@ public class GeminiSimpleChatRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "thinkingConfig": {
-                "display_name": "Thinking Config",
+                "display_name": "Thinking config",
                 "short_desc": "Control reasoning depth and cost",
                 "desc": "Use `thinkingLevel` for Gemini 3.x and 4.x or `thinkingBudget` for Gemini 2.5.",
                 "type": new GeminiThinkingConfigDataType(AutoHashOrNothingType),
@@ -606,13 +606,13 @@ public class GeminiSimpleChatRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "maxOutputTokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "Maximum number of tokens to generate",
                 "desc": "The maximum number of tokens to generate in the response",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "systemInstruction": {
-                "display_name": "System Instruction",
+                "display_name": "System instruction",
                 "short_desc": "System instruction text",
                 "desc": "Optional system instruction text that sets the behavior and context for the model",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -642,13 +642,13 @@ public class GeminiSimpleChatResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "promptTokenCount": {
-                "display_name": "Prompt Token Count",
+                "display_name": "Prompt token count",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "Number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "candidatesTokenCount": {
-                "display_name": "Candidates Token Count",
+                "display_name": "Candidates token count",
                 "short_desc": "Number of tokens in the response",
                 "desc": "Number of tokens in the generated response",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -694,23 +694,23 @@ public class GeminiEmbedContentRequestDataType inherits HashDataType {
                 },
             },
             "taskType": {
-                "display_name": "Task Type",
+                "display_name": "Task type",
                 "short_desc": "The intended task type for the embedding",
                 "desc": "Optional task type for which the embeddings will be used",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Retrieval Query",
+                        "display_name": "Retrieval query",
                         "value": "RETRIEVAL_QUERY",
                         "desc": "Specifies the given text is a query in a search/retrieval setting",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Retrieval Document",
+                        "display_name": "Retrieval document",
                         "value": "RETRIEVAL_DOCUMENT",
                         "desc": "Specifies the given text is a document from the corpus being searched",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Semantic Similarity",
+                        "display_name": "Semantic similarity",
                         "value": "SEMANTIC_SIMILARITY",
                         "desc": "Specifies the given text will be used for semantic text similarity",
                     },
@@ -733,7 +733,7 @@ public class GeminiEmbedContentRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "outputDimensionality": {
-                "display_name": "Output Dimensionality",
+                "display_name": "Output dimensionality",
                 "short_desc": "Optional reduced dimension for the output embedding",
                 "desc": "Optional reduced dimension for the output embedding. If set, excessive values in the "
                     "output embedding are truncated from the end",
@@ -931,7 +931,7 @@ public class GeminiModelInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "supportedGenerationMethods": {
-                "display_name": "Supported Generation Methods",
+                "display_name": "Supported generation methods",
                 "short_desc": "The model's supported generation methods",
                 "desc": "The model's supported generation methods (e.g., `generateContent`, "
                     "`streamGenerateContent`)",
@@ -975,13 +975,13 @@ public class GeminiFileInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createTime": {
-                "display_name": "Create Time",
+                "display_name": "Create time",
                 "short_desc": "The timestamp when the file was created",
                 "desc": "The timestamp when the file was created",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "updateTime": {
-                "display_name": "Update Time",
+                "display_name": "Update time",
                 "short_desc": "The timestamp when the file was last updated",
                 "desc": "The timestamp when the file was last updated",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -993,7 +993,7 @@ public class GeminiFileInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "sha256Hash": {
-                "display_name": "SHA-256 Hash",
+                "display_name": "SHA-256 hash",
                 "short_desc": "SHA-256 hash of the file",
                 "desc": "SHA-256 hash of the uploaded bytes",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1059,19 +1059,19 @@ public class GeminiCachedContentInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createTime": {
-                "display_name": "Create Time",
+                "display_name": "Create time",
                 "short_desc": "Creation timestamp",
                 "desc": "Creation time of the cache entry",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "updateTime": {
-                "display_name": "Update Time",
+                "display_name": "Update time",
                 "short_desc": "Last update timestamp",
                 "desc": "When the cache entry was last updated",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "expireTime": {
-                "display_name": "Expire Time",
+                "display_name": "Expire time",
                 "short_desc": "Expiration timestamp",
                 "desc": "Timestamp when this resource is considered expired",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1144,7 +1144,7 @@ public class GeminiCachedContentCreateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "expireTime": {
-                "display_name": "Expire Time",
+                "display_name": "Expire time",
                 "short_desc": "Expiration timestamp",
                 "desc": "Timestamp in UTC when the cached content should expire (RFC 3339 format)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1173,7 +1173,7 @@ public class GeminiCachedContentCreateRequestDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "systemInstruction",
-            "display_name": "System Instruction",
+            "display_name": "System instruction",
             "short_desc": "System instruction to cache",
             "desc": "Optional system instruction text to include in the cache",
             "type": AbstractDataProviderTypeMap."*string",
@@ -1186,7 +1186,7 @@ public class GeminiCachedContentUpdateRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "cachedContent": {
-                "display_name": "Cached Content",
+                "display_name": "Cached content",
                 "short_desc": "The cached content to update",
                 "desc": "The resource name of the cached content to update",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1196,7 +1196,7 @@ public class GeminiCachedContentUpdateRequestDataType inherits HashDataType {
                 },
             },
             "expireTime": {
-                "display_name": "Expire Time",
+                "display_name": "Expire time",
                 "short_desc": "New expiration timestamp",
                 "desc": "New expiration timestamp in UTC (RFC 3339 format)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1263,7 +1263,7 @@ public class GeminiFileSearchStoreImportFileRequestDataType inherits HashDataTyp
     public {
         const Fields = {
             "fileSearchStore": {
-                "display_name": "File Search Store",
+                "display_name": "File search store",
                 "short_desc": "The file search store to import into",
                 "desc": "The name of the file search store to import the file into",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1286,7 +1286,7 @@ public class GeminiFileSearchStoreImportFileRequestDataType inherits HashDataTyp
                 },
             },
             "fileName": {
-                "display_name": "Existing File",
+                "display_name": "Existing file",
                 "short_desc": "An already-uploaded file to import",
                 "desc": "The resource name of an already-uploaded file to import (e.g., `files/abc-123`). "
                     "Use this or `file` to upload a new file directly",
@@ -1310,7 +1310,7 @@ public class GeminiImportFileResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "Operation Name",
+                "display_name": "Operation name",
                 "short_desc": "Server-assigned operation name",
                 "desc": "The server-assigned name of the long-running operation",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1376,7 +1376,7 @@ public class GeminiCachedContentDeleteRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "cachedContent": {
-                "display_name": "Cached Content",
+                "display_name": "Cached content",
                 "short_desc": "The cached content to delete",
                 "desc": "The resource name of the cached content to delete",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1398,7 +1398,7 @@ public class GeminiFileSearchStoreDeleteRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "fileSearchStore": {
-                "display_name": "File Search Store",
+                "display_name": "File search store",
                 "short_desc": "The file search store to delete",
                 "desc": "The resource name of the file search store to delete",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1456,13 +1456,13 @@ public class GeminiStreamEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "event": {
-                "display_name": "Event Name",
+                "display_name": "Event name",
                 "short_desc": "SSE event name",
                 "desc": "SSE event name",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "raw_data": {
-                "display_name": "Raw Data",
+                "display_name": "Raw data",
                 "short_desc": "Raw event data",
                 "desc": "Raw event data when JSON parsing is not possible",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -88,7 +88,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
         #! Constructor options
         const ConstructorOptions = {
             "platformclient": <DataProviderOptionInfo>{
-                "display_name": "Platform REST Client",
+                "display_name": "Platform REST client",
                 "short_desc": "The Platform API REST client to use",
                 "type": AbstractDataProviderType::get(
                     new Type("UnstructuredRestClient::UnstructuredPlatformRestClientIo"),
@@ -267,7 +267,7 @@ public class UnstructuredJobEventDataTypeImpl inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "workflow_name": {
-                "display_name": "Workflow Name",
+                "display_name": "Workflow name",
                 "short_desc": "The name of the workflow that was run",
                 "desc": "The name of the workflow this job was a run of.",
                 "type": AbstractDataProviderTypeMap."*string",

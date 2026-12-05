@@ -134,20 +134,20 @@ public class QdrantCollectionsUpdateRequestDataType inherits DataProvider::HashD
             },
             "optimizers_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Optimizers Config",
+                "display_name": "Optimizers config",
                 "short_desc": "Optimizer settings",
                 "desc": "Updated configuration for the collection optimizers, controlling indexing and merging "
                     "behavior",
             },
             "hnsw_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "HNSW Config",
+                "display_name": "HNSW config",
                 "short_desc": "HNSW index configuration",
                 "desc": "Updated configuration for the HNSW (Hierarchical Navigable Small World) index algorithm",
             },
             "quantization_config": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Quantization Config",
+                "display_name": "Quantization config",
                 "short_desc": "Quantization settings",
                 "desc": "Updated configuration for vector quantization to reduce memory usage and improve "
                     "search speed",
@@ -170,7 +170,7 @@ public class QdrantCollectionsUpdateRequestDataType inherits DataProvider::HashD
             },
             "sparse_vectors": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Sparse Vectors",
+                "display_name": "Sparse vectors",
                 "short_desc": "Add or update sparse-vector configuration",
                 "desc": "Sparse-vector configuration to add or update on the collection. Used to enable BM25 / "
                     "hybrid retrieval on a collection that was originally created with dense vectors only",

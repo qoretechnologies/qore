@@ -8,7 +8,7 @@
           "message": "[Jina AI](https://jina.ai) REST APIへの接続。埋め込み、再順序付け、分類、コンテンツ抽出、バッチ処理に対応します。\n\nBearer認証にはAPIキーが必要です。[Jina AIダッシュボード](https://jina.ai/?sui=apikey) からAPIキーを取得してください。\n\nこの接続が埋め込みや再順序付けに使用される際のモデルは、`embedding-model` および `rerank-model` オプションで個別に設定されます。接続のピングチェックは、埋め込みを生成せずに小さなアカウントバッチのリストを取得することで認証を確認します。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Jina AI REST 接続"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

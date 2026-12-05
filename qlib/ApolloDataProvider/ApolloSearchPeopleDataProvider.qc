@@ -31,19 +31,19 @@ public class ApolloSearchPeopleRequestDataType inherits HashDataType {
         const Fields = {
             "person_titles": {
                 "type": new ListDataType("TitleList", SoftStringType, True),
-                "display_name": "Person Titles",
+                "display_name": "Person titles",
                 "short_desc": "Job titles to search for",
                 "desc": "List of job titles to search for",
             },
             "person_locations": {
                 "type": new ListDataType("LocationList", SoftStringType, True),
-                "display_name": "Person Locations",
+                "display_name": "Person locations",
                 "short_desc": "Locations to filter by",
                 "desc": "List of locations to filter by",
             },
             "person_seniorities": {
                 "type": new ListDataType("SeniorityList", SoftStringType, True),
-                "display_name": "Person Seniorities",
+                "display_name": "Person seniorities",
                 "short_desc": "Seniority levels to filter by",
                 "desc": "List of seniority levels (e.g., `senior`, `manager`)",
             },
@@ -55,7 +55,7 @@ public class ApolloSearchPeopleRequestDataType inherits HashDataType {
             },
             "organization_domains": {
                 "type": new ListDataType("DomainList", SoftStringType, True),
-                "display_name": "Organization Domains",
+                "display_name": "Organization domains",
                 "short_desc": "Company domains to search within",
                 "desc": "List of company domains to search within",
             },

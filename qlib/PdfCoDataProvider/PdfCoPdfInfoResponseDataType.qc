@@ -31,7 +31,7 @@ public class PdfCoPagePointDataType inherits HashDataType {
         const Fields = {
             "IsEmpty": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Empty",
+                "display_name": "Is empty",
                 "short_desc": "Whether the point is empty (zero-valued)",
                 "desc": "`True` if the point is empty (zero-valued), `False` otherwise",
             },
@@ -61,7 +61,7 @@ public class PdfCoPageSizeDataType inherits HashDataType {
         const Fields = {
             "IsEmpty": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Empty",
+                "display_name": "Is empty",
                 "short_desc": "Whether the size is empty",
                 "desc": "`True` if the size is empty, `False` otherwise",
             },
@@ -151,7 +151,7 @@ public class PdfCoPageRectangleDataType inherits HashDataType {
             },
             "IsEmpty": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Empty",
+                "display_name": "Is empty",
                 "short_desc": "Whether the rectangle is empty",
                 "desc": "`True` if the rectangle is empty, `False` otherwise",
             },
@@ -211,13 +211,13 @@ public class PdfCoPdfInfoDataType inherits HashDataType {
             },
             "CreationDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Creation Date",
+                "display_name": "Creation date",
                 "short_desc": "When the document was created",
                 "desc": "Timestamp when the document was created",
             },
             "ModificationDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Modification Date",
+                "display_name": "Modification date",
                 "short_desc": "Last modification timestamp",
                 "desc": "Timestamp of the last modification to the document",
             },
@@ -229,13 +229,13 @@ public class PdfCoPdfInfoDataType inherits HashDataType {
             },
             "EncryptionAlgorithm": {
                 "type": StringOrNothingType,
-                "display_name": "Encryption Algorithm",
+                "display_name": "Encryption algorithm",
                 "short_desc": "Encryption algorithm used",
                 "desc": "Encryption algorithm used by the document, if encrypted",
             },
             "PageRectangle": {
                 "type": (new PdfCoPageRectangleDataType()).getOrNothingType(),
-                "display_name": "Page Rectangle",
+                "display_name": "Page rectangle",
                 "short_desc": "Page dimensions",
                 "desc": "Page dimensions including `Location`, `Size`, `X`, `Y`, `Width`, `Height`, "
                     "`Left`, `Top`, `Right`, `Bottom`, and `IsEmpty`",
@@ -248,50 +248,50 @@ public class PdfCoPdfInfoDataType inherits HashDataType {
             },
             "PermissionPrinting": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Printing",
+                "display_name": "Permission: printing",
                 "short_desc": "Whether printing is permitted",
                 "desc": "`True` if printing is permitted, `False` otherwise",
             },
             "PermissionModifyDocument": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Modify Document",
+                "display_name": "Permission: modify document",
                 "short_desc": "Whether modifying the document is permitted",
                 "desc": "`True` if modifying the document is permitted, `False` otherwise",
             },
             "PermissionContentExtraction": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Content Extraction",
+                "display_name": "Permission: content extraction",
                 "short_desc": "Whether content extraction is permitted",
                 "desc": "`True` if content extraction is permitted, `False` otherwise",
             },
             "PermissionModifyAnnotations": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Modify Annotations",
+                "display_name": "Permission: modify annotations",
                 "short_desc": "Whether modifying annotations is permitted",
                 "desc": "`True` if modifying annotations is permitted, `False` otherwise",
             },
             "PermissionFillForms": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Fill Forms",
+                "display_name": "Permission: fill forms",
                 "short_desc": "Whether filling forms is permitted",
                 "desc": "`True` if filling form fields is permitted, `False` otherwise",
             },
             "PermissionAccessibility": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Accessibility",
+                "display_name": "Permission: accessibility",
                 "short_desc": "Whether accessibility content extraction is permitted",
                 "desc": "`True` if content extraction for accessibility is permitted, `False` otherwise",
             },
             "PermissionAssemble": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: Assemble",
+                "display_name": "Permission: assemble",
                 "short_desc": "Whether document assembly is permitted",
                 "desc": "`True` if assembling the document (inserting/rotating/deleting pages) "
                     "is permitted, `False` otherwise",
             },
             "PermissionHighQualityPrint": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Permission: High-Quality Print",
+                "display_name": "Permission: high-quality print",
                 "short_desc": "Whether high-quality printing is permitted",
                 "desc": "`True` if high-quality printing is permitted, `False` otherwise",
             },
@@ -335,7 +335,7 @@ public class PdfCoPdfInfoResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },

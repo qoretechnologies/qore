@@ -392,7 +392,7 @@
           "message": "過去のデータから傾向と季節パターンを学習することにより、月間収益、日次サーバー負荷、または週間在庫ニーズを予測します。たとえば、`period=12`（月次データ）の場合、収益が毎年12月にピークを迎え、年率5%%で成長することを学習し、翌月の値を予測します。2 x `period` レコードの初期学習期間の後、新しいレコードごとに予測が生成されます。\n\n各レコードは以下を受け取ります:\n- `forecast` — 予測される次の値\n- `trend` — 長期的な方向性\n- `seasonal` — 周期的な要素"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "時系列を構成要素に分解することで、「この増加は実質的な成長か、それとも単なる季節的な急増か」という問いに答えます。たとえば、月間売上高12万ドルは、10万ドルのトレンド + 2万5千ドルのホリデーシーズンの押し上げ - 5千ドルのランダムな落ち込みに分解される場合があります。\n\nレコードはウィンドウ内のフィールドごとに蓄積され、いっぱいになるとすべての値が分解されます。各レコードには以下が含まれます:\n- `trend` — 長期的な方向性\n- `seasonal` — 周期的なパターン（例: ホリデーショッピングサイクル）\n- `residual` — トレンドと季節性を除去した後に残るランダムノイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

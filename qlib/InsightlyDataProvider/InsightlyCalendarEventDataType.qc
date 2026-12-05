@@ -36,22 +36,22 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
                 "desc": "The UTC end date and time of the event",
             },
             "ALL_DAY": {
-                "type": SoftBoolOrNothingType, "display_name": "All Day",
+                "type": SoftBoolOrNothingType, "display_name": "All day",
                 "short_desc": "Whether this is an all-day event",
                 "desc": "If `True`, the event spans the entire day",
             },
             "PUBLICLY_VISIBLE": {
-                "type": SoftBoolOrNothingType, "display_name": "Publicly Visible",
+                "type": SoftBoolOrNothingType, "display_name": "Publicly visible",
                 "short_desc": "Whether the event is publicly visible",
                 "desc": "If `True`, the event is visible to all users",
             },
             "REMINDER_DATE_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Reminder Date",
+                "type": SoftDateOrNothingType, "display_name": "Reminder date",
                 "short_desc": "Reminder timestamp (UTC)",
                 "desc": "The UTC timestamp for the event reminder",
             },
             "REMINDER_SENT": {
-                "type": SoftBoolOrNothingType, "display_name": "Reminder Sent",
+                "type": SoftBoolOrNothingType, "display_name": "Reminder sent",
                 "short_desc": "Whether the reminder has been sent",
                 "desc": "If `True`, the reminder has been sent. Read-only",
             },
@@ -63,7 +63,7 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
             "EVENTLINKS": {
                 "type": new ListDataType("InsightlyEventLinkList",
                     new InsightlyEventLinkDataType(), True),
-                "display_name": "Event Links",
+                "display_name": "Event links",
                 "short_desc": "Related object links",
                 "desc": "A list of links to related objects",
             },
@@ -73,7 +73,7 @@ public class InsightlyCalendarEventDataType inherits HashDataType {
                 "desc": "The UTC timestamp when the event was created",
             },
             "DATE_UPDATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Updated",
+                "type": SoftDateOrNothingType, "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the event was last updated",
             },
@@ -116,17 +116,17 @@ public class InsightlyCreateCalendarEventRequestDataType inherits HashDataType {
                 "desc": "The UTC end date and time of the event (required)",
             },
             "ALL_DAY": {
-                "type": SoftBoolOrNothingType, "display_name": "All Day",
+                "type": SoftBoolOrNothingType, "display_name": "All day",
                 "short_desc": "Whether this is an all-day event",
                 "desc": "If `True`, the event spans the entire day",
             },
             "PUBLICLY_VISIBLE": {
-                "type": SoftBoolOrNothingType, "display_name": "Publicly Visible",
+                "type": SoftBoolOrNothingType, "display_name": "Publicly visible",
                 "short_desc": "Whether the event is publicly visible",
                 "desc": "If `True`, the event is visible to all users",
             },
             "REMINDER_DATE_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Reminder Date",
+                "type": SoftDateOrNothingType, "display_name": "Reminder date",
                 "short_desc": "Reminder timestamp (UTC)",
                 "desc": "The UTC timestamp for the event reminder",
             },

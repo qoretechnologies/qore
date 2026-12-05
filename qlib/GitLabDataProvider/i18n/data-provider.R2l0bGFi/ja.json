@@ -472,7 +472,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.display_name": {
-          "source": "Branch Name",
+          "source": "Branch name",
           "message": "ブランチ名"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.short_desc": {
@@ -484,7 +484,7 @@
           "message": "ブランチの名前"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.display_name": {
-          "source": "Start From",
+          "source": "Start from",
           "message": "開始元"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.short_desc": {
@@ -616,7 +616,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.display_name": {
-          "source": "Branch or Tag",
+          "source": "Branch or tag",
           "message": "ブランチまたはタグ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "新規デプロイキーのタイトル"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "公開鍵"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "デプロイキー"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "デプロイキー"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "デプロイキー"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "デプロイキー"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "グループのパス"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Group",
+          "source": "Parent group",
           "message": "親グループ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "グループのアバター画像"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2884,7 +2884,7 @@
           "message": "グループのアバター画像"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "イシューのIID配列"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "作成者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -4908,7 +4908,7 @@
           "message": "指定されたユーザー名のユーザーによって作成されていないイシューを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "担当者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -5268,7 +5268,7 @@
           "message": "ラベルのタイトルおよびその他の詳細を返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.display_name": {
-          "source": "Closed By",
+          "source": "Closed by",
           "message": "クローズ者"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.short_desc": {
@@ -5552,7 +5552,7 @@
           "message": "マイルストーンタイトル"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.display_name": {
-          "source": "Not In Milestone",
+          "source": "Not in milestone",
           "message": "マイルストーンなし"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "イシューのIID配列"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "作成者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "指定されたユーザー名のユーザーによって作成されていないイシューを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "担当者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -6228,7 +6228,7 @@
           "message": "イシューの**IID**。Web UIに表示され、`#42`のように表記されるプロジェクト相対の番号です。\n\nこれはグローバルなイシュー一覧でフィルターとして使用されるインスタンス全体の`id`とは異なり、同じイシューに対する別の番号です。"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "状態の変更"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "1回のリクエストで返すレコード数（GitLabの上限である `100` まで）。\n\n合計および次のページは、ボディではなく `X-Total`、`X-Page`、`X-Next-Page` の**レスポンスヘッダー**で報告されるため、ページネーションは返されるレコード数が `per_page` 件未満になるまで次のページを要求することを意味します。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ユーザーID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.short_desc": {
@@ -7340,7 +7340,7 @@
           "message": "新しいメンバーのユーザー名、またはカンマ区切りの複数のユーザー名。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "アクセスレベル"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7448,7 +7448,7 @@
           "message": "新しいメンバーのユーザー ID"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "アクセスレベル"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7604,7 +7604,7 @@
           "message": "1回のリクエストで返すレコード数（GitLabの上限である `100` まで）。\n\n合計および次のページは、ボディではなく `X-Total`、`X-Page`、`X-Next-Page` の**レスポンスヘッダー**で報告されるため、ページネーションは返されるレコード数が `per_page` 件未満になるまで次のページを要求することを意味します。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ユーザーID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "新しいメンバーのユーザー名、またはカンマ区切りの複数のユーザー名。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "アクセスレベル"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7804,7 +7804,7 @@
           "message": "新しいメンバーのユーザー ID"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "アクセスレベル"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7968,7 +7968,7 @@
           "message": "マージリクエストを `title` と `description` で検索します。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "マージ元ブランチ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -7980,7 +7980,7 @@
           "message": "指定されたソースブランチのマージリクエストを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "ターゲットブランチ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8336,7 +8336,7 @@
           "message": "all"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.display_name": {
-          "source": "Source Project",
+          "source": "Source project",
           "message": "ソースプロジェクト"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "指定したパラメーターに一致しないマージリクエストを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "作成者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -8428,7 +8428,7 @@
           "message": "`<Negated>` 指定した `username` が作成したマージリクエストを返します。`author_id` とは同時に指定できません。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "担当者以外"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "`<Negated>` 認証済みユーザーによって指定された `emoji` のリアクションが付けられたマージリクエストを返します。`None` はリアクションが付いていない課題を返します。`Any` は少なくとも1つのリアクションが付いている課題を返します。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.display_name": {
-          "source": "Not Reviewed By",
+          "source": "Not reviewed by",
           "message": "未レビュー者"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "指定された環境にデプロイされたマージリクエストを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.display_name": {
-          "source": "Merged By",
+          "source": "Merged by",
           "message": "マージ者"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "指定された `username` のユーザーによってマージされたマージリクエストを返します。`merge_user_id` とは相互排他です。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.display_name": {
-          "source": "Approver ids",
+          "source": "Approver IDs",
           "message": "承認者 ID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "指定された ID のユーザーが個別の承認者として指定されているマージリクエストを返します"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.display_name": {
-          "source": "Approved by ids",
+          "source": "Approved by IDs",
           "message": "承認者 ID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.short_desc": {
@@ -8644,7 +8644,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "マージ元ブランチ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -8656,7 +8656,7 @@
           "message": "ソースブランチ。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "ターゲットブランチ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "マージ時にコミットを1つのコミットにスカッシュします。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.display_name": {
-          "source": "Target Project",
+          "source": "Target project",
           "message": "ターゲットプロジェクト"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "マージリクエスト"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "マージリクエスト"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9008,7 +9008,7 @@
           "message": "マージリクエストの **IID**: Web UI に表示され `!7` と表記されるプロジェクト相対の番号です。インスタンス全体の `id` ではありません。"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "状態の変更"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -9052,7 +9052,7 @@
           "message": "マージリクエストの説明。1,048,576文字までに制限されています。"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "ターゲットブランチ"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -9296,7 +9296,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "マージリクエスト"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9332,7 +9332,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "マージリクエスト"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9344,7 +9344,7 @@
           "message": "マージリクエストの **IID**: Web UI に表示され `!7` と表記されるプロジェクト相対の番号です。インスタンス全体の `id` ではありません。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.display_name": {
-          "source": "Expected Head SHA",
+          "source": "Expected head SHA",
           "message": "期待される Head SHA"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.short_desc": {
@@ -9404,7 +9404,7 @@
           "message": "このアクションが対象とするプロジェクト。数値IDまたはパス（`group/project`）として指定します。\n\nパスはそのまま入力してください。トランスポート層によってGitLabが想定する単一のパスセグメントにエスケープされます。手動でエスケープされたパスは二重にエスケープされ、解決されません。\n\nプロジェクトをスコープとするその他のすべてのオプション（ブランチ、イシュー、メンバー、変数など）はこのプロジェクトから一覧表示されるため、プロジェクトを変更すると再読み込みされます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "マージリクエスト"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9428,7 +9428,7 @@
           "message": "プロジェクトを一覧表示します。\n\nフィルターを指定しない場合、認証情報で参照可能なすべてのプロジェクトが返されます（GitLab.comでは存在するすべての公開プロジェクトを意味します）。ユーザーが実際に作業しているプロジェクトに限定するには、`membership`、`owned`、または `min_access_level` を設定してください。このアプリケーションのプロジェクトドロップダウンも同様に処理しています。\n\n`simple` はプロジェクトごとにより小さなレコードを返すため、IDと名前のみが必要な場合に設定することをお勧めします。"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.display_name": {
-          "source": "My Projects Only",
+          "source": "My projects only",
           "message": "自分のプロジェクトのみ"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.short_desc": {
@@ -11028,7 +11028,7 @@
           "message": "プロジェクトのアバター画像"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -11784,7 +11784,7 @@
           "message": "パブリック"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "デフォルトブランチ"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -12784,7 +12784,7 @@
           "message": "プロジェクトのアバター画像"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -15184,7 +15184,7 @@
           "message": "コミット先のブランチ名。\n\n**新しい**ブランチにコミットする場合は、ここでその名前を指定し、開始元を示す`start_branch`または`start_sha`も指定してください"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "コミットメッセージ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.short_desc": {
@@ -15196,7 +15196,7 @@
           "message": "コミットメッセージ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.display_name": {
-          "source": "File Changes",
+          "source": "File changes",
           "message": "ファイルの変更"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.short_desc": {
@@ -15296,7 +15296,7 @@
           "message": "ファイルの完全なパス（リポジトリルートからの相対パス）"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.display_name": {
-          "source": "Last Commit ID",
+          "source": "Last commit ID",
           "message": "最終コミットID"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.short_desc": {
@@ -15320,7 +15320,7 @@
           "message": "「`move`」アクションでは必須であり、それ以外では無視されます。"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.display_name": {
-          "source": "Start Branch",
+          "source": "Start branch",
           "message": "開始ブランチ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.short_desc": {
@@ -15332,7 +15332,7 @@
           "message": "`branch`がまだ存在しない場合に、ターゲットブランチの作成元となるブランチ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.display_name": {
-          "source": "Start Commit",
+          "source": "Start commit",
           "message": "開始コミット"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.short_desc": {
@@ -15344,7 +15344,7 @@
           "message": "`branch`がまだ存在しない場合に、ターゲットブランチの作成元となるコミット"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.display_name": {
-          "source": "Start Project",
+          "source": "Start project",
           "message": "開始プロジェクト"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.short_desc": {
@@ -15356,7 +15356,7 @@
           "message": "`start_branch`または`start_sha`が現在のプロジェクトと異なる場合に参照するプロジェクト。アップストリームからフォークへコミットする際に使用します"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.display_name": {
-          "source": "Author Email",
+          "source": "Author email",
           "message": "作成者のメールアドレス"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.short_desc": {
@@ -15380,7 +15380,7 @@
           "message": "コミット作成者として記録される名前。デフォルトは認証されたユーザーです"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.display_name": {
-          "source": "Include Stats",
+          "source": "Include stats",
           "message": "統計を含める"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.short_desc": {

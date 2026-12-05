@@ -41,7 +41,7 @@ public namespace EdifactUtil {
                     "required": True,
                 },
                 "encoding": <DataProviderOptionInfo>{
-                    "display_name": "Character Encoding",
+                    "display_name": "Character encoding",
                     "short_desc": "Character encoding for the output",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The character encoding to use for the EDIFACT output. Should match the "
@@ -50,7 +50,7 @@ public namespace EdifactUtil {
                     "allowed_values": AllowedEncodings,
                 },
                 "write_una": <DataProviderOptionInfo>{
-                    "display_name": "Write UNA Segment",
+                    "display_name": "Write UNA segment",
                     "short_desc": "Include UNA service string advice",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, write the UNA segment at the beginning of the interchange to "
@@ -58,7 +58,7 @@ public namespace EdifactUtil {
                     "default_value": True,
                 },
                 "line_break": <DataProviderOptionInfo>{
-                    "display_name": "Add Line Breaks",
+                    "display_name": "Add line breaks",
                     "short_desc": "Add newlines after each segment",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, add a newline character after each segment terminator. This makes "
@@ -66,7 +66,7 @@ public namespace EdifactUtil {
                     "default_value": False,
                 },
                 "syntax_identifier": <DataProviderOptionInfo>{
-                    "display_name": "Syntax Identifier",
+                    "display_name": "Syntax identifier",
                     "short_desc": "EDIFACT syntax identifier for UNB",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The syntax identifier to use in the UNB segment. Defines the character set "
@@ -75,7 +75,7 @@ public namespace EdifactUtil {
                     "allowed_values": AllowedSyntaxIdentifiers,
                 },
                 "syntax_version": <DataProviderOptionInfo>{
-                    "display_name": "Syntax Version",
+                    "display_name": "Syntax version",
                     "short_desc": "EDIFACT syntax version for UNB",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The syntax version number to use in the UNB segment. Version 3 is most "

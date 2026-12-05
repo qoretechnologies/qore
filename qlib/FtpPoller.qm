@@ -180,7 +180,14 @@ poller.waitStop();
       @ref FtpPoller::FtpPoller::fileEvent() "FtpPoller::fileEvent()", which is called before the transfers
     - an error after a file was handled, in
       @ref FtpPoller::FtpPoller::postSingleFileEvent() "FtpPoller::postSingleFileEvent()" or while the remote file is
-      deleted or moved, stops polling, as continuing could handle the file more than once
+      deleted or moved, stops polling, as continuing could handle the file more than once; however, stopping the poller
+      with @ref FtpPoller::FtpPoller::stop() "FtpPoller::stop()" while an FTP command is in flight (during listing,
+      transfer, or post-transfer delete/move, including in a subclass's \c postSingleFileEvent()) ends polling quietly
+      without setting the fatal flag, logging an error, or raising an unhandled exception; if \c stop() disconnects the
+      client while @ref FtpPoller::FtpPoller::singleFileEvent() "singleFileEvent()" is running, the built-in
+      post-transfer delete/move and \c postSingleFileEvent() are skipped so \c FtpClient does not reconnect in the
+      login directory with a relative path, leaving the remote file on the server for redelivery after the next
+      @ref FtpPoller::FtpPoller::start() "start()"
 
     Each of these errors is given:
     - to the \c "log_error" callback of an @ref FtpPoller::FtpPoller "FtpPoller", or to its \c "log_info" callback if
@@ -297,6 +304,7 @@ public const EVENT_FTP_FILE = "ftp-file-event";
 class FtpPollerRunState {
     public {
         bool run = False;
+        bool stop_disconnect = False;
     }
 }
 
@@ -435,6 +443,22 @@ public class FtpPoller {
         const ErrorEntry = "entry";
         #! The type of an error after a file event was handled, which stops polling
         const ErrorFatal = "fatal";
+    }
+
+    private:internal {
+        #! Error codes that FtpClient::disconnect() from stop() can cause on FTP or FTPS connections
+        const StopCancelErrors = {
+            "FTP-ASYNC-IO-ERROR": True,
+            "FTP-RECEIVE-ERROR": True,
+            "FTP-SEND-ERROR": True,
+            "FTP-CONNECT-ERROR": True,
+            "SOCKET-CLOSED": True,
+            "SOCKET-SEND-ERROR": True,
+            "SOCKET-RECV-ERROR": True,
+            "SOCKET-SSL-ERROR": True,
+            "SOCKET-NOT-OPEN": True,
+            "SOCKET-CONNECT-ERROR": True,
+        };
     }
 
     private {
@@ -1321,7 +1345,11 @@ public class FtpPoller {
 
         sc.wait();
 
-        run_state.run = True;
+        {
+            AutoLock al(sleep_m);
+            run_state.run = True;
+            run_state.stop_disconnect = False;
+        }
         sc.add();
         # a thread that is not started leaves the poller stopped, so that stop() does not wait for it
         on_error {
@@ -1354,6 +1382,14 @@ public class FtpPoller {
     #! stops the polling operation, returns when the polling operation has been stopped
     /** if polling was not in progress then this method returns immediately
 
+        If an FTP command (listing, transfer, or post-transfer delete/move, including in a subclass's
+        @ref postSingleFileEvent()) is in flight when this method disconnects the client, polling ends quietly without
+        setting the fatal flag, logging an error, or raising an unhandled exception. If this method disconnects the
+        client while @ref singleFileEvent() is running, the built-in post-transfer delete/move and
+        @ref postSingleFileEvent() are skipped so \c FtpClient does not reconnect in the login directory with a
+        relative filename; if the remote file was not removed or moved before the connection was closed, it remains on
+        the server and will be delivered again after the next @ref start().
+
         @throw THREAD-ERROR this exception is thrown if this method is called from the event thread since it would
         result in a deadlock
 
@@ -1369,11 +1405,19 @@ public class FtpPoller {
         {
             AutoLock al(sleep_m);
             run_state.run = False;
+            run_state.stop_disconnect = True;
             sleep_cond.broadcast();
+        }
+        on_exit {
+            AutoLock al(sleep_m);
+            run_state.stop_disconnect = False;
         }
 
         ftp.disconnect();
         sc.wait();
+        # if the polling thread silently reconnected in the window between a loop-top stop check and
+        # LIST/RETR before exiting on isStopDisconnect(), disconnect the client now that polling has stopped
+        ftp.disconnect();
     }
 
     #! waits indefinitely for the polling operation to stop
@@ -1402,7 +1446,11 @@ public class FtpPoller {
                 throw "FTPPOLLER-ERROR", sprintf("the polling thread is already running in TID %d", tid);
             }
 
-            run_state.run = True;
+            {
+                AutoLock al(sleep_m);
+                run_state.run = True;
+                run_state.stop_disconnect = False;
+            }
             tid = gettid();
         }
         sc.add();
@@ -1417,6 +1465,11 @@ public class FtpPoller {
         ++pollcnt;
         bool ret = False;
         foreach string subdir in (path) {
+            # stop() may have disconnected the client during the previous subdir's postSingleFileEvent();
+            # exit before getPollDir()/getFiles() so FtpClient does not silently reconnect and poll the next subdir
+            if (isStopDisconnect()) {
+                break;
+            }
             get_files = True;
             in_event = False;
             # each poll changes to the absolute directory of the path, so that a relative path is resolved once
@@ -1428,10 +1481,22 @@ public class FtpPoller {
             list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd, sort_type, sort_order);
 
             if (files) {
+                if (isStopDisconnect()) {
+                    # stop() disconnected the client after the subdir loop-top check (before or as
+                    # getPollDir()/getFiles() completed); exit without invoking fileEvent()
+                    break;
+                }
                 logDetail("got new files in %y: %y", pwd, files);
 
                 if (fileEvent(files)) {
                     foreach hash<FtpPollerFileEventInfo> event in (files) {
+                        # stop() may have disconnected the client during fileEvent() or the previous file's
+                        # postSingleFileEvent(); exit before RETR so FtpClient does not silently reconnect and
+                        # retrieve the next file. The post-RETR check below prevents delivery (singleFileEvent()),
+                        # but does not prevent the reconnect, transfer, or (in direct mode) an undelivered local file.
+                        if (isStopDisconnect()) {
+                            break;
+                        }
                         get_files = True;
                         # remote paths use "/" on every platform
                         event.filepath = subdir == "." ? event.name
@@ -1458,6 +1523,15 @@ public class FtpPoller {
                         }
                         get_files = False;
 
+                        if (isStopDisconnect()) {
+                            # stop() disconnected the client after the file loop-top check (before or as RETR
+                            # completed); skip singleFileEvent() so the file is not delivered without a matching
+                            # post-transfer DELE/rename (which would deliver it a second time on the next poll).
+                            # A narrow residual window remains between this check and singleFileEvent(), with the
+                            # same redelivery-on-restart semantics as stop() arriving during singleFileEvent().
+                            return ret;
+                        }
+
                         # an error raised by the event handler (ex: an observer that refuses the event) leaves the
                         # remote file in place, and the poll is retried after the error delay (issue #6400)
                         in_event = True;
@@ -1465,21 +1539,39 @@ public class FtpPoller {
                         # make sure any errors after this point cause the polling operation to stop
                         in_event = False;
 
-                        # set the "fatal" flag if an exception is thrown in postSingleFileEvent()
-                        on_error fatal = True;
+                        # set the "fatal" flag if an exception is thrown in postSingleFileEvent() or a post-transfer
+                        # FTP command (except when canceled by stop())
+                        try {
+                            if (isStopDisconnect()) {
+                                # stop() disconnected the client during singleFileEvent(); skip the
+                                # post-transfer delete/move and postSingleFileEvent() because FtpClient
+                                # would reconnect in the login directory and a relative path could fail
+                                # or act on the wrong file.
+                                # Note: a narrow race remains if stop() disconnects between this check
+                                # and FtpClient acquiring its lock (handled centrally by pollOnce()/run()
+                                # if it raises a cancel/disconnect error).
+                                return True;
+                            }
+                            if (delete_remote_file || move_remote_file.val()) {
+                                if (delete_remote_file) {
+                                    removeFile(event.name);
+                                    event.remote_status = RS_DELETED;
+                                } else {
+                                    string remote_target = sprintf(move_remote_file, event.name);
+                                    rename(event.name, remote_target);
+                                    event.remote_status = RS_MOVED;
+                                }
+                            } else {
+                                event.remote_status = RS_NONE;
+                            }
 
-                        if (delete_remote_file) {
-                            removeFile(event.name);
-                            event.remote_status = RS_DELETED;
-                        } else if (move_remote_file.val()) {
-                            string remote_target = sprintf(move_remote_file, event.name);
-                            rename(event.name, remote_target);
-                            event.remote_status = RS_MOVED;
-                        } else {
-                            event.remote_status = RS_NONE;
+                            postSingleFileEvent(event);
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (!isStopError(ex)) {
+                                fatal = True;
+                            }
+                            rethrow;
                         }
-
-                        postSingleFileEvent(event);
                     }
                 }
                 ret = True;
@@ -1523,6 +1615,15 @@ public class FtpPoller {
         } else {
             File f();
             f.open2(tmp_path, O_CREAT | O_WRONLY | O_TRUNC);
+        }
+
+        if (isStopDisconnect()) {
+            # stop() disconnected the client before or as transfer completed; remove the temp file and skip
+            # publishing it to local_path since singleFileEvent() will not be called
+            if (is_file(tmp_path)) {
+                unlink(tmp_path);
+            }
+            return event;
         }
 
         # move to target filename after transfer to ensure atomicity
@@ -1697,6 +1798,10 @@ public class FtpPoller {
             runOnce();
             return poll_interval;
         } catch (hash<ExceptionInfo> ex) {
+            if (isStopError(ex)) {
+                logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err, ex.desc);
+                return 0;
+            }
             if (get_files) {
                 pollError(ex);
                 return error_delay;
@@ -1768,6 +1873,17 @@ public class FtpPoller {
         recordError(ErrorEvent, ex.err, ex.desc, NOTHING, error_delay);
     }
 
+    #! Returns @ref True if stop() has requested a disconnect while polling is active
+    private:internal bool isStopDisconnect() {
+        AutoLock al(sleep_m);
+        return run_state.stop_disconnect && sc.getCount() > 0;
+    }
+
+    #! Returns @ref True if the given exception reflects an FTP/FTPS command canceled or disconnected by stop()
+    private:internal bool isStopError(hash<ExceptionInfo> ex) {
+        return isStopDisconnect() && StopCancelErrors{ex.err};
+    }
+
     #! Handles an error after a file event was handled, which stops polling
     private:internal fatalError(hash<ExceptionInfo> ex) {
         logError("error in post transfer code; polling terminated: %s: %s", ex.err, ex.desc);
@@ -1807,6 +1923,10 @@ public class FtpPoller {
                 runOnce();
                 ftpSleep(poll_interval);
             } catch (hash<ExceptionInfo> ex) {
+                if (isStopError(ex)) {
+                    logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err, ex.desc);
+                    break;
+                }
                 if (get_files) {
                     pollError(ex);
                     ftpSleep(error_delay);
@@ -1890,7 +2010,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "atomic_transfer":  <DataProviderOptionInfo>{
-                "display_name": "Atomic File Transfer",
+                "display_name": "Atomic file transfer",
                 "short_desc": "Use an atomic file transfer mechanism",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a "
@@ -1901,7 +2021,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "local_dir": <DataProviderOptionInfo>{
-                "display_name": "Local Directory",
+                "display_name": "Local directory",
                 "short_desc": "A local directory that will be used to retrieve files",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -1911,7 +2031,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "mask": <DataProviderOptionInfo>{
-                "display_name": "Glob Mask",
+                "display_name": "Glob mask",
                 "short_desc": "The glob mask to use to match files to poll",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is "
@@ -1920,7 +2040,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "minage": <DataProviderOptionInfo>{
-                "display_name": "Minimum Polling Age",
+                "display_name": "Minimum polling age",
                 "short_desc": "The minimum age of files to poll in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "An integer giving the minimum file age in seconds before the file will be polled; this is "
@@ -1947,7 +2067,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "error_delay": <DataProviderOptionInfo>{
-                "display_name": "Error Retry Delay",
+                "display_name": "Error retry delay",
                 "short_desc": "The delay in seconds before retrying after an FTP error",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The number of seconds to wait before polling again after an FTP error and after a refused "
@@ -1961,14 +2081,14 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "regex": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Match",
+                "display_name": "Regular expression match",
                 "short_desc": "If true then the 'mask' argument is treated as a regular expression",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
             },
 
             "remote_file_disposition": <DataProviderOptionInfo>{
-                "display_name": "Remote File Disposition",
+                "display_name": "Remote file disposition",
                 "short_desc": "Delete or move remote file after processing?",
                 "desc": "Delete or move remote file after processing? If `MOVE`, `remote_file_move_target` must also "
                     "be set",
@@ -1999,7 +2119,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "remote_file_move_target": <DataProviderOptionInfo>{
-                "display_name": "Remote File Move Target",
+                "display_name": "Remote file move target",
                 "short_desc": "The target template for the remote file after processing",
                 "desc": "The target template for the remote file after processing; use `%s` for the original file "
                     "name. This option is only used when `remote_file_disposition` is `MOVE`, otherwise it is "
@@ -2008,7 +2128,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "reopt": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Options",
+                "display_name": "Regular expression options",
                 "short_desc": "A bitfield of regular expression options",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "A bitfield of regular expression options (`1` = ignore case, `2` = treat EOL as a regular "
@@ -2016,7 +2136,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "sort_desc": <DataProviderOptionInfo>{
-                "display_name": "Sort Descending",
+                "display_name": "Sort descending",
                 "short_desc": "Sort files in descending order",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Sort descending; if not given then an ascending sort is assumed if a `sort_type` is given",
@@ -2030,7 +2150,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "tempfile_template":  <DataProviderOptionInfo>{
-                "display_name": "Temporary Filename Template",
+                "display_name": "Temporary filename template",
                 "short_desc": "The template for temporary filenames",
                 "desc": "The template for temporary filenames; use `%s` for the original filename",
                 "type": AbstractDataProviderTypeMap."string",

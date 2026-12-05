@@ -352,7 +352,7 @@
           "message": "Textract の `DetectDocumentText` API を呼び出して、ドキュメントのテキスト コンテンツを抽出します。同期 PDF および TIFF 入力には 1 ページが必要です。テキスト、信頼度、境界ボックス ジオメトリを含む `Block` オブジェクト (`PAGE`、`LINE`、`WORD`) のリストを返します。\n\n**次のいずれかを介して文書を渡します。**\n- `document_bytes` — 生のバイト (PNG / JPEG / PDF / TIFF、最大 10 MB)\n- `document_path` — ローカル ファイル パス (バイトとして読み取りおよびアップロード)\n- `s3_bucket` + `s3_name` — S3 オブジェクト参照 (これも 10 MB に制限されています)"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "ドキュメントバイト"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -376,7 +376,7 @@
           "message": "ローカルファイルパス。ファイルが読み込まれ、`Bytes` としてアップロードされます。`document_bytes` および `s3_*` フィールドとは相互排他です。"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 バケット"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfYnVja2V0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "ドキュメントを含む S3 バケットの名前。`s3_name` と一緒に使用します。`document_bytes` および `document_path` とは相互排他です。"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "S3 オブジェクト名"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "S3 オブジェクトキー (バケット内のパス)。"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "S3 オブジェクトバージョン"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.czNfdmVyc2lvbg.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Textract の `AnalyzeDocument` API を呼び出して、テキストと構造的特徴を抽出します。`feature_types` で抽出する特徴を選択します — `TABLES`、`FORMS`、`SIGNATURES`、`LAYOUT`、`QUERIES` のうち少なくとも 1 つを渡してください。\n\n`QUERIES` が含まれている場合は、`queries` リストも渡してください — 各クエリには問い合わせる質問を含む `Text` フィールドがあります。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.display_name": {
-          "source": "Feature Types",
+          "source": "Feature types",
           "message": "機能タイプ"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZmVhdHVyZV90eXBlcw.short_desc": {
@@ -504,7 +504,7 @@
           "message": "回答する質問 (例: `What is the invoice total?`)。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.display_name": {
-          "source": "Document Bytes",
+          "source": "Document bytes",
           "message": "ドキュメントバイト"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfYnl0ZXM.short_desc": {
@@ -528,7 +528,7 @@
           "message": "ローカルファイルパス。ファイルが読み取られ、`Bytes` としてアップロードされます。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.display_name": {
-          "source": "S3 Bucket",
+          "source": "S3 bucket",
           "message": "S3 バケット"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfYnVja2V0.short_desc": {
@@ -540,7 +540,7 @@
           "message": "ドキュメントを含む S3 バケットの名前。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.display_name": {
-          "source": "S3 Object Name",
+          "source": "S3 object name",
           "message": "S3 オブジェクト名"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "S3 オブジェクトキー (バケット内のパス)。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.display_name": {
-          "source": "S3 Object Version",
+          "source": "S3 object version",
           "message": "S3 オブジェクトバージョン"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.czNfdmVyc2lvbg.short_desc": {
@@ -564,7 +564,7 @@
           "message": "バージョニングされたバケットのオプションの S3 オブジェクトバージョン ID。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.display_name": {
-          "source": "Human Review",
+          "source": "Human review",
           "message": "人によるレビュー"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.aHVtYW5fbG9vcF9jb25maWc.short_desc": {

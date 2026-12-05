@@ -98,6 +98,10 @@ public class QoreDataField inherits AbstractDataField {
         if (h.attr) {
             attr += h.attr;
         }
+        # Some field definitions use the action option spelling at the top level.
+        if (h.sensitive) {
+            attr.sensitive = True;
+        }
     }
 
     #! creates the field from the argument

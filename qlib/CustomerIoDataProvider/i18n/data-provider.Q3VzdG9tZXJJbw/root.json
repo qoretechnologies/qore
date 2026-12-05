@@ -592,8 +592,8 @@
           "message": "Primary identifier value"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.display_name": {
-          "source": "Secondary Type",
-          "message": "Secondary Type"
+          "source": "Secondary type",
+          "message": "Secondary type"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.short_desc": {
           "source": "Secondary identifier type",
@@ -616,8 +616,8 @@
           "message": "Customer.io ID"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.display_name": {
-          "source": "Secondary Value",
-          "message": "Secondary Value"
+          "source": "Secondary value",
+          "message": "Secondary value"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.short_desc": {
           "source": "Secondary identifier value",
@@ -952,8 +952,8 @@
           "message": "Recipients filter for the broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
-          "message": "Email Addresses"
+          "source": "Email addresses",
+          "message": "Email addresses"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.short_desc": {
           "source": "List of email addresses",
@@ -976,8 +976,8 @@
           "message": "A list of customer IDs to send the broadcast to"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
-          "message": "Per-User Data"
+          "source": "Per-user data",
+          "message": "Per-user data"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.short_desc": {
           "source": "Per-user data array",
@@ -1024,8 +1024,8 @@
           "message": "List of customer IDs to send the broadcast to"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
-          "message": "Per-User Data"
+          "source": "Per-user data",
+          "message": "Per-user data"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.short_desc": {
           "source": "Per-user data array",
@@ -1036,8 +1036,8 @@
           "message": "Per-user data array for the broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.display_name": {
-          "source": "Ignore Missing IDs",
-          "message": "Ignore Missing IDs"
+          "source": "Ignore missing IDs",
+          "message": "Ignore missing IDs"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.short_desc": {
           "source": "Ignore missing IDs",
@@ -1060,8 +1060,8 @@
           "message": "Send a transactional email via Customer.io using a pre-defined transactional message template."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
-          "message": "Transactional Message ID"
+          "source": "Transactional message ID",
+          "message": "Transactional message ID"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
           "source": "The transactional message template ID",
@@ -1132,8 +1132,8 @@
           "message": "The customer's unique identifier in your system"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
-          "message": "Message Data"
+          "source": "Message data",
+          "message": "Message data"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.short_desc": {
           "source": "Data for Liquid merge tags in the message",
@@ -1156,8 +1156,8 @@
           "message": "Override the sender email address"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.display_name": {
-          "source": "Reply To",
-          "message": "Reply To"
+          "source": "Reply to",
+          "message": "Reply to"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.short_desc": {
           "source": "Override reply-to email",
@@ -1204,8 +1204,8 @@
           "message": "Send a transactional push notification via Customer.io using a pre-defined transactional message template."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
-          "message": "Transactional Message ID"
+          "source": "Transactional message ID",
+          "message": "Transactional message ID"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
           "source": "The transactional message template ID",
@@ -1264,8 +1264,8 @@
           "message": "The customer's unique identifier in your system"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
-          "message": "Message Data"
+          "source": "Message data",
+          "message": "Message data"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.short_desc": {
           "source": "Data for merge tags",
@@ -1288,8 +1288,8 @@
           "message": "Override the push notification title"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
-          "message": "Body Text"
+          "source": "Body text",
+          "message": "Body text"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.short_desc": {
           "source": "Override push body text",
@@ -1516,8 +1516,8 @@
           "message": "Retrieve a snippet's details from Customer.io by snippet name."
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
-          "message": "Snippet Name"
+          "source": "Snippet name",
+          "message": "Snippet name"
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
           "source": "The snippet name",
@@ -1576,8 +1576,8 @@
           "message": "Update an existing snippet in Customer.io."
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
-          "message": "Snippet Name"
+          "source": "Snippet name",
+          "message": "Snippet name"
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
           "source": "The snippet name to update",
@@ -1612,8 +1612,8 @@
           "message": "Delete a snippet from Customer.io. This action cannot be undone."
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
-          "message": "Snippet Name"
+          "source": "Snippet name",
+          "message": "Snippet name"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
           "source": "The snippet name to delete",
@@ -1636,8 +1636,8 @@
           "message": "Create a new data export in Customer.io for customers or deliveries."
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.display_name": {
-          "source": "Export Type",
-          "message": "Export Type"
+          "source": "Export type",
+          "message": "Export type"
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.short_desc": {
           "source": "Export type",
@@ -1800,8 +1800,8 @@
           "message": "Push failed"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
-          "message": "Start Timestamp"
+          "source": "Start timestamp",
+          "message": "Start timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.short_desc": {
           "source": "Filter from this Unix timestamp",
@@ -1812,8 +1812,8 @@
           "message": "Filter messages sent on or after this Unix timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
-          "message": "End Timestamp"
+          "source": "End timestamp",
+          "message": "End timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.short_desc": {
           "source": "Filter until this Unix timestamp",
@@ -1860,8 +1860,8 @@
           "message": "Retrieve a list of activities from Customer.io with optional filtering by type, customer ID, and date range."
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
-          "message": "Activity Type"
+          "source": "Activity type",
+          "message": "Activity type"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
           "source": "Filter by activity type",
@@ -1884,8 +1884,8 @@
           "message": "Filter activities by customer ID"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
-          "message": "Start Timestamp"
+          "source": "Start timestamp",
+          "message": "Start timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.short_desc": {
           "source": "Filter from this Unix timestamp",
@@ -1896,8 +1896,8 @@
           "message": "Filter activities on or after this Unix timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
-          "message": "End Timestamp"
+          "source": "End timestamp",
+          "message": "End timestamp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.short_desc": {
           "source": "Filter until this Unix timestamp",
@@ -1992,8 +1992,8 @@
           "message": "The unique customer identifier"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.display_name": {
-          "source": "Event Name",
-          "message": "Event Name"
+          "source": "Event name",
+          "message": "Event name"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.short_desc": {
           "source": "Event name",
@@ -2004,8 +2004,8 @@
           "message": "Event name"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
-          "message": "Event Data"
+          "source": "Event data",
+          "message": "Event data"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.short_desc": {
           "source": "Event data/properties",
@@ -2040,8 +2040,8 @@
           "message": "Track an anonymous event in Customer.io that is not tied to a specific customer."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.display_name": {
-          "source": "Event Name",
-          "message": "Event Name"
+          "source": "Event name",
+          "message": "Event name"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.short_desc": {
           "source": "Event name",
@@ -2052,8 +2052,8 @@
           "message": "Event name"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
-          "message": "Event Data"
+          "source": "Event data",
+          "message": "Event data"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.short_desc": {
           "source": "Event data/properties",
@@ -2124,8 +2124,8 @@
           "message": "The URL of the page viewed"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.display_name": {
-          "source": "Page View Data",
-          "message": "Page View Data"
+          "source": "Page view data",
+          "message": "Page view data"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.short_desc": {
           "source": "Additional page view data",
@@ -2204,8 +2204,8 @@
           "message": "Android device"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.display_name": {
-          "source": "Last Used",
-          "message": "Last Used"
+          "source": "Last used",
+          "message": "Last used"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.short_desc": {
           "source": "Unix timestamp of last device use",
@@ -2252,8 +2252,8 @@
           "message": "The unique customer identifier"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.display_name": {
-          "source": "Device Token",
-          "message": "Device Token"
+          "source": "Device token",
+          "message": "Device token"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.short_desc": {
           "source": "The device token to remove",

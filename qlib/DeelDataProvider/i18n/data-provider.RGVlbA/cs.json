@@ -352,7 +352,7 @@
           "message": "Vytvořit novou smlouvu s dodavatelem nebo zaměstnancem v aplikaci Deel"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Typ smlouvy"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Popisný název smlouvy"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
+          "source": "Worker email",
           "message": "E-mail pracovníka"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Peněžní částka pro smlouvu (sazba nebo pevná částka)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
+          "source": "Payment cycle",
           "message": "Platební cyklus"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Čtrnáctidenní platby (každé dva týdny)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Rozsah práce"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Jedinečný identifikátor smlouvy k ukončení"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
+          "source": "Termination reason",
           "message": "Důvod ukončení"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Důvod ukončení smlouvy"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
+          "source": "Last day of work",
           "message": "Poslední pracovní den"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Vypovězené smlouvy"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
+          "source": "Contract type",
           "message": "Typ smlouvy"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Aktualizovaná peněžní částka pro smlouvu"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
+          "source": "Scope of work",
           "message": "Rozsah práce"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Jedinečný identifikátor kontraktu, ke kterému tento pracovní výkaz patří"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Datum odeslání"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Datum pro tento záznam pracovního výkazu (formát RRRR-MM-DD)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Hodiny (množství)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Jedinečný identifikátor záznamu v časovém výkazu k aktualizaci"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
+          "source": "Hours (quantity)",
           "message": "Hodiny (množství)"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Jedinečný identifikátor záznamu v časovém výkazu k zamítnutí"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Důvod zamítnutí"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Zamítnuté pracovní výkazy"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Datum od"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Filtrovat pracovní výkazy od tohoto data (formát RRRR-MM-DD)"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Datum do"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Kód měny ISO 4217 (např. `USD`, `EUR`)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
+          "source": "Date submitted",
           "message": "Datum odeslání"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Jedinečný identifikátor úpravy faktury ke kontrole"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
+          "source": "Review status",
           "message": "Stav kontroly"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Filtrovat pracovníky podle kódu země (ISO 3166-1 alpha-2)"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
+          "source": "Employment status",
           "message": "Stav zaměstnání"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Jedinečný identifikátor smlouvy pro tuto žádost o volno"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
+          "source": "Time-off type ID",
           "message": "ID typu volna"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Zrušené faktury"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Datum od"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Filtrovat faktury od tohoto data (formát YYYY-MM-DD)"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Datum do"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Jedinečný identifikátor žádosti o volno k zamítnutí"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
+          "source": "Rejection reason",
           "message": "Důvod zamítnutí"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {

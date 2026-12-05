@@ -600,7 +600,7 @@
           "message": "Maximálny počet výsledkov na vrátenie"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "Pole radenia"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Koncepty objednávok"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Vytvorené po"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Vrátiť objednávky vytvorené v čase tejto časovej pečiatky alebo po nej (RFC 3339)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Vytvorené pred dátumom"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Aktualizované po"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Aktualizované po dátume"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Aktualizované pred"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Platba, ktorá sa má dokončiť"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.display_name": {
-          "source": "Version Token",
+          "source": "Version token",
           "message": "Token verzie"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Filtrovať podľa ID platby"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Čas začiatku"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Zákazník"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "Typ platby"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "Lokalita"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.display_name": {
-          "source": "Start At",
+          "source": "Start at",
           "message": "Čas začiatku"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Čas začiatku rezervácie (formát RFC 3339)"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "ID člena tímu"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Člen tímu"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.display_name": {
-          "source": "Service Variation ID",
+          "source": "Service variation ID",
           "message": "ID variantu služby"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "Variant služby"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.display_name": {
-          "source": "Service Version",
+          "source": "Service version",
           "message": "Verzia služby"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Zákazník"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "Poznámka zákazníka"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "Filtrovať podľa lokácie"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.display_name": {
-          "source": "Start At Min",
+          "source": "Start at min",
           "message": "Minimálny čas začiatku"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Vrátiť rezervácie začínajúce v čase tejto časovej pečiatky alebo po nej (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.display_name": {
-          "source": "Start At Max",
+          "source": "Start at max",
           "message": "Maximálny čas začiatku"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Vrátiť rezervácie začínajúce pred touto časovou pečiatkou (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "ID člena tímu"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "Rezervácia, ktorá sa má zrušiť"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.display_name": {
-          "source": "Booking Version",
+          "source": "Booking version",
           "message": "Verzia rezervácie"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Zmeniť stav zásob v Square (úprava alebo fyzická inventúra)"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.display_name": {
-          "source": "Change Type",
+          "source": "Change type",
           "message": "Typ zmeny"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "Nastaviť absolútny stav zásob"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "ID objektu katalógu"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Množstvo ako reťazec (napr. '5'). Pre ADJUSTMENT: delta. Pre PHYSICAL_COUNT: absolútny počet."
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.display_name": {
-          "source": "From State",
+          "source": "From state",
           "message": "Zo stavu"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Odpad / poškodené"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.display_name": {
-          "source": "To State",
+          "source": "To state",
           "message": "Do stavu"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Získať stav zásob pre variant položky katalógu v službe Square"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "ID objektu katalógu"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Hľadať objekty katalógu (položky, varianty, kategórie atď.) v službe Square"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.display_name": {
-          "source": "Object Types",
+          "source": "Object types",
           "message": "Typy objektov"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Filtrovať podľa typov objektov katalógu (ITEM, ITEM_VARIATION, CATEGORY, DISCOUNT, TAX, MODIFIER, MODIFIER_LIST, IMAGE)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Čas začiatku"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Zoznam refundácií v Square s voliteľným filtrovaním"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Čas začiatku"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Neúspešné refundácie"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Typ zdroja"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Spustí sa, keď sa cez Square Events API zistia nové udalosti. Podporuje filtrovanie podľa typu udalosti. Používa cyklické dotazovanie (polling) s 28-dňovým uchovávaním udalostí."
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Typy udalostí"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {

@@ -352,7 +352,7 @@
           "message": "Convertit des fichiers avec n'importe quel convertisseur ConvertAPI, désigné par ses formats source et de destination.\n\n**Formats** : sélectionnez d'abord le format `from` ; la liste `to` affiche alors les formats de destination des convertisseurs pour ce format source.\n\n**Entrée** : un `file` ou une `url` source ; les convertisseurs qui acceptent plusieurs fichiers (comme `pdf` vers `merge`) utilisent `files` ou `urls`, et quelques convertisseurs reçoivent plutôt leur entrée dans `parameters`, par exemple `data` vers `qrcode` avec `{\"Data\": \"https://www.convertapi.com\"}`.\n\n**Paramètres** : lorsque les deux formats sont sélectionnés, les paramètres du convertisseur sont ajoutés sous forme d'options typées, comme ConvertAPI les décrit ; les paramètres peuvent aussi être indiqués dans `parameters` par leurs noms ConvertAPI, que l'action `get-converter-info` liste.\n\n**Sortie** : les fichiers de sortie sont renvoyés sous forme de `FileData`, ou sous forme d'URL de téléchargement si `store_file` vaut `True`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "Format source"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Le format source du convertisseur, par exemple `docx`, `html`, `pdf`, `jpg` ou `eml`.\n\nLa liste des convertisseurs se trouve dans la [documentation ConvertAPI](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "Format de destination"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Les fichiers à convertir pour les convertisseurs qui acceptent plusieurs fichiers d'entrée, comme `pdf` vers `merge`, `images` vers `pdf` ou `any` vers `zip`.\n\nIls sont envoyés dans le paramètre `Files`, avec les éventuels fichiers indiqués dans `urls`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Les URL des fichiers à convertir pour les convertisseurs qui acceptent plusieurs fichiers d'entrée, comme `pdf` vers `merge`.\n\nElles sont envoyées dans le paramètre `Files`, avec les éventuels fichiers indiqués dans `files`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Autres paramètres du convertisseur, sous forme de hash associant les noms de paramètres ConvertAPI à leurs valeurs.\n\nLes paramètres de chaque convertisseur sont listés dans la [documentation ConvertAPI](https://docs.convertapi.com) et renvoyés par l'action `get-converter-info`.\n\n- Les valeurs scalaires sont envoyées telles quelles\n- Un hash de fichier (`name` et `content`) est envoyé comme un fichier\n- Une liste de hashs de fichiers est envoyée comme une liste de fichiers\n\n**Exemple** : `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Renvoie la description et les paramètres d'un convertisseur ConvertAPI, désigné par ses formats source et de destination.\n\nUtilisez-la pour trouver les noms de paramètres et les valeurs autorisées pour le champ `parameters` de l'action `convert-file`."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "Format source"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Le format source du convertisseur, par exemple `docx`, `html`, `pdf`, `jpg` ou `eml`.\n\nLa liste des convertisseurs se trouve dans la [documentation ConvertAPI](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "Format de destination"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "L'URL du fichier à convertir ; ConvertAPI télécharge le fichier depuis cette URL.\n\n**Exemple** : `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Plage de pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Les pages à convertir, sous forme de plage ou de liste séparée par des virgules.\n\n**Exemple** : `1-10` ou `1,2,5` ; toutes les pages sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Le mot de passe pour ouvrir un document protégé"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.display_name": {
-          "source": "Include Markup",
+          "source": "Include markup",
           "message": "Inclure les marques de révision"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Définissez sur `True` pour inclure dans le PDF les marques de révision du document, comme les modifications suivies et les commentaires"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.display_name": {
-          "source": "Include Structure Tags",
+          "source": "Include structure tags",
           "message": "Inclure les balises de structure"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Définissez sur `True` pour inclure les balises de structure du document, qui produisent un PDF balisé pour l'accessibilité"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Inclure les métadonnées"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Définissez sur `False` pour omettre les métadonnées du document, comme le titre, l'auteur et les mots-clés ; elles sont incluses par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.display_name": {
-          "source": "Bookmark Mode",
+          "source": "Bookmark mode",
           "message": "Mode des signets"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Les signets du document"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Update Table of Contents",
+          "source": "Update table of contents",
           "message": "Mettre à jour la table des matières"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Définissez sur `True` pour mettre à jour toutes les tables des matières du document avant la conversion"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.display_name": {
-          "source": "Subset Fonts",
+          "source": "Subset fonts",
           "message": "Incorporer des sous-ensembles de polices"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Définissez sur `True` pour créer un document conforme à PDF/A-3a pour l'archivage à long terme"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "L'URL du fichier à convertir ; ConvertAPI télécharge le fichier depuis cette URL.\n\n**Exemple** : `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Le mot de passe pour ouvrir un classeur protégé"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.display_name": {
-          "source": "Active Worksheet Only",
+          "source": "Active worksheet only",
           "message": "Feuille de calcul active uniquement"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Définissez sur `True` pour convertir uniquement la feuille de calcul active"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.display_name": {
-          "source": "Worksheet Number",
+          "source": "Worksheet number",
           "message": "Numéro de la feuille de calcul"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Le numéro de la feuille de calcul à convertir, de `1` à `2000` ; toutes les feuilles de calcul sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.display_name": {
-          "source": "Worksheet Name",
+          "source": "Worksheet name",
           "message": "Nom de la feuille de calcul"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Le nom de la feuille de calcul à convertir ; toutes les feuilles de calcul sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Inclure les métadonnées"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Définissez sur `False` pour omettre les métadonnées du document, comme le titre, l'auteur et les mots-clés ; elles sont incluses par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientation de la page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Letter"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmxldHRlcnNtYWxs.display_name": {
-          "source": "Letter Small",
+          "source": "Letter small",
           "message": "Letter Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOnRhYmxvaWQ.display_name": {
@@ -1384,7 +1384,7 @@
           "message": "A4"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE0c21hbGw.display_name": {
-          "source": "A4 Small",
+          "source": "A4 small",
           "message": "A4 Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE1.display_name": {
@@ -1400,7 +1400,7 @@
           "message": "B5"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.display_name": {
-          "source": "Fit to Page",
+          "source": "Fit to page",
           "message": "Ajuster à la page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "Définissez sur `True` pour agrandir le format de page, passer en paysage si nécessaire, réduire les marges et mettre chaque feuille à l'échelle d'une largeur de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.display_name": {
-          "source": "Auto Fit Columns",
+          "source": "Auto fit columns",
           "message": "Ajuster automatiquement les colonnes"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Définissez sur `True` pour ajuster la largeur des colonnes à leur contenu, ce qui supprime l'espace vide inutile"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.display_name": {
-          "source": "Clear Print Area",
+          "source": "Clear print area",
           "message": "Annuler la zone d'impression"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "L'échelle du contenu en pourcentage, de `10` à `300`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.display_name": {
-          "source": "Header on Each Page",
+          "source": "Header on each page",
           "message": "En-tête sur chaque page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "Définissez sur `True` pour répéter la ligne d'en-tête sur chaque page d'une feuille de calcul qui s'étend sur plusieurs pages : la ligne d'en-tête d'un tableau de la feuille de calcul, ou à défaut sa première ligne contenant des données"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.display_name": {
-          "source": "Thousands Separator",
+          "source": "Thousands separator",
           "message": "Séparateur de milliers"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "Le séparateur de milliers des nombres dans le PDF ; la valeur par défaut est `,`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.display_name": {
-          "source": "Decimal Separator",
+          "source": "Decimal separator",
           "message": "Séparateur décimal"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "Définissez sur `True` pour créer un document conforme à PDF/A-1b pour l'archivage à long terme"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1736,7 +1736,7 @@
           "message": "L'URL du fichier à convertir ; ConvertAPI télécharge le fichier depuis cette URL.\n\n**Exemple** : `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Plage de pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "Les pages à convertir, sous forme de plage ou de liste séparée par des virgules.\n\n**Exemple** : `1-10` ou `1,2,5` ; toutes les pages sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Le mot de passe pour ouvrir une présentation protégée"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.display_name": {
-          "source": "Convert Hidden Slides",
+          "source": "Convert hidden slides",
           "message": "Convertir les diapositives masquées"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Définissez sur `True` pour inclure les diapositives masquées dans le PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Inclure les métadonnées"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "Définissez sur `False` pour omettre les métadonnées du document, comme le titre, l'auteur et les mots-clés ; elles sont incluses par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.display_name": {
-          "source": "Convert Speaker Notes",
+          "source": "Convert speaker notes",
           "message": "Convertir les notes du présentateur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Les notes du présentateur ne sont pas converties (la valeur par défaut)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.display_name": {
-          "source": "Convert to Separate Page",
+          "source": "Convert to separate page",
           "message": "Convertir en page distincte"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.desc": {
@@ -1812,7 +1812,7 @@
           "message": "Les notes de chaque diapositive sur une page distincte"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.display_name": {
-          "source": "Convert to Page Comments",
+          "source": "Convert to page comments",
           "message": "Convertir en commentaires de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.desc": {
@@ -1820,7 +1820,7 @@
           "message": "Les notes sous forme de commentaires de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.display_name": {
-          "source": "Embed Fonts",
+          "source": "Embed fonts",
           "message": "Incorporer les polices"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "Définissez sur `True` pour créer un document conforme à PDF/A-3a pour l'archivage à long terme"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "Le nom du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Plage de pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Les pages à convertir, sous forme de plage ou de liste séparée par des virgules.\n\n**Exemple** : `1-10` ou `1,2,5` ; toutes les pages sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.display_name": {
-          "source": "Authentication User Name",
+          "source": "Authentication user name",
           "message": "Nom d'utilisateur d'authentification"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "Le nom d'utilisateur pour une page web protégée par une authentification HTTP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.display_name": {
-          "source": "Authentication Password",
+          "source": "Authentication password",
           "message": "Mot de passe d'authentification"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "Cookies à envoyer avec la requête de la page web, séparés par des points-virgules.\n\n**Exemple** : `name1=value1; name2=value2`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "En-têtes HTTP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "En-têtes HTTP personnalisés à envoyer avec la requête de la page web, sous forme de paires `name:value` séparées par `|`.\n\n**Exemple** : `Accept-Language:de|Cache-Control:no-cache`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Définissez sur `True` pour bloquer les publicités de la page web"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.display_name": {
-          "source": "Remove Cookie Warnings",
+          "source": "Remove cookie warnings",
           "message": "Supprimer les avertissements de cookies"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Définissez sur `True` pour tenter de supprimer les avertissements de consentement aux cookies de la page web"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.display_name": {
-          "source": "Wait for Element",
+          "source": "Wait for element",
           "message": "Attendre un élément"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "CSS à appliquer à la page web avant le début de la conversion"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.display_name": {
-          "source": "Hide Elements",
+          "source": "Hide elements",
           "message": "Masquer des éléments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Le sélecteur CSS des éléments à masquer pendant la conversion.\n\n**Exemple** : `.banner, #chat`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.display_name": {
-          "source": "Show Only Elements",
+          "source": "Show only elements",
           "message": "Afficher uniquement les éléments sélectionnés"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Le sélecteur CSS des éléments à afficher pendant la conversion ; tous les autres éléments sont masqués"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.display_name": {
-          "source": "Viewport Width",
+          "source": "Viewport width",
           "message": "Largeur de la fenêtre d'affichage"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "La largeur de la fenêtre d'affichage du navigateur en pixels, de `200` à `4000` ; la valeur par défaut est `1366`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.display_name": {
-          "source": "Viewport Height",
+          "source": "Viewport height",
           "message": "Hauteur de la fenêtre d'affichage"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "La hauteur de la fenêtre d'affichage du navigateur en pixels, de `200` à `4000` ; la valeur par défaut est `1024`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.display_name": {
-          "source": "Fixed Elements",
+          "source": "Fixed elements",
           "message": "Éléments fixes"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Comment les éléments à position CSS fixe sont modifiés pour adapter la page au PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.display_name": {
-          "source": "Leave Unchanged",
+          "source": "Leave unchanged",
           "message": "Laisser inchangé"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.desc": {
@@ -2260,7 +2260,7 @@
           "message": "Les éléments sont masqués"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.display_name": {
-          "source": "Avoid Page Breaks in Elements",
+          "source": "Avoid page breaks in elements",
           "message": "Éviter les sauts de page dans les éléments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Le sélecteur CSS des éléments qui ne doivent pas être coupés par un saut de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.display_name": {
-          "source": "Page Break Before Elements",
+          "source": "Page break before elements",
           "message": "Saut de page avant les éléments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Le sélecteur CSS des éléments avant lesquels insérer un saut de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.display_name": {
-          "source": "Page Break After Elements",
+          "source": "Page break after elements",
           "message": "Saut de page après les éléments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Le sélecteur CSS des éléments après lesquels insérer un saut de page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.display_name": {
-          "source": "Respect Viewport",
+          "source": "Respect viewport",
           "message": "Respecter la fenêtre d'affichage"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Ledger"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientation de la page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Une hauteur de page personnalisée en millimètres, de `10` à `30000`, qui remplace `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.display_name": {
-          "source": "Top Margin",
+          "source": "Top margin",
           "message": "Marge supérieure"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "La marge supérieure de la page en millimètres ; la valeur par défaut est `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.display_name": {
-          "source": "Right Margin",
+          "source": "Right margin",
           "message": "Marge de droite"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "La marge de droite de la page en millimètres ; la valeur par défaut est `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.display_name": {
-          "source": "Bottom Margin",
+          "source": "Bottom margin",
           "message": "Marge inférieure"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "La marge inférieure de la page en millimètres ; la valeur par défaut est `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.display_name": {
-          "source": "Left Margin",
+          "source": "Left margin",
           "message": "Marge de gauche"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Définissez sur `False` pour désactiver JavaScript dans la page ; la valeur par défaut est `True`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.display_name": {
-          "source": "Conversion Delay",
+          "source": "Conversion delay",
           "message": "Délai de conversion"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Le délai en secondes après le chargement de la page et avant la création du PDF, pour laisser la page finir de se charger ; la valeur par défaut est `0`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.display_name": {
-          "source": "CSS Media Type",
+          "source": "CSS media type",
           "message": "Type de média CSS"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "La page avec ses styles d'impression"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
-          "source": "Load Lazy Content",
+          "source": "Load lazy content",
           "message": "Charger le contenu différé"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "Définissez sur `True` pour charger les images de la page qui ne se chargent que lorsqu'elles deviennent visibles"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "L'URL du fichier à convertir ; ConvertAPI télécharge le fichier depuis cette URL.\n\n**Exemple** : `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.display_name": {
-          "source": "Image Format",
+          "source": "Image format",
           "message": "Format d'image"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Plage de pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Les pages à convertir, sous forme de plage ou de liste séparée par des virgules.\n\n**Exemple** : `1-10` ou `1,2,5` ; toutes les pages sont converties par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "Le mot de passe pour ouvrir un PDF protégé"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "Résolution de l'image"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "La taille des images en pourcentage de la taille des pages à la résolution de l'image, de `10` à `300` ; elle remplace `ImageWidth` et `ImageHeight`.\n\n**Formats** : JPG, PNG et TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.display_name": {
-          "source": "Fit to Size",
+          "source": "Fit to size",
           "message": "Ajuster à la taille"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "Définissez sur `True` pour mettre les images à l'échelle de façon qu'elles tiennent à la fois dans `ImageWidth` et `ImageHeight`, qui doivent être indiqués tous les deux, en conservant les proportions.\n\n**Formats** : JPG, PNG et TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.display_name": {
-          "source": "Scale Proportions",
+          "source": "Scale proportions",
           "message": "Mise à l'échelle proportionnelle"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "Définissez sur `False` pour redimensionner les images selon `ImageWidth` et `ImageHeight` sans conserver les proportions des pages ; elles sont conservées par défaut.\n\n**Formats** : WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.display_name": {
-          "source": "Rotate Pages",
+          "source": "Rotate pages",
           "message": "Faire pivoter les pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "Rotation de 270°"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.display_name": {
-          "source": "Crop to Box",
+          "source": "Crop to box",
           "message": "Recadrer selon la zone"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "La zone de page selon laquelle les images sont recadrées.\n\n**Formats** : JPG, PNG et TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.display_name": {
-          "source": "Bounding Box",
+          "source": "Bounding box",
           "message": "Boîte englobante"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.desc": {
@@ -3000,23 +3000,23 @@
           "message": "Le contenu de la page (la valeur par défaut)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOlRyaW1Cb3g.display_name": {
-          "source": "Trim Box",
+          "source": "Trim box",
           "message": "Zone de rognage"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOk1lZGlhQm94.display_name": {
-          "source": "Media Box",
+          "source": "Media box",
           "message": "Zone de support"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkFydEJveA.display_name": {
-          "source": "Art Box",
+          "source": "Art box",
           "message": "Zone graphique"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJsZWVkQm94.display_name": {
-          "source": "Bleed Box",
+          "source": "Bleed box",
           "message": "Zone de fond perdu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "Couleur d'arrière-plan"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "La couleur d'arrière-plan des images là où les pages sont transparentes : un nom de couleur, des valeurs RGB ou un code couleur hexadécimal, ou `transparent` pour conserver la transparence ; la valeur par défaut est `white`.\n\n**Exemples** : `black`, `255,0,0` ou `#FF0000`\n\n**Formats** : JPG, PNG et TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.display_name": {
-          "source": "Transparent Color",
+          "source": "Transparent color",
           "message": "Couleur transparente"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "La couleur rendue transparente dans les images : un nom de couleur, des valeurs RGB avec une valeur alpha facultative, ou un code couleur hexadécimal.\n\n**Exemples** : `white`, `255,255,255` ou `255,255,255,150`\n\n**Formats** : WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "Qualité de l'image"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "La qualité des images en pourcentage, de `10` à `100` ; la valeur par défaut est `75`.\n\n**Formats** : JPG et WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.display_name": {
-          "source": "Color Space",
+          "source": "Color space",
           "message": "Espace colorimétrique"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "Monochrome"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.display_name": {
-          "source": "Color Mode",
+          "source": "Color mode",
           "message": "Mode colorimétrique"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.short_desc": {
@@ -3116,7 +3116,7 @@
           "message": "Bitonal"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.display_name": {
-          "source": "Bit Depth",
+          "source": "Bit depth",
           "message": "Profondeur de bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.short_desc": {
@@ -3136,27 +3136,27 @@
           "message": "La valeur par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE.display_name": {
-          "source": "1 Bit",
+          "source": "1 bit",
           "message": "1 bit"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjI.display_name": {
-          "source": "2 Bits",
+          "source": "2 bits",
           "message": "2 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjQ.display_name": {
-          "source": "4 Bits",
+          "source": "4 bits",
           "message": "4 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjg.display_name": {
-          "source": "8 Bits",
+          "source": "8 bits",
           "message": "8 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE2.display_name": {
-          "source": "16 Bits",
+          "source": "16 bits",
           "message": "16 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.display_name": {
-          "source": "Compression Level",
+          "source": "Compression level",
           "message": "Niveau de compression"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "La taille de la zone de sous-échantillonnage pour l'anticrénelage du texte et des graphiques, de `0` à `8` ; la valeur par défaut, `8`, donne la meilleure qualité de texte, et des valeurs plus petites accélèrent le rendu.\n\n**Formats** : WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.display_name": {
-          "source": "Multi-Page File",
+          "source": "Multi-page file",
           "message": "Fichier multipage"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "Définissez sur `False` pour créer un fichier TIFF pour chaque page ; par défaut, toutes les pages sont regroupées dans un seul fichier TIFF multipage.\n\n**Formats** : TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Les fichiers à convertir pour les convertisseurs qui acceptent plusieurs fichiers d'entrée, comme `pdf` vers `merge`, `images` vers `pdf` ou `any` vers `zip`.\n\nIls sont envoyés dans le paramètre `Files`, avec les éventuels fichiers indiqués dans `urls`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "Les URL des fichiers à convertir pour les convertisseurs qui acceptent plusieurs fichiers d'entrée, comme `pdf` vers `merge`.\n\nElles sont envoyées dans le paramètre `Files`, avec les éventuels fichiers indiqués dans `files`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "Le mot de passe pour ouvrir les fichiers PDF protégés"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Bookmarks Table of Contents",
+          "source": "Bookmarks table of contents",
           "message": "Table des matières des signets"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -3444,7 +3444,7 @@
           "message": "Signets nommés d'après les titres du PDF issus des métadonnées"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.display_name": {
-          "source": "Remove Duplicate Fonts",
+          "source": "Remove duplicate fonts",
           "message": "Supprimer les polices en double"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "Legal"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientation de la page"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Paysage"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.display_name": {
-          "source": "Open to Page",
+          "source": "Open to page",
           "message": "Ouvrir à la page"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "Le numéro de la page à laquelle s'ouvre le PDF fusionné, de `1` à `3000` ; la valeur par défaut est `1`"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "Le fichier à convertir ; fournissez soit celui-ci, soit une URL source.\n\nLe fichier est envoyé à ConvertAPI dans la requête ; l'extension du nom de fichier doit correspondre au format source du convertisseur."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Le préréglage de compression ; lorsqu'un préréglage autre que `none` est indiqué, les autres paramètres de compression sont ignorés"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOm5vbmU.display_name": {
-          "source": "Not Set (Advanced Parameters)",
+          "source": "Not set (advanced parameters)",
           "message": "Non défini (paramètres avancés)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmxvc3NsZXNz.display_name": {
@@ -3768,27 +3768,27 @@
           "message": "Sans perte"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (20 DPI Images)",
+          "source": "Text (20 DPI images)",
           "message": "Texte (images à 20 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmFyY2hpdmU.display_name": {
-          "source": "Archive (40 DPI Images)",
+          "source": "Archive (40 DPI images)",
           "message": "Archive (images à 40 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOndlYg.display_name": {
-          "source": "Web (96 DPI Images)",
+          "source": "Web (96 DPI images)",
           "message": "Web (images à 96 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmVib29r.display_name": {
-          "source": "Ebook (150 DPI Images)",
+          "source": "Ebook (150 DPI images)",
           "message": "Ebook (images à 150 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnByaW50ZXI.display_name": {
-          "source": "Printer (300 DPI Images)",
+          "source": "Printer (300 DPI images)",
           "message": "Imprimante (images à 300 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Mot de passe d'ouverture"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "Le mot de passe pour ouvrir un PDF protégé"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "Résolution de l'image"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "La résolution maximale des images en DPI, de `10` à `800` ; la valeur par défaut est `150`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "Qualité de l'image"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3824,7 +3824,7 @@
           "message": "La qualité des images en pourcentage, de `10` à `100` ; la valeur par défaut est `80`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.display_name": {
-          "source": "Remove Forms",
+          "source": "Remove forms",
           "message": "Supprimer les formulaires"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "Définissez sur `True` pour supprimer les formulaires du PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.display_name": {
-          "source": "Remove Duplicates",
+          "source": "Remove duplicates",
           "message": "Supprimer les doublons"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Définissez sur `False` pour conserver les polices et les profils de couleur en double ; ils sont supprimés par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.display_name": {
-          "source": "Remove Piece Information",
+          "source": "Remove piece information",
           "message": "Supprimer les données PieceInfo"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.short_desc": {
@@ -3860,7 +3860,7 @@
           "message": "Définissez sur `False` pour conserver les dictionnaires PieceInfo, les données privées d'applications comme Adobe Illustrator ou Photoshop ; ils sont supprimés par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.display_name": {
-          "source": "Remove Embedded Files",
+          "source": "Remove embedded files",
           "message": "Supprimer les fichiers incorporés"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "Définissez sur `False` pour conserver les fichiers incorporés et les pièces jointes ; ils sont supprimés par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.display_name": {
-          "source": "Remove Structure Information",
+          "source": "Remove structure information",
           "message": "Supprimer les informations de structure"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "Définissez sur `False` pour conserver les informations de structure du document ; elles sont supprimées par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.display_name": {
-          "source": "Remove Metadata",
+          "source": "Remove metadata",
           "message": "Supprimer les métadonnées"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Définissez sur `False` pour conserver les métadonnées XMP du document ; elles sont supprimées par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.display_name": {
-          "source": "Remove Unused Resources",
+          "source": "Remove unused resources",
           "message": "Supprimer les ressources inutilisées"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "Définissez sur `False` pour conserver les ressources inutilisées comme les polices, les images et les motifs ; elles sont supprimées par défaut"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.display_name": {
-          "source": "Unembed Base Fonts",
+          "source": "Unembed base fonts",
           "message": "Annuler l'incorporation des polices de base"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.short_desc": {
@@ -3920,7 +3920,7 @@
           "message": "Définissez sur `True` pour supprimer du PDF les polices de base incorporées"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.display_name": {
-          "source": "Subset Embedded Fonts",
+          "source": "Subset embedded fonts",
           "message": "Réduire les polices incorporées à des sous-ensembles"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "Définissez sur `True` pour ne conserver que les caractères des polices incorporées que le document utilise"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.display_name": {
-          "source": "Optimize Content",
+          "source": "Optimize content",
           "message": "Optimiser le contenu"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Définissez sur `True` pour conserver la conformité PDF/A du PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Stocker le fichier"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Définissez sur `True` pour que ConvertAPI stocke les fichiers de sortie et renvoie une `Url` de téléchargement pour chacun ; les fichiers sont conservés dans un stockage temporaire chiffré pendant **3 heures** maximum.\n\nSi `False` (la valeur par défaut), les fichiers de sortie sont renvoyés dans la réponse sous forme de `FileData` et rien n'est stocké."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Nom du fichier de sortie"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "Le délai d'expiration de la conversion en secondes, de `10` à `1200` ; s'il n'est pas défini, la valeur par défaut du convertisseur s'applique, par exemple `900` pour les documents Office et `120` pour les pages web."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Paramètres du convertisseur"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.short_desc": {

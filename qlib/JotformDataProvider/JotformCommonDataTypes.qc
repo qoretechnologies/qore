@@ -42,7 +42,7 @@ public class JotformFullNameDataType inherits HashDataType {
             },
             "middle": {
                 "type": StringOrNothingType,
-                "display_name": "Middle Name",
+                "display_name": "Middle name",
                 "short_desc": "The person's middle name",
                 "desc": "The middle name (if configured in the form)",
                 "example_value": "William",
@@ -108,7 +108,7 @@ public class JotformAddressDataType inherits HashDataType {
             },
             "state": {
                 "type": StringOrNothingType,
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province",
                 "desc": "The state, province, or region",
                 "example_value": "NY",
@@ -146,21 +146,21 @@ public class JotformPhoneDataType inherits HashDataType {
         const Fields = {
             "area": {
                 "type": StringOrNothingType,
-                "display_name": "Area Code",
+                "display_name": "Area code",
                 "short_desc": "The area code",
                 "desc": "The phone area code",
                 "example_value": "212",
             },
             "phone": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number",
                 "desc": "The phone number (without area code)",
                 "example_value": "555-1234",
             },
             "full": {
                 "type": StringOrNothingType,
-                "display_name": "Full Number",
+                "display_name": "Full number",
                 "short_desc": "The full phone number",
                 "desc": "The complete phone number (for international format)",
                 "example_value": "+1 212 555-1234",
@@ -184,14 +184,14 @@ public class JotformEmailDataType inherits HashDataType {
         const Fields = {
             "email": {
                 "type": StringOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The email address",
                 "desc": "The primary email address",
                 "example_value": "user@example.com",
             },
             "confirmation": {
                 "type": StringOrNothingType,
-                "display_name": "Confirmation Email",
+                "display_name": "Confirmation email",
                 "short_desc": "The confirmation email",
                 "desc": "The confirmation email address (if email confirmation is enabled)",
                 "example_value": "user@example.com",
@@ -256,7 +256,7 @@ public class JotformDateTimeDataType inherits HashDataType {
             },
             "datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Date/Time String",
+                "display_name": "Date/time string",
                 "short_desc": "The formatted date/time",
                 "desc": "The full date/time string",
                 "example_value": "2025-01-15 14:30",
@@ -373,7 +373,7 @@ public class JotformPaymentDataType inherits HashDataType {
         const Fields = {
             "paymentArray": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Payment Details",
+                "display_name": "Payment details",
                 "short_desc": "Payment item details",
                 "desc": "Array of payment items with quantities and prices",
             },
@@ -409,13 +409,13 @@ public class JotformSignatureDataType inherits HashDataType {
         const Fields = {
             "signature": {
                 "type": StringOrNothingType,
-                "display_name": "Signature Data",
+                "display_name": "Signature data",
                 "short_desc": "Base64 encoded signature",
                 "desc": "The signature image data (base64 encoded)",
             },
             "signedName": {
                 "type": StringOrNothingType,
-                "display_name": "Signed Name",
+                "display_name": "Signed name",
                 "short_desc": "Name of signer",
                 "desc": "The typed name of the signer",
                 "example_value": "John Smith",

@@ -73,7 +73,7 @@ public class AzureDocIntelPageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "selectionMarks": {
-                "display_name": "Selection Marks",
+                "display_name": "Selection marks",
                 "desc": "List of selection-mark objects (checkboxes / radio "
                     "buttons) with `state` (`selected`/`unselected`), "
                     "`polygon`, and `confidence`.",
@@ -98,7 +98,7 @@ public class AzureDocIntelDocumentDataType inherits HashDataType {
     public {
         const Fields = {
             "docType": {
-                "display_name": "Document Type",
+                "display_name": "Document type",
                 "desc": "The doctype the model classified — e.g. "
                     "`invoice`, `receipt.retailMeal`, `idDocument.passport`.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -120,7 +120,7 @@ public class AzureDocIntelDocumentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "boundingRegions": {
-                "display_name": "Bounding Regions",
+                "display_name": "Bounding regions",
                 "desc": "List of `{pageNumber, polygon}` regions covering "
                     "the typed-entity document in the source.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -158,17 +158,17 @@ public class AzureDocumentIntelligenceAnalyzeRequestDataType inherits HashDataTy
                 "example_value": "prebuilt-invoice",
                 "allowed_values_creatable": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "prebuilt-document",            "display_name": "General Document (Retired in v4)"},
+                    <AllowedValueInfo>{"value": "prebuilt-document",            "display_name": "General document (retired in v4)"},
                     <AllowedValueInfo>{"value": "prebuilt-layout",              "display_name": "Layout (tables + lines)"},
                     <AllowedValueInfo>{"value": "prebuilt-invoice",             "display_name": "Invoice"},
                     <AllowedValueInfo>{"value": "prebuilt-receipt",             "display_name": "Receipt"},
-                    <AllowedValueInfo>{"value": "prebuilt-idDocument",          "display_name": "ID Document"},
-                    <AllowedValueInfo>{"value": "prebuilt-businessCard",        "display_name": "Business Card (Retired in v4)"},
-                    <AllowedValueInfo>{"value": "prebuilt-tax.us.w2",           "display_name": "US W-2 Tax Form"},
-                    <AllowedValueInfo>{"value": "prebuilt-tax.us.1098",         "display_name": "US 1098 Tax Form"},
+                    <AllowedValueInfo>{"value": "prebuilt-idDocument",          "display_name": "ID document"},
+                    <AllowedValueInfo>{"value": "prebuilt-businessCard",        "display_name": "Business card (retired in v4)"},
+                    <AllowedValueInfo>{"value": "prebuilt-tax.us.w2",           "display_name": "US W-2 tax form"},
+                    <AllowedValueInfo>{"value": "prebuilt-tax.us.1098",         "display_name": "US 1098 tax form"},
                     <AllowedValueInfo>{"value": "prebuilt-contract",            "display_name": "Contract"},
-                    <AllowedValueInfo>{"value": "prebuilt-healthInsuranceCard.us", "display_name": "US Health Insurance Card"},
-                    <AllowedValueInfo>{"value": "prebuilt-read", "display_name": "Read (Text and Searchable PDF)"},
+                    <AllowedValueInfo>{"value": "prebuilt-healthInsuranceCard.us", "display_name": "US health insurance card"},
+                    <AllowedValueInfo>{"value": "prebuilt-read", "display_name": "Read (text and searchable PDF)"},
                 ),
             },
             "document_url": {
@@ -182,7 +182,7 @@ public class AzureDocumentIntelligenceAnalyzeRequestDataType inherits HashDataTy
                 "sensitive": True,
             },
             "document_bytes": {
-                "display_name": "Document Bytes",
+                "display_name": "Document bytes",
                 "short_desc": "Raw document bytes (base64-encoded automatically)",
                 "type": AbstractDataProviderTypeMap."*binary",
                 "desc": "Raw document bytes — sent as base64-encoded `base64Source`.",
@@ -203,13 +203,13 @@ public class AzureDocumentIntelligenceAnalyzeRequestDataType inherits HashDataTy
                 "default_value": "2024-11-30",
             },
             "poll_interval": {
-                "display_name": "Polling Interval",
+                "display_name": "Polling interval",
                 "short_desc": "Time between status polls",
                 "type": AbstractDataProviderTypeMap."*date",
                 "desc": "Interval between job-status polls.  Defaults to `2s`.",
             },
             "analysis_timeout": {
-                "display_name": "Overall Analysis Timeout",
+                "display_name": "Overall analysis timeout",
                 "short_desc": "Maximum total wait time for the polling loop",
                 "type": AbstractDataProviderTypeMap."*date",
                 "desc": "Maximum total wait time.  Defaults to `10m`.  When "
@@ -265,7 +265,7 @@ public class AzureDocumentIntelligenceAnalyzeResponseDataType inherits HashDataT
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "keyValuePairs": {
-                "display_name": "Key/Value Pairs",
+                "display_name": "Key/value pairs",
                 "desc": "Detected key/value pairs (with the `prebuilt-document` "
                     "model) — list of `{key, value, confidence}` objects where "
                     "`key` and `value` each have `content` + `boundingRegions`.",

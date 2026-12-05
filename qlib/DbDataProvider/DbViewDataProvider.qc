@@ -282,7 +282,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
         #! Constructor options
         const ConstructorOptions = DbViewDataProvider::ConstructorOptions + {
             "view": <DataProviderOptionInfo>{
-                "display_name": "Materialized View",
+                "display_name": "Materialized view",
                 "short_desc": "The name of the materialized view to read",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The name of the materialized view to read, as the database lists it",
@@ -394,7 +394,7 @@ public class DbMaterializedViewRefreshRequestType inherits HashDataType {
         #! The fields of all databases
         const Fields = {
             "concurrent": {
-                "display_name": "Concurrent Refresh",
+                "display_name": "Concurrent refresh",
                 "short_desc": "Refresh without blocking readers (PostgreSQL)",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "PostgreSQL only: if `True`, the materialized view is refreshed with "
@@ -406,7 +406,7 @@ public class DbMaterializedViewRefreshRequestType inherits HashDataType {
                 "example_value": True,
             },
             "method": {
-                "display_name": "Refresh Method",
+                "display_name": "Refresh method",
                 "short_desc": "How the stored data is refreshed (Oracle)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Oracle only: the refresh method of `DBMS_MVIEW.REFRESH`; the default is `force`.",
@@ -434,7 +434,7 @@ public class DbMaterializedViewRefreshRequestType inherits HashDataType {
                 "example_value": "force",
             },
             "atomic_refresh": {
-                "display_name": "Atomic Refresh",
+                "display_name": "Atomic refresh",
                 "short_desc": "Refresh in a single transaction (Oracle)",
                 "type": AbstractDataProviderTypeMap."*bool",
                 "desc": "Oracle only: if `True` (the default), the materialized view is refreshed in a single "
@@ -465,14 +465,14 @@ public class DbMaterializedViewRefreshResponseType inherits HashDataType {
         #! The fields of the response
         const Fields = {
             "materialized_view": {
-                "display_name": "Materialized View",
+                "display_name": "Materialized view",
                 "short_desc": "The name of the materialized view refreshed",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The name of the materialized view refreshed, as the database lists it",
                 "example_value": "mv_sales_by_region",
             },
             "options": {
-                "display_name": "Refresh Options",
+                "display_name": "Refresh options",
                 "short_desc": "The refresh options used",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "The refresh options given in the request; options not given take their default values",

@@ -231,9 +231,13 @@ static bool show_errors = false;
 
 // for detecting recursive user module dependencies
 typedef std::set<const char*, ltstr> mod_set_t;
-static mod_set_t modset;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<mod_set_t> modset_storage;
+static mod_set_t& modset = modset_storage.value;
 
-QoreModuleDefContext::strset_t QoreModuleDefContext::vset;
+// never destroyed: code run at exit can use it (qore#8518)
+static QoreNeverDestroyed<QoreModuleDefContext::strset_t> QoreModuleDefContext_vset_storage;
+QoreModuleDefContext::strset_t& QoreModuleDefContext::vset = QoreModuleDefContext_vset_storage.value;
 
 static int module_load_check(const char* path) {
     mod_set_t::iterator i = modset.lower_bound(path);
@@ -735,8 +739,13 @@ static bool qore_module_file_newer(const std::string& path, int64 mtime_ns) {
 
 //! the content hashes of the sources of linked AOT modules computed by this process, by path, size and modification
 //! time, so that a source that many modules depend on is hashed once
-static std::mutex qore_aot_source_hash_mutex;
-static std::map<std::tuple<std::string, uint64_t, uint64_t>, uint64_t> qore_aot_source_hashes;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_aot_source_hash_mutex_storage;
+static std::mutex& qore_aot_source_hash_mutex = qore_aot_source_hash_mutex_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+typedef std::map<std::tuple<std::string, uint64_t, uint64_t>, uint64_t> qore_aot_source_hash_map_t;
+static QoreNeverDestroyed<qore_aot_source_hash_map_t> qore_aot_source_hashes_storage;
+static qore_aot_source_hash_map_t& qore_aot_source_hashes = qore_aot_source_hashes_storage.value;
 static QoreNeverDestroyed<QoreForkStdMutex> qore_aot_source_hash_fork_handler(qore_aot_source_hash_mutex, QFLR_LEAF,
     "aot_module_source_hashes");
 

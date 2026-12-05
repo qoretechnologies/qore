@@ -392,7 +392,7 @@
           "message": "Prevede i ricavi mensili, il carico giornaliero del server o le esigenze settimanali di magazzino apprendendo trend e pattern stagionali dai dati storici. Ad esempio, con `period=12` (dati mensili), apprende che i ricavi raggiungono il picco ogni dicembre e crescono del 5%% annuo, quindi prevede il valore del mese successivo. Dopo un periodo iniziale di apprendimento di 2 x `period` record, ogni nuovo record produce una previsione.\n\nOgni record riceve:\n- `forecast` — valore successivo previsto\n- `trend` — direzione a lungo termine\n- `seasonal` — componente ciclica"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nomi dei campi"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Risponde alla domanda \"questo aumento è una crescita reale o solo un picco stagionale?\" separando una serie temporale nelle sue componenti. Ad esempio, vendite mensili di 120.000 $ potrebbero decomporsi in un trend di 100.000 $ + un incremento stagionale festivo di 25.000 $ - un calo casuale di 5.000 $.\n\nI record si accumulano per campo in una finestra; quando questa è piena, tutti i valori vengono decomposti. Ciascun record riceve:\n- `trend` — direzione a lungo termine\n- `seasonal` — pattern ciclico (es. cicli di acquisto festivi)\n- `residual` — rumore casuale rimanente dopo la rimozione del trend e della componente stagionale"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nomi dei campi"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

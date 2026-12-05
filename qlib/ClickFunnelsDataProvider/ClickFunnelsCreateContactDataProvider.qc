@@ -102,7 +102,7 @@ public class ClickFunnelsCreateContactRequestDataType inherits HashDataType {
             },
             "custom_attributes": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Attributes",
+                "display_name": "Custom attributes",
                 "short_desc": "Custom key-value attributes",
                 "desc": "Custom key-value attributes for the contact. Both keys and values must "
                     "be strings. Keys with special characters are automatically converted to "

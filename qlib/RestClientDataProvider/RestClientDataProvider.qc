@@ -43,7 +43,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
         #! Constructor arguments
         const ConstructorOptions = {
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "The connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The connection timeout to use in milliseconds (default: 45 seconds)",
@@ -73,7 +73,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 ),
             },
             "data": <DataProviderOptionInfo>{
-                "display_name": "Data Serialization",
+                "display_name": "Data serialization",
                 "short_desc": "Determines how message bodies are serialized",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Determines how message bodies are serialized",
@@ -108,7 +108,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 ),
             },
             "error_passthru": <DataProviderOptionInfo>{
-                "display_name": "Error Passthrough",
+                "display_name": "Error passthrough",
                 "short_desc": "If errors should be returned like normal successful responses",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then REST status codes indicating errors will not cause an "
@@ -117,7 +117,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "default_value": False,
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "short_desc": "Sets HTTP headers to include in each request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "Sets HTTP headers to include in each outgoing request",
@@ -154,19 +154,19 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 ),
             },
             "max_redirects": <DataProviderOptionInfo>{
-                "display_name": "Max Redirects",
+                "display_name": "Max redirects",
                 "short_desc": "Sets the maximum HTTP redirects to support",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Sets the maximum HTTP redirects to support in a single request",
             },
             "no_charset": <DataProviderOptionInfo>{
-                "display_name": "Supress Charset",
+                "display_name": "Supress charset",
                 "short_desc": "If true no charset will be added to the 'Content-Type' header",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` no charset will be added to the `Content-Type` header",
             },
             "oauth2_auth_args": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Authorization Args",
+                "display_name": "OAuth2 authorization args",
                 "short_desc": "Extra arguments for authorization_code token requests",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "Optional arguments for authentication requests for the `authorization_code` grant type; "
@@ -174,7 +174,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                     "requires external user authorization to acquire an access token",
             },
             "oauth2_auth_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Auth URL",
+                "display_name": "OAuth2 auth URL",
                 "short_desc": "Sets the OAuth2 authorization URL for the authorization_code grant type",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 authorization URL for the `authorization_code` grant type; ignored for logins "
@@ -182,7 +182,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                     "external user authorization to acquire an access token",
             },
             "oauth2_auto_refresh": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Auto Refresh",
+                "display_name": "OAuth2 auto refresh",
                 "short_desc": "Sets if OAuth2 tokens should be automatically refreshed",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If OAuth2 tokens should be automatically refreshed",
@@ -196,7 +196,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                     "used when refreshing tokens)",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "Sets the OAuth2 client secret",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Sets the OAuth2 client secret; ignored for logins if the `token` option is set (but "
@@ -204,7 +204,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "sensitive": True,
             },
             "oauth2_grant_type": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Grant Type",
+                "display_name": "OAuth2 grant type",
                 "short_desc": "Sets the OAuth2 grant type",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 grant type; ignored for logins if the `token` option is set",
@@ -231,7 +231,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 ),
             },
             "oauth2_redirect_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Redirect URL",
+                "display_name": "OAuth2 redirect URL",
                 "short_desc": "The OAuth2 redirect URL for the authorization code grant type",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 redirect URL for the `authorization_code` grant type; ignored for logins "
@@ -242,14 +242,14 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "default_value": "auto",
             },
             "oauth2_refresh_token": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Refresh Token",
+                "display_name": "OAuth2 refresh token",
                 "short_desc": "Sets the OAuth2 refresh token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 refresh token, if any (complements option `token`)",
                 "sensitive": True,
             },
             "oauth2_scopes": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Scopes",
+                "display_name": "OAuth2 scopes",
                 "short_desc": "List of OAuth2 scopes to request",
                 "type": AbstractDataProviderTypeMap."list",
                 "desc": "Space-separated string of OAuth2 scopes to request; ignored if the `token` option is set",
@@ -269,20 +269,20 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "sensitive": True,
             },
             "proxy": <DataProviderOptionInfo>{
-                "display_name": "HTTP Proxy",
+                "display_name": "HTTP proxy",
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
             },
             "redirect_passthru": <DataProviderOptionInfo>{
-                "display_name": "Redirect Passthrough",
+                "display_name": "Redirect passthrough",
                 "short_desc": "If true then redirect responses are returned to the caller",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then redirect responses will be passed to the caller instead of processed",
                 "default_value": False,
             },
             "send_encoding": <DataProviderOptionInfo>{
-                "display_name": "Send Compression",
+                "display_name": "Send compression",
                 "short_desc": "Sets the compression algorithm to use when sending messages",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Sets the compression / send encoding algorithm to use when sending messages",
@@ -303,7 +303,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 ),
             },
             "ssl_cert_der": <DataProviderOptionInfo>{
-                "display_name": "SSL Certificate DER",
+                "display_name": "SSL certificate DER",
                 "short_desc": "Indicates if X.509 certificate data is in DER format",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then the data represented by `ssl_cert_location` will be assumed to be in binary "
@@ -311,7 +311,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "default_value": False,
             },
             "ssl_cert_location": <DataProviderOptionInfo>{
-                "display_name": "SSL Certificate Location",
+                "display_name": "SSL certificate location",
                 "short_desc": "The location of the X.509 client certificate to use",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -320,7 +320,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "A path or location to an X.509 client certificate file for mutual TLS (mTLS)",
             },
             "ssl_key_der": <DataProviderOptionInfo>{
-                "display_name": "SSL Key DER",
+                "display_name": "SSL key DER",
                 "short_desc": "Indicates if X.509 private key data is in DER format",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then the data represented by `ssl_key_location` will be assumed to be in binary "
@@ -328,7 +328,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "default_value": False,
             },
             "ssl_key_location": <DataProviderOptionInfo>{
-                "display_name": "SSL Key Location",
+                "display_name": "SSL key location",
                 "short_desc": "The location of the private key file",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -337,21 +337,21 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "A path or location to a private key file for the X.509 client certificate",
             },
             "ssl_key_password": <DataProviderOptionInfo>{
-                "display_name": "SSL Key Password",
+                "display_name": "SSL key password",
                 "short_desc": "The password to the private key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The password to the private key given with `ssl_key_location` (text PEM format only)",
                 "sensitive": True,
             },
             "ssl_verify_cert": <DataProviderOptionInfo>{
-                "display_name": "SSL Verify Certificate",
+                "display_name": "SSL verify certificate",
                 "short_desc": "If true then server certificates will be verified",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then the server's certificate will only be accepted if it's verified",
                 "default_value": False,
             },
             "openapi3": <DataProviderOptionInfo>{
-                "display_name": "OpenApi 3 Schema",
+                "display_name": "OpenApi 3 schema",
                 "short_desc": "Sets the location of an OpenApi 3 schema to use for the connection",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -360,7 +360,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "An OpenApi 3 schema location or file data for the REST connection",
             },
             "swagger": <DataProviderOptionInfo>{
-                "display_name": "Swagger Schema",
+                "display_name": "Swagger schema",
                 "short_desc": "Sets the location of a Swagger schema to use for the connection",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -369,21 +369,21 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "A Swagger 2.0 schema location or file data for the REST connection",
             },
             "swagger_lax_parsing": <DataProviderOptionInfo>{
-                "display_name": "Swagger Lax Parsing",
+                "display_name": "Swagger lax parsing",
                 "short_desc": "Sets lax parsing for Swagger schemas",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Try to parse invalid Swagger schemas; this option is not recommended; it will not parse "
                     "all bad Swagger schemas; schemas should be corrected instead of setting this option",
             },
             "timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "The maximum time an individual I/O operation can take in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Transfer timeout to use in milliseconds (default: 45 seconds)",
                 "default_value": 45000,
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Set an authorization token to be included in requests",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any bearer token to use for the connection; will be passed as "
@@ -393,7 +393,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "sensitive": True,
             },
             "token_type": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token Type",
+                "display_name": "Authorization token type",
                 "short_desc": "The type of authorization token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of `token` to use for the `Authentication` header; ignored if no `token` "
@@ -415,7 +415,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                     "and if the `password` option is also used; conflicts with the `token` option",
             },
             "validator_base_path": <DataProviderOptionInfo>{
-                "display_name": "Override Schema Base Path",
+                "display_name": "Override schema base path",
                 "short_desc": "Override  the base path in any REST schema",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "In case a REST validator is used, the base path in the schema can be overridden with this "

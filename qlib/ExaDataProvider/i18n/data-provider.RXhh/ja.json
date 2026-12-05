@@ -364,7 +364,7 @@
           "message": "検索に使用するクエリ文字列。"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "検索の深さ"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "自動"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtbGl0ZQ.display_name": {
-          "source": "Deep (Lite)",
+          "source": "Deep (lite)",
           "message": "詳細（軽量）"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXA.display_name": {
@@ -396,7 +396,7 @@
           "message": "詳細"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtcmVhc29uaW5n.display_name": {
-          "source": "Deep with Reasoning",
+          "source": "Deep with reasoning",
           "message": "詳細（推論あり）"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.display_name": {
@@ -424,11 +424,11 @@
           "message": "ニュース"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "個人サイト"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "財務報告書"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -436,7 +436,7 @@
           "message": "人物"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果件数"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.short_desc": {
@@ -848,7 +848,7 @@
           "message": "フル"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "これらのドメインのみ"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -860,7 +860,7 @@
           "message": "検索対象に含めるドメインまたはドメインパスの一覧。各項目にはホスト名（例: `example.com`）、パス接頭辞付きのホスト名（例: `example.com/docs`）、ワイルドカードのサブドメイン（例: `*.example.com`）を指定できます。指定した場合、結果は一致するドメインまたはパスからのみ返されます。ドメインやパスによる絞り込みには、クエリに `site:` 演算子を追加するのではなく、このパラメーターを使用してください。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "除外するドメイン"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -872,7 +872,7 @@
           "message": "検索結果から除外するドメインまたはドメインパスの一覧。各項目にはホスト名（例: `example.com`）、パス接頭辞付きのホスト名（例: `example.com/docs`）、ワイルドカードのサブドメイン（例: `*.example.com`）を指定できます。指定した場合、一致するドメインまたはパスからは結果が返されません。ドメインやパスによる絞り込みには、クエリに `site:` 演算子を追加するのではなく、このパラメーターを使用してください。"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "クロール日時（以降）"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "非推奨で効果はありません。API では無視されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "クロール日時（以前）"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -896,7 +896,7 @@
           "message": "非推奨で効果はありません。API では無視されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "公開日（以降）"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -908,7 +908,7 @@
           "message": "これより後の公開日を持つリンクのみが返されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "公開日（以前）"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -956,7 +956,7 @@
           "message": "コンテンツモデレーションを有効にし、検索結果から安全でない内容を除外します。"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.display_name": {
-          "source": "Additional Queries",
+          "source": "Additional queries",
           "message": "追加クエリ"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.short_desc": {
@@ -980,7 +980,7 @@
           "message": "ユーザーの 2 文字の ISO 国コード（例: US）。"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "コンプライアンスモード"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "オブジェクト"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "リサーチ"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.display_name": {
-          "source": "Include Page Text",
+          "source": "Include page text",
           "message": "ページ本文を含める"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "レスポンスをサーバー送信イベントのストリームとして返します。  呼び出し側が SSE を処理しない限り、オフのままにしてください。アクションはレスポンス全体を返します。"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "要約からの構造化出力のJSONスキーマ。JSONスキーマのドキュメントについては https://json-schema.org/overview/what-is-jsonschema を参照。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.display_name": {
-          "source": "Live Crawl",
+          "source": "Live crawl",
           "message": "ライブクロール"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "常にクロール"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "コンプライアンスモード"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "非推奨。コンテキスト文字列の最大文字数制限。最大サポート値は10000です。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.display_name": {
-          "source": "Live Crawl Timeout",
+          "source": "Live crawl timeout",
           "message": "ライブクロールのタイムアウト"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "ライブクロールのタイムアウト（ミリ秒）。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.display_name": {
-          "source": "Maximum Age",
+          "source": "Maximum age",
           "message": "最大経過時間"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "クロールするサブページの数。実際にクロールされる数はシステム上の制約により制限される場合があります。"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.display_name": {
-          "source": "Subpage Target",
+          "source": "Subpage target",
           "message": "サブページの対象"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.short_desc": {
@@ -1728,11 +1728,11 @@
           "message": "ニュース"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "個人サイト"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "財務報告書"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -1740,7 +1740,7 @@
           "message": "人物"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果件数"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "返す結果の件数。上限は検索の種類によって異なります。一般公開されている上限は 100 件です。より高い上限については営業担当（hello@exa.ai）にお問い合わせください。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.display_name": {
-          "source": "Exclude the Source Domain",
+          "source": "Exclude the source domain",
           "message": "元のドメインを除外"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "フル"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "これらのドメインのみ"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "検索対象に含めるドメインまたはドメインパスの一覧。各項目にはホスト名（例: `example.com`）、パス接頭辞付きのホスト名（例: `example.com/docs`）、ワイルドカードのサブドメイン（例: `*.example.com`）を指定できます。指定した場合、結果は一致するドメインまたはパスからのみ返されます。ドメインやパスによる絞り込みには、クエリに `site:` 演算子を追加するのではなく、このパラメーターを使用してください。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "除外するドメイン"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "検索結果から除外するドメインまたはドメインパスの一覧。各項目にはホスト名（例: `example.com`）、パス接頭辞付きのホスト名（例: `example.com/docs`）、ワイルドカードのサブドメイン（例: `*.example.com`）を指定できます。指定した場合、一致するドメインまたはパスからは結果が返されません。ドメインやパスによる絞り込みには、クエリに `site:` 演算子を追加するのではなく、このパラメーターを使用してください。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "クロール日時（以降）"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "非推奨で効果はありません。API では無視されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "クロール日時（以前）"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "非推奨で効果はありません。API では無視されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "公開日（以降）"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "これより後の公開日を持つリンクのみが返されます。ISO 8601 形式で指定する必要があります。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "公開日（以前）"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "高"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOnhoaWdo.display_name": {
-          "source": "Very High",
+          "source": "Very high",
           "message": "非常に高い"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -2312,7 +2312,7 @@
           "message": "`output.structured` の検証済み構造化出力用の JSON スキーマ。裏付けとなる根拠がないフィールドは `null` として返される場合があります。`$schema` により draft-07、2019-09、2020-12 をサポートします。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "エージェントが返さないでほしいレコードまたはエンティティ。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.display_name": {
-          "source": "Continue From",
+          "source": "Continue from",
           "message": "継続元"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "呼び出し側が指定し、実行とともに保存されるメタデータ。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.display_name": {
-          "source": "Data Sources",
+          "source": "Data sources",
           "message": "データソース"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "無効"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "ドライラン"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "`true` の場合、操作を実行せずに影響を受けるモニターを返します。既定値は `true` です。"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.display_name": {
-          "source": "Maximum Monitors",
+          "source": "Maximum monitors",
           "message": "モニターの最大数"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.short_desc": {

@@ -54,7 +54,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "fixed_amount",
-                        "display_name": "Fixed Amount",
+                        "display_name": "Fixed amount",
                         "desc": "A fixed monetary amount is discounted",
                     },
                     <AllowedValueInfo>{
@@ -64,14 +64,14 @@ public class ChargebeeCouponDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "offer_quantity",
-                        "display_name": "Offer Quantity",
+                        "display_name": "Offer quantity",
                         "desc": "A quantity-based offer discount",
                     },
                 ),
             },
             "discount_percentage": {
                 "type": FloatOrNothingType,
-                "display_name": "Discount Percentage",
+                "display_name": "Discount percentage",
                 "short_desc": "Percentage discount value",
                 "desc": "The percentage discount (applicable when discount_type is `percentage`)",
             },
@@ -101,7 +101,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "one_time",
-                        "display_name": "One Time",
+                        "display_name": "One time",
                         "desc": "Discount applies only once",
                     },
                     <AllowedValueInfo>{
@@ -111,7 +111,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "limited_period",
-                        "display_name": "Limited Period",
+                        "display_name": "Limited period",
                         "desc": "Discount applies for a limited period",
                     },
                 ),
@@ -151,18 +151,18 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "apply_on": {
                 "type": StringOrNothingType,
-                "display_name": "Apply On",
+                "display_name": "Apply on",
                 "short_desc": "Where the discount applies",
                 "desc": "Determines what the coupon discount is applied to",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "invoice_amount",
-                        "display_name": "Invoice Amount",
+                        "display_name": "Invoice amount",
                         "desc": "Discount applies to the entire invoice amount",
                     },
                     <AllowedValueInfo>{
                         "value": "each_specified_item",
-                        "display_name": "Each Specified Item",
+                        "display_name": "Each specified item",
                         "desc": "Discount applies to each specified item individually",
                     },
                 ),
@@ -175,13 +175,13 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "valid_till": {
                 "type": IntOrNothingType,
-                "display_name": "Valid Till",
+                "display_name": "Valid till",
                 "short_desc": "Coupon validity end",
                 "desc": "Unix timestamp (in seconds) when the coupon expires",
             },
             "max_redemptions": {
                 "type": IntOrNothingType,
-                "display_name": "Max Redemptions",
+                "display_name": "Max redemptions",
                 "short_desc": "Maximum number of redemptions",
                 "desc": "The maximum number of times this coupon can be redeemed",
             },

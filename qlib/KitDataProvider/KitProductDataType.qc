@@ -32,7 +32,7 @@ public class KitProductDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Product Name",
+                "display_name": "Product name",
                 "short_desc": "The product name",
                 "desc": "The name of the product",
                 "required": True,

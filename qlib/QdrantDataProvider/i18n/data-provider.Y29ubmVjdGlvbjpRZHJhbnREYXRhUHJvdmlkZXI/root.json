@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Qdrant REST Connection",
-          "message": "Qdrant REST Connection"
+          "source": "Qdrant REST connection",
+          "message": "Qdrant REST connection"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a Qdrant vector database server",

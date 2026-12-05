@@ -51,7 +51,7 @@ public class WaveWebhookEventBaseDataType inherits HashDataType {
             },
             "triggered_at": {
                 "type": DateOrNothingType,
-                "display_name": "Triggered At",
+                "display_name": "Triggered at",
                 "short_desc": "When the event was triggered",
                 "desc": "The timestamp when the event was triggered",
             },
@@ -68,7 +68,7 @@ public class WaveInvoiceWebhookEventDataType inherits WaveWebhookEventBaseDataTy
     constructor() : WaveWebhookEventBaseDataType() {
         addField(new QoreDataField({
             "name": "data",
-            "display_name": "Invoice Data",
+            "display_name": "Invoice data",
             "short_desc": "The invoice data",
             "desc": "The complete invoice data from the webhook event",
             "type": new WaveInvoiceDataType(),

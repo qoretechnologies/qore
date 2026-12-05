@@ -43,7 +43,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "Mews REST Client",
+                "display_name": "Mews REST client",
                 "short_desc": "The REST client for accessing the Mews server",
                 "type": AbstractDataProviderType::get(new Type("AbstractRestClient")),
                 "desc": "The REST client for accessing the Mews server; must be a "

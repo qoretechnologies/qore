@@ -42,7 +42,7 @@ public class GmailAttachmentWatchDataProvider inherits GmailMessageWatchDataProv
         #! Constructor options
         const ConstructorOptions = GmailMessageWatchDataProviderBase::ConstructorOptions - "retrieve_attachments" + {
             "attachment_glob": <DataProviderOptionInfo>{
-                "display_name": "Attachment File Pattern",
+                "display_name": "Attachment file pattern",
                 "short_desc": "An optional filename pattern (glob) for matching attachments",
                 "desc": "An optional filename pattern (glob) for matching attachments; if not set, then all "
                     "attachments are reported; if set, then only attachments matching the pattern are reported; by "
@@ -52,7 +52,7 @@ public class GmailAttachmentWatchDataProvider inherits GmailMessageWatchDataProv
                 "example_value": "*.csv",
             },
             "ignore_case": <DataProviderOptionInfo>{
-                "display_name": "Ignore Glob Case?",
+                "display_name": "Ignore glob case?",
                 "short_desc": "Ignore case in globs",
                 "desc": "Ignore case in globs; ignored if `attachment_glob` is not set",
                 "type": (AbstractDataProviderTypeMap."bool",),
@@ -231,14 +231,14 @@ public class GmailAttachmentEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "encoding": {
-                "display_name": "Character Encoding",
+                "display_name": "Character encoding",
                 "short_desc": "The character encoding for the attachment, if present",
                 "desc": "The character encoding for the attachment, if provided by a `charset` value in the "
                     "`Content-Type` header",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "body": {
-                "display_name": "Attachment Body",
+                "display_name": "Attachment body",
                 "short_desc": "Attachment file data",
                 "desc": "Attachment file data; this is a string if the mime type is known to be a text type, "
                     "otherwise this is binary data",

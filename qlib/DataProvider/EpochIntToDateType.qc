@@ -43,7 +43,7 @@ public class EpochIntToDateType inherits AbstractDataProviderType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Epoch To Date";
+        return "Epoch to date";
     }
 
     #! Returns the type's short description

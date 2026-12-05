@@ -71,7 +71,7 @@ public class BigCommerceCartDataType inherits HashDataType {
                 "desc": "Total discount amount applied",
             },
             "cart_amount": {
-                "display_name": "Cart Amount",
+                "display_name": "Cart amount",
                 "type": SoftFloatOrNothingType,
                 "desc": "Total cart amount after discounts",
             },

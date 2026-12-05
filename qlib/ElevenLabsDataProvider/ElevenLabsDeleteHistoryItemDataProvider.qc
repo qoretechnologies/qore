@@ -85,7 +85,7 @@ public class ElevenLabsDeleteHistoryItemRequestType inherits HashDataType {
     public {
         const Fields = {
             "history_item_id": {
-                "display_name": "History Item ID",
+                "display_name": "History item ID",
                 "short_desc": "The ID of the history item to delete",
                 "desc": "The unique identifier of the history item to delete",
                 "type": AbstractDataProviderTypeMap."string",

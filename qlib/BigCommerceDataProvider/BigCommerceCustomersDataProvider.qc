@@ -82,21 +82,21 @@ public class BigCommerceCustomersDataProvider inherits BigCommerceDataProviderBa
                     "BigCommerce `name:in` query parameter",
             },
             "name_like": <DataProviderOptionInfo>{
-                "display_name": "Name (Like)",
+                "display_name": "Name (like)",
                 "short_desc": "Filter by partial name match",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by partial name match; maps to BigCommerce `name:like` query "
                     "parameter",
             },
             "date_created_min": <DataProviderOptionInfo>{
-                "display_name": "Date Created (Min)",
+                "display_name": "Date created (min)",
                 "short_desc": "Filter by minimum creation date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter customers created on or after this date; maps to BigCommerce "
                     "`date_created:min` query parameter",
             },
             "date_modified_min": <DataProviderOptionInfo>{
-                "display_name": "Date Modified (Min)",
+                "display_name": "Date modified (min)",
                 "short_desc": "Filter by minimum modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter customers modified on or after this date; maps to BigCommerce "

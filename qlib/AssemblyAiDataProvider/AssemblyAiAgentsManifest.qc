@@ -78,7 +78,7 @@ public class AssemblyAiAgentsManifest {
                 "desc": "Retrieve an agent by ID. Secret tool header values are masked by the service.",
                 "groups": ("Voice Agents",),
                 "fields": {
-                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice Agent", "ref_data": "agents", "supports_custom_values": True},
+                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice agent", "ref_data": "agents", "supports_custom_values": True},
                 },
             },
             <RestSchemaActionInfo>{
@@ -91,7 +91,7 @@ public class AssemblyAiAgentsManifest {
                 "desc": "Update only the agent fields you provide. Omitted fields retain their existing values.",
                 "groups": ("Voice Agents",),
                 "fields": {
-                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice Agent", "ref_data": "agents", "supports_custom_values": True},
+                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice agent", "ref_data": "agents", "supports_custom_values": True},
                     "llm": <RestSchemaFieldOverlayInfo>{"fields": {
                         "api_key": <RestSchemaFieldOverlayInfo>{"sensitive": True},
                     }},
@@ -109,7 +109,7 @@ public class AssemblyAiAgentsManifest {
                 "desc": "Delete the selected agent. A successful request returns no body.",
                 "groups": ("Voice Agents",),
                 "fields": {
-                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice Agent", "ref_data": "agents", "supports_custom_values": True},
+                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice agent", "ref_data": "agents", "supports_custom_values": True},
                 },
             },
             <RestSchemaActionInfo>{
@@ -122,7 +122,7 @@ public class AssemblyAiAgentsManifest {
                 "desc": "List recent sessions. Pass `response_metadata.next_cursor` as `cursor` to retrieve the next page.",
                 "groups": ("Voice Agents",),
                 "fields": {
-                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice Agent", "ref_data": "agents", "supports_custom_values": True},
+                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice agent", "ref_data": "agents", "supports_custom_values": True},
                 },
             },
             <RestSchemaActionInfo>{

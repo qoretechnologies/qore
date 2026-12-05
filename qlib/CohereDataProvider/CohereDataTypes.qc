@@ -47,13 +47,13 @@ public class CohereChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -116,7 +116,7 @@ public class CohereChatRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "stop_sequences": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "List of stop sequences",
                 "desc": "List of stop sequences; generation halts when any is emitted.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -130,7 +130,7 @@ public class CohereChatRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Tool invocation mode",
                 "desc": "Tool invocation mode: `none`, `auto`, or `required`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -233,9 +233,9 @@ public class CohereEmbedRequestDataType inherits HashDataType {
                 "example_value": "search_document",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "search_document",
-                        "display_name": "Search Document - text to be indexed"},
+                        "display_name": "Search document - text to be indexed"},
                     <AllowedValueInfo>{"value": "search_query",
-                        "display_name": "Search Query - user query"},
+                        "display_name": "Search query - user query"},
                     <AllowedValueInfo>{"value": "classification",
                         "display_name": "Classification"},
                     <AllowedValueInfo>{"value": "clustering",
@@ -341,7 +341,7 @@ public class CohereRerankRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "max_chunks_per_doc": {
-                "display_name": "Max Chunks Per Doc",
+                "display_name": "Max chunks per doc",
                 "short_desc": "Maximum chunks per document for long-document rerank",
                 "desc": "When documents exceed the rerank context window, Cohere chunks "
                     "them internally.  This caps the number of chunks per document.",
@@ -364,7 +364,7 @@ public class CohereRerankResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "relevance_score": {
-                "display_name": "Relevance Score",
+                "display_name": "Relevance score",
                 "desc": "Cohere relevance score (0..1 log-scaled probability).  Higher = "
                     "more relevant.  Scale differs from Voyage's relevance scores — don't "
                     "compare across backends.",

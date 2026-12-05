@@ -35,13 +35,13 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "slug": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Carrier code for this checkpoint",
                 "desc": "Courier code (e.g., `fedex`, `ups`)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "checkpoint_time": {
-                "display_name": "Checkpoint Time",
+                "display_name": "Checkpoint time",
                 "short_desc": "Event timestamp",
                 "desc": "ISO 8601 timestamp of the checkpoint event (with timezone in 2026-01)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -71,7 +71,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "zip": {
-                "display_name": "ZIP Code",
+                "display_name": "ZIP code",
                 "short_desc": "Postal or ZIP code",
                 "desc": "Postal or ZIP code of the checkpoint location",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -83,7 +83,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "country_region_name": {
-                "display_name": "Country Name",
+                "display_name": "Country name",
                 "short_desc": "Full country name",
                 "desc": "Full country name (renamed from `country_name` in 2026-01)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -108,7 +108,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "subtag_message": {
-                "display_name": "Subtag Message",
+                "display_name": "Subtag message",
                 "short_desc": "Status description",
                 "desc": "Human-readable description of the status subtag",
                 "type": AbstractDataProviderTypeMap."*string",

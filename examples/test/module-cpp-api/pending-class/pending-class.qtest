@@ -39,7 +39,146 @@ class PendingClassTest inherits QUnit::Test {
         addTestCase("binding", \bindTest());
         addTestCase("after the pending class is bound", \boundTest());
         addTestCase("binding errors", \bindErrorTest());
+        addTestCase("a path is unique in the global scope", \duplicateTest());
+        addTestCase("a path held by more than one reference", \duplicateRefsTest());
+        addTestCase("a refused creation makes no placeholder", \duplicateNoPlaceholderTest());
+        addTestCase("binding after a class built for it was discarded", \retryTest());
+        addTestCase("concurrent creations of the same path", \concurrentDuplicateTest());
         set_return_value(main());
+    }
+
+    #! a path is unique among the global pending classes that are not bound and that the module holds a reference
+    #! to; it is free again once the pending class is bound or released
+    duplicateTest() {
+        string path = "PendingProbeExtra::Dup";
+        int a = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+        # another path, the path spelled otherwise (another path: a class is bound with its exact spelling), and the
+        # same path in the scope of a Program
+        int b = PendingProbe::holdPending("PendingProbeExtra::Dup2", False);
+        int c = PendingProbe::holdPending("::" + path, False);
+        Program p = newProgram();
+        p.parse("int sub hold(string path) { return PendingProbe::holdPending(path, True); }", "dup");
+        int s = p.callFunction("hold", path);
+        assertTrue(PendingProbe::heldInfo(s).scoped);
+        assertFalse(PendingProbe::heldInfo(s).program);
+        # still refused
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+
+        # released by the module: the path is free
+        PendingProbe::releasePending(a);
+        int a2 = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+
+        # bound: the path is free (and the new pending class can be bound to the class too)
+        hash<auto> r = PendingProbe::retryBind(a2);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(PendingProbe::heldInfo(a2).bound);
+        int a3 = PendingProbe::holdPending(path, False);
+        assertFalse(PendingProbe::heldInfo(a3).bound);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+
+        map PendingProbe::releasePending($1), (a2, a3, b, c, s);
+        delete p;
+        # every path is free again
+        int a4 = PendingProbe::holdPending(path, False);
+        PendingProbe::releasePending(a4);
+    }
+
+    #! the path is free only once the module has released its last reference: not while it holds another one
+    duplicateRefsTest() {
+        string path = "PendingProbeExtra::DupRefs";
+        int a = PendingProbe::holdPending(path, False);
+        int a_ref = PendingProbe::refPending(a);
+        PendingProbe::releasePending(a);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+        PendingProbe::releasePending(a_ref);
+        int a2 = PendingProbe::holdPending(path, False);
+        PendingProbe::releasePending(a2);
+    }
+
+    #! a refused creation makes no placeholder class
+    duplicateNoPlaceholderTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the placeholder classes are only available in debug builds");
+        }
+        string path = "PendingProbeExtra::DupCount";
+        int a = PendingProbe::holdPending(path, False);
+        on_exit PendingProbe::releasePending(a);
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        for (int i = 0; i < 10; ++i) {
+            assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+        }
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.placeholders, after.placeholders);
+    }
+
+    #! a pending class that was never bound is bound to a later class with its path, after a class built for it
+    #! passed checkBind() and was discarded (as when the module fails to build the class)
+    retryTest() {
+        int id = PendingProbe::holdPending("PendingProbeExtra::Retry", False);
+        hash<auto> r = PendingProbe::retryBind(id);
+        assertEq(0, r.first_check);
+        assertFalse(r.first_bound);
+        assertEq(0, r.check);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(r.equal);
+        PendingProbe::releasePending(id);
+    }
+
+    #! threads that create a pending class with the same path at once: one gets it, the others are refused
+    concurrentDuplicateTest() {
+        int threads = 8;
+        for (int round = 0; round < 20; ++round) {
+            string path = sprintf("PendingProbeExtra::Race%d", round);
+            Counter ready(threads);
+            Counter done(threads);
+            Queue results();
+            int started = 0;
+            try {
+                for (; started < threads; ++started) {
+                    background sub () {
+                        on_exit done.dec();
+                        ready.dec();
+                        ready.waitForZero();
+                        try {
+                            results.push(PendingProbe::holdPending(path, False));
+                        } catch (hash<ExceptionInfo> ex) {
+                            results.push(ex.err + ": " + ex.desc);
+                        }
+                    }();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the threads not started are counted down, so that the started ones end and are joined
+                for (int i = started; i < threads; ++i) {
+                    ready.dec();
+                    done.dec();
+                }
+                done.waitForZero();
+                rethrow;
+            }
+            done.waitForZero();
+            list<int> ids = ();
+            list<string> refusals = ();
+            for (int i = 0; i < threads; ++i) {
+                auto v = results.get();
+                if (v.typeCode() == NT_INT) {
+                    ids += v;
+                } else {
+                    refusals += v;
+                }
+            }
+            assertEq(1, ids.size(), sprintf("round %d: %y", round, refusals));
+            assertEq(threads - 1, refusals.size());
+            foreach string e in (refusals) {
+                assertRegex("^PENDING-CLASS-ERROR: .*not bound yet", e);
+            }
+            map PendingProbe::releasePending($1), ids;
+        }
     }
 
     unboundTest() {

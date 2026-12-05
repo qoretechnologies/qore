@@ -556,6 +556,23 @@ sub negative() {
     map dbg.removeDataBreakpoint(pgm, $1.id), dbg.getDataBreakpoints(pgm);
 }
 
+#! a global variable that the body of a loop writes: each change stops before the next iteration's body, also in
+#! native code, whose loop bodies begin with the event of the block
+our int gloop;
+sub loop_global() {
+    int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "gloop"});
+    for (int i = 1; i <= 3; ++i) {
+        gloop = i;
+    }
+    foreach int i in ((4, 5)) {
+        gloop = i;
+    }
+    int n = 1;
+    n++;
+    show("global variable in a loop");
+    dbg.removeDataBreakpoint(pgm, id);
+}
+
 dbg.addProgram(pgm);
 member_global();
 member_self();
@@ -570,4 +587,5 @@ two_closure_watches();
 restricted_debugger();
 limits();
 negative();
+loop_global();
 dbg.removeProgram(pgm);

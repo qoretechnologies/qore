@@ -117,8 +117,7 @@ class ListPushAllocFailureTest inherits QUnit::Test {
             how = "a compiled executable";
         } else {
             Program pgm(get_parse_options());
-            # auto: Program::getExecMode() returns an integer (qore#8529)
-            auto mode = pgm.getExecMode();
+            ExecMode mode = pgm.getExecMode();
             if (mode == EM_AST || mode == EM_IR) {
                 return;
             }

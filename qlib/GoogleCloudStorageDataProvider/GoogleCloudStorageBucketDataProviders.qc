@@ -36,7 +36,7 @@ public class GoogleCloudStorageListBucketsRequestDataType inherits HashDataType 
                 "example_value": "prod-",
             },
             "max_results": {
-                "display_name": "Max Results",
+                "display_name": "Max results",
                 "short_desc": "Maximum buckets to return per page",
                 "desc": "The maximum number of buckets to return in one page (max `1000`)",
                 "type": AbstractDataProviderTypeMap."*int",

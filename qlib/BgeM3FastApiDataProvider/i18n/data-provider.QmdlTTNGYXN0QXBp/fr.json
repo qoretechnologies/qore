@@ -364,7 +364,7 @@
           "message": "Liste des textes à convertir en vecteurs de plongement (embeddings).\n\n**Exemple** : `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
+          "source": "Return dense vectors",
           "message": "Renvoyer les vecteurs denses"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Si `True` (valeur par défaut), la réponse inclut un tableau `dense` avec un vecteur de flottants par texte d'entrée. Définissez sur `False` uniquement si vous souhaitez exclusivement des vecteurs creux."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
+          "source": "Return sparse vectors",
           "message": "Renvoyer les vecteurs creux"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {

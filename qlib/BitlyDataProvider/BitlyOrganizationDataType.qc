@@ -56,13 +56,13 @@ public class BitlyOrganizationDataType inherits HashDataType {
             },
             "tier_family": {
                 "type": StringOrNothingType,
-                "display_name": "Tier Family",
+                "display_name": "Tier family",
                 "short_desc": "Tier category",
                 "desc": "The tier family/category of the organization's subscription",
             },
             "tier_display_name": {
                 "type": StringOrNothingType,
-                "display_name": "Tier Display Name",
+                "display_name": "Tier display name",
                 "short_desc": "Human-readable tier name",
                 "desc": "The human-readable display name of the organization's tier",
             },
@@ -86,7 +86,7 @@ public class BitlyOrganizationDataType inherits HashDataType {
             },
             "bsds": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Branded Short Domains",
+                "display_name": "Branded short domains",
                 "short_desc": "BSDs for this organization",
                 "desc": "A list of branded short domains available in this organization",
             },

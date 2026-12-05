@@ -125,7 +125,7 @@ public class OpenSearchPipelineReadAllRequestDataType inherits DataProvider::Has
             # query parameters
             "master_timeout": {
                 "type": StringOrNothingType,
-                "display_name": "Master Timeout",
+                "display_name": "Master timeout",
                 "short_desc": "Master node timeout",
                 "desc": "Period to wait for a connection to the master node (default: `30s`). If no response is "
                     "received before the timeout expires, the request fails and returns an error",

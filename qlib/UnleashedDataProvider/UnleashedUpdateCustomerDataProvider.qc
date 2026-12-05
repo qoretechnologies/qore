@@ -167,7 +167,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "MobileNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Mobile Number",
+                "display_name": "Mobile number",
                 "short_desc": "Mobile phone number",
                 "desc": "Customer's mobile phone number",
             },
@@ -191,7 +191,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "StopCredit": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Stop Credit",
+                "display_name": "Stop credit",
                 "short_desc": "Credit stop status",
                 "desc": "Whether credit is stopped for this customer",
             },

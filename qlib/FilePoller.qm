@@ -1105,7 +1105,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Constructor options
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "File Polling Directory",
+                "display_name": "File polling directory",
                 "short_desc": "Source directory for file polling",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A path giving the location of the directory to poll",
@@ -1113,7 +1113,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "mask": <DataProviderOptionInfo>{
-                "display_name": "Polling Mask",
+                "display_name": "Polling mask",
                 "short_desc": "The polling mask to use to match files to poll",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the "
@@ -1130,14 +1130,14 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "regex": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Match",
+                "display_name": "Regular expression match",
                 "short_desc": "If true then the 'mask' argument is treated as a regular expression",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
             },
 
             "reopt": <DataProviderOptionInfo>{
-                "display_name": "Regular Expression Options",
+                "display_name": "Regular expression options",
                 "short_desc": "A bitfield of regular expression options",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "A bitfield of regular expression options (`1` = ignore case, `2` = treat EOL as a regular "
@@ -1145,7 +1145,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "minage": <DataProviderOptionInfo>{
-                "display_name": "Minimum Polling Age",
+                "display_name": "Minimum polling age",
                 "short_desc": "The minimum age of files to poll in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "An integer giving the minimum file age in seconds before the file will be polled; this is "
@@ -1155,7 +1155,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "sort_desc": <DataProviderOptionInfo>{
-                "display_name": "Sort Descending",
+                "display_name": "Sort descending",
                 "short_desc": "Sort files in descending order",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Sort descending; if not given then an ascending sort is assumed if a `sort_type` is given",
@@ -1395,7 +1395,7 @@ public class FilePollerFileEventInfoDataType inherits HashDataType {
                 "example_value": 33261,
             },
             "nlink": {
-                "display_name": "Number of Links",
+                "display_name": "Number of links",
                 "short_desc": "The number of hard links to this file",
                 "desc": "The number of hard links to this file",
                 "example_value": 1,
@@ -1413,7 +1413,7 @@ public class FilePollerFileEventInfoDataType inherits HashDataType {
                 "example_value": 20,
             },
             "rdev": {
-                "display_name": "Device Number",
+                "display_name": "Device number",
                 "short_desc": "The device number",
                 "desc": "The device number for character and block device special files",
                 "example_value": 0,
@@ -1425,25 +1425,25 @@ public class FilePollerFileEventInfoDataType inherits HashDataType {
                 "example_value": 903,
             },
             "atime": {
-                "display_name": "Access Timestamp",
+                "display_name": "Access timestamp",
                 "short_desc": "The last accessed date/time of the file",
                 "desc": "The last accessed date/time of the file",
                 "example_value": 2000-01-01T00:00:00Z,
             },
             "mtime": {
-                "display_name": "Modified Timestamp",
+                "display_name": "Modified timestamp",
                 "short_desc": "The last modified date/time of the file",
                 "desc": "The last modified date/time of the file",
                 "example_value": 2000-01-01T00:00:00Z,
             },
             "ctime": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The created date/time of the file",
                 "desc": "The created date/time of the file",
                 "example_value": 2000-01-01T00:00:00Z,
             },
             "blksize": {
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "short_desc": "Block size",
                 "desc": "Block size; is zero if the file is zero length or if the platform's internal `stat()` (2) "
                     "function does not provide this info",
@@ -1531,7 +1531,7 @@ public class FilePollerFileEventInfoDataType inherits HashDataType {
                 "example_value": "./example-file.txt",
             },
             "link": {
-                "display_name": "Symbolic Link",
+                "display_name": "Symbolic link",
                 "short_desc": "Symbolic link target (if present)",
                 "desc": "Symbolic link target (if present)",
                 "example_value": NOTHING,

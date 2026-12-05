@@ -4176,7 +4176,7 @@
           "message": "La configuración de la Red Privada Virtual (VPC) que contiene los recursos que está utilizando para este trabajo. Para obtener más información, consulte [Proteger sus trabajos de personalización de modelo usando una VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/vpc-model-customization.html)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID de grupos de seguridad"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "Una matriz de IDs para cada grupo de seguridad en la VPC para usar."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "IDs de Subred"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4416,7 +4416,7 @@
           "message": "Parámetros de configuración de VPC para la Red Privada Virtual (VPC) privada que contiene los recursos que estás utilizando para el trabajo de importación."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID de grupos de seguridad"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "Una matriz de IDs para cada grupo de seguridad en la VPC para usar."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "IDs de Subred"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4572,7 +4572,7 @@
           "message": "La configuración de la Red Privada Virtual (VPC) para los datos en el trabajo de inferencia por lotes. Para obtener más información, consulte [Proteger los trabajos de inferencia por lotes usando una VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/batch-vpc)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID de grupos de seguridad"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4584,7 +4584,7 @@
           "message": "Una matriz de IDs para cada grupo de seguridad en la VPC para usar."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "IDs de Subred"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -9076,7 +9076,7 @@
           "message": "El identificador del flujo de trabajo de compilación. El flujo de trabajo de compilación debe mostrar un estado `COMPLETED` antes de ejecutar las pruebas."
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.display_name": {
-          "source": "Test case ids",
+          "source": "Test case IDs",
           "message": "IDs de Caso de Prueba"
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.short_desc": {
@@ -14112,7 +14112,7 @@
           "message": "El ID del modelo de embedding de Bedrock. Ejemplos: `amazon.titan-embed-text-v2:0` (Titan), `cohere.embed-english-v3`, `cohere.embed-multilingual-v3`"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Texto de entrada"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.short_desc": {
@@ -14136,7 +14136,7 @@
           "message": "Textos a incrustar al usar un modelo Cohere `embed-*` (por lotes); la acción selecciona automáticamente la forma del cuerpo adecuada según la familia de modelos"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Cohere Input Type",
+          "source": "Cohere input type",
           "message": "Tipo de entrada de Cohere"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -14148,11 +14148,11 @@
           "message": "Sugerencia de tipo de entrada de embedding de Cohere"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document",
+          "source": "Search document",
           "message": "Documento de búsqueda"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Consulta de búsqueda"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -15336,7 +15336,7 @@
           "message": "La configuración de VPC para el endpoint."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID de grupos de seguridad"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -15348,7 +15348,7 @@
           "message": "Una matriz de IDs para cada grupo de seguridad en la VPC para usar."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "IDs de Subred"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {
@@ -16172,7 +16172,7 @@
           "message": "La información de retroalimentación sobre el rendimiento de la regla, incluyendo sugerencias para mejoras o correcciones."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "IDs de Regla"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16196,7 +16196,7 @@
           "message": "La información de retroalimentación sobre el rendimiento del escenario, incluyendo cualquier problema o mejora identificada."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "IDs de Regla"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16580,7 +16580,7 @@
           "message": "La información de retroalimentación sobre el rendimiento de la regla, incluyendo sugerencias para mejoras o correcciones."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "IDs de Regla"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16604,7 +16604,7 @@
           "message": "La información de retroalimentación sobre el rendimiento del escenario, incluyendo cualquier problema o mejora identificada."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "IDs de Regla"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16740,7 +16740,7 @@
           "message": "La configuración de VPC para el endpoint."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID de grupos de seguridad"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -16752,7 +16752,7 @@
           "message": "Una matriz de IDs para cada grupo de seguridad en la VPC para usar."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "IDs de Subred"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {

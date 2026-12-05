@@ -285,7 +285,7 @@ public class AwsS3WatchObjectsDataProvider inherits AwsS3WatchDataProviderBase {
                 "example_value": "incoming/",
             },
             "max_scan_keys": <DataProviderOptionInfo>{
-                "display_name": "Maximum Keys Scanned",
+                "display_name": "Maximum keys scanned",
                 "short_desc": "The maximum number of keys examined in one poll",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "The maximum number of keys examined in one poll (default `" + DefaultMaxScanKeys

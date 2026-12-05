@@ -40,7 +40,7 @@ public class QorePercentileProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "percentiles": <DataProviderOptionInfo>{
-                "display_name": "Percentile Values",
+                "display_name": "Percentile values",
                 "short_desc": "Comma-separated percentile values to compute",
                 "desc": "A comma-separated list of percentile values to compute (`0`\u2013`100`); "
                     "for example, `50` is the median, `25` and `75` are the lower and upper "

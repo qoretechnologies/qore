@@ -352,8 +352,8 @@
           "message": "Create a new contractor or employee contract in Deel"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.display_name": {
-          "source": "Contract Type",
-          "message": "Contract Type"
+          "source": "Contract type",
+          "message": "Contract type"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.dHlwZQ.short_desc": {
           "source": "The type of contract",
@@ -392,8 +392,8 @@
           "message": "A descriptive title for the contract"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.display_name": {
-          "source": "Worker Email",
-          "message": "Worker Email"
+          "source": "Worker email",
+          "message": "Worker email"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.d29ya2VyX2VtYWls.short_desc": {
           "source": "The worker's email address",
@@ -440,8 +440,8 @@
           "message": "The monetary amount for the contract (rate or fixed amount)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.display_name": {
-          "source": "Payment Cycle",
-          "message": "Payment Cycle"
+          "source": "Payment cycle",
+          "message": "Payment cycle"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.cGF5bWVudF9jeWNsZQ.short_desc": {
           "source": "How often payments are made",
@@ -464,8 +464,8 @@
           "message": "Biweekly (every two weeks) payments"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
-          "message": "Scope of Work"
+          "source": "Scope of work",
+          "message": "Scope of work"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
           "source": "Description of the work",
@@ -536,8 +536,8 @@
           "message": "The unique identifier of the contract to terminate"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.display_name": {
-          "source": "Termination Reason",
-          "message": "Termination Reason"
+          "source": "Termination reason",
+          "message": "Termination reason"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.dGVybWluYXRpb25fcmVhc29u.short_desc": {
           "source": "The reason for termination",
@@ -548,8 +548,8 @@
           "message": "The reason for terminating the contract"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.display_name": {
-          "source": "Last Day of Work",
-          "message": "Last Day of Work"
+          "source": "Last day of work",
+          "message": "Last day of work"
         },
         "app.RGVlbA.action.dGVybWluYXRlLWNvbnRyYWN0.option.bGFzdF9kYXlfb2Zfd29yaw.short_desc": {
           "source": "The worker's last working day",
@@ -636,8 +636,8 @@
           "message": "Terminated contracts"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.display_name": {
-          "source": "Contract Type",
-          "message": "Contract Type"
+          "source": "Contract type",
+          "message": "Contract type"
         },
         "app.RGVlbA.action.c2VhcmNoLWNvbnRyYWN0cw.option.Y29udHJhY3RfdHlwZQ.short_desc": {
           "source": "Filter by contract type",
@@ -760,8 +760,8 @@
           "message": "The updated monetary amount for the contract"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.display_name": {
-          "source": "Scope of Work",
-          "message": "Scope of Work"
+          "source": "Scope of work",
+          "message": "Scope of work"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.c2NvcGVfb2Zfd29yaw.short_desc": {
           "source": "Updated scope of work",
@@ -808,8 +808,8 @@
           "message": "The unique identifier of the contract this timesheet belongs to"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
-          "message": "Date Submitted"
+          "source": "Date submitted",
+          "message": "Date submitted"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
           "source": "The timesheet date",
@@ -820,8 +820,8 @@
           "message": "The date for this timesheet entry (YYYY-MM-DD format)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
-          "message": "Hours (Quantity)"
+          "source": "Hours (quantity)",
+          "message": "Hours (quantity)"
         },
         "app.RGVlbA.action.c3VibWl0LXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
           "source": "The number of hours worked",
@@ -868,8 +868,8 @@
           "message": "The unique identifier of the timesheet entry to update"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.display_name": {
-          "source": "Hours (Quantity)",
-          "message": "Hours (Quantity)"
+          "source": "Hours (quantity)",
+          "message": "Hours (quantity)"
         },
         "app.RGVlbA.action.dXBkYXRlLXRpbWVzaGVldA.option.cXVhbnRpdHk.short_desc": {
           "source": "The updated number of hours",
@@ -940,8 +940,8 @@
           "message": "The unique identifier of the timesheet entry to reject"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
-          "message": "Rejection Reason"
+          "source": "Rejection reason",
+          "message": "Rejection reason"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWVzaGVldA.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
           "source": "The reason for rejection",
@@ -1012,8 +1012,8 @@
           "message": "Rejected timesheets"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
-          "message": "Date From"
+          "source": "Date from",
+          "message": "Date from"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV9mcm9t.short_desc": {
           "source": "Start of date range",
@@ -1024,8 +1024,8 @@
           "message": "Filter timesheets from this date (YYYY-MM-DD format)"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
-          "message": "Date To"
+          "source": "Date to",
+          "message": "Date to"
         },
         "app.RGVlbA.action.c2VhcmNoLXRpbWVzaGVldHM.option.ZGF0ZV90bw.short_desc": {
           "source": "End of date range",
@@ -1156,8 +1156,8 @@
           "message": "The ISO 4217 currency code (e.g., `USD`, `EUR`)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.display_name": {
-          "source": "Date Submitted",
-          "message": "Date Submitted"
+          "source": "Date submitted",
+          "message": "Date submitted"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.ZGF0ZV9zdWJtaXR0ZWQ.short_desc": {
           "source": "The adjustment date",
@@ -1276,8 +1276,8 @@
           "message": "The unique identifier of the invoice adjustment to review"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.display_name": {
-          "source": "Review Status",
-          "message": "Review Status"
+          "source": "Review status",
+          "message": "Review status"
         },
         "app.RGVlbA.action.cmV2aWV3LWludm9pY2UtYWRqdXN0bWVudA.option.c3RhdHVz.short_desc": {
           "source": "The review decision",
@@ -1664,8 +1664,8 @@
           "message": "Filter workers by country code (ISO 3166-1 alpha-2)"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.display_name": {
-          "source": "Employment Status",
-          "message": "Employment Status"
+          "source": "Employment status",
+          "message": "Employment status"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.ZW1wbG95bWVudF9zdGF0dXM.short_desc": {
           "source": "Filter by employment status",
@@ -1760,8 +1760,8 @@
           "message": "The unique identifier of the contract for this time-off request"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.display_name": {
-          "source": "Time-Off Type ID",
-          "message": "Time-Off Type ID"
+          "source": "Time-off type ID",
+          "message": "Time-off type ID"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.dHlwZV9pZA.short_desc": {
           "source": "The time-off type",
@@ -1940,8 +1940,8 @@
           "message": "Cancelled invoices"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.display_name": {
-          "source": "Date From",
-          "message": "Date From"
+          "source": "Date from",
+          "message": "Date from"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV9mcm9t.short_desc": {
           "source": "Start of date range",
@@ -1952,8 +1952,8 @@
           "message": "Filter invoices from this date (YYYY-MM-DD format)"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.display_name": {
-          "source": "Date To",
-          "message": "Date To"
+          "source": "Date to",
+          "message": "Date to"
         },
         "app.RGVlbA.action.c2VhcmNoLWludm9pY2Vz.option.ZGF0ZV90bw.short_desc": {
           "source": "End of date range",
@@ -2060,8 +2060,8 @@
           "message": "The unique identifier of the time-off request to reject"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.display_name": {
-          "source": "Rejection Reason",
-          "message": "Rejection Reason"
+          "source": "Rejection reason",
+          "message": "Rejection reason"
         },
         "app.RGVlbA.action.cmVqZWN0LXRpbWUtb2ZmLXJlcXVlc3Q.option.cmVqZWN0aW9uX3JlYXNvbg.short_desc": {
           "source": "The reason for rejection",

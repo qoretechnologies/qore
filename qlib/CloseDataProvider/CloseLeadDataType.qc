@@ -50,7 +50,7 @@ public class CloseLeadDataType inherits HashDataType {
             },
             "status_label": {
                 "type": StringOrNothingType,
-                "display_name": "Status Label",
+                "display_name": "Status label",
                 "short_desc": "The lead status label",
                 "desc": "The human-readable label of the lead's current status (e.g., `Potential`, "
                     "`Qualified`, `Customer`)",

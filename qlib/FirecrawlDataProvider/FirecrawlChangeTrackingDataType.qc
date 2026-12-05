@@ -34,14 +34,14 @@ public class FirecrawlChangeTrackingDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "previousScrapeAt": {
-                "display_name": "Previous Scrape At",
+                "display_name": "Previous scrape at",
                 "short_desc": "Timestamp of the previous scrape",
                 "desc": "ISO 8601 timestamp of the previous scrape. `NOTHING` on the first "
                     "scrape of a URL",
                 "type": SoftDateOrNothingType,
             },
             "changeStatus": {
-                "display_name": "Change Status",
+                "display_name": "Change status",
                 "short_desc": "Change detection status",
                 "desc": "The change detection status compared to the previous scrape",
                 "type": StringOrNothingType,

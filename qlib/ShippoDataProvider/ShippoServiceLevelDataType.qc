@@ -52,14 +52,14 @@ public class ShippoServiceLevelDataType inherits HashDataType {
             },
             "extended_token": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Extended Token",
+                "display_name": "Extended token",
                 "short_desc": "Extended service level token",
                 "desc": "Unique, extended version of the service level token. Guaranteed to be unique across "
                     "all service levels",
             },
             "parent_servicelevel": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Parent Service Level",
+                "display_name": "Parent service level",
                 "short_desc": "Parent service level",
                 "desc": "Links to the more generic version of this service level (e.g., if this is "
                     "`ups_saver_eu`, the parent is `ups_saver`). Has the same structure: `name`, `token`, "

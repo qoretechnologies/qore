@@ -51,7 +51,7 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "The contact's full name",
                 "desc": "The contact's full name",
             },
@@ -135,7 +135,7 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
             },
             "dnd": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Do Not Disturb",
+                "display_name": "Do not disturb",
                 "short_desc": "Enable do-not-disturb for the contact",
                 "desc": "Enable do-not-disturb for the contact",
             },

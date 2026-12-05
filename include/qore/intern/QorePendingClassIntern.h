@@ -88,6 +88,10 @@ DLLLOCAL void qore_pending_class_release_held(const std::vector<const QoreClass*
 //! published) from the pending classes (qore#7703); called without the registry's lock
 DLLLOCAL void qore_pending_class_untrack_copied_types(const std::vector<QoreTypeInfo*>& types);
 
+//! Removes the copies made by the compound type \a ti, which was made and could not be published, from the pending
+//! classes; allocates nothing; called without the registry's lock (qore#7703, issue #6419)
+DLLLOCAL void qore_pending_class_untrack_copied_type(const QoreTypeInfo* ti) noexcept;
+
 //! Returns the path of the class of an unbound pending class that \a ti names, directly, as a union member or as
 //! the element type of a container type (to the depth of a few levels), or nullptr (qore#7703)
 /** For the description of a type error, which ends with <tt>class '<path>' is not available yet</tt>
@@ -106,7 +110,8 @@ DLLLOCAL void qore_free_pending_classes();
 
 //! Returns the number of placeholder classes that are not freed, of Program-scoped pending classes, and of the
 //! placeholder classes that the retirements of the classes bound collected and skipped (qore#7703)
-DLLLOCAL void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped);
+DLLLOCAL void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped,
+        int64& copies);
 
 #ifdef DEBUG
 //! The points at which a test can hold the thread that releases a placeholder class (debug builds only)
@@ -117,6 +122,10 @@ enum QoreDbgPendingHoldPoint : int {
     //! in qore_type_owner_released(): its last reference is released and it is marked retired, before the
     //! retirement takes its own reference (qore_dbg_pending_placeholder_retiring())
     QORE_DBG_PENDING_HOLD_RETIRING = 1,
+    //! in the retirement of a declaration that a pending class is bound to: the retired derived types that name it
+    //! (with the copies of the pending classes' types) are collected, and the thread has not entered its epoch yet;
+    //! the thread is quiescent while it is held, as a thread outside Qore code is (issue #6419)
+    QORE_DBG_PENDING_HOLD_ORPHANING = 2,
 };
 
 //! Arms a hold at the point: the next thread that reaches it for a placeholder class waits there until
@@ -124,11 +133,16 @@ enum QoreDbgPendingHoldPoint : int {
 DLLLOCAL void qore_dbg_pending_placeholder_hold_arm(int point);
 //! Waits until a thread is held at the point, or its hold is released without one; returns true if one is held
 DLLLOCAL bool qore_dbg_pending_placeholder_wait_held(int point);
+//! Waits until a thread waits in qore_dbg_pending_placeholder_wait_held() for the point, at most \a timeout_ms
+//! milliseconds; returns true if one does (issue #6419)
+DLLLOCAL bool qore_dbg_pending_placeholder_wait_waiter(int point, int timeout_ms);
 //! Releases the thread held at the point, if any, and disarms its hold
 DLLLOCAL void qore_dbg_pending_placeholder_release(int point);
 //! The retiring point (QORE_DBG_PENDING_HOLD_RETIRING) for the declaration \a owner: holds the calling thread if
 //! the point is armed and \a owner is the placeholder class of a pending class
 DLLLOCAL void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner);
+//! The orphaning point (QORE_DBG_PENDING_HOLD_ORPHANING): holds the calling thread, quiescent, if the point is armed
+DLLLOCAL void qore_dbg_pending_orphaning_hold();
 #endif
 
 // defined in lib/QoreTypeInfo.cpp

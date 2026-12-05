@@ -62,7 +62,7 @@ public class InstantlyCampaignsDataProvider inherits InstantlyDataProviderBase {
                     <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                     <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                     <AllowedValueInfo>{"value": 3, "display_name": "Completed"},
-                    <AllowedValueInfo>{"value": 4, "display_name": "Running Subsequences"},
+                    <AllowedValueInfo>{"value": 4, "display_name": "Running subsequences"},
                 ),
             },
             "name": <DataProviderOptionInfo>{

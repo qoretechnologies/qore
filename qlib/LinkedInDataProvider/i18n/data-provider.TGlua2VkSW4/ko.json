@@ -400,7 +400,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -412,7 +412,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -424,7 +424,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -496,7 +496,7 @@
           "message": "기사가 연결되는 URL"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.display_name": {
-          "source": "Article Title",
+          "source": "Article title",
           "message": "기사 제목"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "기사 카드에 표시되는 제목입니다.\n\nLinkedIn은 제목을 얻기 위해 URL을 스크랩하지 **않으므로**, 제목 없이 게시된 기사는 제목 없는 카드로 표시됩니다."
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Article Description",
+          "source": "Article description",
           "message": "기사 설명"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.short_desc": {
@@ -544,7 +544,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -556,7 +556,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.display_name": {
-          "source": "Thumbnail Image URN",
+          "source": "Thumbnail image URN",
           "message": "썸네일 이미지 URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.short_desc": {
@@ -568,7 +568,7 @@
           "message": "기사의 썸네일로 표시할 업로드된 이미지 URN(`urn:li:image:...`)입니다. 먼저 **Upload Image** 액션으로 이미지를 업로드하세요. LinkedIn은 이미지를 얻기 위해 URL을 스크랩하지 않습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -580,7 +580,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -604,7 +604,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -652,7 +652,7 @@
           "message": "게시할 이미지입니다. LinkedIn은 36,152,320픽셀 미만의 JPG, PNG, GIF를 지원합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -808,7 +808,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -820,7 +820,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Image Title",
+          "source": "Image title",
           "message": "이미지 제목"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "이미지와 함께 표시되는 제목"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -844,7 +844,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -916,7 +916,7 @@
           "message": "게시할 동영상입니다. LinkedIn은 75KB에서 500MB 사이, 3초에서 30분 길이의 MP4를 지원합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "파일 이름"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Video Title",
+          "source": "Video title",
           "message": "동영상 제목"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "게시할 이미지(표시될 순서대로 지정). LinkedIn에는 2개에서 20개 사이의 이미지가 필요합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "파일 이름"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.display_name": {
-          "source": "Alt Texts",
+          "source": "Alt texts",
           "message": "대체 텍스트"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "LinkedIn 내부 및 외부의 모든 사용자에게 표시됨"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "1촌 전용"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "인증된 1촌에게만 표시됨"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "피드 배포"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "게시물이 배포되는 위치입니다. `NONE`은(는) 어떤 피드에도 표시되지 않고 해당 URN으로만 접근할 수 있는 게시물을 생성합니다"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "기본 피드"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "게시물이 어떤 피드에도 배포되지 않으며, 해당 URN을 통해서만 접근할 수 있습니다"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "다시 공유 비활성화"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "조회할 게시물의 URN"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.display_name": {
-          "source": "View Context",
+          "source": "View context",
           "message": "조회 컨텍스트"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "업로드할 이미지입니다. LinkedIn은 36,152,320픽셀 미만의 JPG, PNG 및 GIF 형식을 지원합니다."
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "업로드할 비디오입니다. LinkedIn은 75KB~500MB 크기 및 3초~30분 길이의 MP4를 지원합니다."
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.short_desc": {

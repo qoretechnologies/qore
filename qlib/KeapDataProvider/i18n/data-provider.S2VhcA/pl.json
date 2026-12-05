@@ -388,7 +388,7 @@
           "message": "Nazwisko kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Numer telefonu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Numer telefonu kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
-          "source": "Middle Name",
+          "source": "Middle name",
           "message": "Drugie imię"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Identyfikator użytkownika, do którego należy ten kontakt"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGVhZHNvdXJjZV9pZA.display_name": {
-          "source": "Lead Source ID",
+          "source": "Lead source ID",
           "message": "Identyfikator źródła leada"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGVhZHNvdXJjZV9pZA.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Adres URL witryny kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Typ źródła"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.c291cmNlX3R5cGU.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Utworzono ręcznie"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.cHJlZmVycmVkX25hbWU.display_name": {
-          "source": "Preferred Name",
+          "source": "Preferred name",
           "message": "Preferowane imię"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.cHJlZmVycmVkX25hbWU.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Rocznica kontaktu"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.c3BvdXNlX25hbWU.display_name": {
-          "source": "Spouse Name",
+          "source": "Spouse name",
           "message": "Imię i nazwisko współmałżonka"
         },
         "app.S2VhcA.action.Y3JlYXRlLWNvbnRhY3Q.option.c3BvdXNlX25hbWU.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Nazwisko kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "Numer telefonu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Numer telefonu kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
-          "source": "Middle Name",
+          "source": "Middle name",
           "message": "Drugie imię"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Adres URL witryny kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlZmVycmVkX25hbWU.display_name": {
-          "source": "Preferred Name",
+          "source": "Preferred name",
           "message": "Preferowane imię"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cHJlZmVycmVkX25hbWU.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Data urodzenia kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.c3BvdXNlX25hbWU.display_name": {
-          "source": "Spouse Name",
+          "source": "Spouse name",
           "message": "Imię i nazwisko współmałżonka"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.c3BvdXNlX25hbWU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Scal zduplikowany kontakt z zachowywanym kontaktem w Keap"
         },
         "app.S2VhcA.action.bWVyZ2UtY29udGFjdHM.option.Y29udGFjdF9pZA.display_name": {
-          "source": "Surviving Contact ID",
+          "source": "Surviving contact ID",
           "message": "Identyfikator zachowywanego kontaktu"
         },
         "app.S2VhcA.action.bWVyZ2UtY29udGFjdHM.option.Y29udGFjdF9pZA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Kontakt, który zostaje zachowany"
         },
         "app.S2VhcA.action.bWVyZ2UtY29udGFjdHM.option.ZHVwbGljYXRlX2NvbnRhY3RfaWQ.display_name": {
-          "source": "Duplicate Contact ID",
+          "source": "Duplicate contact ID",
           "message": "Identyfikator zduplikowanego kontaktu"
         },
         "app.S2VhcA.action.bWVyZ2UtY29udGFjdHM.option.ZHVwbGljYXRlX2NvbnRhY3RfaWQ.short_desc": {
@@ -764,7 +764,7 @@
           "message": "Pole sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfZGlyZWN0aW9u.display_name": {
-          "source": "Order Direction",
+          "source": "Order direction",
           "message": "Kierunek sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jb250YWN0cw.option.b3JkZXJfZGlyZWN0aW9u.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Pole sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfZGlyZWN0aW9u.display_name": {
-          "source": "Order Direction",
+          "source": "Order direction",
           "message": "Kierunek sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jb21wYW5pZXM.option.b3JkZXJfZGlyZWN0aW9u.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Etap lejka"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
-          "source": "Estimated Close Time",
+          "source": "Estimated close time",
           "message": "Szacowany czas zamknięcia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Oczekiwana data/godzina zamknięcia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfaGlnaA.display_name": {
-          "source": "Projected Revenue High",
+          "source": "Projected revenue high",
           "message": "Prognozowany przychód (maksymalny)"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfaGlnaA.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Szacowany przychód maksymalny"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfbG93.display_name": {
-          "source": "Projected Revenue Low",
+          "source": "Projected revenue low",
           "message": "Prognozowany przychód (minimalny)"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfbG93.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Etap lejka"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
-          "source": "Estimated Close Time",
+          "source": "Estimated close time",
           "message": "Szacowany czas zamknięcia"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Oczekiwana data/godzina zamknięcia"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfaGlnaA.display_name": {
-          "source": "Projected Revenue High",
+          "source": "Projected revenue high",
           "message": "Prognozowany przychód (maksymalny)"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfaGlnaA.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Szacowany przychód maksymalny"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfbG93.display_name": {
-          "source": "Projected Revenue Low",
+          "source": "Projected revenue low",
           "message": "Prognozowany przychód (minimalny)"
         },
         "app.S2VhcA.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.cHJvamVjdGVkX3JldmVudWVfbG93.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Pole sortowania"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfZGlyZWN0aW9u.display_name": {
-          "source": "Order Direction",
+          "source": "Order direction",
           "message": "Kierunek sortowania"
         },
         "app.S2VhcA.action.bGlzdC1vcHBvcnR1bml0aWVz.option.b3JkZXJfZGlyZWN0aW9u.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Powiązany kontakt"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGl0bGU.display_name": {
-          "source": "Order Title",
+          "source": "Order title",
           "message": "Tytuł zamówienia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGl0bGU.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "Lista obiektów pozycji zamówienia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.display_name": {
-          "source": "Order Time",
+          "source": "Order time",
           "message": "Czas zamówienia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Data/godzina zamówienia"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
-          "source": "Promo Codes",
+          "source": "Promo codes",
           "message": "Kody promocyjne"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "Pole sortowania"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfZGlyZWN0aW9u.display_name": {
-          "source": "Order Direction",
+          "source": "Order direction",
           "message": "Kierunek sortowania"
         },
         "app.S2VhcA.action.bGlzdC1vcmRlcnM.option.b3JkZXJfZGlyZWN0aW9u.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Utwórz nowy tag w Keap"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhZw.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nazwa tagu"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhZw.option.bmFtZQ.short_desc": {
@@ -1524,7 +1524,7 @@
           "message": "Filtruj według identyfikatora tagu"
         },
         "app.S2VhcA.action.bGlzdC10YWdz.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nazwa tagu"
         },
         "app.S2VhcA.action.bGlzdC10YWdz.option.bmFtZQ.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Powiązany kontakt"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhc2s.option.ZHVlX3RpbWU.display_name": {
-          "source": "Due Time",
+          "source": "Due time",
           "message": "Termin wykonania"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhc2s.option.ZHVlX3RpbWU.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Stan ukończenia zadania"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG9fdXNlcl9pZA.display_name": {
-          "source": "Assigned User ID",
+          "source": "Assigned user ID",
           "message": "Identyfikator przypisanego użytkownika"
         },
         "app.S2VhcA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRfdG9fdXNlcl9pZA.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Tytuł zadania"
         },
         "app.S2VhcA.action.dXBkYXRlLXRhc2s.option.ZHVlX3RpbWU.display_name": {
-          "source": "Due Time",
+          "source": "Due time",
           "message": "Termin wykonania"
         },
         "app.S2VhcA.action.dXBkYXRlLXRhc2s.option.ZHVlX3RpbWU.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "Nazwa pliku"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dane pliku"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -2036,7 +2036,7 @@
           "message": "Powiązany kontakt"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
-          "source": "Is Public",
+          "source": "Is public",
           "message": "Jest publiczny"
         },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.short_desc": {
@@ -2208,7 +2208,7 @@
           "message": "Pole sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfZGlyZWN0aW9u.display_name": {
-          "source": "Order Direction",
+          "source": "Order direction",
           "message": "Kierunek sortowania"
         },
         "app.S2VhcA.action.bGlzdC1jYW1wYWlnbnM.option.b3JkZXJfZGlyZWN0aW9u.short_desc": {

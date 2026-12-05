@@ -408,7 +408,7 @@
           "message": "3文字の ISO 通貨コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "支払条件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -420,7 +420,7 @@
           "message": "この顧客の支払条件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "売掛金"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -432,7 +432,7 @@
           "message": "売掛金勘定科目コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "収益勘定"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -444,7 +444,7 @@
           "message": "収益勘定科目コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -812,7 +812,7 @@
           "message": "3文字の ISO 通貨コード"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "支払条件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -824,7 +824,7 @@
           "message": "この顧客の支払条件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "売掛金"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -836,7 +836,7 @@
           "message": "売掛金勘定科目コード"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "収益勘定"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "収益勘定科目コード"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "3文字の ISO 通貨コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "支払条件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "このサプライヤーの支払条件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "買掛金"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "買掛金勘定科目コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "このサプライヤーのデフォルト通貨コード（例: USD、EUR）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "支払条件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "このサプライヤーの支払条件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "買掛金"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "このサプライヤーの買掛金勘定"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "注文を納品する必要がある期日"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "出荷期日"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "3文字の ISO 通貨コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "適用する税ルール"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
-          "source": "Tax Inclusive",
+          "source": "Tax inclusive",
           "message": "税込"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "この販売の顧客名"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Sale Order Date",
+          "source": "Sale order date",
           "message": "販売注文日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "販売注文が作成された日付"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "出荷期日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "通貨の為替レート"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "適用する税ルール"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.display_name": {
-          "source": "Tax Calculation",
+          "source": "Tax calculation",
           "message": "税計算"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "この販売の支払条件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.display_name": {
-          "source": "Price Tier",
+          "source": "Price tier",
           "message": "価格帯"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "郵便番号（ZIPコード）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "都道府県/地域"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2728,7 +2728,7 @@
           "message": "州、州、または地域。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "発送メモ"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "この販売に関する外部コメント"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.display_name": {
-          "source": "Internal Comments",
+          "source": "Internal comments",
           "message": "内部コメント"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "この販売の配送業者"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.display_name": {
-          "source": "Sales Representative",
+          "source": "Sales representative",
           "message": "営業担当者"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "この行の合計"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.display_name": {
-          "source": "Additional Charges",
+          "source": "Additional charges",
           "message": "追加料金"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "支払金額（必須）"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "支払日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "支払金額"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "支払日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "梱包作業に関するメモ"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
-          "source": "Pick Date",
+          "source": "Pick date",
           "message": "ピッキング日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.short_desc": {
@@ -3724,7 +3724,7 @@
           "message": "発送を追跡するためのURL"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "発送メモ"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "発送に関するメモ"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "希望納期"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "製品のSKU"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "単価"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "製品のSKU"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "単価"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {

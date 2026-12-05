@@ -68,7 +68,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         #! Constructor options
         const ConstructorOptions = {
             "gcp_project_id": <DataProviderOptionInfo>{
-                "display_name": "GCP Project ID",
+                "display_name": "GCP project ID",
                 "short_desc": "GCP project that owns the buckets",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "GCP project ID; required to list buckets and used as the default billing "
@@ -77,7 +77,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 "example_value": "my-gcp-project-123",
             },
             "gcp_sa_json_path": <DataProviderOptionInfo>{
-                "display_name": "Service-Account JSON Location",
+                "display_name": "Service-account JSON location",
                 "short_desc": "Location of a service-account JSON key file",
                 "type": AbstractDataProviderType::get(StringOrNothingType, NOTHING, {
                     DTT_FromLocation: True,
@@ -88,7 +88,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                     "omitted, Application Default Credentials are used.",
             },
             "gcp_storage_access": <DataProviderOptionInfo>{
-                "display_name": "Storage Access Level",
+                "display_name": "Storage access level",
                 "short_desc": "The OAuth2 scope requested for storage access",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The access level to request: `read_only`, `read_write` (the default) or "
@@ -98,19 +98,19 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "read_only",
-                        "display_name": "Read Only",
+                        "display_name": "Read only",
                         "short_desc": "Read buckets and objects; no writes",
                         "desc": "Read buckets and objects; no writes (`devstorage.read_only`)",
                     },
                     <AllowedValueInfo>{
                         "value": "read_write",
-                        "display_name": "Read/Write",
+                        "display_name": "Read/write",
                         "short_desc": "Read and write buckets and objects",
                         "desc": "Read and write buckets and objects (`devstorage.read_write`)",
                     },
                     <AllowedValueInfo>{
                         "value": "full_control",
-                        "display_name": "Full Control",
+                        "display_name": "Full control",
                         "short_desc": "Read and write buckets and objects and change their ACLs",
                         "desc": "Read and write buckets and objects and change their ACLs "
                             "(`devstorage.full_control`)",
@@ -118,7 +118,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 ),
             },
             "gcp_quota_project_id": <DataProviderOptionInfo>{
-                "display_name": "GCP Quota Project ID",
+                "display_name": "GCP quota project ID",
                 "short_desc": "Billing/quota project for the x-goog-user-project header",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional GCP billing/quota project; when set it is sent as the "
@@ -126,7 +126,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                     "project.  Required to read a requester-pays bucket owned by another project.",
             },
             "gcp_signer_email": <DataProviderOptionInfo>{
-                "display_name": "Signer Service-Account Email",
+                "display_name": "Signer service-account email",
                 "short_desc": "Service-account email used to sign signed URLs",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The service account whose key signs generated signed URLs.  When omitted "
@@ -135,7 +135,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                     "there is then no key file to read it from.",
             },
             "gcp_access_token": <DataProviderOptionInfo>{
-                "display_name": "Bearer Access Token",
+                "display_name": "Bearer access token",
                 "short_desc": "An externally-minted bearer token to use directly",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "A GCP bearer access token to use verbatim instead of obtaining one from a "

@@ -53,7 +53,7 @@ public class SquarespaceUpdateProductRequestDataType inherits HashDataType {
             },
             "urlSlug": {
                 "type": StringOrNothingType,
-                "display_name": "URL Slug",
+                "display_name": "URL slug",
                 "short_desc": "The URL slug for the product",
                 "desc": "The URL slug for the product",
             },
@@ -65,19 +65,19 @@ public class SquarespaceUpdateProductRequestDataType inherits HashDataType {
             },
             "isVisible": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "short_desc": "Whether the product is visible on the store",
                 "desc": "Whether the product is visible on the store",
             },
             "seoOptions": {
                 "type": new SquarespaceSeoOptionsDataType(AutoHashOrNothingType),
-                "display_name": "SEO Options",
+                "display_name": "SEO options",
                 "short_desc": "SEO configuration",
                 "desc": "SEO configuration (`title`, `description`)",
             },
             "variantAttributes": {
                 "type": new ListDataType("VariantAttributes", SoftStringType, True),
-                "display_name": "Variant Attributes",
+                "display_name": "Variant attributes",
                 "short_desc": "List of variant attribute names",
                 "desc": "List of variant attribute names (e.g., Size, Color)",
             },

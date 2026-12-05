@@ -484,7 +484,7 @@
           "message": "訊息的作者是助理"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "搜尋美國 SEC 監管申報文件"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "搜尋時效性篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -544,7 +544,7 @@
           "message": "篩選搜尋結果以僅包含特定時間範圍內的來源"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "過去一小時"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -556,7 +556,7 @@
           "message": "僅包含過去一小時內的來源"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "過去一天"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "僅包含過去一天內的來源"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "過去一週"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -580,7 +580,7 @@
           "message": "僅包含過去一週內的來源"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "上個月"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -592,7 +592,7 @@
           "message": "僅包含過去一個月內的來源"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "過去一年"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -616,7 +616,7 @@
           "message": "聊天補全中可生成的最大 Token 數。最多支援 128,000 個 Token"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "若設為 `True`，部分訊息增量將在可用時以純資料的伺服器發送事件形式傳送，並由 `data: [DONE]` 訊息終止串流"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "停用搜尋？"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -664,7 +664,7 @@
           "message": "若設為 `True`，模型將不會搜尋網路，僅會使用其訓練資料產生回應"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "傳回圖片？"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "如果設定為 `True`，回應中將包含來自網路搜尋的圖片結果"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "傳回相關問題？"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -688,7 +688,7 @@
           "message": "如果設定為 `True`，回應將包含建議的後續問題"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "搜尋網域篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -700,7 +700,7 @@
           "message": "要包含在搜尋結果中或從中排除的網域清單。加上前綴 `-` 即可排除。最多 20 個網域"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "搜尋語言篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -736,7 +736,7 @@
           "message": "當 `type` 設定為 `json_schema` 時的 JSON 模式定義。定義模型輸出必須符合的結構"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "定義輸出結構的 JSON 模式物件。此遵循標準 JSON Schema 規範"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "格式類型"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "純文字輸出（預設行為）"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "網路搜尋選項"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -808,7 +808,7 @@
           "message": "進階網路搜尋設定選項，例如搜尋上下文大小"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "搜尋內容大小"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "用於綜合回應的最大網路內容"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "最多 4 個序列，API 將在遇到這些序列時停止生成後續 token"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "最大推理程度以進行深入分析"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "串流模式"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.short_desc": {
@@ -964,7 +964,7 @@
           "message": "在串流傳輸期間提供獨立的推理事件"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "搜尋發布日期晚於"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -976,7 +976,7 @@
           "message": "僅包含在此日期之後發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "搜尋發布日期早於"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -988,7 +988,7 @@
           "message": "僅包含在此日期之前發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "最後更新時間晚於"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "僅包含在此日期之後最後更新的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "最後更新時間早於"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "僅包含最後更新時間早於此日期的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "啟用搜尋分類器？"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "若設為 `True`，在執行網路搜尋前會使用分類器判斷查詢是否需要搜尋"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "圖片格式篩選器"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "要包含在圖片結果中的圖片格式清單（例如 `png`、`jpg`）。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "圖片網域篩選器"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "用於限制圖片搜尋結果的網域清單。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "語言偏好設定"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "訊息的內容"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "搜尋美國 SEC 監管申報文件"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "搜尋時效性篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "篩選搜尋結果以僅包含特定時間範圍內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "過去一小時"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "僅包含過去一小時內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "過去一天"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "僅包含過去一天內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "過去一週"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "僅包含過去一週內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "上個月"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "僅包含過去一個月內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "過去一年"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "聊天補全中可生成的最大 Token 數。最多支援 128,000 個 Token"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "若設為 `True`，部分訊息增量將在可用時以純資料的伺服器發送事件形式傳送，並由 `data: [DONE]` 訊息終止串流"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "停用搜尋？"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "若設為 `True`，模型將不會搜尋網路，僅會使用其訓練資料產生回應"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "傳回圖片？"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "如果設定為 `True`，回應中將包含來自網路搜尋的圖片結果"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "傳回相關問題？"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "如果設定為 `True`，回應將包含建議的後續問題"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "搜尋網域篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "要包含在搜尋結果中或從中排除的網域清單。加上前綴 `-` 即可排除。最多 20 個網域"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "搜尋語言篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "當 `type` 設定為 `json_schema` 時的 JSON 模式定義。定義模型輸出必須符合的結構"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "定義輸出結構的 JSON 模式物件。此遵循標準 JSON Schema 規範"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "格式類型"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "純文字輸出（預設行為）"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "網路搜尋選項"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "進階網路搜尋設定選項，例如搜尋上下文大小"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "搜尋內容大小"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "用於綜合回應的最大網路內容"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "最多 4 個序列，API 將在遇到這些序列時停止生成後續 token"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "最大推理程度以進行深入分析"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "串流模式"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "在串流傳輸期間提供獨立的推理事件"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "搜尋發布日期晚於"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "僅包含在此日期之後發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "搜尋發布日期早於"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "僅包含在此日期之前發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "最後更新時間晚於"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "僅包含在此日期之後最後更新的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "最後更新時間早於"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "僅包含最後更新時間早於此日期的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "啟用搜尋分類器？"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "若設為 `True`，在執行網路搜尋前會使用分類器判斷查詢是否需要搜尋"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "圖片格式篩選器"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "要包含在圖片結果中的圖片格式清單（例如 `png`、`jpg`）。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "圖片網域篩選器"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "用於限制圖片搜尋結果的網域清單。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "語言偏好設定"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "訊息的作者是助理"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "搜尋模式"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "搜尋美國 SEC 監管申報文件"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "搜尋時效性篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "篩選搜尋結果以僅包含特定時間範圍內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "過去一小時"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "僅包含過去一小時內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "過去一天"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "僅包含過去一天內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "過去一週"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "僅包含過去一週內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "上個月"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "僅包含過去一個月內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "過去一年"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "聊天補全中可生成的最大 Token 數。最多支援 128,000 個 Token"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "取樣溫度"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "替代溫度取樣的方法，稱為核心取樣（nucleus sampling），其中模型會考量具有 `top_p` 機率質量的詞元結果。因此 `0.1` 表示僅考量包含前 10% 機率質量的詞元"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "停用搜尋？"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "若設為 `True`，模型將不會搜尋網路，僅會使用其訓練資料產生回應"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "傳回圖片？"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "如果設定為 `True`，回應中將包含來自網路搜尋的圖片結果"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "傳回相關問題？"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "如果設定為 `True`，回應將包含建議的後續問題"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "搜尋網域篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "要包含在搜尋結果中或從中排除的網域清單。加上前綴 `-` 即可排除。最多 20 個網域"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "搜尋語言篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "當 `type` 設定為 `json_schema` 時的 JSON 模式定義。定義模型輸出必須符合的結構"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "結構名稱"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "定義輸出結構的 JSON 模式物件。此遵循標準 JSON Schema 規範"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "格式類型"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "純文字輸出（預設行為）"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "網路搜尋選項"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "進階網路搜尋設定選項，例如搜尋上下文大小"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "搜尋內容大小"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "用於綜合回應的最大網路內容"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "最多 4 個序列，API 將在遇到這些序列時停止生成後續 token"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "最大推理程度以進行深入分析"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "串流模式"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "在串流傳輸期間提供獨立的推理事件"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "搜尋發布日期晚於"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "僅包含在此日期之後發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "搜尋發布日期早於"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "僅包含在此日期之前發布的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "最後更新時間晚於"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "僅包含在此日期之後最後更新的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "最後更新時間早於"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "僅包含最後更新時間早於此日期的來源。格式：`MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "啟用搜尋分類器？"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "若設為 `True`，在執行網路搜尋前會使用分類器判斷查詢是否需要搜尋"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "圖片格式篩選器"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "要包含在圖片結果中的圖片格式清單（例如 `png`、`jpg`）。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "圖片網域篩選器"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "用於限制圖片搜尋結果的網域清單。僅在 `return_images` 設為 `True` 時適用"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "語言偏好設定"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "搜尋查詢字串；會自動包裝在陣列中以供 API 使用"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "每次搜尋回應的最大詞元數。預設值：10,000，最大值：1,000,000"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.display_name": {
-          "source": "Max Tokens Per Page",
+          "source": "Max tokens per page",
           "message": "每頁最大詞元數"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "用於在地化搜尋結果的 ISO 國家/地區代碼"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "搜尋網域篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "要從搜尋結果中包含或排除的網域清單。加上 `-` 前置詞以排除"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "搜尋語言篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "用於篩選搜尋結果的 ISO 639-1 語言代碼清單"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "搜尋時效性篩選條件"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "篩選搜尋結果以僅包含特定時間範圍內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "過去一小時"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "僅包含過去一小時內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "過去一天"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "僅包含過去一天內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "過去一週"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "僅包含過去一週內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "上個月"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "僅包含過去一個月內的來源"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "過去一年"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {

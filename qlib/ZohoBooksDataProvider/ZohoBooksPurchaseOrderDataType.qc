@@ -61,7 +61,7 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "date": {
-                "display_name": "Purchase Order Date",
+                "display_name": "Purchase order date",
                 "short_desc": "Date of the purchase order",
                 "desc": "The date of the purchase order (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -133,13 +133,13 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions for the purchase order",
                 "type": SoftStringOrNothingType,
             },
             "ship_via": {
-                "display_name": "Ship Via",
+                "display_name": "Ship via",
                 "short_desc": "Shipping method",
                 "desc": "The shipping method for the purchase order",
                 "type": SoftStringOrNothingType,

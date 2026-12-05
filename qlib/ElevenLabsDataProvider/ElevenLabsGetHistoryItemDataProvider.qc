@@ -84,7 +84,7 @@ public class ElevenLabsGetHistoryItemRequestType inherits HashDataType {
     public {
         const Fields = {
             "history_item_id": {
-                "display_name": "History Item ID",
+                "display_name": "History item ID",
                 "short_desc": "The ID of the history item",
                 "desc": "The unique identifier of the history item to retrieve",
                 "type": AbstractDataProviderTypeMap."string",
@@ -104,7 +104,7 @@ public class ElevenLabsGetHistoryItemResponseType inherits HashDataType {
     public {
         const Fields = {
             "history_item_id": {
-                "display_name": "History Item ID",
+                "display_name": "History item ID",
                 "short_desc": "The unique identifier of the history item",
                 "desc": "The unique identifier of the history item",
                 "type": AbstractDataProviderTypeMap."string",
@@ -116,7 +116,7 @@ public class ElevenLabsGetHistoryItemResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "voice_name": {
-                "display_name": "Voice Name",
+                "display_name": "Voice name",
                 "short_desc": "The name of the voice used",
                 "desc": "The name of the voice used for generation",
                 "type": AbstractDataProviderTypeMap."string",
@@ -146,13 +146,13 @@ public class ElevenLabsGetHistoryItemResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "character_count_change_from": {
-                "display_name": "Character Count Change From",
+                "display_name": "Character count change from",
                 "short_desc": "Character count before generation",
                 "desc": "The character count before the generation",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "character_count_change_to": {
-                "display_name": "Character Count Change To",
+                "display_name": "Character count change to",
                 "short_desc": "Character count after generation",
                 "desc": "The character count after the generation",
                 "type": AbstractDataProviderTypeMap."int",

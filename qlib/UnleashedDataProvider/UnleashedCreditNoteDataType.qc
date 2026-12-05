@@ -31,7 +31,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
         const Fields = {
             "Guid": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Credit Note GUID",
+                "display_name": "Credit note GUID",
                 "short_desc": "Unique credit note identifier",
                 "desc": "The unique GUID identifier of the credit note",
             },
@@ -83,7 +83,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "SubTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Sub Total",
+                "display_name": "Sub total",
                 "short_desc": "Credit note subtotal",
                 "desc": "The subtotal before tax",
             },
@@ -101,7 +101,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "CreditLines": {
                 "type": new ListDataType("CreditLines", new UnleashedCreditNoteLineDataType(), True),
-                "display_name": "Credit Lines",
+                "display_name": "Credit lines",
                 "short_desc": "Credit note line items",
                 "desc": "The line items for this credit note",
             },
@@ -131,13 +131,13 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "CreatedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "Creation date",
                 "desc": "When the credit note was created",
             },
             "LastModifiedOn": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Last Modified On",
+                "display_name": "Last modified on",
                 "short_desc": "Last modification date",
                 "desc": "When the credit note was last modified",
             },
@@ -174,7 +174,7 @@ public class UnleashedCreditNoteLineDataType inherits HashDataType {
             },
             "CreditPrice": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Price",
+                "display_name": "Credit price",
                 "short_desc": "Price per unit",
                 "desc": "The price per unit for this credit",
             },

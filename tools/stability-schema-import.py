@@ -154,23 +154,23 @@ def presentation(contract):
         'sd3.5-medium': 'SD3.5 Medium', 'sd3.5-flash': 'SD3.5 Flash',
         'stable-audio-2': 'Stable Audio 2', 'stable-audio-2.5': 'Stable Audio 2.5',
         'stable-audio-3': 'Stable Audio 3', 'png': 'PNG', 'jpeg': 'JPEG', 'webp': 'WebP',
-        'mp3': 'MP3', 'wav': 'WAV', 'glb': 'GLB', '3d-model': '3D Model',
-        '1:1': '1:1 (Square)', '16:9': '16:9 (Landscape Video)', '9:16': '9:16 (Portrait Video)',
-        '5:4': '5:4 (Standard)', '4:5': '4:5 (Portrait)', '21:9': '21:9 (Cinemascope)',
-        '9:21': '9:21 (Tall Cinemascope)', '2:3': '2:3 (Tall Portrait)', '3:2': '3:2 (Wide Landscape)',
-        'MASK_IMAGE_WHITE': 'Replace White Mask Pixels', 'MASK_IMAGE_BLACK': 'Replace Black Mask Pixels',
-        'INIT_IMAGE_ALPHA': 'Replace Transparent Image Pixels',
-        'IMAGE_STRENGTH': 'Image Strength', 'STEP_SCHEDULE': 'Diffusion Step Schedule',
-        'triangle': 'Triangular Faces', 'quad': 'Quadrilateral Faces', 'none': 'No Remeshing',
+        'mp3': 'MP3', 'wav': 'WAV', 'glb': 'GLB', '3d-model': '3D model',
+        '1:1': '1:1 (square)', '16:9': '16:9 (landscape video)', '9:16': '9:16 (portrait video)',
+        '5:4': '5:4 (standard)', '4:5': '4:5 (portrait)', '21:9': '21:9 (Cinemascope)',
+        '9:21': '9:21 (tall Cinemascope)', '2:3': '2:3 (tall portrait)', '3:2': '3:2 (wide landscape)',
+        'MASK_IMAGE_WHITE': 'Replace white mask pixels', 'MASK_IMAGE_BLACK': 'Replace black mask pixels',
+        'INIT_IMAGE_ALPHA': 'Replace transparent image pixels',
+        'IMAGE_STRENGTH': 'Image strength', 'STEP_SCHEDULE': 'Diffusion step schedule',
+        'triangle': 'Triangular faces', 'quad': 'Quadrilateral faces', 'none': 'No remeshing',
         'DDIM': 'DDIM', 'DDPM': 'DDPM', 'K_DPMPP_2M': 'DPM++ 2M',
         'K_DPMPP_2S_ANCESTRAL': 'DPM++ 2S Ancestral', 'K_DPM_2': 'DPM 2',
         'K_DPM_2_ANCESTRAL': 'DPM 2 Ancestral', 'K_EULER': 'Euler',
         'K_EULER_ANCESTRAL': 'Euler Ancestral', 'K_HEUN': 'Heun', 'K_LMS': 'LMS',
     }
-    names = {'cfg_scale': 'Prompt Guidance', 'init_image': 'Initial Image', 'text_prompts': 'Weighted Prompts',
-             'mask_start': 'Mask Start (Seconds)', 'mask_end': 'Mask End (Seconds)',
-             'duration': 'Duration (Seconds)', 'model': 'Model', 'remesh': 'Mesh Faces',
-             'vertex_count': 'Target Vertex Count', 'pointcloud': 'Point Cloud'}
+    names = {'cfg_scale': 'Prompt guidance', 'init_image': 'Initial image', 'text_prompts': 'Weighted prompts',
+             'mask_start': 'Mask start (seconds)', 'mask_end': 'Mask end (seconds)',
+             'duration': 'Duration (seconds)', 'model': 'Model', 'remesh': 'Mesh faces',
+             'vertex_count': 'Target vertex count', 'pointcloud': 'Point cloud'}
 
     def resolve(node):
         if '$ref' in node:
@@ -199,7 +199,7 @@ def presentation(contract):
             fields = {}
             for name, schema in body.get('properties', {}).items():
                 schema = resolve(schema)
-                title = names.get(name, name.replace('_', ' ').title())
+                title = names.get(name, name.replace('_', ' ').capitalize())
                 field = {'display_name': title, 'short_desc': title,
                          'preselected': name in body.get('required', []) or name in ('model', 'output_format')}
                 description = schema.get('description', '')
@@ -214,10 +214,10 @@ def presentation(contract):
                     field['desc'] = description
                 if 'enum' in schema:
                     field['allowed_values'] = [{'value': v, 'display_name': labels.get(v,
-                        str(v).replace('-', ' ').replace('_', ' ').title())} for v in schema['enum']]
+                        str(v).replace('-', ' ').replace('_', ' ').capitalize())} for v in schema['enum']]
                 if name == 'keep_original_background':
-                    field['allowed_values'] = [{'value': True, 'display_name': 'Keep Background'},
-                                               {'value': False, 'display_name': 'Replace Background'}]
+                    field['allowed_values'] = [{'value': True, 'display_name': 'Keep background'},
+                                               {'value': False, 'display_name': 'Replace background'}]
                 if not schema.get('description'):
                     field['desc'] = {'mask_start': 'Start of the replaced audio range, in seconds.',
                                      'mask_end': 'End of the replaced audio range, in seconds.',

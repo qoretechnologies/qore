@@ -416,8 +416,8 @@
           "message": "Tool"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
-          "message": "Tool Calls"
+          "source": "Tool calls",
+          "message": "Tool calls"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
           "source": "Tool invocations emitted by the assistant",
@@ -476,8 +476,8 @@
           "message": "Nucleus sampling cutoff."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
           "source": "Stop sequences",
@@ -572,8 +572,8 @@
           "message": "When `True` (default), inputs longer than the model's context window are truncated.  When `False`, the request errors instead."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.display_name": {
-          "source": "Model Options",
-          "message": "Model Options"
+          "source": "Model options",
+          "message": "Model options"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.short_desc": {
           "source": "Per-model runtime options (num_ctx, etc.)",
@@ -584,8 +584,8 @@
           "message": "Hash of model-specific runtime options.  Ollama-specific extension; common keys include `num_ctx`, `num_thread`."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.display_name": {
-          "source": "Keep Alive",
-          "message": "Keep Alive"
+          "source": "Keep alive",
+          "message": "Keep alive"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.short_desc": {
           "source": "How long the model stays loaded after the request",

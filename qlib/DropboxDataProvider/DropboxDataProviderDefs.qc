@@ -106,7 +106,7 @@ public const SearchOrderValues = (
     },
     <AllowedValueInfo>{
         "value": "last_modified_time",
-        "display_name": "Last Modified",
+        "display_name": "Last modified",
         "short_desc": "Most recently modified first",
         "desc": "Most recently modified first",
     },
@@ -132,14 +132,14 @@ public const SearchFileStatusValues = (
 public const RevisionModeValues = (
     <AllowedValueInfo>{
         "value": "path",
-        "display_name": "By Path",
+        "display_name": "By path",
         "short_desc": "Return revisions of whatever file is now at the path",
         "desc": "Return revisions of whatever file is now at the path; if the file was deleted and another was "
             "created with the same name, the revisions of the new file are returned",
     },
     <AllowedValueInfo>{
         "value": "id",
-        "display_name": "By File ID",
+        "display_name": "By file ID",
         "short_desc": "Return revisions of the file itself, wherever it now lives",
         "desc": "Return revisions of the file identified by the path, following it through renames and moves",
     },
@@ -156,13 +156,13 @@ public const SharedLinkVisibilityValues = (
     },
     <AllowedValueInfo>{
         "value": "team_only",
-        "display_name": "Team Only",
+        "display_name": "Team only",
         "short_desc": "Only members of the same Dropbox team can view the file",
         "desc": "Only members of the same Dropbox team can view the file; requires a Dropbox Business account",
     },
     <AllowedValueInfo>{
         "value": "password",
-        "display_name": "Password Protected",
+        "display_name": "Password protected",
         "short_desc": "Anyone with the link and the password can view the file",
         "desc": "Anyone with the link and the password can view the file; requires a paid Dropbox account, and "
             "the password must be set in `link_password`",
@@ -179,19 +179,19 @@ public const AsyncJobTypeValues = (
     },
     <AllowedValueInfo>{
         "value": "delete_batch",
-        "display_name": "Batch Delete",
+        "display_name": "Batch delete",
         "short_desc": "A batch delete",
         "desc": "A batch delete started by `delete-batch`",
     },
     <AllowedValueInfo>{
         "value": "move_batch",
-        "display_name": "Batch Move",
+        "display_name": "Batch move",
         "short_desc": "A batch move",
         "desc": "A batch move started by `move-batch`",
     },
     <AllowedValueInfo>{
         "value": "copy_batch",
-        "display_name": "Batch Copy",
+        "display_name": "Batch copy",
         "short_desc": "A batch copy",
         "desc": "A batch copy started by `copy-batch`",
     },

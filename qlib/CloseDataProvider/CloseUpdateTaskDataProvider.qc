@@ -52,7 +52,7 @@ public class CloseUpdateTaskRequestDataType inherits HashDataType {
             },
             "is_complete": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Complete",
+                "display_name": "Is complete",
                 "short_desc": "Whether the task is complete",
                 "desc": "Set to `True` to mark the task as complete, or `False` to mark it as "
                     "incomplete",

@@ -54,7 +54,7 @@ def core_hook():
     begin = core.index("%global qore_rpm_helper ")
     end = core.index("\n%if 0%{?suse_version}", begin)
     hook = core[begin:end]
-    for helper in ("preserve-aot-metadata.py", "install-aot-sources.py"):
+    for helper in ("preserve-aot-metadata.py", "install-aot-sources.py", "qore_aot_identity.py"):
         hook = hook.replace("rpm/" + helper, str(RPM / helper))
     return hook
 
@@ -64,6 +64,7 @@ def sdk_hook(enable_post):
     hook = f"""%{{load:{RPM}/macros.qore}}
 %global qore_rpm_helper {RPM}/preserve-aot-metadata.py
 %global qore_aot_sources_helper {RPM}/install-aot-sources.py
+%global qore_aot_identity_helper {RPM}/qore_aot_identity.py
 """
     return hook + ("%{?qore_enable_aot_post}\n" if enable_post else "")
 

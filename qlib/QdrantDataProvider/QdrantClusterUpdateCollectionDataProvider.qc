@@ -135,46 +135,46 @@ public class QdrantClusterUpdateCollectionRequestDataType inherits DataProvider:
             },
             "move_shard": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Move Shard",
+                "display_name": "Move shard",
                 "short_desc": "Move shard operation",
                 "desc": "Configuration for moving a shard from one peer to another (includes `shard_id`, "
                     "`from_peer_id`, `to_peer_id`)",
             },
             "replicate_shard": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Replicate Shard",
+                "display_name": "Replicate shard",
                 "short_desc": "Replicate shard operation",
                 "desc": "Configuration for replicating a shard to another peer (includes `shard_id`, "
                     "`from_peer_id`, `to_peer_id`)",
             },
             "abort_transfer": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Abort Transfer",
+                "display_name": "Abort transfer",
                 "short_desc": "Abort shard transfer",
                 "desc": "Configuration for aborting an ongoing shard transfer (includes `shard_id`, "
                     "`from_peer_id`, `to_peer_id`)",
             },
             "drop_replica": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Drop Replica",
+                "display_name": "Drop replica",
                 "short_desc": "Drop shard replica",
                 "desc": "Configuration for dropping a shard replica from a peer (includes `shard_id`, `peer_id`)",
             },
             "create_sharding_key": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Create Sharding Key",
+                "display_name": "Create sharding key",
                 "short_desc": "Create sharding key",
                 "desc": "Configuration for creating a new sharding key (includes `shard_key`)",
             },
             "drop_sharding_key": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Drop Sharding Key",
+                "display_name": "Drop sharding key",
                 "short_desc": "Drop sharding key",
                 "desc": "Configuration for dropping an existing sharding key (includes `shard_key`)",
             },
             "restart_transfer": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Restart Transfer",
+                "display_name": "Restart transfer",
                 "short_desc": "Restart shard transfer",
                 "desc": "Configuration for restarting a shard transfer (includes `shard_id`, "
                     "`from_peer_id`, `to_peer_id`)",

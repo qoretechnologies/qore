@@ -39,7 +39,7 @@ public class SquarespaceFulfillOrderRequestDataType inherits HashDataType {
             },
             "shouldSendNotification": {
                 "type": SoftBoolType,
-                "display_name": "Send Notification",
+                "display_name": "Send notification",
                 "short_desc": "Send customer notification email",
                 "desc": "Send customer notification email",
                 "required": True,

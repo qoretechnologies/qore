@@ -392,7 +392,7 @@
           "message": "Pronostica los ingresos mensuales, la carga diaria del servidor o las necesidades semanales de inventario aprendiendo tendencias y patrones estacionales a partir de datos históricos. Por ejemplo, con `period=12` (datos mensuales), aprende que los ingresos alcanzan su punto máximo cada diciembre y crecen un 5%% anual, y luego pronostica el valor del mes siguiente. Tras un período inicial de aprendizaje de 2 x `period` registros, cada nuevo registro genera un pronóstico.\n\nCada registro recibe:\n- `forecast` — siguiente valor predicho\n- `trend` — dirección a largo plazo\n- `seasonal` — componente cíclico"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Responde a '¿este aumento es crecimiento real o solo un pico estacional?' separando una serie temporal en sus partes componentes. Por ejemplo, unas ventas mensuales de $120K podrían descomponerse en $100K de tendencia + $25K de impulso navideño estacional - $5K de caída aleatoria.\n\nLos registros se acumulan por campo en una ventana; cuando está llena, se descomponen todos los valores. Cada registro recibe:\n- `trend` — dirección a largo plazo\n- `seasonal` — patrón cíclico (p. ej., ciclos de compras navideñas)\n- `residual` — ruido aleatorio restante tras eliminar la tendencia y la estacionalidad"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

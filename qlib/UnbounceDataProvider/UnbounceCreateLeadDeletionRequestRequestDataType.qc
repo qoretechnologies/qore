@@ -47,7 +47,7 @@ public class UnbounceCreateLeadDeletionRequestRequestDataType inherits HashDataT
                 "example_value": ("lead_id_1", "lead_id_2"),
             },
             "all_leads": {
-                "display_name": "All Leads",
+                "display_name": "All leads",
                 "short_desc": "Delete all leads",
                 "desc": "If `True`, delete all leads for the page. Cannot be combined with "
                     "`lead_ids`",

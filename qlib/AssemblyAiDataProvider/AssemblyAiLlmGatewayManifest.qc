@@ -46,7 +46,7 @@ public class AssemblyAiLlmGatewayManifest {
                 "fields": {
                     "model": <RestSchemaFieldOverlayInfo>{"ref_data": "models", "supports_custom_values": True},
                     "transcript_id": <RestSchemaFieldOverlayInfo>{"ref_data": "transcripts", "supports_custom_values": True},
-                    "stream": <RestSchemaFieldOverlayInfo>{"allowed_values": (<AllowedValueInfo>{"value": False, "display_name": "Completed Response"},), "desc": "This action returns a completed response. Use the native client for server-sent events."},
+                    "stream": <RestSchemaFieldOverlayInfo>{"allowed_values": (<AllowedValueInfo>{"value": False, "display_name": "Completed response"},), "desc": "This action returns a completed response. Use the native client for server-sent events."},
                 },
             },
             <RestSchemaActionInfo>{

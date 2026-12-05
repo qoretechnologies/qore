@@ -49,7 +49,7 @@ public class UnbounceFormFieldDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "text", "display_name": "Text",
                         "desc": "Text input field"},
-                    <AllowedValueInfo>{"value": "textarea", "display_name": "Text Area",
+                    <AllowedValueInfo>{"value": "textarea", "display_name": "Text area",
                         "desc": "Multi-line text area"},
                     <AllowedValueInfo>{"value": "checkbox", "display_name": "Checkbox",
                         "desc": "Checkbox field"},

@@ -28,7 +28,7 @@
           "message": "Reaguj na pliki przesłane na serwer FTP; konfiguracja akcji określa, czy zdarzenie zawiera same dane pliku, czy łącze do lokalizacji pliku w lokalnym systemie plików. W każdym przypadku zdarzenie wskazuje, że dane pliku zostały już pobrane i są dostępne lokalnie. Ustaw remote_file_disposition na DELETE lub MOVE, aby po przetworzeniu usunąć plik ze zdalnego katalogu. Przy ustawieniu NONE obowiązuje poniższa zasada. Procedura obsługi zdarzenia musi przenieść plik, zmienić jego nazwę lub go usunąć. W przeciwnym razie plik zostanie ponownie dostarczony przy następnym odpytywaniu."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Maska glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Maska glob do dopasowywania skanowanych plików; zostanie potraktowana jako wyrażenie regularne, jeśli `regex` to `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "Atomowy transfer plików"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Użyj mechanizmu transferu atomowego z `local_dir`, w którym pliki zdalne są najpierw przenoszone do lokalizacji tymczasowej (określonej przez `tempfile_template`), a następnie przenoszone do lokalizacji docelowej po całkowitym przesłaniu.\n\nZapewnia to, że pliki nie zostaną odczytane przed ich pełnym przesłaniem"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "Lokalny katalog"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Lokalny katalog, który zostanie użyty do pobierania plików"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Minimalny wiek skanowania"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Interwał w sekundach między kolejnymi skanowaniami w poszukiwaniu plików"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "Opóźnienie ponowienia po błędzie"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Liczba sekund oczekiwania przed ponownym odpytaniem po błędzie FTP i po odrzuconym pliku; błąd jest rejestrowany na poziomie error, a odpytywanie jest kontynuowane po tym opóźnieniu.\n\nPrzejściowe problemy, takie jak przerwa w sieci lub restart serwera, są częste w przypadku FTP; niska wartość pozwala szybko wznowić działanie po takich problemach, natomiast wysoka wartość zmniejsza obciążenie serwera, który ulega ciągłym awariom.\n\n**UWAGA**: pliki nie są odpytywane w trakcie trwania tego opóźnienia"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Dopasowanie wyrażenia regularnego"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Jeśli `true`, to `mask` jest traktowany jako wyrażenie regularne zamiast wzorca glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "Dyspozycja pliku zdalnego"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Pozostaw plik bez zmian po przetworzeniu; plik musi zostać przeniesiony lub usunięty ręcznie podczas przetwarzania końcowego, w przeciwnym razie pojawi się również w kolejnych skanowaniach"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "Cel przeniesienia pliku zdalnego"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Szablon docelowy dla pliku zdalnego po przetworzeniu; użyj `%s` dla oryginalnej nazwy pliku. Ta opcja jest używana tylko wtedy, gdy `remote_file_disposition` to `MOVE`, w przeciwnym razie jest ignorowana"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Opcje wyrażeń regularnych"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Pole bitowe opcji wyrażeń regularnych (`1` = ignoruj wielkość liter, `2` = traktuj EOL jako zwykły znak); ignorowane, jeśli `regex` to nie `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Sortuj malejąco"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Wartość `name` lub `date` określająca dane używane do sortowania"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "Szablon tymczasowej nazwy pliku"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

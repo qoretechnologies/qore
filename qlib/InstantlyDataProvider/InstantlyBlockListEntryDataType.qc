@@ -36,14 +36,14 @@ public class InstantlyBlockListEntryDataType inherits HashDataType {
                 "desc": "The unique identifier (UUID) of the block list entry",
             },
             "bl_value": {
-                "display_name": "Block List Value",
+                "display_name": "Block list value",
                 "short_desc": "Blocked email/domain",
                 "type": StringType,
                 "desc": "The blocked email address or domain",
                 "required": True,
             },
             "is_domain": {
-                "display_name": "Is Domain",
+                "display_name": "Is domain",
                 "short_desc": "Whether it blocks an entire domain",
                 "type": BoolOrNothingType,
                 "desc": "Indicates whether the entry blocks an entire domain",

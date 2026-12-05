@@ -46,7 +46,7 @@ public class ClickFunnelsFunnelsDataProvider inherits ClickFunnelsDataProviderBa
                 "desc": "Filter by funnel ID for single record lookup",
             },
             "after": <DataProviderOptionInfo>{
-                "display_name": "After Cursor",
+                "display_name": "After cursor",
                 "short_desc": "Pagination cursor",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The cursor value for fetching the next page of results",

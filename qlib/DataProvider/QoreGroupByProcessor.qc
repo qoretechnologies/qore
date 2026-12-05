@@ -88,7 +88,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "group_by": <DataProviderOptionInfo>{
-                "display_name": "Group By Fields",
+                "display_name": "Group by fields",
                 "short_desc": "Field names to group records by",
                 "desc": "A list of field names to group records by; "
                     "records with the same values for these fields are grouped together; "
@@ -98,7 +98,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 "input_field_names": True,
             },
             "aggregates": <DataProviderOptionInfo>{
-                "display_name": "Aggregate Expressions",
+                "display_name": "Aggregate expressions",
                 "short_desc": "Aggregate expressions to compute per group",
                 "desc": "Comma-separated aggregate expressions in the format "
                     "`name=op(field)` or `op(field)`.\n\n"

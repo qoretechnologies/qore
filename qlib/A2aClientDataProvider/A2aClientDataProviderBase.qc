@@ -30,13 +30,13 @@ public class A2aClientDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "a2a": <DataProviderOptionInfo>{
-                "display_name": "A2A Client",
+                "display_name": "A2A client",
                 "short_desc": "The A2A client object",
                 "type": AbstractDataProviderType::get(new Type("A2aClient")),
                 "desc": "The A2A client object to use for API calls",
             },
             "a2aconnection": <DataProviderOptionInfo>{
-                "display_name": "A2A Connection",
+                "display_name": "A2A connection",
                 "short_desc": "The name of the A2A connection",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The name of the A2A connection to use",

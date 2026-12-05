@@ -16,7 +16,7 @@ public class BaseLinkerSetOrderReturnRefundRequestDataType inherits HashDataType
                 "ref_data": "order_returns",
             },
             "order_refund_done": {
-                "display_name": "Refund Amount",
+                "display_name": "Refund amount",
                 "short_desc": "Total amount refunded (return currency)",
                 "type": SoftFloatType,
                 "required": True,
@@ -36,7 +36,7 @@ public class BaseLinkerSetOrderReturnRefundRequestDataType inherits HashDataType
                     "raw epoch number.",
             },
             "refund_comment": {
-                "display_name": "Refund Comment",
+                "display_name": "Refund comment",
                 "short_desc": "Short comment for the refund",
                 "type": SoftStringType,
                 "required": True,
@@ -44,7 +44,7 @@ public class BaseLinkerSetOrderReturnRefundRequestDataType inherits HashDataType
                 "example_value": "Refunded via Stripe",
             },
             "external_refund_id": {
-                "display_name": "External Refund ID",
+                "display_name": "External refund ID",
                 "short_desc": "Identifier assigned by the refund provider",
                 "type": SoftStringOrNothingType,
                 "example_value": "re_3NqZxYJk2aBcD1e0F2gH3iJ4",

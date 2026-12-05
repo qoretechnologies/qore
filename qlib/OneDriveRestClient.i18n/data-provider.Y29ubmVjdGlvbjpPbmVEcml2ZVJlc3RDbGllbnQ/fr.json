@@ -12,15 +12,15 @@
           "message": "Microsoft OneDrive"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOm9yZ2FuaXphdGlvbnM.display_name": {
-          "source": "Organizations (Work/School Only)",
+          "source": "Organizations (work/school only)",
           "message": "Organisations (Work/School Only)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOmNvbW1vbg.display_name": {
-          "source": "Common (All Account Types)",
+          "source": "Common (all account types)",
           "message": "Commun (Tous types de comptes)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.allowed_values.c3RyaW5nOmNvbnN1bWVycw.display_name": {
-          "source": "Consumers (Personal Only)",
+          "source": "Consumers (personal only)",
           "message": "Consommateurs (Personnel uniquement)"
         },
         "connection.T25lRHJpdmVSZXN0Q2xpZW50.scheme.T25lRHJpdmVSZXN0Q29ubmVjdGlvbg.option.dGVuYW50.desc": {

@@ -56,7 +56,7 @@ public class BigCommerceBlogPostDataType inherits HashDataType {
                 "desc": "Array of tag strings for categorization",
             },
             "is_published": {
-                "display_name": "Is Published",
+                "display_name": "Is published",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the blog post is published and visible",
             },
@@ -71,17 +71,17 @@ public class BigCommerceBlogPostDataType inherits HashDataType {
                 "desc": "Author name of the blog post",
             },
             "thumbnail_path": {
-                "display_name": "Thumbnail Path",
+                "display_name": "Thumbnail path",
                 "type": SoftStringOrNothingType,
                 "desc": "Path to the thumbnail image",
             },
             "meta_description": {
-                "display_name": "Meta Description",
+                "display_name": "Meta description",
                 "type": SoftStringOrNothingType,
                 "desc": "SEO meta description",
             },
             "meta_keywords": {
-                "display_name": "Meta Keywords",
+                "display_name": "Meta keywords",
                 "type": SoftStringOrNothingType,
                 "desc": "SEO meta keywords",
             },

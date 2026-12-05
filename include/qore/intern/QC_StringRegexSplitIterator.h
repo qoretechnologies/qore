@@ -123,6 +123,8 @@ private:
     // successful match, future calls pass PCRE2_NO_UTF_CHECK to skip the
     // rescan.  See QoreRegex::extractWithPattern for the same pattern.
     bool utf_validated = false;
+    //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
 };
 
 #endif

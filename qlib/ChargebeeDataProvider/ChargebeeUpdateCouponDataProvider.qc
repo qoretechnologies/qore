@@ -44,13 +44,13 @@ public class ChargebeeUpdateCouponRequestDataType inherits HashDataType {
             },
             "valid_till": {
                 "type": IntOrNothingType,
-                "display_name": "Valid Till",
+                "display_name": "Valid till",
                 "short_desc": "Coupon expiry timestamp",
                 "desc": "The date until which the coupon is valid (Unix timestamp in seconds)",
             },
             "max_redemptions": {
                 "type": IntOrNothingType,
-                "display_name": "Max Redemptions",
+                "display_name": "Max redemptions",
                 "short_desc": "Maximum number of redemptions",
                 "desc": "The maximum number of times the coupon can be redeemed",
             },

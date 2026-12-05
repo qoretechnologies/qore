@@ -31,10 +31,10 @@ for locale, operation, figures in zip(LOCALES, OPERATIONS, FIGURES):
         assert item["source"].count("**") == item["message"].count("**"), (locale, key)
         assert item["source"].count("\n") == item["message"].count("\n"), (locale, key)
         by_source[item["source"]] = item["message"]
-    assert by_source["Get Operation"] == operation, locale
+    assert by_source["Get operation"] == operation, locale
     assert by_source["Figures"] == figures, locale
     # These are prose surrounding a product name, not untranslated product names.
-    for source in ("Azure Blob File List Source", "Azure Blob Storage content", "File list in Azure Blob Storage",
-                   "Read build or copy progress and its typed result", "Base Classifier ID"):
+    for source in ("Azure blob file list source", "Azure Blob Storage content", "File list in Azure Blob Storage",
+                   "Read build or copy progress and its typed result", "Base classifier ID"):
         assert by_source[source] != source, (locale, source)
 print(f"{len(root)} messages x {len(LOCALES)} locales: exact IDs/sources, protected syntax, and translation regressions passed")

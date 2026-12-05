@@ -38,7 +38,7 @@ public class SquareCancelBookingRequestDataType inherits HashDataType {
             },
             "booking_version": {
                 "type": IntOrNothingType,
-                "display_name": "Booking Version",
+                "display_name": "Booking version",
                 "short_desc": "Booking version",
                 "desc": "The current version of the booking (for optimistic concurrency)",
             },

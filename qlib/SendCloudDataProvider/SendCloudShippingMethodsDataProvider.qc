@@ -50,14 +50,14 @@ public class SendCloudShippingMethodsDataProvider inherits SendCloudDataProvider
                 "ref_data": "sender_addresses",
             },
             "to_country": <DataProviderOptionInfo>{
-                "display_name": "To Country",
+                "display_name": "To country",
                 "short_desc": "Destination country filter",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "ISO 3166-1 alpha-2 destination country code; only methods shipping to this country are returned",
                 "ref_data": "countries",
             },
             "service_point_input": <DataProviderOptionInfo>{
-                "display_name": "Service Point Input",
+                "display_name": "Service point input",
                 "short_desc": "Service-point input filter",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter methods by whether a service point is required, optional, or not used",
@@ -77,7 +77,7 @@ public class SendCloudShippingMethodsDataProvider inherits SendCloudDataProvider
                 "desc": "If `True`, only return-capable shipping methods are returned",
             },
             "price_breakdown": <DataProviderOptionInfo>{
-                "display_name": "Price Breakdown",
+                "display_name": "Price breakdown",
                 "short_desc": "Include detailed price breakdown",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, include a detailed pricing breakdown on each method",

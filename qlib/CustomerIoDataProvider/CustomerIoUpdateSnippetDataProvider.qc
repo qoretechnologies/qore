@@ -31,7 +31,7 @@ public class CustomerIoUpdateSnippetRequestDataType inherits HashDataType {
         const Fields = {
             "snippet_name": {
                 "type": StringType,
-                "display_name": "Snippet Name",
+                "display_name": "Snippet name",
                 "short_desc": "The snippet name to update",
                 "desc": "The unique name identifier for the snippet to update",
                 "required": True,

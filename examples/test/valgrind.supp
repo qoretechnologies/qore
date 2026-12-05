@@ -131,3 +131,47 @@
 # created by processCommands(), addresses within one 1.2 KB window, no report outside it) and rerun the test; a report
 # from any other frame or address is a real error.  Evidence (the stack registrations of a reproduced run, the A bits
 # at the stop with vgdb) is in qore#8308.  Upstream valgrind report: see qore#8308 for the link.
+#
+# Cyrus SASL 2.1.28 (libsasl2-2 and libsasl2-modules, Ubuntu's 2.1.28+dfsg1 build, amd64), with valgrind 3.26.0: a
+# process that loads the mongodb module reports "212 (192 direct, 20 indirect) bytes in 1 blocks are definitely lost"
+# (the size depends on the GSS-API mechanisms installed) at exit, although the module calls mongoc_cleanup() when it
+# is deleted (modules/mongodb/src/mongodb-module.cpp).  mongoc_init() calls sasl_client_init(), which loads the GS2
+# plugin (sasl2/libgs2.so); its gs2_client_plug_init() allocates the table of its client mechanisms, and its mech_free,
+# gs2_common_mech_free(), frees only the OID set, so the sasl_client_done() of mongoc_cleanup() leaves the table and
+# its mechanism names behind (the table is reported as definitely lost, the names, which the plugin allocates in
+# other functions of its own, as indirectly lost) and unloads the plugin.  Fixed upstream by cyrusimap/cyrus-sasl#968
+# (bf026182bf, in no release as of 2.1.28); remove these entries when the distributions ship the fix (qore#8556).
+# examples/test/valgrind-repro/sasl2-gs2-plugin/ reproduces it with no Qore code and no libmongoc: run.sh runs
+# init_done.c, which makes only the calls sasl_client_init(NULL) and sasl_client_done(), with the same frames.
+# The plugin is unloaded when valgrind reports the leak, so its frames are named only with --keep-debuginfo=yes (which
+# run_tests.sh gives with the Oracle suppressions).  The second entry matches the Qore runs with or without it: the
+# plugin's frames are obj:* (anonymous in the default run), and the entry is bound to mongoc_init() instead (the frame
+# below sasl_client_init() is libmongoc's init function, which its symbol table does not name), so it covers only the
+# allocations of SASL plugins initialized by mongoc_init(), never Qore's code.  The first entry names the GS2 plugin's
+# frames and covers its leak through any caller with --keep-debuginfo=yes (the reproduction's second run).  Seen in
+# qore/security/network-clients-restricted.qtest (it loads the mongodb module).
+{
+   libsasl2-2.1.28-gs2-client-plugin-table
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/sasl2/libgs2.so*
+   ...
+   fun:gs2_client_plug_init
+   fun:sasl_client_add_plugin
+   obj:*/libsasl2.so*
+   fun:sasl_client_init
+}
+{
+   libsasl2-2.1.28-gs2-client-plugin-table-unloaded-mongoc
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*
+   obj:*
+   ...
+   fun:sasl_client_add_plugin
+   obj:*/libsasl2.so*
+   fun:sasl_client_init
+   obj:*/libmongoc*.so*
+}

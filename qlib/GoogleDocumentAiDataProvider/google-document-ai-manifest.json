@@ -97,7 +97,7 @@
         },
         "processorTypesId": {
           "desc": "Identifier or full resource name for the selected processor type.",
-          "display_name": "Processor Type",
+          "display_name": "Processor type",
           "name": "processor_type",
           "preselected": true,
           "ref_data": "processor-types",
@@ -196,7 +196,7 @@
       "display_name": "Create processor",
       "fields": {
         "displayName": {
-          "display_name": "Display Name",
+          "display_name": "Display name",
           "required": true
         },
         "locationsId": {
@@ -212,7 +212,7 @@
           "preselected": true
         },
         "type": {
-          "display_name": "Processor Type",
+          "display_name": "Processor type",
           "ref_data": "processor-types",
           "required": true,
           "supports_custom_values": true
@@ -353,7 +353,7 @@
           "depends_on": [
             "processor_id"
           ],
-          "display_name": "Default Processor Version",
+          "display_name": "Default processor version",
           "ref_data": "processor-versions",
           "supports_custom_values": true
         },
@@ -393,7 +393,7 @@
     {
       "action": "_process",
       "desc": "Process a document with the default processor version.\n\nProcesses a single document.",
-      "display_name": "Process Document Contract",
+      "display_name": "Process document contract",
       "fields": {
         "locationsId": {
           "desc": "Identifier or full resource name for the selected location.",
@@ -434,7 +434,7 @@
     {
       "action": "_process-version",
       "desc": "Process a document with a selected processor version.\n\nProcesses a single document.",
-      "display_name": "Process Version Contract",
+      "display_name": "Process version contract",
       "fields": {
         "locationsId": {
           "desc": "Identifier or full resource name for the selected location.",
@@ -447,7 +447,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -554,7 +554,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -644,7 +644,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -693,7 +693,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -780,7 +780,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -829,7 +829,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -878,7 +878,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -927,7 +927,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -988,7 +988,7 @@
             "processor_id"
           ],
           "desc": "Identifier or full resource name for the selected processor version id.",
-          "display_name": "Processor Version ID",
+          "display_name": "Processor version ID",
           "name": "processor_version_id",
           "preselected": true,
           "ref_data": "processor-versions",
@@ -1363,7 +1363,7 @@
             "schema_id"
           ],
           "desc": "Identifier or full resource name for the selected schema version id.",
-          "display_name": "Schema Version ID",
+          "display_name": "Schema version ID",
           "name": "schema_version_id",
           "preselected": true,
           "ref_data": "schema-versions",
@@ -1450,7 +1450,7 @@
             "schema_id"
           ],
           "desc": "Identifier or full resource name for the selected schema version id.",
-          "display_name": "Schema Version ID",
+          "display_name": "Schema version ID",
           "name": "schema_version_id",
           "preselected": true,
           "ref_data": "schema-versions",
@@ -1499,7 +1499,7 @@
             "schema_id"
           ],
           "desc": "Identifier or full resource name for the selected schema version id.",
-          "display_name": "Schema Version ID",
+          "display_name": "Schema version ID",
           "name": "schema_version_id",
           "preselected": true,
           "ref_data": "schema-versions",

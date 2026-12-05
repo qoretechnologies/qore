@@ -1106,7 +1106,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return a stream handle ready for submitting requests
 
-        @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired
+        @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired, also when the acquisition would
+        need no wait (an idle pooled connection, or the pinned connection of a session; qore#8559)
     */
     private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
             *reference<bool> expired_before_wait) {
@@ -1133,6 +1134,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         drainPendingAltSvc();
 
         hash<UrlInfo> url_info = parseRequestUrl(url);
+
+        # no attempt starts once the deadline has passed (qore#8559): getConnection() checks it only before a wait, so
+        # an acquisition that needs none (the pinned connection of a session, or an idle pooled connection with a free
+        # stream) would otherwise start a request after the deadline
+        if (deadline) {
+            getAcquireWaitMs(deadline, getPoolKey(url_info), False, \expired_before_wait);
+        }
 
         bool from_pool = False;
         # set if no stream of the connection was reserved: a new connection whose connect failed; its request raises

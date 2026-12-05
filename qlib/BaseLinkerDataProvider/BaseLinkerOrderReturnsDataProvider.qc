@@ -76,13 +76,13 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
                 "ref_data": "order_return_statuses",
             },
             "include_custom_extra_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Custom Extra Fields",
+                "display_name": "Include custom extra fields",
                 "short_desc": "Include custom extra fields",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, custom extra fields are included in the response.",
             },
             "filter_order_return_source": <DataProviderOptionInfo>{
-                "display_name": "Filter Return Source",
+                "display_name": "Filter return source",
                 "short_desc": "Filter by return source channel",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Return records originating from a specific source channel.",
@@ -95,14 +95,14 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
                 ),
             },
             "filter_order_return_source_id": <DataProviderOptionInfo>{
-                "display_name": "Filter Return Source ID",
+                "display_name": "Filter return source ID",
                 "short_desc": "Filter by specific return source ID",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Return records from a specific source instance ID. Requires "
                     "`filter_order_return_source` to be set.",
             },
             "include_connect_data": <DataProviderOptionInfo>{
-                "display_name": "Include Connect Data",
+                "display_name": "Include Connect data",
                 "short_desc": "Include Base Connect / contractor data",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, Base Connect and contractor data is included in "

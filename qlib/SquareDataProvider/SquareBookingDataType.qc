@@ -81,19 +81,19 @@ public class SquareBookingDataType inherits HashDataType {
             },
             "customer_note": {
                 "type": StringOrNothingType,
-                "display_name": "Customer Note",
+                "display_name": "Customer note",
                 "short_desc": "Note from the customer",
                 "desc": "A note provided by the customer for the booking",
             },
             "seller_note": {
                 "type": StringOrNothingType,
-                "display_name": "Seller Note",
+                "display_name": "Seller note",
                 "short_desc": "Note from the seller",
                 "desc": "A note provided by the seller for the booking",
             },
             "appointment_segments": {
                 "type": AutoListOrNothingType,
-                "display_name": "Appointment Segments",
+                "display_name": "Appointment segments",
                 "short_desc": "Service segments in the booking",
                 "desc": "List of appointment segments, each with duration_minutes, "
                     "team_member_id, service_variation_id, service_variation_version, "
@@ -101,7 +101,7 @@ public class SquareBookingDataType inherits HashDataType {
             },
             "transition_time_minutes": {
                 "type": IntOrNothingType,
-                "display_name": "Transition Time",
+                "display_name": "Transition time",
                 "short_desc": "Transition time in minutes",
                 "desc": "The time in minutes between this booking and the next",
             },

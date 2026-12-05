@@ -46,6 +46,11 @@
     in the controller after A's handler returned, taking the controller's lock; the deletion of the controller while
     that thread held the lock raised LOCK-ERROR in the test's thread.  The handling of A's result is held until B's
     dispatch is about to end, and the test waits for A's count to end before it deletes the controller.
+
+    The controller's override of handleRequestResult() takes the after_send holder that the base class gives the
+    deferred handling of a result whose response is delayed (qore#7989), so that the handling of every result goes
+    through it, as a subclass with a method of the same name and another parameter list is another overload, which the
+    base class's calls with the holder do not reach.
 */
 
 %modern
@@ -170,6 +175,8 @@ class ListenerTarget inherits HttpAsyncTarget {
         Queue abort_cancels();
         #! called in each cancel of the preparation of the request on /abortreq
         *code abort_cancel_hook;
+        #! receives the result given to the after_send callback of the response of the request on /delayed
+        Queue delayed_sent();
         #! receives the path of each request whose preparation is canceled
         Queue canceled();
         #! set by the test: the next dispatch context cannot be saved (qore#7011)
@@ -195,11 +202,11 @@ class ListenerTarget inherits HttpAsyncTarget {
         if (info.hdr.path == "/failreq") {
             throw "TEST-ERROR", "the request fails";
         }
-        return d.onHttpRequest(info);
+        return delayResult(info, d.onHttpRequest(info));
     }
 
     *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
-        return d.tryInlineRequest(info);
+        return delayResult(info, d.tryInlineRequest(info));
     }
 
     *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
@@ -214,7 +221,28 @@ class ListenerTarget inherits HttpAsyncTarget {
         } else if (info.hdr.path == "/stopctl") {
             stopctl_listener.push(info.listener);
         }
-        return d.prepareHttpRequest(info);
+        return delayResult(info, d.prepareHttpRequest(info));
+    }
+
+    #! Returns the result; the response of the request on /delayed is delayed, so that the controller handles its
+    #! result again when the delay has passed, with the holder of its after_send callback (qore#7989)
+    /** The response has an after_send callback, so that the holder that the base class passes to the handling after
+        the delay is an object: a call with an argument that is not \c NOTHING in the place of a parameter that a
+        subclass's variant does not have reaches the base class's variant, not the subclass's (a trailing \c NOTHING
+        argument does not select it)
+    */
+    private *hash<HttpRequestResultInfo> delayResult(hash<HttpConnectionInfo> info,
+            *hash<HttpRequestResultInfo> result) {
+        if (result && info.hdr.path == "/delayed") {
+            result.response_delay = 1ms;
+            if (!result.after_send) {
+                Queue q = delayed_sent;
+                result.after_send = sub (bool sent) {
+                    q.push(sent);
+                };
+            }
+        }
+        return result;
     }
 
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
@@ -335,6 +363,8 @@ hashdecl ResultHold {
     Queue held;
     #! the handling of the result goes on when this reaches zero
     Counter go;
+    #! only the handling of a result whose delay has passed waits, not the first handling of a delayed result
+    bool after_delay;
 }
 
 #! A controller that gives the test its handler pool and reports the submission of each task
@@ -396,27 +426,37 @@ class PoolController inherits HttpAsyncSocketIoController {
     #! The handling of the next request result waits until \a go reaches zero; called in the thread of the request
     /** @param held receives the unique hash of the connection when the handling of the result waits
         @param go the handling of the result goes on when this reaches zero
+        @param after_delay only the handling of a result whose delay has passed waits (the handling that the base
+        class makes again with the holder of the result's after_send callback, qore#7989), not the first handling of
+        a delayed result
     */
-    holdNextResult(Queue held, Counter go) {
-        hold_result = <ResultHold>{"held": held, "go": go};
+    holdNextResult(Queue held, Counter go, bool after_delay = False) {
+        hold_result = <ResultHold>{"held": held, "go": go, "after_delay": after_delay};
     }
 
     #! Handles a request's result in the thread of its dispatch, which uses the controller and takes its lock; the
     #! result that holdNextResult() armed waits for the test first (qore#8079)
+    /** The parameters are those of the base class's method, so that the base class's calls reach this one, also the
+        handling of a delayed result with the holder of its after_send callback (qore#7989); the holder is typed as
+        \c object, as its class is private to the module
+    */
     private handleRequestResult(Socket sock, string uh, auto linfo, hash<auto> cx, hash<HttpRequestResultInfo> result,
-            HttpAsyncTarget target) {
+            HttpAsyncTarget target, *object after_send) {
         # a local reference: the controller can be deleted while the result is handled
         Counter handling = handling_results;
         handling.inc();
         on_exit handling.dec();
-        *hash<ResultHold> hold = remove hold_result;
+        # the first handling of a delayed result keeps a hold for the handling after the delay
+        *hash<ResultHold> hold = (hold_result && (!hold_result.after_delay || !exists result.response_delay))
+            ? remove hold_result
+            : NOTHING;
         if (hold) {
             hold.held.push(sock.uniqueHash());
             # the test lets it go on, also when it fails (an on_exit block); the timeout only bounds a broken run, whose
             # assertions fail
             hold.go.waitForZero(HangTimeout);
         }
-        HttpAsyncSocketIoController::handleRequestResult(sock, uh, linfo, cx, result, target);
+        HttpAsyncSocketIoController::handleRequestResult(sock, uh, linfo, cx, result, target, after_send);
     }
 
     private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
@@ -500,6 +540,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             "canceled once", \deletedInAbortCancelTest());
         addTestCase("h1: a failed request whose controller is deleted while its dispatch ends ends its count",
             \deletedWhileFailedTest());
+        addTestCase("h1: the handling of a delayed result after its delay reaches the controller's override",
+            \delayedResultTest());
         addTestCase("h1: a request whose controller is deleted in the save of its dispatch context, which fails, ends "
             "its count", \deletedInFailedSaveTest());
         addTestCase("h2: a queued request that runs after the controller was deleted cancels its preparation",
@@ -1534,5 +1576,42 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readToEnd(s.b), "the connection of request B is closed");
         assertEq(1, srv.lt.abort_cancels.size(), "the preparation of request B is canceled once");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+
+    #! the handling of a delayed result after its delay, which the base class makes with the holder of the result's
+    #! after_send callback (qore#7989), reaches the override of handleRequestResult(): its hold runs
+    delayedResultTest() {
+        StopHandler h();
+        TestServer srv(<HttpServerOptionInfo>{"drain_timeout": LongDrain});
+        on_exit stopServer(srv);
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+
+        Queue held();
+        Counter go(1);
+        # released also when the case fails after the hold was armed
+        on_exit {
+            if (go.getCount()) {
+                go.dec();
+            }
+        }
+        ctl.holdNextResult(held, go, True);
+
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + li.port, HangTimeout);
+        sock.send("GET /delayed HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        # the handling after the delay waits in the override, before the base class sends the response
+        string uh = held.get(HangTimeout);
+        assertEq("delayed", h.handled.get(HangTimeout), "the handler of the request ran");
+        go.dec();
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the delayed request is answered");
+        assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the delayed response is complete");
+        assertEq(True, srv.lt.delayed_sent.get(HangTimeout), "the after_send callback reports the response as sent");
+        assertRegex("^[0-9a-f]+$", uh, "the hold received the connection of the delayed request");
     }
 }
