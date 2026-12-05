@@ -52,6 +52,11 @@ static inline void __cdecl qore_stdio_invalid_parameter(const wchar_t*, const wc
     sandbox manager, or Qore thread state exists. The caller must serialize startup against
     other threads or signal handlers changing descriptors. Calling this again is harmless,
     but cannot identify unrelated files that have already occupied a standard descriptor.
+
+    It replaces a descriptor with dup2(), which is safe only because no other thread runs yet. When a sandbox is
+    activated later, while other threads may create descriptors, qore_refill_standard_descriptors() (lib/QoreFile.cpp)
+    reopens missing standard descriptors instead, without dup2() on a standard descriptor number (qore#8347): do not
+    make that function use this one's approach.
 */
 static inline void qore_ensure_standard_fds() {
 #ifdef _Q_WINDOWS

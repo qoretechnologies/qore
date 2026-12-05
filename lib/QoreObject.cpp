@@ -1251,29 +1251,8 @@ bool qore_shared_object_trace() {
 }
 }
 
-int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del, AutoVLock* vl,
-        DataWatchPendingNote* pending) const {
-    uint8_t gate = write_gate.load(std::memory_order_relaxed);
-    // a member of an object that a data breakpoint watches (qore#5565): the writing thread compares the watches of
-    // the object at its next debugger event, which comes after the store, also when the release of the replaced
-    // value runs code with events; the record for the other Programs is made after the value is stored, when the
-    // lvalue's lock is released or by the caller, so that a comparison that it starts finds the new value; a write
-    // that is refused below is noted too, which can only cause a comparison that finds no change
-    if (gate & WG_WATCHED) {
-        DataWatchPendingNote note = qore_data_watch_note_object_write_pre(obj);
-        if (note.obj) {
-            if (vl) {
-                qore_auto_vlock_ops(vl).addDataWatchNote(note);
-            } else if (pending) {
-                *pending = note;
-            } else {
-                qore_data_watch_publish_object_write(note);
-            }
-        }
-    }
-    if (!(gate & WG_SHARED)) {
-        return 0;
-    }
+QORE_INTERN_ALWAYS_INLINE int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* xsink,
+        bool del) const {
     // only restricted code (qore#7737): code that a trusted (governed) sandbox governs creates shared objects and
     // changes them as trusted code (see qore_caller_creates_shared_objects()); fails closed: true if the governing
     // sandbox cannot be resolved; false under a module initialization barrier for the code that loads library code
@@ -1310,6 +1289,32 @@ int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink*
             theclass->getName());
     }
     return -1;
+}
+
+int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del, AutoVLock* vl,
+        DataWatchPendingNote* pending) const {
+    uint8_t gate = write_gate.load(std::memory_order_relaxed);
+    // a member of an object that a data breakpoint watches (qore#5565): the writing thread compares the watches of
+    // the object at its next debugger event, which comes after the store, also when the release of the replaced
+    // value runs code with events; the record for the other Programs is made after the value is stored, when the
+    // lvalue's lock is released or by the caller, so that a comparison that it starts finds the new value; a write
+    // that is refused below is noted too, which can only cause a comparison that finds no change
+    if (gate & WG_WATCHED) {
+        DataWatchPendingNote note = qore_data_watch_note_object_write_pre(obj);
+        if (note.obj) {
+            if (vl) {
+                qore_auto_vlock_ops(vl).addDataWatchNote(note);
+            } else if (pending) {
+                *pending = note;
+            } else {
+                qore_data_watch_publish_object_write(note);
+            }
+        }
+    }
+    if (!(gate & WG_SHARED)) {
+        return 0;
+    }
+    return checkSharedRuleIntern(mem, xsink, del);
 }
 
 int qore_object_private::checkOpenSharedUpdateScope(const QoreProgram* scope_pgm, bool native,
@@ -2379,12 +2384,12 @@ QoreValue qore_object_private::takeMemberValue(QoreHashNode* odata, const char* 
         : odata->priv->takeKeyValueIfExists(key, this, exists);
 }
 
-QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key, bool check_access,
-        bool for_delete, bool* exists, bool keep_system_object) {
+QORE_INTERN_ALWAYS_INLINE QoreValue qore_object_private::takeMemberImpl(ExceptionSink* xsink, const char* key,
+        bool check_access, bool for_delete, bool* exists, bool keep_system_object, AutoVLock* dw_vl) {
     const qore_class_private* cls = qore_class_private::get(*theclass);
     if (cls->member_write_gate && !cls->members.find(key)) {
         // a member of a shared object held in external storage cannot be removed by sandboxed code (qore#6843)
-        if (checkSharedChange(key, xsink)) {
+        if (checkSharedChange(key, xsink, false, dw_vl)) {
             return QoreValue();
         }
         QoreValue value = cls->evalMemberWriteGate(obj, key, QoreValue(),
@@ -2415,6 +2420,16 @@ QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key,
         return takeMemberStoreIntern(xsink, key, keep_system_object, for_delete, exists, cls, member_class_ctx,
             declared);
     }
+    // the removal for an lvalue that released the object's lock: its AutoVLock makes the record, after the operation,
+    // once for all the members removed (qore#5565)
+    if (dw_vl) {
+        // a member of a shared object cannot be removed by sandboxed code (qore#6843)
+        if (checkSharedChangeIntern(key, xsink, false, dw_vl, nullptr)) {
+            return QoreValue();
+        }
+        return takeMemberStoreIntern(xsink, key, keep_system_object, for_delete, exists, cls, member_class_ctx,
+            declared);
+    }
     // the record of the removal of a member of an object that a data breakpoint watches for the other Programs is
     // made when this function returns, after the member is removed and the object's lock is released (qore#5565); a
     // member held in external storage, whose accessors run code before then, cannot be watched
@@ -2431,6 +2446,16 @@ QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key,
         return QoreValue();
     }
     return takeMemberStoreIntern(xsink, key, keep_system_object, for_delete, exists, cls, member_class_ctx, declared);
+}
+
+QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key, bool check_access,
+        bool for_delete, bool* exists, bool keep_system_object) {
+    return takeMemberImpl(xsink, key, check_access, for_delete, exists, keep_system_object, nullptr);
+}
+
+QoreValue qore_object_private::takeMemberForLValue(ExceptionSink* xsink, const char* key, bool for_delete,
+        bool* exists, AutoVLock& vl) {
+    return takeMemberImpl(xsink, key, true, for_delete, exists, false, &vl);
 }
 
 QORE_INTERN_ALWAYS_INLINE QoreValue qore_object_private::takeMemberStoreIntern(ExceptionSink* xsink, const char* key,
@@ -2509,7 +2534,9 @@ QoreValue qore_object_private::takeMember(LValueHelper& lvh, const char* key, bo
         if (*lvh.vl.xsink) {
             return QoreValue();
         }
-        return takeMember(lvh.vl.xsink, key, true, for_delete, exists);
+        // the lvalue's AutoVLock, which finishForCallback() kept, makes the record of the removal of a member of a
+        // watched object after the operation, as it does for the write of the member that holds the object (qore#5565)
+        return takeMemberForLValue(lvh.vl.xsink, key, for_delete, exists, lvh.vl);
     }
     const qore_class_private* cls = qore_class_private::get(*theclass);
     if (cls->member_write_gate && !cls->members.find(key)) {
@@ -2613,7 +2640,10 @@ void qore_object_private::takeExternalMembers(QoreLValueGeneric& rv, LValueHelpe
             return;
         }
         bool exists = false;
-        ValueHolder value(takeMember(lvh.vl.xsink, key.c_str(), true, for_delete, &exists), lvh.vl.xsink);
+        // the record of the removal for the other Programs is made by the lvalue's AutoVLock, which
+        // finishForCallback() kept and which holds that of takeMembers(), once after all members are removed
+        // (qore#5565)
+        ValueHolder value(takeMemberForLValue(lvh.vl.xsink, key.c_str(), for_delete, &exists, lvh.vl), lvh.vl.xsink);
         object_scan.objectRemoved(*this, needs_scan(*value));
         // Keep even overwritten duplicate-key results until the target scan has finished.
         object_scan.saveTemp(value->refSelf());
@@ -3037,8 +3067,12 @@ int qore_object_private::checkSandboxedMemberWrite(const char* mem, const qore_c
     }
     // a shared object: the shared-object rule (qore#6843) answers first, as for a deletion, then the owner rule
     // (qore#6842); the write is refused either way.  The paths that decide the owner rule before they take the
-    // object's lock (SW_DENIED: merges and the removal of a slice) check the shared-object rule before it
-    if (checkSharedChange(mem, xsink)) {
+    // object's lock (SW_DENIED: merges and the removal of a slice) check the shared-object rule before it.  Only the
+    // rule is checked: the write is not noted for the data breakpoints of the debugger (qore#5565), as the write paths
+    // note it themselves, and their records for the other Programs are made after the values are stored; a record made
+    // here would come before the stores of a merge that this member's refusal ends part-way, or of a merge whose check
+    // of the members that can bind references (mergeBindReferences(), mergeMayBindReference()) runs this before it
+    if ((write_gate.load(std::memory_order_relaxed) & WG_SHARED) && checkSharedRuleIntern(mem, xsink, false)) {
         return -1;
     }
     raiseSandboxedMemberWriteError(mem, class_ctx, xsink);

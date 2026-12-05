@@ -173,8 +173,15 @@ was destroyed.
   waits for: an lvalue's write registers it in its `AutoVLock`, whose destructor makes it after the lock is released
   (`qore_data_watch_publish_object_write()`), after the release of the replaced values; a merge does the same with its
   lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns, and
-  `setValueIntern()` after its store; a refused write and the deletion of the object note the write and make the
-  record at once.  With no memory to keep the record in the `AutoVLock`, it is made at once, before the store: a
+  `setValueIntern()` after its store.  The removal of members by an lvalue that holds the object's own lock (the object
+  is a member of itself), which releases that lock first (`LValueHelper::finishForCallback()`, which keeps the
+  lvalue's records) and then takes the members one at a time (`takeMemberForLValue()`), registers the removals in the
+  lvalue's `AutoVLock` as well, which makes one record after all of them.  A write refused by the shared-object rule
+  and the deletion of the object note the write and make the record at once; a write refused by the sandboxed write
+  rule (`checkSandboxedMemberWrite()`) is not noted there, as its check also runs before the stores of a merge (the
+  check of the members that can bind references, and a merge that the refusal of a later member ends part-way), whose
+  own note makes the record after them.  With no memory to keep the record in the `AutoVLock`, it is made at once,
+  before the store: a
   comparison that it starts can find the old value, and the change is reported with the record that the writing thread
   makes at its next event (see below), or, for a writer that cannot be stopped, only with a later write.  A
   write whose gate test ran before the watch set the bit, and that stores the value after the snapshot was taken, is

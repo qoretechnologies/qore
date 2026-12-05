@@ -3181,34 +3181,65 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
             return nullptr;
         }
     }
-#if PARQUET_VERSION_MAJOR >= 24
-    // Arrow 24 replaced the output-parameter overloads with Result-returning
-    // reads.  Keep the older API below for distribution SDKs predating it.
-    auto table_result = [&]() -> arrow::Result<std::shared_ptr<arrow::Table>> {
-        if (read_by_row_group && has_read_columns) {
-            return reader->ReadRowGroups(row_groups_to_read, column_indices);
-        } else if (read_by_row_group) {
-            return reader->ReadRowGroups(row_groups_to_read);
-        } else if (has_read_columns) {
-            return reader->ReadTable(column_indices);
+    // Apache Arrow <= 19.0.0 (for example 18.1.0) fails when no row group is read
+    // because parquet::arrow::LeafReader::LoadBatch() unconditionally fetches
+    // column_chunk_metadata() for row_group_index_, which starts at -1 until a
+    // chunk is loaded (Arrow 19.0.1+ only fetches it when num_target_row_groups == 1;
+    // qore#8500).  Build an empty table directly from the reader's schema whenever
+    // no row groups are selected (or the file has 0 row groups); column projection
+    // and reordering still run below.
+    if ((read_by_row_group && row_groups_to_read.empty()) || reader->num_row_groups() == 0) {
+        std::shared_ptr<arrow::Schema> schema;
+        if (has_read_columns && read_columns.empty()) {
+            // qoreParquetReorderTopLevelColumns() returns the table unchanged when
+            // names is empty, so passing the full schema would return all columns
+            // instead of 0 columns for an explicit columns: () projection.
+            schema = arrow::schema({});
+            status = arrow::Status::OK();
+        } else {
+            status = reader->GetSchema(&schema);
         }
-        return reader->ReadTable();
-    }();
-    status = table_result.status();
-    if (table_result.ok()) {
-        table = std::move(table_result).ValueOrDie();
-    }
-#else
-    if (read_by_row_group && has_read_columns) {
-        status = reader->ReadRowGroups(row_groups_to_read, column_indices, &table);
-    } else if (read_by_row_group) {
-        status = reader->ReadRowGroups(row_groups_to_read, &table);
-    } else if (has_read_columns) {
-        status = reader->ReadTable(column_indices, &table);
+        if (status.ok()) {
+            if (!schema) {
+                status = arrow::Status::IOError("Parquet reader returned null schema");
+            } else {
+                auto empty_result = arrow::Table::MakeEmpty(schema, pool);
+                status = empty_result.status();
+                if (empty_result.ok()) {
+                    table = std::move(empty_result).ValueOrDie();
+                }
+            }
+        }
     } else {
-        status = reader->ReadTable(&table);
-    }
+#if PARQUET_VERSION_MAJOR >= 24
+        // Arrow 24 replaced the output-parameter overloads with Result-returning
+        // reads.  Keep the older API below for distribution SDKs predating it.
+        auto table_result = [&]() -> arrow::Result<std::shared_ptr<arrow::Table>> {
+            if (read_by_row_group && has_read_columns) {
+                return reader->ReadRowGroups(row_groups_to_read, column_indices);
+            } else if (read_by_row_group) {
+                return reader->ReadRowGroups(row_groups_to_read);
+            } else if (has_read_columns) {
+                return reader->ReadTable(column_indices);
+            }
+            return reader->ReadTable();
+        }();
+        status = table_result.status();
+        if (table_result.ok()) {
+            table = std::move(table_result).ValueOrDie();
+        }
+#else
+        if (read_by_row_group && has_read_columns) {
+            status = reader->ReadRowGroups(row_groups_to_read, column_indices, &table);
+        } else if (read_by_row_group) {
+            status = reader->ReadRowGroups(row_groups_to_read, &table);
+        } else if (has_read_columns) {
+            status = reader->ReadTable(column_indices, &table);
+        } else {
+            status = reader->ReadTable(&table);
+        }
 #endif
+    }
     if (!status.ok()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "error reading Parquet table from '%s': %s", path.c_str(),

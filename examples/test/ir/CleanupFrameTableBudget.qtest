@@ -479,9 +479,11 @@ for (int pass = 0; pass < 2; ++pass) {
             }
             assertEq("budget", stats.many.kept, mode + " many inline");
             # a budget of 0 puts no limit on the inline sequences: the function with many exits releases its
-            # temporaries inline too
+            # temporaries inline too (with no PHI operand budget of the exits either, which would leave most of
+            # them to the calls, qore#8143)
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
-                "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=0 " + InlineEnv), getNames());
+                "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=0 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 " + InlineEnv),
+                getNames());
             assertFalse(stats.many.table, mode + " many no budget");
             foreach string f in (gated) {
                 assertFalse(stats{f}.table, mode + " " + f + " no budget");
