@@ -8671,7 +8671,7 @@ static QORE_INTERN_ALWAYS_INLINE bool tryExecuteInterpreterInlineIRMethod(Direct
 
 //! Returns true if a call through an object of class \a cls can use the method that a call site cached
 /** As the lookup of the method (qore_class_private::getMethodForEval()): the class is held by the Program that owns
-    it, or has no source Program and neither has released it nor lost the namespace that declared it
+    it, or has no source Program, still has the namespace that declared it and has not been released
     (qore_class_private::runtimeObjectCallOwnerLive()), and the teardown of its source Program has not closed it
     (qore_class_private::source_closed); otherwise the generic path decides the call (qore#8466).  The class's flag is
     read, not the Program, which another thread can release meanwhile
