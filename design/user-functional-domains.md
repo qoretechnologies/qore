@@ -135,12 +135,20 @@ rest (class domain, builtins) is checked as before.
   when the caller gives its code to the module to call, directly and on a thread of the module.
 - **Object creation by name is relieved like `new`** (qore#8643): `create_object()`, `create_object_args()`, every
   by-name or deferred `new` and reflection's `Class::newObject()`/`newObjectArgs()` check the class's domain in
-  `qore_class_private::runtimeCheckInstantiateClassByName()` (and `QoreReflectionCaller::allowsClassDomain()`) against
+  `qore_class_private::runtimeCheckInstantiateClassByName()` (and `QoreReflectionCaller::allowsDomain()`, which
+  `allowsClassDomain()` calls first) against
   the current Program's runtime options, which are the sandboxed caller's in module code; the module's declared
   domains are lifted from them while the module call override is the module's Program
   (`qore_relieve_running_module_code_declared_domains()`, also used for the creator options of call references), so
-  module code creates the objects of its own and of builtin classes of its declared domains as `new` does.  A module
-  without the declaration and the caller's own creation stay refused.  A binary module must give `QoreClass` its
+  module code creates the objects of its own and of builtin classes of its declared domains as `new` does, also on
+  the threads that it starts.  A module without the declaration, a module loaded by its path, and the caller's own
+  creation stay refused, also through a reference to `create_object()` or `Class::newObject()` that the caller gives
+  to the module, which runs in the caller's Program.  A reference to `create_object()` that the module creates and
+  hands to its caller keeps the relief, as every reference that module code creates does: it creates any class of the
+  declared domains whose name resolves in the module's Program, so a module should not hand one out.  A reflection
+  call (`Function::call()`) of `create_object()` from module code is refused for a sandboxed caller:
+  `QoreReflectionCallCheckHelper` replaces the module call override with the caller's restrictions, without the
+  module Program (fails closed; qore#8656).  A binary module must give `QoreClass` its
   namespace path in the full `::Ns::Class` form: the AOT image records a builtin parent by that path (qore#8648).
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an

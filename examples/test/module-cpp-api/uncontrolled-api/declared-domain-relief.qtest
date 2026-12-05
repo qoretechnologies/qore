@@ -36,7 +36,11 @@
     (qore#8643).  The reflection module's equivalents (Class::newObject(), Class::newObjectArgs() and the read of a
     member with NormalMember::getValue()) are decided the same way.  The relief covers builtin code only: the
     module's own code that declares the domain is still refused for a restricted caller when the module's code
-    reaches it with create_object(), Class::newObject() or Function::call() (qore#6337).
+    reaches it with create_object(), Class::newObject() or Function::call() (qore#6337).  Object creation on a thread
+    that the module code starts is relieved as well; the caller's own references to object creation (a reference to
+    create_object() or to Class::newObject()) that module code calls, and a module loaded by its path, which is not
+    library code, are refused.  A module's create_object() called with reflection's Function::call() is refused for a
+    sandboxed caller (it fails closed, qore#8656).
 
     Each case runs the same script with the source module and with the module AOT-compiled with \c -O0 and \c -O3, in
     the default execution mode and in every execution mode, with and without a SandboxManager, and expects the same
@@ -96,6 +100,11 @@ caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrict
 own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged(...)'; functional domain: EXTERNAL_INFO
+thread_create_own: 1
+refl_call_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -135,6 +144,11 @@ caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrict
 own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain: EXTERNAL_INFO
+thread_create_own: 1
+refl_call_create: 1
+bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
+caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -184,6 +198,11 @@ caller_refl_member: 1
 own_tagged_create: Tagged
 own_tagged_refl_create: Tagged
 own_tagged_refl_call: 1
+thread_create_own: 1
+refl_call_create: 1
+bypath_create: 1
+caller_newobject_ref_to_mod_call: 1
+caller_create_ref_to_mod_call: 1
 ";
     }
 
@@ -306,6 +325,12 @@ public auto sub call_given(code r) {
     return r();
 }
 
+# calls a caller-supplied reference with a class name inside module code (must not relieve caller's restrictions;
+# qore#8643)
+public auto sub call_given_class(code r, string cls) {
+    return r(cls).field;
+}
+
 # returns a caller-supplied reference unchanged (must not relieve caller's restrictions)
 public code sub bounce_given(code r) {
     return r;
@@ -406,6 +431,27 @@ public auto sub own_tagged_refl_create() {
 public auto sub own_tagged_refl_call() {
     return Function::forName(\"InfoRelief::tagged\").call();
 }
+
+# create_object() of the module's own class of the declared domain on a thread that the module code starts
+# (qore#8643)
+public auto sub thread_create_own() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(create_object(\"InfoRelief::OwnProbe\").field);
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get();
+}
+
+# create_object() called with a reflection Function::call() in the module code (qore#8643): the reflection call
+# replaces the override of the module call with the caller's restrictions, so for a sandboxed caller the creation is
+# not relieved and is refused (it fails closed, qore#8656)
+public auto sub refl_call_create() {
+    return Function::forName(\"Qore::create_object\").call(\"InfoRelief::OwnProbe\").field;
+}
 }
 ";
     }
@@ -476,6 +522,7 @@ public ProcGetOpt sub make_getopt() {
     #! a module loaded by path (not library code, so its domains header does not relieve caller restrictions)
     private string byPathModuleCode() {
         return "%modern
+%requires uncontrolledprobe
 
 module ByPathRelief {
     version = \"1.0\";
@@ -488,6 +535,11 @@ module ByPathRelief {
 public namespace ByPathRelief {
 public code sub return_fn_ref() {
     return get_call_reference(\"Qore::getuid\");
+}
+
+# create_object() of the builtin class of the declared domain in a module that is not library code (qore#8643)
+public auto sub create_builtin() {
+    return create_object(\"UncontrolledProbe::InfoFieldProbe\").field;
 }
 }
 ";
@@ -598,6 +650,18 @@ auto sub caller_refl_member() {
 auto sub own_tagged_create() { return InfoRelief::own_tagged_create(); }
 auto sub own_tagged_refl_create() { return InfoRelief::own_tagged_refl_create(); }
 auto sub own_tagged_refl_call() { return InfoRelief::own_tagged_refl_call(); }
+auto sub thread_create_own() { return InfoRelief::thread_create_own(); }
+auto sub refl_call_create() { return InfoRelief::refl_call_create(); }
+auto sub bypath_create() { return ByPathRelief::create_builtin(); }
+# the caller's own references to object creation that module code calls are checked against the caller's restrictions
+# (qore#8643)
+auto sub caller_newobject_ref_to_mod_call() {
+    Class c = Class::forName(\"InfoRelief::OwnProbe\");
+    return InfoRelief::call_given(\\c.newObject()).field;
+}
+auto sub caller_create_ref_to_mod_call() {
+    return InfoRelief::call_given_class(\\create_object(), \"InfoRelief::OwnProbe\");
+}
 ", bypath_dir);
     }
 
@@ -641,7 +705,9 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"caller_obj_method_ref\", \"caller_member\", \"create_own\", \"create_builtin\", \"create_own_args\",
         \"new_own\", \"nodom_create\", \"caller_create_own\", \"refl_create_own\", \"refl_create_builtin\",
         \"refl_member\", \"nodom_refl_create\", \"caller_refl_create\", \"caller_refl_member\",
-        \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\")) {
+        \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\", \"thread_create_own\",
+        \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
+        \"caller_create_ref_to_mod_call\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {

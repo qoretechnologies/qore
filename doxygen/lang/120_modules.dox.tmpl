@@ -1725,7 +1725,9 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       module's code creates, whether called by the module or by any other code), and may create the objects of the
       classes of the declared domains by name (@ref Qore::create_object() "create_object()",
       @ref Qore::create_object_args() "create_object_args()" or the reflection module's
-      <tt>Class::newObject()</tt>) as with \c new, for a sandboxed caller too; the same
+      <tt>Class::newObject()</tt>) as with \c new (a call reference to
+      @ref Qore::create_object() "create_object()" that the module's code creates keeps this for any code that calls
+      it, so a module should not give one to its callers), for a sandboxed caller too; the same
       calls that the caller's code makes are checked against the caller's restrictions, also when the caller gives its
       code (a call reference or a closure) to the module to call.  The module's own functions and methods that declare
       a domain are checked against the code that calls the module when they are entered: code restricted from the domain
