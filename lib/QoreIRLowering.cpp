@@ -1832,6 +1832,38 @@ bool QoreIRLowering::tryEmitFusedBranchIfLtLocalInt(const QoreValue& cond,
     return true;
 }
 
+void QoreIRLowering::startStackStats() {
+#ifdef HAVE_CHECK_STACK_POS
+    stack_stats_start = stack_stats_deepest = get_stack_pos();
+#endif
+}
+
+void QoreIRLowering::recordStackStats() {
+#ifdef HAVE_CHECK_STACK_POS
+    size_t pos = get_stack_pos();
+#ifdef STACK_DIRECTION_DOWN
+    if (pos < stack_stats_deepest) {
+        stack_stats_deepest = pos;
+    }
+#else
+    if (pos > stack_stats_deepest) {
+        stack_stats_deepest = pos;
+    }
+#endif
+#endif
+}
+
+size_t QoreIRLowering::getStackStatsUse() const {
+    if (!stack_stats_start) {
+        return 0;
+    }
+#ifdef STACK_DIRECTION_DOWN
+    return stack_stats_start - stack_stats_deepest;
+#else
+    return stack_stats_deepest - stack_stats_start;
+#endif
+}
+
 bool QoreIRLowering::stackReserveReached(std::string& error) {
     // Lowering recurses with the nesting of the code, and a thread's stack can be smaller than the nesting the parser
     // accepts requires; lowering stops while enough stack remains for the next steps, and the function runs on the
@@ -2093,6 +2125,2716 @@ static bool qore_ir_foreach_elides_implicit_element(const ForEachStatement* fore
     return !foreach_stmt->readsImplicitElement() && !QORE_ENV_IS_SET("QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT");
 }
 
+bool QoreIRLowering::lowerReturnStatement(const ReturnStatement* ret_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = ret_stmt;
+    // the handlers that the block cleanups of the return lower inline run with its value, which a return in one
+    // of them replaces (see pending_return, #5992); restored on every way out
+    PendingReturnScope pending_return_restore(*this);
+    // the hand-over of a return in a try statement of a handler body (see emitHandlerReturn()) is the state of
+    // this return only: the cleanups of the return can lower an inline handler with a return of its own, whose
+    // lowering would otherwise replace it (#6074); restored on every way out
+    struct HandoverTryRestore {
+        QoreIRLowering& l;
+        bool active;
+        QoreIRValue value;
+        HandoverTryRestore(QoreIRLowering& l) : l(l), active(l.handover_try_active), value(l.handover_try_value) {
+            l.handover_try_active = false;
+        }
+        ~HandoverTryRestore() {
+            l.handover_try_active = active;
+            l.handover_try_value = value;
+        }
+    } handover_try_restore(*this);
+    QoreValue expr = ret_stmt->getExpression();
+    if (!expr || expr.isNothing()) {
+        // a return without a value in a handler replaces the value of the return that the handler runs after with
+        // no value, releasing it at once (#5992)
+        releaseReplacedReturn(stmt->loc);
+        pending_return_restore.set(QoreIRValue());
+        // in a handler run out of line, the return replaces the return value of the function that the handler
+        // runs for with no value (#6074)
+        if (handler_body) {
+            emitHandlerReturn(QoreIRValue(), stmt->loc);
+        }
+        return lowerReturnWithoutValue(error);
+    }
+    // Evaluate the return expression BEFORE firing on_exit handlers.
+    // In AST mode, ReturnStatement::execImpl evaluates the expression first,
+    // then the enclosing StatementBlock fires on_block_exit handlers after
+    // the statement loop breaks on RC_RETURN.  The return expression may
+    // reference resources (files, connections) that on_exit handlers clean up,
+    // so we must preserve this ordering in the IR path.
+    // The temporaries of the expression live until the end of the return statement, which ends before the
+    // on_exit handlers run and the local variables are destroyed, as in the AST interpreter; they are released
+    // after the value is checked against the return type, which the statement does first.  When nothing that
+    // can observe the order runs between the statement and the Return - no handler, no local variable that can
+    // hold an object - the Return releases them, so the body keeps the plain form that the callee summaries of
+    // compiled code recognize
+    // A variable that can hold a weak reference - the variable of a foreach loop, or one assigned with := or @= -
+    // is read with a strong reference of its own, which is a temporary of the statement as well: it is released
+    // with the others, before the variable is destroyed when the statement leaves its block.
+    // A value read from a variable or a member is a temporary too, whose release a handler that runs before the
+    // Return observes when it changes what the value was read from: the temporary would keep the value that
+    // the handler replaces until the Return (qore#6003).
+    // A value read from a local variable that the cleanups of the return release, and that can be or hold an
+    // object, is a temporary that the release of the variable observes when something released after the
+    // variable can see the order: it would keep the variable's object until the Return, after the locals
+    // declared before it (qore#6309).  The temps are released by the statement's temp scope, whose DiscardTempsKeep
+    // the summaries of compiled code recognize (a release of each value on its own does not keep that form)
+    bool ret_temp_scope = builder.getExceptionTempScopeId()
+        && ((((expressionMayCreateIntermediateCallTemp(expr) || expressionReadsWeakCapableLocal(expr)
+                    || expressionReadsReleasedObjectLocal(expr))
+                && returnCleanupObservesError(qore_ir_get_returned_local(expr)))
+            || (expressionMayCreateIntermediateContainerTemp(expr) && returnRunsHandlers())));
+    // a return in a handler that replaces the value of the return that the handler runs after releases it also
+    // when its expression or the check of its value raises an exception, as the AST interpreter releases it at
+    // the end of the return statement (ReturnStatement::execImpl()): the exception goes through a block that
+    // releases it on the way to the target of the statement (#5992).
+    // The block is made in the temp scope of the expression, so that the replaced value is released before
+    // the temporaries of the expression, as in the AST interpreter, where they are released with the
+    // statement's.
+    // The scope's mark is fused with the mark of the statement's scope, which the statement lowering emits just
+    // before (a PushTempMarkPair): the IR interpreter then dispatches one instruction for the two (qore#6444)
+    if (ret_temp_scope) {
+        builder.createNestedPushTempMark(nullptr);
+    }
+    QoreIRBasicBlock* replaced_release_block = replacesPendingReturn() ? createBlock("return.replaced.release")
+        : nullptr;
+    QoreIRBasicBlock* replaced_saved_target = getCurrentExceptionTarget();
+    QoreIRBasicBlock* replaced_saved_guard_target = guard_exception_target_override;
+    if (replaced_release_block) {
+        exception_stack.push_back(replaced_release_block);
+        if (guard_exception_target_override) {
+            guard_exception_target_override = replaced_release_block;
+        }
+    }
+    auto finish_replaced_release = [&]() {
+        if (!replaced_release_block) {
+            return;
+        }
+        exception_stack.pop_back();
+        guard_exception_target_override = replaced_saved_guard_target;
+        QoreIRBasicBlock* after_block = builder.getBlock();
+        builder.getFunction()->moveBlockToEnd(replaced_release_block);
+        builder.setBlock(replaced_release_block);
+        releaseReplacedReturn(stmt->loc);
+        if (replaced_saved_target) {
+            builder.createCheckException(stmt->loc)->exception_target = replaced_saved_target;
+            builder.createBranch(replaced_saved_target, stmt->loc);
+        } else {
+            builder.createRethrow(nullptr, stmt->loc)->synthetic = true;
+        }
+        builder.setBlock(after_block);
+        replaced_release_block = nullptr;
+    };
+    QoreIRValue lowered = lowerExpression(expr, error);
+    if (!lowered.isValid() || blockHasTerminator(builder.getBlock())) {
+        finish_replaced_release();
+        if (ret_temp_scope) {
+            builder.abandonTempScope();
+        }
+        return lowered.isValid();
+    }
+    // the value is checked against the declared return type in the return statement, as the AST interpreter
+    // checks it (ReturnStatement::execImpl()): when the statement leaves something whose behaviour depends on
+    // the error, the check is made before it leaves its blocks, so the handler of an enclosing try block catches
+    // the error and the on_error handlers of the blocks run; otherwise nothing runs between the statement and
+    // the Return, which checks the value for no value, and the caller checks its type.  qore_ir_optimize()
+    // removes the checks whose value facts prove the value is accepted as it is.  A return type with type
+    // parameters is checked by the caller, which knows the arguments that instantiate it.
+    const QoreTypeInfo* return_type = builder.getFunction()->return_type_info;
+    bool check_return = QoreTypeInfo::hasType(return_type) && return_type != anyTypeInfo
+        && !qore_type_contains_type_parameter(return_type)
+        && returnCleanupObservesError(qore_ir_get_returned_local(expr));
+    // a value that the return type rejects is the value of the return that the exception interrupts, which the
+    // AST interpreter releases after the locals of the blocks that the exception leaves: a value that is not a
+    // temp of the statement can be borrowed from one of them - a local variable's value - so the return takes its
+    // reference before the check, not after it, and native code keeps it in its cleanup slot until then (#5996)
+    bool ref_before_check = check_return && !ret_temp_scope;
+    // the value that the reference of the return is taken to, which a return in a handler that replaces this one
+    // releases with it (see pending_return_base, #5992)
+    QoreIRValue ret_base = lowered;
+    if (ref_before_check) {
+        lowered = builder.createRefSelf(lowered, stmt->loc)->result;
+    }
+    if (check_return) {
+        builder.createCheckReturnValue(lowered, return_type, getCurrentExceptionTarget(), stmt->loc);
+    }
+    // a return in a handler replaces the value of the return that the handler runs after, which is released
+    // once the new value is checked, before the temporaries of the statement, as the AST interpreter releases it
+    // at the end of the return statement (#5992)
+    releaseReplacedReturn(stmt->loc);
+    finish_replaced_release();
+    // in a handler run out of line, the value replaces the return value of the function that the handler runs
+    // for when the statement executes, before the handler's own handlers run, as the AST interpreter's handler
+    // has a reference to it (#6074)
+    if (handler_body) {
+        emitHandlerReturn(lowered, stmt->loc);
+    }
+    if (ret_temp_scope) {
+        QoreIRInstruction* keep = builder.createDiscardTempsKeep(lowered, stmt->loc);
+        if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+            keep->exception_target = handler;
+        }
+        lowered = keep->result;
+        ret_base = lowered;
+    }
+    bool cleanup_before_return = catch_cleanup_depth > 0;
+    if (!cleanup_before_return) {
+        for (const auto& entry : cleanup_stack) {
+            if (entry.type == BlockCleanupEntry::Scope
+                    || entry.type == BlockCleanupEntry::Lvars
+                    || entry.type == BlockCleanupEntry::CatchVar
+                    || entry.type == BlockCleanupEntry::RefForeachRecord
+                    || entry.type == BlockCleanupEntry::RefForeach
+                    || entry.type == BlockCleanupEntry::ForeachSource
+                    || entry.type == BlockCleanupEntry::Context) {
+                cleanup_before_return = true;
+                break;
+            }
+        }
+    }
+    if (cleanup_before_return && !ref_before_check) {
+        lowered = builder.createRefSelf(lowered, stmt->loc)->result;
+    }
+    // Emit block cleanups for all active scopes (fires on_exit handlers,
+    // clears lvar values, and writes back any enclosing ref foreach list with
+    // its unvisited elements unchanged); the catch blocks that the return leaves are closed in their places
+    // among them, so the handlers of the blocks enclosing a catch block run after it is closed (qore#6017)
+    pending_return_restore.set(lowered, ret_base);
+    if (handover_try_active) {
+        // the value that the outermost try statement of the handler hands over when it ends (see emitHandlerReturn())
+        handover_try_value = lowered;
+    }
+    if (!emitBlockCleanups(0, error, false, CF_FILL_REMAINING | CF_CATCH_SCOPES | CF_RETURN_WALK)) {
+        return false;
+    }
+    // handlers run out of line past the inline cap in the cleanups can have handed a value over that replaces the
+    // value of the return (see QoreIRScopeExitInstruction::hand_over_return, #6137): the return gives that value,
+    // of a type that the parser did not check, and releases its own value, as the value that the handler's return
+    // replaced
+    bool handed_over = pending_return_handed_over && !blockHasTerminator(builder.getBlock());
+    // the value of the return before the TakeHandedOverReturn, which an exception in the cleanups interrupts
+    // (#6762)
+    QoreIRValue given = lowered;
+    if (handed_over) {
+        QoreIRValue taken = builder.createTakeHandedOverReturn(lowered, stmt->loc)->result;
+        builder.createReleaseOwnedTemp(lowered, stmt->loc);
+        if (ret_base.isValid() && ret_base.id != lowered.id) {
+            builder.createReleaseOwnedTemp(ret_base, stmt->loc);
+        }
+        lowered = taken;
+    }
+    // the Return is emitted even when a handler that the cleanups lowered inline ended the block (a throw or a
+    // thread_exit in it): it is unreachable then, but its value is defined before the cleanups, and it records the
+    // value of the return that the exception interrupts for the IR interpreter (its return slot) and for the try
+    // statements that can catch the exception (try_return_value_stack, qore#5941); emitBlockCleanups() lowers
+    // nothing after such a handler (#6030)
+    QoreIRReturnInstruction* ret = builder.createReturn(lowered);
+    // every try statement that the return leaves can catch an exception that interrupts it (qore#5941), the
+    // value given to the TakeHandedOverReturn too, which is the value of the return until it runs (#6762)
+    for (std::vector<uint32_t>& try_returns : try_return_value_stack) {
+        try_returns.push_back(lowered.id);
+        if (given.id != lowered.id) {
+            try_returns.push_back(given.id);
+        }
+    }
+    // record the parse-time type of the returned expression: the declared type of a member or otherwise the
+    // type recorded for the expression; ParseNode::getTypeInfo() is not used generally, since some nodes (such as
+    // method calls) resolve their types with parse-time APIs that are not available when lowering
+    if (handed_over) {
+        // the value can be one that a handler handed over (see above)
+        ret->value_parse_type = nullptr;
+    } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(expr.getInternalNode())) {
+        ret->value_parse_type = self_ref->getMemberTypeInfo();
+    } else if (!expr.hasNode()) {
+        ret->value_parse_type = expr.getFullTypeInfo();
+    } else {
+        ret->value_parse_type = getExprTypeInfo(expr);
+    }
+    return true;
+}
+
+bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& error) {
+    // The locals declared in the condition (if (*T v = ...)) belong to the if statement: AST mode instantiates
+    // them for the statement and releases them when it ends (IfStatement::execImpl()), on every way out of it.
+    // They are released here at the end of the statement, by the block cleanups of a break, continue or return
+    // that leaves one of its branches, and on the way of an exception out of it to an enclosing catch.
+    const LVList* if_lvars = if_stmt->getLVList();
+    if (if_lvars && !if_lvars->size()) {
+        if_lvars = nullptr;
+    }
+    // a condition that is a boolean constant of the parse (ex: if (Option::HAVE_LIBRARY_DEBUGGING)) takes one
+    // branch only, as in the AST interpreter: the other is not lowered, so that its locals, temporaries and values
+    // cost the function nothing, also in the analyses made before the optimizer removes unreachable blocks, such
+    // as the classification of the locals (qore#8129); its locals are not the function's either (see
+    // collectStatementLocals())
+    {
+        const StatementBlock* taken;
+        if (if_stmt->getConstantBranch(taken)) {
+            return !taken || lowerStatementBlock(taken, error);
+        }
+    }
+    QoreIRBasicBlock* if_lvar_exception_cleanup_block = nullptr;
+    QoreIRBasicBlock* if_saved_exception_target = nullptr;
+    if (if_lvars) {
+        BlockCleanupEntry lvars_entry;
+        lvars_entry.type = BlockCleanupEntry::Lvars;
+        lvars_entry.lvars = if_lvars;
+        lvars_entry.loc = if_stmt->loc;
+        pushBlockCleanup(lvars_entry);
+        // a closure-use local has to be on the closure stack before the condition can capture it
+        for (unsigned i = 0; i < if_lvars->size(); ++i) {
+            if (if_lvars->lv[i]->closureUse()) {
+                builder.createInstantiateLocal(if_lvars->lv[i], if_stmt->loc);
+            }
+        }
+        if ((if_saved_exception_target = getCurrentExceptionTarget())) {
+            if_lvar_exception_cleanup_block = createBlock("if.lvars.exception.cleanup");
+            if (!if_lvar_exception_cleanup_block) {
+                cleanup_stack.pop_back();
+                error = "IR builder failed to create the exception cleanup block of an if statement's locals";
+                return false;
+            }
+            // a catch block in the branches whose statement raises is left at the cleanup (qore#6472)
+            pushExceptionAnchor(if_lvar_exception_cleanup_block);
+        }
+    }
+    // pops the compile-time state pushed for the condition's locals on a lowering failure
+    auto abandon_if_lvars = [&]() {
+        if (if_lvar_exception_cleanup_block) {
+            popExceptionAnchor();
+        }
+        if (if_lvars) {
+            cleanup_stack.pop_back();
+        }
+    };
+    // Match AST-mode condition lifetime: temporaries created while
+    // evaluating the condition must be released before either branch body
+    // mutates state.  Otherwise a condition such as `if (!h{k})` can keep
+    // `h` referenced while the then-block assigns `h{k}`, forcing COW of
+    // the whole hash on every insertion.
+    bool condition_needs_cleanup = expressionMayCreateNodeTemp(if_stmt->getCond());
+    if (condition_needs_cleanup) {
+        builder.createPushTempMark(if_stmt->loc);
+    }
+    QoreIRValue cond = lowerConditionValue(if_stmt->getCond(), error);
+    if (!cond.isValid()) {
+        abandon_if_lvars();
+        return false;
+    }
+    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(if_stmt->getCond())
+        ? cond
+        : builder.createUnaryOp(QoreIROpcode::ToBool, cond, if_stmt->loc)->result;
+    if (condition_needs_cleanup) {
+        createDiscardTemps(if_stmt->loc);
+    }
+    QoreIRBasicBlock* then_block = createBlock("if.then");
+    QoreIRBasicBlock* merge_block = createBlock("if.merge");
+    QoreIRBasicBlock* else_block = if_stmt->getElseCode() ? createBlock("if.else") : merge_block;
+    if (!then_block || !merge_block || !else_block) {
+        abandon_if_lvars();
+        error = "IR builder failed to create blocks for if";
+        return false;
+    }
+    builder.createBranchIf(cond_bool, then_block, else_block);
+
+    builder.setBlock(then_block);
+    if (!lowerStatementBlock(if_stmt->getIfCode(), error)) {
+        abandon_if_lvars();
+        return false;
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(merge_block);
+    }
+
+    if (if_stmt->getElseCode()) {
+        builder.setBlock(else_block);
+        if (!lowerStatementBlock(if_stmt->getElseCode(), error)) {
+            abandon_if_lvars();
+            return false;
+        }
+        if (!blockHasTerminator(builder.getBlock())) {
+            builder.createBranch(merge_block);
+        }
+    }
+
+    // Move merge_block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the then/else body lowering.
+    builder.getFunction()->moveBlockToEnd(merge_block);
+    builder.setBlock(merge_block);
+    if (if_lvars) {
+        if (if_lvar_exception_cleanup_block) {
+            popExceptionAnchor();
+        }
+        // released in reverse order, after the branch's own locals, as in AST mode
+        for (int i = static_cast<int>(if_lvars->size()) - 1; i >= 0; --i) {
+            auto* ui = builder.createUninstantiateLocal(if_lvars->lv[i], if_stmt->loc);
+            // in a loop body the statement runs again in the next iteration, as a block's locals do
+            ui->is_block_exit = (loop_depth == 0);
+        }
+        auto* check_inst = builder.createCheckException(if_stmt->loc);
+        check_inst->exception_target = getCurrentExceptionTarget();
+        cleanup_stack.pop_back();
+        if (if_lvar_exception_cleanup_block) {
+            // an exception out of the statement releases its locals before it reaches the enclosing target
+            QoreIRBasicBlock* after_block = builder.getBlock();
+            builder.getFunction()->moveBlockToEnd(if_lvar_exception_cleanup_block);
+            builder.setBlock(if_lvar_exception_cleanup_block);
+            // a catch block in the branches whose statement raised the exception is left first (qore#6472)
+            emitAnchorCatchLeave(if_lvar_exception_cleanup_block, if_stmt->loc);
+            for (int i = static_cast<int>(if_lvars->size()) - 1; i >= 0; --i) {
+                auto* ui = builder.createUninstantiateLocal(if_lvars->lv[i], if_stmt->loc);
+                ui->is_block_exit = true;
+            }
+            auto* ex_check = builder.createCheckException(if_stmt->loc);
+            ex_check->exception_target = if_saved_exception_target;
+            builder.createBranch(if_saved_exception_target, if_stmt->loc);
+            builder.setBlock(after_block);
+        }
+    }
+    return true;
+}
+
+bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = do_stmt;
+    QoreIRBasicBlock* body_block = createBlock("do.body");
+    QoreIRBasicBlock* cond_block = createBlock("do.cond");
+    QoreIRBasicBlock* latch_block = createBlock("do.latch");
+    QoreIRBasicBlock* exit_block = createBlock("do.exit");
+    if (!body_block || !cond_block || !latch_block || !exit_block) {
+        error = "IR builder failed to create blocks for do-while";
+        return false;
+    }
+    // Mark condition block as loop header for OSR detection
+    cond_block->is_loop_header = true;
+    // the statement checks for cancellation at the start of every iteration, before the body, as in the AST
+    // interpreter: on the branch that enters the loop and on the branch from the latch, which the condition
+    // takes for the next iteration, as only unconditional branches enter a block with loop_cancel
+    body_block->loop_cancel = QoreIRLoopCancel::DoWhile;
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(body_block);
+        setLoopCheckpointExceptionTarget(br, body_block);
+    }
+
+    builder.setBlock(body_block);
+    pushFlowTarget({exit_block, cond_block, false, cleanup_stack.size(), QoreIRValue()});
+    ++loop_depth;
+    if (!lowerStatementBlock(do_stmt->getCode(), error)) {
+        --loop_depth;
+        flow_stack.pop_back();
+        return false;
+    }
+    --loop_depth;
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(cond_block);
+        setLoopCheckpointExceptionTarget(br, cond_block);
+    }
+    flow_stack.pop_back();
+
+    builder.setBlock(cond_block);
+    // Bracket the condition with PushTempMark/DiscardTemps — see the
+    // WhileStatement case below for the rationale (per-iteration node
+    // temps from weak-ref LoadLocal in the condition must not persist).
+    bool condition_needs_cleanup = expressionMayCreateNodeTemp(do_stmt->getCond());
+    if (condition_needs_cleanup) {
+        builder.createPushTempMark(stmt->loc);
+    }
+    QoreIRValue cond = lowerConditionValue(do_stmt->getCond(), error);
+    if (!cond.isValid()) {
+        return false;
+    }
+    // Convert node values to scalar bool so the branch operand survives DiscardTemps.
+    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(do_stmt->getCond())
+        ? cond
+        : builder.createUnaryOp(QoreIROpcode::ToBool, cond, stmt->loc)->result;
+    if (condition_needs_cleanup) {
+        createDiscardTemps(stmt->loc);
+    }
+    builder.createBranchIf(cond_bool, latch_block, exit_block);
+    builder.setBlock(latch_block);
+    {
+        auto* br = builder.createBranch(body_block);
+        setLoopCheckpointExceptionTarget(br, body_block);
+    }
+
+    // Move exit_block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the do-while body lowering.
+    builder.getFunction()->moveBlockToEnd(exit_block);
+    builder.setBlock(exit_block);
+
+    // Emit UninstantiateLocal for DoWhileStatement loop variables in reverse order
+    if (const LVList* loop_lvars = do_stmt->getLVList()) {
+        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
+        }
+    }
+
+    return true;
+}
+
+bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = while_stmt;
+    QoreIRBasicBlock* cond_block = createBlock("while.cond");
+    QoreIRBasicBlock* body_block = createBlock("while.body");
+    QoreIRBasicBlock* exit_block = createBlock("while.exit");
+    if (!cond_block || !body_block || !exit_block) {
+        error = "IR builder failed to create blocks for while";
+        return false;
+    }
+    // Mark condition block as loop header for OSR detection
+    cond_block->is_loop_header = true;
+    // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
+    cond_block->loop_cancel = QoreIRLoopCancel::While;
+    QoreIRLoopInvariantHoists invariant_hoists;
+    if (!blockHasTerminator(builder.getBlock())) {
+        invariant_hoists = qoreIrHoistLoopInvariantValues(*this, builder, while_stmt->getCond(),
+            while_stmt->getCode(), QoreValue(), while_stmt->loc, error);
+        if (!error.empty()) {
+            return false;
+        }
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(cond_block);
+        setLoopCheckpointExceptionTarget(br, cond_block);
+    }
+    bool pushed_invariant_list_sizes = !invariant_hoists.list_sizes.empty();
+    bool pushed_invariant_values = !invariant_hoists.values.empty();
+    if (pushed_invariant_list_sizes) {
+        loop_invariant_list_sizes.push_back(std::move(invariant_hoists.list_sizes));
+    }
+    if (pushed_invariant_values) {
+        loop_invariant_values.push_back(std::move(invariant_hoists.values));
+    }
+    auto pop_invariant_hoists = [&]() {
+        if (pushed_invariant_values) {
+            loop_invariant_values.pop_back();
+        }
+        if (pushed_invariant_list_sizes) {
+            loop_invariant_list_sizes.pop_back();
+        }
+    };
+
+    builder.setBlock(cond_block);
+    // Bracket the condition with PushTempMark/DiscardTemps so per-iteration
+    // node temps (e.g., LoadLocal of a weak-ref local in the condition) get
+    // cleaned up every iteration: the condition is a statement of its own, as
+    // in the AST interpreter (qore_eval_condition(), QoreStatementTempScope).
+    // Without this, condition temps accumulate in the cleanup vector across
+    // iterations and any refSelf'd node values hold the object alive
+    // indefinitely (thread-object.qtest transparent thread pattern: worker
+    // loops on `self.stop` where self holds a weak ref; each iteration's
+    // LoadLocal refSelfs the unwrapped object, preventing the strong ref
+    // from dropping to zero when the outer scope releases its ref).
+    //
+    // The cond value may itself be a node (e.g. `while (data)` where data
+    // is a string — BranchIf calls getAsBool() on whatever type), so we
+    // convert to a scalar bool BEFORE DiscardTemps to prevent the cond
+    // value from being dropped.  The ToBool result is a scalar not in the
+    // cleanup vector, so it survives DiscardTemps.
+    // Try fused BranchIfLtLocalInt for int local < int local conditions
+    if (!tryEmitFusedBranchIfLtLocalInt(while_stmt->getCond(), body_block, exit_block)) {
+        bool condition_needs_cleanup = expressionMayCreateNodeTemp(while_stmt->getCond());
+        if (condition_needs_cleanup) {
+            builder.createPushTempMark(while_stmt->loc);
+        }
+        QoreIRValue cond = lowerConditionValue(while_stmt->getCond(), error);
+        if (!cond.isValid()) {
+            pop_invariant_hoists();
+            return false;
+        }
+        // Convert node values to scalar bool so the branch operand survives DiscardTemps.
+        QoreIRValue cond_bool = !condition_needs_cleanup
+                || conditionValueSurvivesDiscardTemps(while_stmt->getCond())
+            ? cond
+            : builder.createUnaryOp(QoreIROpcode::ToBool, cond, while_stmt->loc)->result;
+        if (condition_needs_cleanup) {
+            createDiscardTemps(while_stmt->loc);
+        }
+        builder.createBranchIf(cond_bool, body_block, exit_block);
+    }
+    // Fused path: int comparisons don't create node temps, no cleanup needed.
+
+    builder.setBlock(body_block);
+    pushFlowTarget({exit_block, cond_block, false, cleanup_stack.size(), QoreIRValue()});
+    ++loop_depth;
+    if (!lowerStatementBlock(while_stmt->getCode(), error)) {
+        --loop_depth;
+        flow_stack.pop_back();
+        pop_invariant_hoists();
+        return false;
+    }
+    --loop_depth;
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(cond_block);
+        setLoopCheckpointExceptionTarget(br, cond_block);
+    }
+    flow_stack.pop_back();
+
+    // Move exit_block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the while body lowering.
+    builder.getFunction()->moveBlockToEnd(exit_block);
+    builder.setBlock(exit_block);
+
+    // Emit UninstantiateLocal for WhileStatement loop variables in reverse order
+    if (const LVList* loop_lvars = while_stmt->getLVList()) {
+        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
+        }
+    }
+    pop_invariant_hoists();
+
+    return true;
+}
+
+bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = for_stmt;
+    QoreIRBasicBlock* cond_block = createBlock("for.cond");
+    QoreIRBasicBlock* body_block = createBlock("for.body");
+    QoreIRBasicBlock* iter_block = createBlock("for.iter");
+    QoreIRBasicBlock* exit_block = createBlock("for.exit");
+    if (!cond_block || !body_block || !iter_block || !exit_block) {
+        error = "IR builder failed to create blocks for for";
+        return false;
+    }
+    // Mark condition block as loop header for OSR detection
+    cond_block->is_loop_header = true;
+    // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
+    cond_block->loop_cancel = QoreIRLoopCancel::For;
+    // The locals declared in the statement's initializer live until the loop ends.  When one can hold an object,
+    // whose destructor can raise an exception, they get the cleanups of a block's locals: a return from the body
+    // releases them through emitBlockCleanups() (a break or a continue does not: the flow target is pushed above
+    // their entry), an exception out of the loop releases them in their own cleanup block before it reaches the
+    // enclosing target, and the exception that their release at the loop's end raises goes to the enclosing
+    // target (qore#6084)
+    const LVList* for_lvars = for_stmt->getLVList();
+    bool for_lvars_cleanup = false;
+    if (for_lvars) {
+        for (unsigned i = 0; i < for_lvars->size(); ++i) {
+            if (qore_ir_type_may_hold_object(for_lvars->lv[i]->getTypeInfo())) {
+                for_lvars_cleanup = true;
+                break;
+            }
+        }
+    }
+    QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
+    QoreIRBasicBlock* for_saved_exception_target = nullptr;
+    // pops the compile-time state pushed for the locals unless the lowering of the statement has completed
+    struct ForLvarsState {
+        QoreIRLowering& lowering;
+        bool entry = false;
+        bool handler = false;
+        ~ForLvarsState() {
+            pop();
+        }
+        void pop() {
+            if (handler) {
+                lowering.exception_stack.pop_back();
+                handler = false;
+            }
+            if (entry) {
+                lowering.cleanup_stack.pop_back();
+                entry = false;
+            }
+        }
+    } for_lvars_state{*this};
+    if (for_lvars_cleanup) {
+        BlockCleanupEntry lvars_entry;
+        lvars_entry.type = BlockCleanupEntry::Lvars;
+        lvars_entry.lvars = for_lvars;
+        lvars_entry.loc = for_stmt->loc;
+        pushBlockCleanup(lvars_entry);
+        for_lvars_state.entry = true;
+        if ((for_saved_exception_target = getCurrentExceptionTarget())) {
+            for_lvar_exception_cleanup_block = createBlock("for.lvars.exception.cleanup");
+            if (!for_lvar_exception_cleanup_block) {
+                error = "IR builder failed to create the exception cleanup block of a for statement's locals";
+                return false;
+            }
+            exception_stack.push_back(for_lvar_exception_cleanup_block);
+            for_lvars_state.handler = true;
+        }
+    }
+    QoreValue init = for_stmt->getAssignment();
+    if (init && !init.isNothing()) {
+        // the value of the initializer is not used: it and its temps are released before the loop runs, as in
+        // the AST, so that they cannot make a container that the loop changes shared (see
+        // design/lvalue-loads-in-ir.md); a statement without a temp scope is not given one, as for
+        // lowerExpressionInTempScope()
+        bool init_scope = builder.getExceptionTempScopeId() && expressionMayCreateNodeTemp(init);
+        if (init_scope) {
+            builder.createPushTempMark(nullptr);
+        }
+        QoreIRValue lowered = lowerExpression(init, error);
+        if (!lowered.isValid() || blockHasTerminator(builder.getBlock())) {
+            if (init_scope) {
+                builder.abandonTempScope();
+            }
+            if (!lowered.isValid()) {
+                return false;
+            }
+        } else if (init_scope) {
+            createDiscardTemps(stmt->loc);
+        }
+    }
+    QoreValue cond_expr = for_stmt->getCond();
+    QoreValue iter_expr = for_stmt->getIterator();
+    QoreIRLoopInvariantHoists invariant_hoists;
+    if (!blockHasTerminator(builder.getBlock())) {
+        invariant_hoists = qoreIrHoistLoopInvariantValues(*this, builder, cond_expr,
+            for_stmt->getCode(), iter_expr, for_stmt->loc, error);
+        if (!error.empty()) {
+            return false;
+        }
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(cond_block);
+        setLoopCheckpointExceptionTarget(br, cond_block);
+    }
+    bool pushed_invariant_list_sizes = !invariant_hoists.list_sizes.empty();
+    bool pushed_invariant_values = !invariant_hoists.values.empty();
+    if (pushed_invariant_list_sizes) {
+        loop_invariant_list_sizes.push_back(std::move(invariant_hoists.list_sizes));
+    }
+    if (pushed_invariant_values) {
+        loop_invariant_values.push_back(std::move(invariant_hoists.values));
+    }
+    auto pop_invariant_hoists = [&]() {
+        if (pushed_invariant_values) {
+            loop_invariant_values.pop_back();
+        }
+        if (pushed_invariant_list_sizes) {
+            loop_invariant_list_sizes.pop_back();
+        }
+    };
+
+    builder.setBlock(cond_block);
+    // Try fused BranchIfLtLocalInt for int local < int local conditions
+    if (cond_expr && !cond_expr.isNothing()
+            && tryEmitFusedBranchIfLtLocalInt(cond_expr, body_block, exit_block)) {
+        // Fused condition+branch emitted — no node temps, no cleanup needed.
+    } else {
+        // Bracket the condition with PushTempMark/DiscardTemps — see the
+        // WhileStatement case above for the rationale (per-iteration node
+        // temps from weak-ref LoadLocal in the condition must not persist).
+        bool condition_needs_cleanup = cond_expr && !cond_expr.isNothing()
+            && expressionMayCreateNodeTemp(cond_expr);
+        if (condition_needs_cleanup) {
+            builder.createPushTempMark(stmt->loc);
+        }
+        QoreIRValue cond_value;
+        if (!cond_expr || cond_expr.isNothing()) {
+            cond_value = builder.createConstBool(true)->result;
+        } else {
+            cond_value = lowerConditionValue(cond_expr, error);
+            if (!cond_value.isValid()) {
+                pop_invariant_hoists();
+                return false;
+            }
+        }
+        // Convert node values to scalar bool so the branch operand survives DiscardTemps.
+        QoreIRValue cond_bool = (!condition_needs_cleanup
+                || !cond_expr || cond_expr.isNothing() || conditionValueSurvivesDiscardTemps(cond_expr))
+            ? cond_value
+            : builder.createUnaryOp(QoreIROpcode::ToBool, cond_value, stmt->loc)->result;
+        if (condition_needs_cleanup) {
+            createDiscardTemps(stmt->loc);
+        }
+        builder.createBranchIf(cond_bool, body_block, exit_block);
+    }
+
+    builder.setBlock(body_block);
+    pushFlowTarget({exit_block, iter_block, false, cleanup_stack.size(), QoreIRValue()});
+    ++loop_depth;
+    if (!lowerStatementBlock(for_stmt->getCode(), error)) {
+        --loop_depth;
+        flow_stack.pop_back();
+        pop_invariant_hoists();
+        return false;
+    }
+    --loop_depth;
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(iter_block);
+    }
+    flow_stack.pop_back();
+
+    builder.setBlock(iter_block);
+    if (iter_expr && !iter_expr.isNothing()) {
+        // the value of the iterator is not used: it and its temps are released before the condition runs again,
+        // as in the AST, where the iterator is a statement of its own, as the initializer is
+        bool iter_scope = builder.getExceptionTempScopeId() && expressionMayCreateNodeTemp(iter_expr);
+        if (iter_scope) {
+            builder.createPushTempMark(nullptr);
+        }
+        QoreIRValue lowered = lowerExpression(iter_expr, error);
+        if (!lowered.isValid()) {
+            if (iter_scope) {
+                builder.abandonTempScope();
+            }
+            pop_invariant_hoists();
+            return false;
+        }
+        if (iter_scope) {
+            if (blockHasTerminator(builder.getBlock())) {
+                builder.abandonTempScope();
+            } else {
+                createDiscardTemps(stmt->loc);
+            }
+        }
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        auto* br = builder.createBranch(cond_block);
+        setLoopCheckpointExceptionTarget(br, cond_block);
+    }
+
+    // Move exit_block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the for body lowering.
+    builder.getFunction()->moveBlockToEnd(exit_block);
+    builder.setBlock(exit_block);
+
+    // Emit UninstantiateLocal for ForStatement loop variables in reverse order
+    // (reverse order ensures destructors are called in LIFO order like in AST mode)
+    // The loop variables are declared in the for statement's initialization (e.g., "int j = 2")
+    // and must be cleaned up after the loop exits.
+    for_lvars_state.pop();
+    if (for_lvars) {
+        for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
+        }
+    }
+    if (for_lvars_cleanup) {
+        // a destructor's exception goes to the enclosing target (qore#6084)
+        if (QoreIRBasicBlock* target = getCurrentExceptionTarget()) {
+            builder.createCheckException(stmt->loc)->exception_target = target;
+        }
+        if (for_lvar_exception_cleanup_block) {
+            // an exception out of the loop releases the locals before it reaches the enclosing target
+            QoreIRBasicBlock* after_block = builder.getBlock();
+            builder.getFunction()->moveBlockToEnd(for_lvar_exception_cleanup_block);
+            builder.setBlock(for_lvar_exception_cleanup_block);
+            for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
+                auto* ui = builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
+                ui->is_block_exit = true;
+            }
+            builder.createCheckException(stmt->loc)->exception_target = for_saved_exception_target;
+            builder.createBranch(for_saved_exception_target, stmt->loc);
+            builder.setBlock(after_block);
+        }
+    }
+    pop_invariant_hoists();
+
+    return true;
+}
+
+bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = foreach_stmt;
+    // Reference iteration (foreach x in \list): natively compile with try/catch
+    // wrapping for exception safety.  The runtime helpers manage the opaque
+    // RefForeachState (init, get entry, record modified value, finalize/cleanup).
+    if (foreach_stmt->isRef()) {
+        // Phase 0: Initialize ref foreach state from ParseReferenceNode
+        QoreValue list_expr = foreach_stmt->getList();
+        auto* init_inst = builder.createRefForeachInit(list_expr, stmt->loc);
+        if (!exception_stack.empty()) {
+            init_inst->exception_target = exception_stack.back();
+        }
+        QoreIRValue state = init_inst->result;
+
+        // Check state != 0 (init failed → exception already set, skip loop)
+        QoreIRBasicBlock* check_size_block = createBlock("ref_foreach.check_size");
+        QoreIRBasicBlock* merge_block = createBlock("ref_foreach.merge");
+        if (!check_size_block || !merge_block) {
+            error = "IR builder failed to create blocks for ref foreach";
+            return false;
+        }
+        QoreIRValue zero = builder.createConstInt(0, stmt->loc)->result;
+        QoreIRValue state_ok = builder.createBinaryOp(QoreIROpcode::NeInt,
+            state, zero, stmt->loc)->result;
+        builder.createBranchIf(state_ok, check_size_block, merge_block);
+
+        // Phase 1: Check iteration count > 0
+        builder.setBlock(check_size_block);
+        QoreIRValue size = builder.createRefForeachSize(state, stmt->loc)->result;
+        QoreIRBasicBlock* cleanup_empty_block = createBlock("ref_foreach.cleanup_empty");
+        QoreIRBasicBlock* try_entry_block = createBlock("ref_foreach.try_entry");
+        if (!cleanup_empty_block || !try_entry_block) {
+            error = "IR builder failed to create blocks for ref foreach";
+            return false;
+        }
+        QoreIRValue size_gt_0 = builder.createBinaryOp(QoreIROpcode::GtInt,
+            size, zero, stmt->loc)->result;
+        builder.createBranchIf(size_gt_0, try_entry_block, cleanup_empty_block);
+
+        // Empty case: cleanup without write-back
+        builder.setBlock(cleanup_empty_block);
+        builder.createRefForeachCleanup(state, stmt->loc);
+        builder.createBranch(merge_block);
+
+        // Phase 2: Try/catch wrapped loop
+        builder.setBlock(try_entry_block);
+
+        // Push RefForeach entry to cleanup stack (for return path finalize)
+        BlockCleanupEntry ref_foreach_entry;
+        ref_foreach_entry.type = BlockCleanupEntry::RefForeach;
+        ref_foreach_entry.ref_foreach_state = state;
+        ref_foreach_entry.ref_foreach_exception_target = getCurrentExceptionTarget();
+        ref_foreach_entry.loc = stmt->loc;
+        pushBlockCleanup(ref_foreach_entry);
+
+        // Set up try scope for exception safety
+        uint32_t try_scope_id = ++scope_counter;
+        scope_stack.push_back(try_scope_id);
+        {
+            BlockCleanupEntry scope_entry;
+            scope_entry.type = BlockCleanupEntry::Scope;
+            scope_entry.scope_id = try_scope_id;
+            // Try-level scope registers no handlers itself; anchor
+            // handler_start to the current block_handlers size so
+            // emitBlockCleanups() on return unwinding doesn't re-inline
+            // enclosing-block handlers (see identical guard in the
+            // TryStatement lowering path).
+            scope_entry.handler_start = block_handlers.size();
+            pushBlockCleanup(scope_entry);
+        }
+        builder.createScopeEnter(try_scope_id);
+
+        // Create loop structure blocks
+        QoreIRBasicBlock* preheader_block = createBlock("ref_foreach.preheader");
+        QoreIRBasicBlock* header_block = createBlock("ref_foreach.header");
+        QoreIRBasicBlock* body_block = createBlock("ref_foreach.body");
+        QoreIRBasicBlock* latch_block = createBlock("ref_foreach.latch");
+        QoreIRBasicBlock* break_handler_block = createBlock("ref_foreach.break_handler");
+        QoreIRBasicBlock* exit_normal_block = createBlock("ref_foreach.exit_normal");
+        QoreIRBasicBlock* catch_block = createBlock("ref_foreach.catch");
+        if (!preheader_block || !header_block || !body_block || !latch_block
+                || !break_handler_block || !exit_normal_block || !catch_block) {
+            error = "IR builder failed to create blocks for ref foreach loop";
+            scope_stack.pop_back();
+            cleanup_stack.pop_back();  // Scope
+            cleanup_stack.pop_back();  // RefForeach
+            return false;
+        }
+        header_block->is_loop_header = true;
+        // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
+        header_block->loop_cancel = QoreIRLoopCancel::Foreach;
+
+        // Preheader: initialize index counter
+        builder.createBranch(preheader_block, stmt->loc);
+        builder.setBlock(preheader_block);
+        QoreIRValue init_index = builder.createConstInt(0, stmt->loc)->result;
+        {
+            auto* br = builder.createBranch(header_block, stmt->loc);
+            setLoopCheckpointExceptionTarget(br, header_block, catch_block);
+        }
+
+        // Header: PHI for index, compare with size
+        builder.setBlock(header_block);
+        auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
+        QoreIRValue index_val = index_phi->result;
+        QoreIRValue cmp_val = builder.createBinaryOp(QoreIROpcode::LtInt,
+            index_val, size, stmt->loc)->result;
+        builder.createBranchIf(cmp_val, body_block, exit_normal_block);
+
+        // Body: get entry, assign to loop var, push $#, execute body
+        builder.setBlock(body_block);
+
+        // Push exception handler for body instructions
+        QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
+        guard_exception_target_override = catch_block;
+        // a catch block in the body whose statement raises is left at the catch block (qore#6472)
+        pushExceptionAnchor(catch_block);
+        size_t try_scope_depth = scope_stack.size() - 1;  // depth before try scope
+        exception_scope_depth_stack.push_back(try_scope_depth);
+
+        // Get entry and assign to loop variable
+        auto* get_entry_inst = builder.createRefForeachGetEntry(state, index_val, stmt->loc);
+        get_entry_inst->exception_target = catch_block;
+        QoreIRValue entry_val = get_entry_inst->result;
+
+        QoreValue var_expr = foreach_stmt->getVar();
+        // the loop variable is assigned through its lvalue path, with the exception target of the body.  The AST
+        // interpreter assigns it each element as it is, so that an element that is a weak reference makes the
+        // variable a weak reference, which does not keep the target alive while the body runs; a store in
+        // AssignmentMode::Element does the same, as for a foreach over a list (qore#6633)
+        AssignmentMode ref_element_mode = AssignmentMode::Normal;
+        const VarRefNode* ref_var_node = nullptr;
+        const QoreTypeInfo* ref_var_type = nullptr;
+        if (var_expr && !var_expr.isNothing()) {
+            ref_var_node = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
+            ref_var_type = ref_var_node ? getVarRefTypeInfo(ref_var_node) : nullptr;
+            if (ref_var_node && qore_ir_type_may_hold_weak_reference(ref_var_type)) {
+                ref_element_mode = AssignmentMode::Element;
+                if (ref_var_node->getType() == VT_LOCAL && ref_var_node->ref.id) {
+                    foreach_element_locals.insert(ref_var_node->ref.id);
+                }
+            }
+        }
+        // a simple variable is stored as the variable of a foreach over a list is, which native code reads as a
+        // variable that can hold a weak reference; any other lvalue is assigned through its lvalue path
+        if (ref_element_mode == AssignmentMode::Element && ref_var_node
+                && ref_var_node->getType() != VT_IMMEDIATE && !QoreTypeInfo::isReference(ref_var_type)) {
+            if (!storeVarRef(ref_var_node, entry_val, error, "foreach assignment", nullptr, nullptr,
+                    ref_element_mode)) {
+                return false;
+            }
+        } else if (var_expr && !var_expr.isNothing()
+                && !tryEmitLValuePathOp(QoreIROpcode::LValuePathAssign, var_expr, &entry_val, stmt->loc,
+                    error, ref_element_mode).isValid()) {
+            if (error.empty()) {
+                error = "unsupported foreach variable for native lowering";
+            }
+            return false;
+        }
+
+        // Push implicit element ($#) for the current iteration; an exception that leaves the function from the
+        // body restores it as for a value foreach (qore#7379; see below)
+        QoreIRInstruction* push_element = builder.createPushImplicitElement(index_val, stmt->loc);
+        push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::AfterHandlers;
+        QoreIRValue old_element = push_element->result;
+
+        // Push RefForeachRecord entry to cleanup stack (for return path record)
+        BlockCleanupEntry record_entry;
+        record_entry.type = BlockCleanupEntry::RefForeachRecord;
+        record_entry.ref_foreach_state = state;
+        record_entry.old_implicit_element = old_element;
+        record_entry.var_expr = var_expr;
+        record_entry.loc = stmt->loc;
+        pushBlockCleanup(record_entry);
+
+        // Set up flow target: break → break_handler, continue → latch
+        // old_implicit_element is INVALID — the break_handler block handles $# pop
+        FlowTarget ft;
+        ft.break_target = break_handler_block;
+        ft.continue_target = latch_block;
+        ft.is_switch = false;
+        ft.cleanup_stack_depth = cleanup_stack.size();
+        pushFlowTarget(ft);
+
+        // an exception that leaves the body restores the implicit element before the loop's catch block, which
+        // continues to the handlers of the enclosing blocks (qore#6432); guarded instructions use it too
+        QoreIRBasicBlock* element_exception_next = nullptr;
+        QoreIRBasicBlock* element_exception_block = beginForeachElementExceptionRestore(element_exception_next,
+            error);
+        if (!element_exception_block) {
+            if (error.empty()) {
+                error = "IR builder failed to create the reference foreach element exception block";
+            }
+            flow_stack.pop_back();
+            cleanup_stack.pop_back();  // RefForeachRecord
+            popExceptionAnchor();
+            exception_scope_depth_stack.pop_back();
+            guard_exception_target_override = prev_guard_override;
+            scope_stack.pop_back();
+            cleanup_stack.pop_back();  // Scope
+            cleanup_stack.pop_back();  // RefForeach
+            return false;
+        }
+        guard_exception_target_override = element_exception_block;
+
+        // Lower the loop body: $# in it is this loop's index, also in a foreach nested in the body of another
+        // foreach, whose index would otherwise be the virtual implicit element (qore#6383)
+        StatementBlock* body = foreach_stmt->getCode();
+        VirtualImplicitContext saved_implicit = virtual_implicit;
+        virtual_implicit.arg0 = QoreIRValue();
+        virtual_implicit.arg1 = QoreIRValue();
+        virtual_implicit.element = index_val;
+        virtual_implicit.active = true;
+        virtual_implicit.runtime = false;
+        if (body) {
+            ++loop_depth;
+            if (!lowerStatementBlock(body, error)) {
+                virtual_implicit = saved_implicit;
+                --loop_depth;
+                popExceptionAnchor();  // element exception block
+                flow_stack.pop_back();
+                cleanup_stack.pop_back();  // RefForeachRecord
+                popExceptionAnchor();
+                exception_scope_depth_stack.pop_back();
+                guard_exception_target_override = prev_guard_override;
+                scope_stack.pop_back();
+                cleanup_stack.pop_back();  // Scope
+                cleanup_stack.pop_back();  // RefForeach
+                return false;
+            }
+            --loop_depth;
+        }
+        virtual_implicit = saved_implicit;
+        popExceptionAnchor();  // element exception block
+        guard_exception_target_override = catch_block;
+        emitForeachElementExceptionRestore(element_exception_block, element_exception_next, old_element,
+            stmt->loc);
+        flow_stack.pop_back();
+
+        // Pop RefForeachRecord from cleanup stack (only needed during body lowering)
+        cleanup_stack.pop_back();
+
+        // Normal body exit falls through to latch block
+        if (!blockHasTerminator(builder.getBlock())) {
+            builder.createBranch(latch_block, stmt->loc);
+        }
+
+        // Latch: pop $#, read back modified var, record, increment, branch to header
+        builder.setBlock(latch_block);
+        builder.createPopImplicitElement(old_element, stmt->loc);
+        QoreIRValue modified = lowerExpression(var_expr, error);
+        if (!modified.isValid()) {
+            popExceptionAnchor();
+            exception_scope_depth_stack.pop_back();
+            guard_exception_target_override = prev_guard_override;
+            scope_stack.pop_back();
+            cleanup_stack.pop_back();  // Scope
+            cleanup_stack.pop_back();  // RefForeach
+            return false;
+        }
+        builder.createRefForeachRecord(state, modified, stmt->loc);
+        QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
+        QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
+            index_val, one, stmt->loc)->result;
+        {
+            auto* br = builder.createBranch(header_block, stmt->loc);
+            setLoopCheckpointExceptionTarget(br, header_block, catch_block);
+        }
+
+        // Complete PHI node
+        index_phi->incoming.push_back({init_index, preheader_block});
+        index_phi->incoming.push_back({next_index, latch_block});
+        index_phi->operands.push_back(init_index);
+        index_phi->operands.push_back(next_index);
+
+        // Break handler: pop $#, record, scope exit, finalize with fill remaining
+        builder.setBlock(break_handler_block);
+        builder.createPopImplicitElement(old_element, stmt->loc);
+        // Reading the last element can raise while the loop scope is still open, as on the latch path.
+        QoreIRValue break_modified = lowerExpression(var_expr, error);
+
+        // Pop exception handler
+        popExceptionAnchor();
+        exception_scope_depth_stack.pop_back();
+        guard_exception_target_override = prev_guard_override;
+
+        // Pop try scope and RefForeach from cleanup stack
+        scope_stack.pop_back();
+        cleanup_stack.pop_back();  // Scope
+        cleanup_stack.pop_back();  // RefForeach
+
+        if (!break_modified.isValid()) {
+            return false;
+        }
+        builder.createRefForeachRecord(state, break_modified, stmt->loc);
+        builder.createScopeExit(try_scope_id, false);
+        QoreIRValue fill_true = builder.createConstInt(1, stmt->loc)->result;
+        // the write-back assigns the list to the lvalue, which can refuse it, and releases the list it replaces,
+        // which can run a destructor: an exception goes to the handler of an enclosing try block, as in the AST
+        // interpreter, where the statement raises it (ForEachStatement::execRef(), qore#6197); the handler of the
+        // loop was popped above
+        builder.createRefForeachFinalize(state, fill_true, stmt->loc)->exception_target
+            = getCurrentExceptionTarget();
+        builder.createBranch(merge_block);
+
+        // Exit normal: scope exit, finalize without fill remaining
+        builder.setBlock(exit_normal_block);
+        builder.createScopeExit(try_scope_id, false);
+        QoreIRValue fill_false = builder.createConstInt(0, stmt->loc)->result;
+        // an exception raised by the write-back goes to the handler of an enclosing try block (see above)
+        builder.createRefForeachFinalize(state, fill_false, stmt->loc)->exception_target
+            = getCurrentExceptionTarget();
+        builder.createBranch(merge_block);
+
+        // Catch: landing pad, cleanup without write-back, rethrow to outer handler
+        builder.setBlock(catch_block);
+        builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
+        // a catch block in the body whose statement raised the exception is left first (qore#6472)
+        emitAnchorCatchLeave(catch_block, stmt->loc);
+        builder.createRefForeachCleanup(state, stmt->loc);
+        // the loop variables are released before the exception leaves the statement, as the AST interpreter's
+        // foreach statement releases them when it unwinds, before the handlers of the enclosing blocks run; a
+        // closure-bound variable was otherwise released by the exit of the function, after its handlers
+        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
+                auto* ui = builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
+                ui->is_block_exit = true;
+            }
+        }
+        {
+            // Route the synthetic rethrow to the outer exception handler (if any)
+            // so try/catch blocks around the ref foreach can catch the exception
+            QoreIRBasicBlock* outer_handler = exception_stack.empty()
+                ? nullptr : exception_stack.back();
+            auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
+            rethrow_inst->synthetic = true;
+        }
+
+        // Move merge block to end (after invoke.cont blocks from body lowering)
+        builder.getFunction()->moveBlockToEnd(merge_block);
+        builder.setBlock(merge_block);
+
+        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
+                builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
+            }
+        }
+        // a body without a $# of the statement reads its index nowhere (qore#7270)
+        if (qore_ir_foreach_elides_implicit_element(foreach_stmt)) {
+            qore_ir_elide_foreach_implicit_element(builder.getFunction(), old_element);
+        }
+        return true;
+    }
+
+    {
+        QoreValue list_expr = foreach_stmt->getList();
+        std::vector<LazyPipelineStage> source_stages;
+        QoreValue base_source;
+        if (!collectLazyPipelineStages(list_expr, base_source, source_stages, error)) {
+            return false;
+        }
+        // a list of selectors with ranges is iterated lazily, as the AST interpreter iterates it, when the body
+        // can observe the evaluation of its selectors (qore#5675)
+        QoreValue foreach_var = foreach_stmt->getVar();
+        if (decideLazySelectorSource(base_source, source_stages, {}, &foreach_var, foreach_stmt->getCode())
+                || !source_stages.empty()) {
+            return lowerForeachLazyPipelineFused(foreach_stmt, base_source, source_stages, error);
+        }
+    }
+
+    // Evaluate the list expression BEFORE creating loop blocks, so that any
+    // blocks created during expression evaluation (e.g., invoke.cont blocks
+    // from guarded calls in try-catch) appear before the loop header in the
+    // block list. This ensures IteratorCreate's block is processed before
+    // IteratorNext's block during LLVM lowering.
+    QoreValue list_expr = foreach_stmt->getList();
+    QoreValue var_expr = foreach_stmt->getVar();
+    const auto* foreach_var = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
+    const QoreTypeInfo* foreach_var_type = foreach_var ? getVarRefTypeInfo(foreach_var) : nullptr;
+    const QoreTypeInfo* list_type = getExprTypeInfo(list_expr);
+    const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(list_type);
+    if (!element_type) {
+        element_type = QoreTypeInfo::getReturnComplexListOrNothing(list_type);
+    }
+    bool direct_typed_list = !QORE_ENV_IS_SET("QORE_DISABLE_IR_TYPED_FOREACH")
+        && foreach_var && foreach_var->getType() != VT_IMMEDIATE
+        && !QoreTypeInfo::isReference(foreach_var_type)
+        && ((element_type == bigIntTypeInfo && foreach_var_type == bigIntTypeInfo)
+            || (element_type == floatTypeInfo && foreach_var_type == floatTypeInfo)
+            || (element_type == boolTypeInfo && foreach_var_type == boolTypeInfo)
+            || (element_type == stringTypeInfo && foreach_var_type == stringTypeInfo));
+    // keys, a slice or a list of indices whose operand can hold an object is iterated with the iterator that the
+    // AST interpreter gets from the operator, which keeps the hash or the sequence for the whole loop (qore#5770)
+    ForeachSourceOperator source;
+    if (list_expr && !list_expr.isNothing()) {
+        getForeachSource(list_expr, source);
+    }
+    if (source) {
+        direct_typed_list = false;
+    }
+    QoreIRValue list_val;
+    QoreIRValue iter_val;
+    if (source) {
+        iter_val = lowerForeachSourceIterator(source, stmt->loc, error);
+        if (!iter_val.isValid()) {
+            return false;
+        }
+    } else if (list_expr && !list_expr.isNothing()) {
+        // only the value iterated is kept while the body runs, as in the AST
+        list_val = lowerExpressionInTempScope(list_expr, stmt->loc, error, true);
+        if (!list_val.isValid()) {
+            return false;
+        }
+    } else {
+        // Empty list - just create a nothing constant
+        list_val = builder.createConstNothing(stmt->loc)->result;
+    }
+
+    QoreIRValue retained_list;
+    bool guard_typed_list = direct_typed_list;
+    if (source) {
+        // the iterator keeps what the loop needs; the list expression has no value of its own
+    } else if (direct_typed_list) {
+        const QoreIRValueFacts* facts = builder.getFunction()->getValueFacts(list_val);
+        guard_typed_list = !facts
+            || facts->assigned_state != QoreIRAssignedState::Assigned
+            || !facts->never_nothing;
+        // Match the iterator's ownership and copy-on-write behavior. The
+        // retained value is released at loop exit and on non-local exits.
+        retained_list = builder.createRefSelf(list_val, stmt->loc)->result;
+        list_val = retained_list;
+    } else {
+        // The parse-tree iterator_func pointer is a compile-time artifact
+        // that does not exist at runtime in AOT-compiled binaries.
+        iter_val = withExceptionTarget(builder.createIteratorCreate(list_val, nullptr, stmt->loc))->result;
+    }
+
+    // Create basic blocks for the loop structure AFTER evaluating the list
+    // expression and creating the iterator
+    const char* block_prefix = direct_typed_list ? "foreach.typed" : "foreach";
+    QoreIRBasicBlock* preheader_block = createBlock(std::string(block_prefix) + ".preheader");
+    QoreIRBasicBlock* header_block = createBlock(std::string(block_prefix) + ".header");
+    QoreIRBasicBlock* body_block = createBlock(std::string(block_prefix) + ".body");
+    QoreIRBasicBlock* latch_block = createBlock(std::string(block_prefix) + ".latch");
+    QoreIRBasicBlock* exit_block = createBlock(std::string(block_prefix) + ".exit");
+    if (!preheader_block || !header_block || !body_block || !latch_block || !exit_block) {
+        error = "IR builder failed to create blocks for foreach";
+        return false;
+    }
+    // Mark header block as loop header for OSR detection
+    header_block->is_loop_header = true;
+    // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
+    header_block->loop_cancel = QoreIRLoopCancel::Foreach;
+
+    // the index of the first element, created before the loop if the loop saves its element (see below), in the
+    // preheader otherwise
+    QoreIRValue init_index;
+
+    // The implicit element ($#): a body without a $# of the statement reads its index nowhere, whatever it calls
+    // (qore#7270), and the loop does not set it; the code below decides for a body with one whether the index
+    // only has virtual reads, and then removes the setting.  A loop that sets it saves the enclosing element once,
+    // before the loop, with the PushImplicitElement that sets the index of the first element, and sets the index
+    // of each next element at the latch (QoreIRBuilder::createSetImplicitElement()): the saved element is the
+    // same for the whole loop, which the restorations use (qore#7379).  The element is thus set before the next
+    // element is assigned to the variable, which nothing reads (the variable is a variable reference, and the
+    // iterator's next() and the destructors that the assignment runs are functions, which do not see it); an
+    // exception that the iteration raises restores the enclosing element before the handlers of the function
+    // run, in the loop's element exception block, or at the frame's exit after the handlers of the frame, as the
+    // AST interpreter's foreach statement restores it when the exception unwinds it (qore#6432).
+    bool analyze_implicit_element =
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT");
+    bool body_reads_implicit_element = !qore_ir_foreach_elides_implicit_element(foreach_stmt);
+    QoreIRValue old_element;
+    // the end of the loop when its iterator is done, which restores the enclosing element
+    QoreIRBasicBlock* done_block = nullptr;
+    QoreIRBasicBlock* element_exception_next = nullptr;
+    QoreIRBasicBlock* element_exception_block = nullptr;
+    // the exception stack outside the element exception block (see pushForeachElementCleanup())
+    size_t element_exception_depth = exception_stack.size();
+    QoreIRBasicBlock* element_outer_target = getCurrentExceptionTarget();
+    if (body_reads_implicit_element) {
+        done_block = createBlock(std::string(block_prefix) + ".done");
+        if (!done_block) {
+            error = "IR builder failed to create blocks for foreach";
+            return false;
+        }
+        init_index = builder.createConstInt(0, stmt->loc)->result;
+        QoreIRInstruction* push_element = builder.createPushImplicitElement(init_index, stmt->loc);
+        // an exception that leaves the function from the loop restores it at the frame's exit, after the handlers
+        // of the blocks in the body ran with the loop's element, so that the caller's code that reads the
+        // thread's implicit element (a find expression, a context statement) sees its own (qore#7379)
+        push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::AfterHandlers;
+        old_element = push_element->result;
+        // an exception that leaves the loop for a handler of this function restores it first (qore#6432)
+        element_exception_block = beginForeachElementExceptionRestore(element_exception_next, error);
+        if (element_exception_next && !element_exception_block) {
+            return false;
+        }
+    }
+    // pops the anchor of the element exception block on a failure
+    auto pop_element_anchor = [&]() {
+        if (element_exception_block) {
+            popExceptionAnchor();
+        }
+    };
+    QoreIRBasicBlock* loop_done_block = done_block ? done_block : exit_block;
+
+    if (guard_typed_list) {
+        // A declared list lvalue can still be unassigned. Preserve foreach
+        // semantics by treating runtime NOTHING as an empty source.
+        QoreIRValue nothing = builder.createConstNothing(stmt->loc)->result;
+        QoreIRValue is_nothing = builder.createBinaryOp(
+            QoreIROpcode::EqHard, list_val, nothing, stmt->loc)->result;
+        builder.createBranchIf(is_nothing, loop_done_block, preheader_block, stmt->loc);
+    } else {
+        builder.createBranch(preheader_block, stmt->loc);
+    }
+
+    // Preheader: initialize index counter and branch to header
+    builder.setBlock(preheader_block);
+    QoreIRValue foreach_limit;
+    if (direct_typed_list) {
+        foreach_limit = builder.createListSize(list_val, stmt->loc)->result;
+    }
+    if (!init_index.isValid()) {
+        init_index = builder.createConstInt(0, stmt->loc)->result;
+    }
+    {
+        auto* br = builder.createBranch(header_block, stmt->loc);
+        setLoopCheckpointExceptionTarget(br, header_block);
+    }
+
+    // Header block: PHI for index, check for next value and branch
+    builder.setBlock(header_block);
+
+    // Create PHI for iteration index ($#) - will be completed after body
+    auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
+    QoreIRValue index_val = index_phi->result;
+
+    QoreIRValue value_val;
+    // the iterator's next(), which can raise (an AbstractIterator object), branches to the statement's exception
+    // cleanup below once it exists
+    QoreIRInstruction* foreach_next_inst = nullptr;
+    if (direct_typed_list) {
+        // One fused terminator keeps the interpreter dispatch cost at the
+        // same granularity as IteratorNext while AOT emits a direct load.
+        // The entry size preserves iterator bounds when the source grows;
+        // the fused operation also checks live size to handle removals.
+        auto* next = builder.createTypedForeachNext(list_val, index_val, foreach_limit,
+            element_type, loop_done_block, body_block, stmt->loc);
+        if (!exception_stack.empty()) {
+            next->exception_target = exception_stack.back();
+        }
+        value_val = next->result;
+        builder.setBlock(body_block);
+    } else {
+        foreach_next_inst = withExceptionTarget(builder.createIteratorNext(
+            iter_val, loop_done_block, body_block, stmt->loc));
+        value_val = foreach_next_inst->result;
+        builder.setBlock(body_block);
+    }
+
+    // Body block: assign value to loop variable, execute body
+
+    // Assign the value to the loop variable
+    // the instructions of the assignment, in the block where it starts: an exception that it raises (a
+    // destructor of the variable's previous element) goes to the statement's exception cleanup block, which
+    // releases the element, the iterator, the list and the loop variables first, as for an exception of the
+    // body (qore#6244; see below)
+    QoreIRBasicBlock* element_store_block = builder.getBlock();
+    size_t element_store_start = element_store_block->instructions.size();
+    if (var_expr && !var_expr.isNothing()) {
+        // The AST interpreter assigns the variable each element as it is, so that an element that is a weak
+        // reference makes the variable a weak reference, which does not keep the target alive while the body
+        // runs; a store in AssignmentMode::Element does the same.  A loop whose elements or variable cannot be
+        // a weak reference keeps the normal store, which the optimizations of the compiled tiers apply to.
+        const auto* var_node = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
+        const QoreTypeInfo* var_type = var_node ? getVarRefTypeInfo(var_node) : nullptr;
+        AssignmentMode element_mode = qore_ir_type_may_hold_weak_reference(element_type)
+                && qore_ir_type_may_hold_weak_reference(var_node ? var_type : nullptr)
+            ? AssignmentMode::Element : AssignmentMode::Normal;
+        if (element_mode == AssignmentMode::Element && var_node && var_node->getType() == VT_LOCAL
+                && var_node->ref.id) {
+            foreach_element_locals.insert(var_node->ref.id);
+        }
+        // Simple variable targets can use normal assignment lowering; complex
+        // lvalues and reference-typed vars are assigned through their lvalue path.
+        if (var_node && var_node->getType() != VT_IMMEDIATE
+                && !QoreTypeInfo::isReference(var_type)) {
+            if (!storeVarRef(var_node, value_val, error, "foreach assignment", nullptr, nullptr, element_mode)) {
+                pop_element_anchor();
+                return false;
+            }
+        } else if (!tryEmitLValuePathOp(QoreIROpcode::LValuePathAssign, var_expr, &value_val, stmt->loc,
+                error, element_mode).isValid()) {
+            if (error.empty()) {
+                error = "unsupported foreach variable for native lowering";
+            }
+            pop_element_anchor();
+            return false;
+        }
+    }
+
+    // Register a cleanup entry so a non-local exit (return / thread_exit) from
+    // inside the body restores $# to the caller's value (the element that the loop saved before it began, if it
+    // sets the element).  Break and continue are handled on their own paths (break pops via
+    // ft.old_implicit_element below; continue goes to the latch, which sets the next index), so this entry is
+    // pushed *before* ft.cleanup_stack_depth is captured: emitBlockCleanups()
+    // for break/continue stops above it and will not double-pop, while a return
+    // walks the whole cleanup stack and fires it.  Matches the reference foreach,
+    // which pops $# from its RefForeachRecord cleanup entry.
+    // A return from the body leaves the foreach statement before its iterator is exhausted: as in the AST
+    // interpreter, where ForEachStatement::execImpl() returns before the enclosing blocks run their cleanups, the
+    // iterator and the list are released first, then the loop variables, and then the cleanups of the enclosing
+    // blocks run, such as their on_exit handlers.  Only a loop whose list or variables can hold an object, whose
+    // destructor shows when it is released, has these entries; a typed loop over a list of scalars has none.
+    // Break and continue do not visit them (ft.cleanup_stack_depth is captured above them): the loop exit
+    // releases the iterator and the variables, and the temp scope of the statement the list.
+    // the restoration of the element is the last cleanup of the loop that a return runs
+    pushForeachElementCleanup(old_element, element_exception_depth, element_outer_target, stmt->loc);
+    size_t foreach_source_entries = 0;
+    // the iterator of keys, a slice or a list of indices keeps a hash or a sequence that can hold an object
+    if (!direct_typed_list && iter_val.isValid() && (source || qore_ir_type_may_hold_object(element_type))) {
+        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+            BlockCleanupEntry lvars_entry;
+            lvars_entry.type = BlockCleanupEntry::Lvars;
+            lvars_entry.lvars = loop_lvars;
+            lvars_entry.loc = stmt->loc;
+            pushBlockCleanup(lvars_entry);
+            ++foreach_source_entries;
+        }
+        BlockCleanupEntry source_entry;
+        source_entry.type = BlockCleanupEntry::ForeachSource;
+        source_entry.foreach_iterator = iter_val;
+        source_entry.foreach_list = list_val;
+        // the reference that the loop holds to the element besides the variable's
+        source_entry.foreach_element = value_val;
+        source_entry.loc = stmt->loc;
+        pushBlockCleanup(source_entry);
+        ++foreach_source_entries;
+    }
+
+    // Lower the loop body with proper break/continue targets
+    // break → exit_block (break handler pops $# via old_implicit_element)
+    // continue → latch_block (pops $# and increments index)
+    // an exception that leaves the body for a handler of this function - a catch block, or the anchor of a block
+    // with handlers (see lowerStatementBlock()) - releases the iterator, the list and the loop variables first, as
+    // the AST's foreach statement does when the exception unwinds it
+    QoreIRBasicBlock* foreach_exception_cleanup_block = nullptr;
+    QoreIRBasicBlock* foreach_saved_exception_target = foreach_source_entries
+        ? getCurrentExceptionTarget() : nullptr;
+    if (foreach_saved_exception_target) {
+        foreach_exception_cleanup_block = createBlock("foreach.exception.cleanup");
+        if (!foreach_exception_cleanup_block) {
+            error = "IR builder failed to create the foreach exception cleanup block";
+            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);
+            pop_element_anchor();
+            return false;
+        }
+        // a catch block in the body whose statement raises is left at the cleanup (qore#6472)
+        pushExceptionAnchor(foreach_exception_cleanup_block);
+        // an exception that the iterator's next() raises releases the element of the previous iteration, the
+        // iterator, the list and the loop variables first too, as the AST's foreach statement does (qore#5655)
+        if (foreach_next_inst) {
+            foreach_next_inst->exception_target = foreach_exception_cleanup_block;
+        }
+        // and one that the assignment of the element to the variable raises (qore#6244); an assignment that
+        // created blocks of its own keeps its targets
+        if (builder.getBlock() == element_store_block) {
+            auto& insts = element_store_block->instructions;
+            for (size_t i = element_store_start; i < insts.size(); ++i) {
+                if (insts[i]->exception_target == foreach_saved_exception_target) {
+                    insts[i]->exception_target = foreach_exception_cleanup_block;
+                }
+            }
+        }
+    }
+
+    FlowTarget ft;
+    ft.break_target = exit_block;
+    ft.continue_target = latch_block;
+    ft.is_switch = false;
+    ft.cleanup_stack_depth = cleanup_stack.size();
+    ft.old_implicit_element = old_element;
+    pushFlowTarget(ft);
+    StatementBlock* body = foreach_stmt->getCode();
+    VirtualImplicitContext saved_implicit = virtual_implicit;
+    virtual_implicit.arg0 = QoreIRValue();
+    virtual_implicit.arg1 = QoreIRValue();
+    virtual_implicit.element = index_val;
+    virtual_implicit.active = true;
+    virtual_implicit.runtime = false;
+    int saved_ast_count = ast_delegate_count;
+    auto count_implicit_element_observers = [&]() {
+        size_t observers = 0;
+        size_t check_count = 0;
+        for (const auto& block : builder.getFunction()->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (++check_count % 100 == 0
+                        && qore_check_cancel(nullptr,
+                            "IR foreach implicit-element analysis")) {
+                    return std::numeric_limits<size_t>::max();
+                }
+                QoreIROpcode op = inst->opcode;
+                if (op == QoreIROpcode::Invoke) {
+                    op = static_cast<const QoreIRInvokeInstruction*>(inst.get())
+                        ->invoke_opcode;
+                }
+                // a context statement and a find expression evaluate their expressions (the data, where and
+                // sort expressions of a context statement, the source, find and where expressions of a find
+                // expression) as AST at run time, where a $# in them reads the thread's implicit element
+                // (qore#6341)
+                if (getOpcodeIsCallInvoke(static_cast<int>(op))
+                        || op == QoreIROpcode::InvokeMethodDirect
+                        || op == QoreIROpcode::DotEvalMethodDirect
+                        || op == QoreIROpcode::InvokeDotEvalMethodDirect
+                        || op == QoreIROpcode::LoadImplicitElement
+                        || op == QoreIROpcode::OnBlockExit
+                        || (inst->opcode == QoreIROpcode::Context
+                            && static_cast<const QoreIRContextInstruction*>(inst.get())
+                                ->reads_implicit_element)
+                        || (inst->opcode == QoreIROpcode::Find
+                            && static_cast<const QoreIRFindInstruction*>(inst.get())
+                                ->reads_implicit_element)
+                        // a foreach over a reference evaluates its reference expression as AST at run time when
+                        // it starts and when it writes the list back, where a $# in it reads the thread's
+                        // implicit element (qore#6424)
+                        || op == QoreIROpcode::RefForeachInit
+                        || op == QoreIROpcode::RefForeachFinalize) {
+                    ++observers;
+                }
+            }
+        }
+        return observers;
+    };
+    size_t implicit_observers_before = analyze_implicit_element && body_reads_implicit_element
+        ? count_implicit_element_observers()
+        : std::numeric_limits<size_t>::max();
+    if (body) {
+        ++loop_depth;
+        if (!lowerStatementBlock(body, error)) {
+            --loop_depth;
+            virtual_implicit = saved_implicit;
+            flow_stack.pop_back();
+            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
+            if (foreach_exception_cleanup_block) {
+                popExceptionAnchor();
+            }
+            pop_element_anchor();
+            return false;
+        }
+        --loop_depth;
+    }
+    virtual_implicit = saved_implicit;
+    flow_stack.pop_back();
+    cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
+    if (foreach_exception_cleanup_block) {
+        popExceptionAnchor();
+    }
+
+    // QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT keeps the setting for every loop: it makes
+    // qore_ir_foreach_elides_implicit_element() false (so body_reads_implicit_element is true) and disables the
+    // analysis of the virtual reads, as before qore#7379
+    bool elide_implicit_element = !body_reads_implicit_element
+        || (analyze_implicit_element
+            && implicit_observers_before != std::numeric_limits<size_t>::max()
+            && ast_delegate_count == saved_ast_count
+            && count_implicit_element_observers() == implicit_observers_before);
+
+    // Normal body exit falls through to latch block
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(latch_block, stmt->loc);
+    }
+
+    // Latch block: increment index, set it as the implicit element of the next element, branch to header
+    builder.setBlock(latch_block);
+
+    // Increment index for next iteration
+    QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
+    QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt, index_val, one,
+        stmt->loc)->result;
+    if (!elide_implicit_element) {
+        builder.createSetImplicitElement(next_index, old_element, stmt->loc);
+    }
+    {
+        auto* br = builder.createBranch(header_block, stmt->loc);
+        // a cancellation raised on entering the next iteration unwinds the foreach statement: its exception
+        // cleanup releases the iterator, the list and the loop variables before the enclosing handler runs, as
+        // the AST's foreach statement does
+        setLoopCheckpointExceptionTarget(br, header_block, foreach_exception_cleanup_block);
+    }
+    // the loop's element exception block, the handler of the whole loop (qore#7379)
+    if (element_exception_block) {
+        popExceptionAnchor();
+        emitForeachElementExceptionRestore(element_exception_block, element_exception_next, old_element,
+            stmt->loc);
+    }
+    // the end of the loop when its iterator is done restores the enclosing element
+    if (done_block) {
+        builder.getFunction()->moveBlockToEnd(done_block);
+        builder.setBlock(done_block);
+        builder.createPopImplicitElement(old_element, stmt->loc);
+        builder.createBranch(exit_block, stmt->loc);
+    }
+    // a body whose $# has only virtual reads: the loop does not set the element (qore#7270), and the
+    // PushImplicitElement before the loop is removed with its restorations (the set of the next element is not
+    // emitted)
+    if (elide_implicit_element && old_element.isValid()) {
+        qore_ir_elide_foreach_implicit_element(builder.getFunction(), old_element);
+    }
+
+    // Complete the PHI node with incoming values
+    index_phi->incoming.push_back({init_index, preheader_block});
+    index_phi->incoming.push_back({next_index, latch_block});
+    index_phi->operands.push_back(init_index);
+    index_phi->operands.push_back(next_index);
+
+    // Move exit_block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the foreach body lowering.
+    builder.getFunction()->moveBlockToEnd(exit_block);
+    // Exit block
+    builder.setBlock(exit_block);
+
+    if (direct_typed_list) {
+        auto* decref = builder.createDecref(retained_list, stmt->loc);
+        if (!exception_stack.empty()) {
+            decref->exception_target = exception_stack.back();
+        }
+    }
+    // the list is released when the statement ends, before its loop variables, as in the AST interpreter: a break
+    // leaves the loop before the iterator is exhausted, so the iterator is released here with the reference that
+    // it holds to the list, and not at the end of the frame (an exhausted iterator has been released by
+    // IteratorNext, which cleared its handle), and the list temporary is released before the variables rather
+    // than at the end of the statement's temp scope
+    // The reference that the loop holds to the current element besides the variable's (the value that
+    // IteratorNext gave) is released first: native code keeps it until the next element or the end of the frame,
+    // so that after a break the element outlived the loop variable when the variable no longer held it
+    if (foreach_source_entries) {
+        if (value_val.isValid()) {
+            builder.createReleaseOwnedTemp(value_val, stmt->loc);
+        }
+        builder.createIteratorRelease(iter_val, stmt->loc);
+        if (list_val.isValid()) {
+            builder.createReleaseOwnedTemp(list_val, stmt->loc);
+        }
+    }
+
+    // Foreach loop variables live for the duration of the foreach
+    // statement. Clean them up at the loop exit so nested block locals
+    // declared before an inner foreach do not pop the inner loop variable
+    // out of LIFO order.
+    if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
+        }
+    }
+    // a destructor that the releases ran raises its exception here, as a block's exit does
+    if (foreach_source_entries) {
+        builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
+    }
+    if (foreach_exception_cleanup_block) {
+        emitForeachExceptionCleanup(foreach_exception_cleanup_block, foreach_saved_exception_target, iter_val,
+            list_val, value_val, foreach_stmt->getLVList(), stmt->loc);
+    }
+    return true;
+}
+
+bool QoreIRLowering::lowerOnBlockExitStatement(const OnBlockExitStatement* on_block_exit_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = on_block_exit_stmt;
+    // Phase 1: Inline handler lowering on normal paths
+    //
+    // Register handler in block_handlers for inline lowering at normal exit points.
+    // Handler code is lowered directly into parent IR context via lowerStatementBlock(),
+    // which correctly accesses outer-scope variables (same value frame, same slot cache).
+
+    StatementBlock* handler_code = on_block_exit_stmt->getCode();
+    if (handler_code) {
+        // Phase 2a: Emit OnBlockExit instruction so handlers are registered for exception-path execution
+        if (scope_stack.empty()) {
+            error = "on-block-exit statement has no owning IR scope";
+            return false;
+        }
+        auto* obe_inst = builder.createOnBlockExit(on_block_exit_stmt, scope_stack.back(), stmt->loc);
+
+        // Register for inline lowering at exit points and handler IR compilation
+        block_handlers.emplace_back(InlineHandler{
+            on_block_exit_stmt->getType(),
+            handler_code,
+            stmt->loc,
+            obe_inst,  // enable compileAllHandlerIRs() to compile this handler
+            // the statement is being lowered, one level deeper than its own depth
+            static_cast<uint16_t>(debug_nest_depth ? debug_nest_depth - 1 : 0),
+            debug_catch_child_depth,
+            virtual_implicit,
+            // in top-level code whose statements have different options, the handler runs with the options of
+            // the statement that declares it, as in the AST interpreter, also when it runs after statements with
+            // other options (qore#6293)
+            top_level_code_parse_options ? stmt : nullptr
+        });
+        // the handler's own locals are released where the block that declares it releases its locals (qore#6831)
+        if (!block_unwind_locs.empty()) {
+            block_handlers.back().owner_unwind_mapped = block_unwind_locs.back().first;
+            block_handlers.back().owner_unwind_loc = block_unwind_locs.back().second;
+        }
+    }
+
+    return true;
+}
+
+bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = assert_stmt;
+    // Fully lower assert: inline the condition check and emit a throw on the
+    // failure path.  No AST delegation — the entire assert is compiled to IR.
+    QoreValue cond = assert_stmt->getCondition();
+    if (!cond) {
+        // No condition — unconditional assert failure (rare, but handle it)
+        QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
+        QoreIRValue msg = builder.createConstString("assertion failed", stmt->loc)->result;
+        QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+        QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
+        builder.createThrow(throw_list, handler, stmt->loc);
+        return true;
+    }
+    QoreIRValue cond_val = lowerConditionValue(cond, error);
+    if (!cond_val.isValid()) {
+        return false;
+    }
+    QoreIRBasicBlock* fail_block = createBlock("assert.fail");
+    QoreIRBasicBlock* merge_block = createBlock("assert.merge");
+    if (!fail_block || !merge_block) {
+        error = "IR builder failed to create blocks for assert";
+        return false;
+    }
+    builder.createBranchIf(cond_val, merge_block, fail_block);
+
+    // Failure path: construct and throw ASSERTION-ERROR
+    builder.setBlock(fail_block);
+    QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
+    QoreValue message = assert_stmt->getMessage();
+    QoreIRValue msg;
+    if (message && !message.isNothing()) {
+        if (message.getType() == NT_PARSE_LIST || message.getType() == NT_LIST) {
+            // sprintf format case: @assert(cond, "fmt %d", x)
+            // May be NT_PARSE_LIST (runtime args) or NT_LIST (constant-folded at parse time)
+            QoreIRValue list_val = lowerExpression(message, error);
+            if (!list_val.isValid()) {
+                return false;
+            }
+            // the formatting can raise an exception (ex: ENCODING-CONVERSION-ERROR for an argument that cannot
+            // be converted to the format's encoding), which goes to the handler of an enclosing try block, as
+            // in the AST interpreter (qore#6197)
+            auto* sprintf_inst = builder.createExprOp(QoreIROpcode::Sprintf, message, {list_val}, stmt->loc);
+            sprintf_inst->exception_target = getCurrentExceptionTarget();
+            msg = sprintf_inst->result;
+        } else {
+            // Single message expression — convert to string for the error desc
+            QoreIRValue raw_msg = lowerExpression(message, error);
+            if (!raw_msg.isValid()) {
+                return false;
+            }
+            // the value is given to Sprintf as it is, which makes the message with
+            // AssertStatement::makeMessage(), as the AST interpreter does: a string keeps its encoding (a "%s"
+            // format converted it to the encoding of the format, which raised ENCODING-CONVERSION-ERROR for a
+            // string that has no representation in it), a list is formatted as the arguments of sprintf(), and
+            // any other value is converted with getAsString(); an exception raised by the formatting goes to the
+            // handler of an enclosing try block (see above)
+            auto* sprintf_inst = builder.createExprOp(QoreIROpcode::Sprintf, QoreValue(), {raw_msg},
+                stmt->loc);
+            sprintf_inst->exception_target = getCurrentExceptionTarget();
+            msg = sprintf_inst->result;
+        }
+    } else {
+        msg = builder.createConstString("assertion failed", stmt->loc)->result;
+    }
+    QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+    // the catch blocks that the exception leaves are closed on their exception paths (see the catch exit block
+    // of the try statement, #5968), except an innermost one without an exit block, which is closed here
+    emitCatchCloseForThrow(stmt->loc);
+    QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
+    builder.createThrow(throw_list, handler, stmt->loc);
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(merge_block);
+    }
+
+    builder.setBlock(merge_block);
+    return true;
+}
+
+bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = context_stmt;
+    // Native IR lowering of `context` — mirrors the non-ref Foreach shape.
+    // ContextInit evaluates the context data hash + per-row where/sort
+    // filters inside the runtime Context ctor and returns an opaque
+    // Context* state handle.  The loop body is inlined here; control
+    // flow (break/continue/return) is native IR.
+    std::string name = context_stmt->name ? context_stmt->name : "";
+    QoreValue sort_exp;
+    int sort_type = -1;
+    if (context_stmt->sort_ascending) {
+        sort_exp = context_stmt->sort_ascending;
+        sort_type = CM_SORT_ASCENDING;
+    } else if (context_stmt->sort_descending) {
+        sort_exp = context_stmt->sort_descending;
+        sort_type = CM_SORT_DESCENDING;
+    }
+    auto* init_inst = builder.createContext(name, context_stmt->exp,
+        context_stmt->where_exp, sort_exp, sort_type, stmt->loc);
+    init_inst->reads_implicit_element = context_stmt->reads_implicit_element;
+    if (!exception_stack.empty()) {
+        init_inst->exception_target = exception_stack.back();
+    }
+    QoreIRValue state = init_inst->result;
+
+    StatementBlock* code = context_stmt->code;
+    if (!code) {
+        // No body: still destroy to pop the thread-local stack frame
+        // (Context ctor pushed itself even when there's nothing to run).
+        builder.createContextDestroy(state, stmt->loc);
+        return true;
+    }
+
+    // Get iteration count from the state handle (no exceptions).
+    QoreIRValue max_pos = builder.createContextMaxPos(state, stmt->loc)->result;
+
+    // Create loop blocks.
+    QoreIRBasicBlock* preheader_block = createBlock("context.preheader");
+    QoreIRBasicBlock* header_block = createBlock("context.header");
+    QoreIRBasicBlock* body_block = createBlock("context.body");
+    QoreIRBasicBlock* latch_block = createBlock("context.latch");
+    QoreIRBasicBlock* break_handler_block = createBlock("context.break_handler");
+    QoreIRBasicBlock* exit_normal_block = createBlock("context.exit_normal");
+    QoreIRBasicBlock* catch_block = createBlock("context.catch");
+    QoreIRBasicBlock* merge_block = createBlock("context.merge");
+    if (!preheader_block || !header_block || !body_block || !latch_block
+            || !break_handler_block || !exit_normal_block || !catch_block
+            || !merge_block) {
+        error = "IR builder failed to create blocks for context loop";
+        return false;
+    }
+    header_block->is_loop_header = true;
+
+    // Push Context entry to cleanup_stack so return-from-body destroys
+    // the frame before unwinding.  Must sit BELOW the try Scope entry
+    // so the reverse-walk order on return is: body locals → Scope → Context.
+    BlockCleanupEntry context_entry;
+    context_entry.type = BlockCleanupEntry::Context;
+    context_entry.context_state = state;
+    context_entry.loc = stmt->loc;
+    pushBlockCleanup(context_entry);
+
+    // Set up try scope so exceptions from the body still run ContextDestroy.
+    uint32_t try_scope_id = ++scope_counter;
+    scope_stack.push_back(try_scope_id);
+    {
+        BlockCleanupEntry scope_entry;
+        scope_entry.type = BlockCleanupEntry::Scope;
+        scope_entry.scope_id = try_scope_id;
+        scope_entry.handler_start = block_handlers.size();
+        pushBlockCleanup(scope_entry);
+    }
+    builder.createScopeEnter(try_scope_id);
+
+    // Install exception handler override for the body.
+    QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
+    guard_exception_target_override = catch_block;
+    // a catch block in the body whose statement raises is left at the catch block (qore#6472)
+    pushExceptionAnchor(catch_block);
+    size_t try_scope_depth = scope_stack.size() - 1;
+    exception_scope_depth_stack.push_back(try_scope_depth);
+
+    // Branch to preheader.
+    builder.createBranch(preheader_block, stmt->loc);
+
+    // Preheader: init index counter.
+    builder.setBlock(preheader_block);
+    QoreIRValue init_index = builder.createConstInt(0, stmt->loc)->result;
+    {
+        auto* br = builder.createBranch(header_block, stmt->loc);
+        setLoopCheckpointExceptionTarget(br, header_block);
+    }
+
+    // Header: PHI for index, compare with max_pos.
+    builder.setBlock(header_block);
+    auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
+    QoreIRValue index_val = index_phi->result;
+    QoreIRValue cmp = builder.createBinaryOp(QoreIROpcode::LtInt,
+        index_val, max_pos, stmt->loc)->result;
+    builder.createBranchIf(cmp, body_block, exit_normal_block);
+
+    // Body: set the current row on the Context handle, then execute body.
+    builder.setBlock(body_block);
+    builder.createContextSetPos(state, index_val, stmt->loc);
+
+    // Install break/continue targets.
+    FlowTarget ft;
+    ft.break_target = break_handler_block;
+    ft.continue_target = latch_block;
+    ft.is_switch = false;
+    ft.cleanup_stack_depth = cleanup_stack.size();
+    pushFlowTarget(ft);
+
+    ++loop_depth;
+    if (!lowerStatementBlock(code, error)) {
+        --loop_depth;
+        flow_stack.pop_back();
+        popExceptionAnchor();
+        exception_scope_depth_stack.pop_back();
+        guard_exception_target_override = prev_guard_override;
+        scope_stack.pop_back();
+        cleanup_stack.pop_back();  // Scope
+        cleanup_stack.pop_back();  // Context
+        return false;
+    }
+    --loop_depth;
+    flow_stack.pop_back();
+
+    // Normal body exit falls through to latch.
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(latch_block, stmt->loc);
+    }
+
+    // Latch: increment index, branch back to header.
+    builder.setBlock(latch_block);
+    QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
+    QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
+        index_val, one, stmt->loc)->result;
+    {
+        auto* br = builder.createBranch(header_block, stmt->loc);
+        setLoopCheckpointExceptionTarget(br, header_block);
+    }
+
+    // Complete the PHI.
+    index_phi->incoming.push_back({init_index, preheader_block});
+    index_phi->incoming.push_back({next_index, latch_block});
+    index_phi->operands.push_back(init_index);
+    index_phi->operands.push_back(next_index);
+
+    // Pop exception handler.
+    popExceptionAnchor();
+    exception_scope_depth_stack.pop_back();
+    guard_exception_target_override = prev_guard_override;
+
+    // Pop try Scope + Context cleanup entries (rest of the lowering
+    // emits them explicitly on each exit block).
+    scope_stack.pop_back();
+    cleanup_stack.pop_back();  // Scope
+    cleanup_stack.pop_back();  // Context
+
+    // Break handler: exit try scope, destroy, merge.
+    builder.setBlock(break_handler_block);
+    builder.createScopeExit(try_scope_id, false);
+    builder.createContextDestroy(state, stmt->loc);
+    builder.createBranch(merge_block);
+
+    // Normal exit: exit try scope, destroy, merge.
+    builder.setBlock(exit_normal_block);
+    builder.createScopeExit(try_scope_id, false);
+    builder.createContextDestroy(state, stmt->loc);
+    builder.createBranch(merge_block);
+
+    // Catch: landingpad, destroy, rethrow.
+    builder.setBlock(catch_block);
+    builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
+    // a catch block in the body whose statement raised the exception is left first (qore#6472)
+    emitAnchorCatchLeave(catch_block, stmt->loc);
+    builder.createContextDestroy(state, stmt->loc);
+    {
+        QoreIRBasicBlock* outer_handler = exception_stack.empty()
+            ? nullptr : exception_stack.back();
+        auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
+        rethrow_inst->synthetic = true;
+    }
+
+    // Move merge block to end so LLVM lowering processes it after any
+    // invoke.cont blocks created during the body lowering.
+    builder.getFunction()->moveBlockToEnd(merge_block);
+    builder.setBlock(merge_block);
+    return true;
+}
+
+bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = switch_stmt;
+    QoreValue switch_expr = switch_stmt->getSwitchExp();
+    // only the value switched on is kept while a case runs, as in the AST
+    QoreIRValue switch_val = lowerExpressionInTempScope(switch_expr, stmt->loc, error, true);
+    if (!switch_val.isValid()) {
+        return false;
+    }
+
+    QoreIRBasicBlock* match_block = createBlock("switch.match");
+    QoreIRBasicBlock* end_block = createBlock("switch.end");
+    if (!match_block || !end_block) {
+        error = "IR builder failed to create blocks for switch";
+        return false;
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(match_block);
+    }
+    // with %broken-loop-statement, the switch statement takes a continue as a break, as
+    // SwitchStatement::execImpl() does (qore#7606)
+    QoreIRBasicBlock* switch_continue = switch_stmt->getSemanticPolicy().brokenLoop() ? end_block : nullptr;
+
+    struct CaseInfo {
+        const CaseNode* node = nullptr;
+        QoreIRBasicBlock* block = nullptr;
+    };
+    std::vector<CaseInfo> cases;
+    const CaseNode* def_case = nullptr;
+    for (const CaseNode* cur = switch_stmt->getCases(); cur; cur = cur->next) {
+        QoreIRBasicBlock* case_block = createBlock("switch.case");
+        if (!case_block) {
+            error = "IR builder failed to create switch case block";
+            return false;
+        }
+        cases.push_back({cur, case_block});
+        if (cur->isDefault()) {
+            def_case = cur;
+        }
+    }
+
+    // Check if we can use optimized SwitchInt (all cases are integer constants with equality)
+    // Requirements:
+    // 1. Switch expression must be guaranteed int type (not float, string, NOTHING, etc.)
+    // 2. All non-default cases must be integer constants with soft equality
+    bool use_switch_int = guaranteedIntType(&switch_expr);
+    std::vector<std::pair<int64_t, QoreIRBasicBlock*>> int_cases;
+    QoreIRBasicBlock* default_block_for_switch = nullptr;
+
+    // First pass: check if all non-default cases are integer equality checks
+    for (size_t i = 0; i < cases.size() && use_switch_int; ++i) {
+        const CaseNode* node = cases[i].node;
+        if (node->isDefault()) {
+            default_block_for_switch = cases[i].block;
+            continue;
+        }
+        // Check for regex cases - not supported
+        if (dynamic_cast<const CaseNodeRegex*>(node)) {
+            use_switch_int = false;
+            break;
+        }
+        // Check for range operators - not supported for SwitchInt
+        if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
+            // only equality is compatible with SwitchInt: an int switch value compared with an int case value is
+            // equal as the SwitchInt compares them
+            if (op_case->getOperator() != QoreSwitchCaseOperator::Equals) {
+                use_switch_int = false;
+                break;
+            }
+        }
+        // Check if case value is an integer constant
+        if (node->val.getType() != NT_INT) {
+            use_switch_int = false;
+            break;
+        }
+        int_cases.push_back({node->val.getAsBigInt(), cases[i].block});
+    }
+
+    // Use SwitchInt if all conditions are met
+    if (use_switch_int && !int_cases.empty()) {
+        builder.setBlock(match_block);
+
+        // If no default case, use end_block
+        if (!default_block_for_switch) {
+            default_block_for_switch = end_block;
+        }
+
+        // Convert to QoreIRSwitchCase format
+        std::vector<QoreIRSwitchCase> switch_cases;
+        for (const auto& ic : int_cases) {
+            switch_cases.push_back({ic.first, ic.second});
+        }
+
+        builder.createSwitchInt(switch_val, default_block_for_switch, switch_cases);
+
+        // Lower case bodies (same as before)
+        pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
+        for (size_t i = 0; i < cases.size(); ++i) {
+            builder.setBlock(cases[i].block);
+            if (cases[i].node->code) {
+                if (!lowerStatementBlock(cases[i].node->code, error)) {
+                    flow_stack.pop_back();
+                    return false;
+                }
+            }
+            if (!blockHasTerminator(builder.getBlock())) {
+                if (i + 1 < cases.size()) {
+                    builder.createBranch(cases[i + 1].block);
+                } else {
+                    builder.createBranch(end_block);
+                }
+            }
+        }
+        flow_stack.pop_back();
+        builder.setBlock(end_block);
+        return true;
+    }
+
+    // Check if we can use optimized SwitchString (all cases are string constants with equality)
+    // Requirements:
+    // 1. Switch expression must be guaranteed string type
+    // 2. All non-default cases must be string constants with soft equality
+    bool assigned_string_case_transform = false;
+    if (switch_expr.hasNode()) {
+        auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(
+            switch_expr.getInternalNode());
+        MethodCallNode* method_call =
+            dot ? dot->getMethodCall() : nullptr;
+        const char* method_name =
+            method_call ? method_call->getName() : nullptr;
+        if (dot && method_call && method_call->isPseudo()
+                && qoreIrCallHasNoArgs(method_call)
+                && method_name
+                && (!strcmp(method_name, "lwr")
+                    || !strcmp(method_name, "upr"))) {
+            QoreParseAnalysis base_analysis;
+            bool have_base_analysis =
+                getAnalysis(dot->getExpression(), base_analysis)
+                && base_analysis.hasFlag(
+                    QoreParseAnalysis::KnownTypeInfo);
+            const QoreTypeInfo* base_type = have_base_analysis
+                ? selectAnalysisType(base_analysis) : nullptr;
+            assigned_string_case_transform = base_type
+                && QoreTypeInfo::isType(
+                    qore_get_value_type(base_type), NT_STRING)
+                && (base_analysis.hasFlag(
+                        QoreParseAnalysis::NeverNothing)
+                    || (base_analysis.hasFlag(
+                            QoreParseAnalysis::DefinitelyAssigned)
+                        && !QoreTypeInfo::parseAcceptsReturns(
+                            base_type, NT_NOTHING)));
+        }
+    }
+    bool use_switch_string = guaranteedStringType(&switch_expr)
+        || assigned_string_case_transform;
+    std::vector<std::pair<std::string, QoreIRBasicBlock*>> string_cases;
+    QoreIRBasicBlock* default_block_for_str_switch = nullptr;
+
+    // First pass: check if all non-default cases are string equality checks
+    for (size_t i = 0; i < cases.size() && use_switch_string; ++i) {
+        const CaseNode* node = cases[i].node;
+        if (node->isDefault()) {
+            default_block_for_str_switch = cases[i].block;
+            continue;
+        }
+        // Check for regex cases - not supported
+        if (dynamic_cast<const CaseNodeRegex*>(node)) {
+            use_switch_string = false;
+            break;
+        }
+        // Check for range operators - not supported for SwitchString
+        // an operator case is compared with its operator (even "case ==", whose
+        // QoreLogicalEqualsOperatorNode::softEqual() raises an encoding conversion error, which a SwitchString
+        // lookup does not), so it is in the comparison chain
+        if (dynamic_cast<const CaseNodeWithOperator*>(node)) {
+            use_switch_string = false;
+            break;
+        }
+        // Check if case value is a string constant
+        if (node->val.getType() != NT_STRING) {
+            use_switch_string = false;
+            break;
+        }
+        QoreStringValueHelper str(node->val);
+        // the lookup treats a case's bytes as ASCII characters, so a case in an encoding in which they are other
+        // characters (such as UTF-7 "+-" for "+", or ISO646-FR 0x5c for U+00E7) is in the comparison chain
+        if (!qore_encoding_private::get(*str->getEncoding())->isAsciiIdentical() || !str->isDataAscii()
+                || std::memchr(str->c_str(), '\0', str->size())) {
+            use_switch_string = false;
+            break;
+        }
+        string_cases.push_back({str->c_str(), cases[i].block});
+    }
+
+    // Use SwitchString if all conditions are met
+    if (use_switch_string && !string_cases.empty()) {
+        builder.setBlock(match_block);
+
+        // If no default case, use end_block
+        if (!default_block_for_str_switch) {
+            default_block_for_str_switch = end_block;
+        }
+
+        // Convert to QoreIRSwitchStringCase format
+        std::vector<QoreIRSwitchStringCase> switch_cases;
+        for (const auto& sc : string_cases) {
+            switch_cases.push_back({sc.first, sc.second});
+        }
+
+        builder.createSwitchString(switch_val, default_block_for_str_switch, switch_cases);
+
+        // Lower case bodies (same as before)
+        pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
+        for (size_t i = 0; i < cases.size(); ++i) {
+            builder.setBlock(cases[i].block);
+            if (cases[i].node->code) {
+                if (!lowerStatementBlock(cases[i].node->code, error)) {
+                    flow_stack.pop_back();
+                    return false;
+                }
+            }
+            if (!blockHasTerminator(builder.getBlock())) {
+                if (i + 1 < cases.size()) {
+                    builder.createBranch(cases[i + 1].block);
+                } else {
+                    builder.createBranch(end_block);
+                }
+            }
+        }
+        flow_stack.pop_back();
+        builder.setBlock(end_block);
+        return true;
+    }
+
+    // Fall through to comparison chain approach
+    builder.setBlock(match_block);
+    QoreIRBasicBlock* check_block = match_block;
+    QoreIRBasicBlock* default_block = nullptr;
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const CaseNode* node = cases[i].node;
+        if (node->isDefault()) {
+            default_block = cases[i].block;
+            continue;
+        }
+
+        builder.setBlock(check_block);
+        QoreIRBasicBlock* next_check = createBlock("switch.check");
+        if (!next_check) {
+            error = "IR builder failed to create switch check block";
+            return false;
+        }
+
+        QoreIRValue match_value;
+        if (auto* regex_case = dynamic_cast<const CaseNodeRegex*>(node)) {
+            // Use SwitchRegexMatch instruction which directly calls CaseNodeRegex::matches()
+            // without creating temporary AST nodes that would corrupt the switch statement
+            auto* inst = builder.createSwitchRegexMatch(regex_case, switch_val, node->loc);
+            if (!inst) {
+                error = "IR builder failed to create a switch regex case match";
+                return false;
+            }
+            if (!exception_stack.empty()) {
+                inst->exception_target = exception_stack.back();
+            }
+            match_value = inst->result;
+        } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
+            // the case matches when value OP x is true as the condition of an if statement: its comparison is
+            // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
+            const QoreValue& cmp = op_case->getComparison();
+            if (!cmp) {
+                error = "the comparison of a switch case with an operator was not parse-initialized";
+                return false;
+            }
+            struct SwitchCaseValueHelper {
+                QoreIRValue& value;
+                QoreValue& expr;
+                QoreIRValue old;
+                QoreValue old_expr;
+                SwitchCaseValueHelper(QoreIRValue& value, QoreValue& expr, QoreIRValue new_value,
+                        QoreValue new_expr) : value(value), expr(expr), old(value), old_expr(expr) {
+                    value = new_value;
+                    expr = new_expr;
+                }
+                ~SwitchCaseValueHelper() {
+                    value = old;
+                    expr = old_expr;
+                }
+            } switch_case_value_helper(switch_case_value, switch_case_expr, switch_val, switch_expr);
+            // the temporaries created by the comparison are released before the case code runs, as for the
+            // condition of an if statement
+            bool cmp_needs_cleanup = expressionMayCreateNodeTemp(cmp);
+            if (cmp_needs_cleanup) {
+                builder.createPushTempMark(node->loc);
+            }
+            QoreIRValue cond = lowerConditionValue(cmp, error);
+            if (!cond.isValid()) {
+                return false;
+            }
+            match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(cmp)
+                ? cond
+                : builder.createUnaryOp(QoreIROpcode::ToBool, cond, node->loc)->result;
+            if (cmp_needs_cleanup) {
+                createDiscardTemps(node->loc);
+            }
+        } else {
+            // Use SwitchCaseMatch which calls CaseNode::matches(),
+            // matching the AST switch statement behavior.
+            auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
+            if (!exception_stack.empty()) {
+                inst->exception_target = exception_stack.back();
+            }
+            match_value = inst->result;
+        }
+
+        builder.createBranchIf(match_value, cases[i].block, next_check);
+        check_block = next_check;
+    }
+
+    builder.setBlock(check_block);
+    if (!default_block && def_case) {
+        for (const auto& info : cases) {
+            if (info.node == def_case) {
+                default_block = info.block;
+                break;
+            }
+        }
+    }
+    if (default_block) {
+        builder.createBranch(default_block);
+    } else {
+        builder.createBranch(end_block);
+    }
+
+    pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
+    for (size_t i = 0; i < cases.size(); ++i) {
+        builder.setBlock(cases[i].block);
+        if (cases[i].node->code) {
+            if (!lowerStatementBlock(cases[i].node->code, error)) {
+                flow_stack.pop_back();
+                return false;
+            }
+        }
+        if (!blockHasTerminator(builder.getBlock())) {
+            if (i + 1 < cases.size()) {
+                builder.createBranch(cases[i + 1].block);
+            } else {
+                builder.createBranch(end_block);
+            }
+        }
+    }
+    flow_stack.pop_back();
+
+    builder.setBlock(end_block);
+    return true;
+}
+
+bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = try_stmt;
+    // see try_depth; restored on every way out
+    struct TryDepthRestore {
+        int& depth;
+        TryDepthRestore(int& d) : depth(d) {
+            ++depth;
+        }
+        ~TryDepthRestore() {
+            --depth;
+        }
+    } try_depth_restore(try_depth);
+    QoreIRBasicBlock* try_block = createBlock("try.body");
+    QoreIRBasicBlock* catch_block = createBlock("try.catch");
+    QoreIRBasicBlock* merge_block = createBlock("try.merge");
+    if (!try_block || !catch_block || !merge_block) {
+        error = "IR builder failed to create blocks for try";
+        return false;
+    }
+    if (!blockHasTerminator(builder.getBlock())) {
+        builder.createBranch(try_block);
+    }
+
+    builder.setBlock(try_block);
+    QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
+    // the exception target outside the try statement (see BlockCleanupEntry::try_outer_target)
+    QoreIRBasicBlock* try_outer_target = getCurrentExceptionTarget();
+    guard_exception_target_override = catch_block;
+    exception_stack.push_back(catch_block);
+    size_t try_scope_depth = scope_stack.size();
+    exception_scope_depth_stack.push_back(try_scope_depth);
+    try_catch_cleanup_depth_stack.push_back(catch_cleanup_depth);
+    try_return_value_stack.emplace_back();
+
+    // Allocate a try-level scope ID and emit ScopeEnter to save the OBE count
+    // at try entry. This is used by the LandingPad to execute on_error/on_exit
+    // handlers for scopes entered within the try body when an invoke exception
+    // jumps directly to the catch block (bypassing normal ScopeExit).
+    uint32_t try_scope_id = ++scope_counter;
+    scope_stack.push_back(try_scope_id);
+    {
+        BlockCleanupEntry scope_entry;
+        scope_entry.type = BlockCleanupEntry::Scope;
+        scope_entry.scope_id = try_scope_id;
+        // The try scope itself never registers on_exit/on_success/on_error
+        // handlers — any such handlers inside the try body belong to inner
+        // StatementBlocks and are cleaned up by their own Scope entries.
+        // Anchor handler_start to the current block_handlers size so that
+        // emitBlockCleanups() on break/continue/return unwinding past this
+        // try scope does NOT re-inline handlers belonging to ENCLOSING
+        // blocks (which would fire them twice).
+        scope_entry.handler_start = block_handlers.size();
+        // the end of the try statement for an exit from its try block (#5992)
+        scope_entry.try_end_depth = try_depth;
+        scope_entry.try_outer_target = try_outer_target;
+        scope_entry.try_end_target = catch_block;
+        pushBlockCleanup(scope_entry);
+        // the code that an exit lowers after it has left the try scope runs outside the try statement, whose catch
+        // block is the handler pushed just before (qore#6643): its exceptions go to the handler outside
+        BlockCleanupEntry& pushed = cleanup_stack.back();
+        assert(exception_stack.size() >= 1 && exception_stack.back() == catch_block);
+        pushed.exception_depth = exception_stack.size() - 1;
+        pushed.outer_exception_target = try_outer_target;
+    }
+    builder.createScopeEnter(try_scope_id);
+    // the catch blocks without exit blocks in the try block whose statements' exceptions go to its landing pad
+    // are left there (see lowerStatementBlock())
+    anchor_catch_stack.push_back({catch_block, catch_cleanup_depth, {}, false});
+
+    if (try_stmt->getTryBlock() && !lowerStatementBlock(try_stmt->getTryBlock(), error)) {
+        anchor_catch_stack.pop_back();
+        scope_stack.pop_back();
+        cleanup_stack.pop_back();
+        exception_stack.pop_back();
+        exception_scope_depth_stack.pop_back();
+        try_catch_cleanup_depth_stack.pop_back();
+        guard_exception_target_override = prev_guard_override;
+        return false;
+    }
+    AnchorCatchInfo try_catches = std::move(anchor_catch_stack.back());
+    anchor_catch_stack.pop_back();
+    exception_stack.pop_back();
+    exception_scope_depth_stack.pop_back();
+    try_catch_cleanup_depth_stack.pop_back();
+    guard_exception_target_override = prev_guard_override;
+    if (!blockHasTerminator(builder.getBlock())) {
+        // On normal path, emit ScopeExit for the try-level scope (no-op since
+        // inner scopes already cleaned up their handlers)
+        builder.createScopeExit(try_scope_id, false);
+        scope_stack.pop_back();
+        cleanup_stack.pop_back();
+        builder.createBranch(merge_block);
+    } else {
+        scope_stack.pop_back();
+        cleanup_stack.pop_back();
+    }
+
+    // whether the catch block has an exit block (see below)
+    // (a catch variable that a closure can capture has one too: the exception paths that release the catch
+    // variable of a catch block without one do so whether the catch block ran or not)
+    const bool catch_needs_exit = try_stmt->getCatchBlock()
+        && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock())
+            || (try_stmt->getCatchVar() && try_stmt->getCatchVar()->closureUse()));
+    // a catch block with an exception target (its exit block or an enclosing one) comes after the blocks of the
+    // try block, which the lowering to native code processes in the order of the list (its temp scopes, the
+    // values that it defines): a statement of the catch block that raises spans blocks then, and its temp scope
+    // must not be open while the blocks of the try block that come after the landing pad are lowered (#5968)
+    if (catch_needs_exit || getCurrentExceptionTarget()) {
+        builder.getFunction()->moveBlockToEnd(catch_block);
+    }
+    builder.setBlock(catch_block);
+    // Pass the scope_stack depth and try_scope_id so the LandingPad can
+    // execute on_error/on_exit handlers for scopes entered within the try body
+    builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
+    // a catch block without an exit block in the try block whose statement raised the exception is left before
+    // the exception is caught: its catch variable is released, which does nothing if it did not run or was left
+    // already; the landing pad closed the catch blocks opened in the try block (#5968)
+    for (LocalVar* var : try_catches.vars) {
+        auto* ui = builder.createUninstantiateLocal(var, stmt->loc);
+        ui->is_block_exit = true;
+    }
+    QoreIRInstruction* catch_inst = builder.createCatchException(stmt->loc);
+    // the returns of the try block, whose value the try statement releases when it catches an exception that
+    // interrupted one of them (qore#5941); those of the catch block are those of the enclosing try statement
+    if (!try_return_value_stack.empty()) {
+        if (!try_return_value_stack.back().empty()) {
+            builder.getFunction()->catch_interrupted_returns[catch_inst] = std::move(try_return_value_stack.back());
+        }
+        try_return_value_stack.pop_back();
+    }
+    // A thread_exit unwinds through the try block like an exception, but the catch block is not
+    // entered (TryStatement::execImpl() catches only an exception, and does not run the catch block
+    // while the thread is exiting).  CatchException branches to its exception target when the sink
+    // holds a thread_exit, after deleting any exception pending with it (qore_catch_thread_exit()),
+    // and that block keeps unwinding to the enclosing handler, or out of the function, as a synthetic
+    // rethrow, which propagates what is on the sink without touching td->catchException.  It is
+    // created here, at the try statement, so that it carries the statement's temp scope.
+    QoreIRBasicBlock* propagate_block = createBlock("try.propagate");
+    if (!propagate_block) {
+        error = "IR builder failed to create the thread_exit propagation block for try";
+        return false;
+    }
+    catch_inst->exception_target = propagate_block;
+    {
+        QoreIRBasicBlock* catch_entry_block = builder.getBlock();
+        builder.setBlock(propagate_block);
+        QoreIRBasicBlock* outer_handler = exception_stack.empty() ? nullptr : exception_stack.back();
+        auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
+        rethrow_inst->synthetic = true;
+        builder.setBlock(catch_entry_block);
+    }
+    // the catch block is closed (CatchCleanup) in its place among the cleanups of a return, break or continue
+    // that leaves it, after its own blocks and its exception variable and before the blocks that enclose it
+    // (qore#6017)
+    {
+        BlockCleanupEntry catch_scope_entry;
+        catch_scope_entry.type = BlockCleanupEntry::CatchScope;
+        catch_scope_entry.catch_result_id = catch_inst->result.id;
+        catch_scope_entry.loc = stmt->loc;
+        // the end of the try statement for an exit from its catch block (#5992)
+        catch_scope_entry.try_end_depth = try_depth;
+        catch_scope_entry.try_outer_target = try_outer_target;
+        // a catch block's exceptions are not caught by its own try statement
+        catch_scope_entry.try_end_target = try_outer_target;
+        pushBlockCleanup(catch_scope_entry);
+    }
+    LocalVar* catch_var = try_stmt->getCatchVar();
+    if (catch_var) {
+        maybeInsertNotNothingGuard(catch_inst->result, nullptr, catch_inst->loc, catch_var->getTypeInfo());
+        builder.createStoreLocal(catch_var, catch_inst->result, stmt->loc);
+        if (parse_context) {
+            parse_context->markLocalAssignment(catch_var, true, catch_var->getTypeInfo());
+        }
+        // Push a CatchVar cleanup entry so non-local exits (break, continue,
+        // return, throw) within the catch block uninstantiate the catch_var
+        // before unwinding.  The thread local-var stack is strictly LIFO —
+        // if we leave the catch_var on the stack, the enclosing block's
+        // UninstantiateLocal for its own lvars will pop the catch_var
+        // instead, leading to thread_find_lvar asserts when the catch
+        // fires again (identity mismatch between expected and actual top).
+        BlockCleanupEntry catch_var_entry;
+        catch_var_entry.type = BlockCleanupEntry::CatchVar;
+        catch_var_entry.catch_var = catch_var;
+        catch_var_entry.loc = stmt->loc;
+        pushBlockCleanup(catch_var_entry);
+    }
+    ++catch_cleanup_depth;
+    // An exception (or a thread_exit) that leaves the catch block leaves it through its exit block, which closes
+    // it: the exception paths of the blocks and statements in the catch block, which run their handlers and
+    // release their locals, lead to it, and it releases the catch variable and closes the catch scope (restoring
+    // td->catchException and deleting the caught exception) before the exception goes on to the enclosing
+    // target or leaves the frame, as TryStatement::execImpl() deletes the exception after the catch block,
+    // before the enclosing blocks are left (#5968).  The catch block's handlers and those of the blocks in it
+    // so run with its exception, which a rethrow in them raises again.
+    QoreIRBasicBlock* catch_exit_block = nullptr;
+    if (catch_needs_exit) {
+        catch_exit_block = createBlock("try.catch.exit");
+        if (!catch_exit_block) {
+            --catch_cleanup_depth;
+            if (catch_var) {
+                cleanup_stack.pop_back();
+            }
+            assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
+            cleanup_stack.pop_back();
+            error = "IR builder failed to create the exit block of a catch block";
+            return false;
+        }
+        exception_stack.push_back(catch_exit_block);
+        // the catch blocks without exit blocks in this one whose statements' exceptions go to its exit block are
+        // left there first (see lowerStatementBlock())
+        anchor_catch_stack.push_back({catch_exit_block, catch_cleanup_depth, {}, false});
+    }
+    catch_exit_stack.push_back({catch_exit_block != nullptr, catch_var});
+    // the exception exits of native code close a catch block without an exit block that a statement raising an
+    // exception, or a thread_exit, leaves with the frame (see QoreIRToLLVM::emitExceptionExitCatchUnwind())
+    if (!catch_exit_block && try_stmt->getCatchBlock()
+            && qore_ir_simple_catch_block_can_raise(try_stmt->getCatchBlock())) {
+        builder.getFunction()->catch_exit_unwind = true;
+    }
+    // a catch block without an exit block whose statements' exceptions go to the exception path of an enclosing
+    // block is left there, before that block's handlers and locals (see lowerStatementBlock())
+    // the anchor is the innermost one, except in a handler lowered inline at an exit, which runs with the exception
+    // target of the block that declares it, below the anchors of the statements that the exit leaves (qore#6472)
+    if (!catch_exit_block && try_stmt->getCatchBlock()) {
+        QoreIRBasicBlock* catch_exception_target = getCurrentExceptionTarget();
+        for (auto i = anchor_catch_stack.rbegin(), e = anchor_catch_stack.rend(); i != e; ++i) {
+            if (i->anchor == catch_exception_target) {
+                i->any = true;
+                if (catch_var) {
+                    i->vars.push_back(catch_var);
+                }
+                break;
+            }
+        }
+    }
+    // the statements of the catch block are marked for the debugger's exception events (#5816)
+    int old_debug_catch_child_depth = debug_catch_child_depth;
+    debug_catch_child_depth = debug_nest_depth;
+    bool catch_ok = !try_stmt->getCatchBlock() || lowerStatementBlock(try_stmt->getCatchBlock(), error,
+        catch_exit_block ? nullptr : catch_var);
+    debug_catch_child_depth = old_debug_catch_child_depth;
+    AnchorCatchInfo exit_catches;
+    if (catch_exit_block) {
+        exception_stack.pop_back();
+        exit_catches = std::move(anchor_catch_stack.back());
+        anchor_catch_stack.pop_back();
+    }
+    catch_exit_stack.pop_back();
+    if (!catch_ok) {
+        --catch_cleanup_depth;
+        if (catch_var) {
+            cleanup_stack.pop_back();
+        }
+        assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
+        cleanup_stack.pop_back();
+        return false;
+    }
+    --catch_cleanup_depth;
+    if (catch_var) {
+        cleanup_stack.pop_back();
+    }
+    assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
+    cleanup_stack.pop_back();
+    if (!blockHasTerminator(builder.getBlock())) {
+        // Fallthrough path: uninstantiate catch_var before CatchCleanup so
+        // the stack pop order matches the push order (LIFO invariant).
+        if (catch_var) {
+            auto* ui = builder.createUninstantiateLocal(catch_var, stmt->loc);
+            ui->is_block_exit = true;
+        }
+        // Clean up catch scope before merging: restore previous td->catchException
+        // and delete the caught exception.  This only runs on the catch path's
+        // fallthrough to merge.  Rethrow handles its own cleanup.
+        // Return/throw/break/continue from catch emit their own CatchCleanup.
+        builder.createCatchCleanup(stmt->loc);
+        builder.createBranch(merge_block);
+    }
+    if (catch_exit_block) {
+        QoreIRBasicBlock* after_block = builder.getBlock();
+        builder.getFunction()->moveBlockToEnd(catch_exit_block);
+        builder.setBlock(catch_exit_block);
+        // a nested catch block without an exit block whose statement raised the exception is left first
+        emitCatchLeave(exit_catches, stmt->loc);
+        if (catch_var) {
+            auto* ui = builder.createUninstantiateLocal(catch_var, stmt->loc);
+            ui->is_block_exit = true;
+        }
+        // closes the catch blocks opened since the try statement began: this one, and a nested one without an
+        // exit block that the exception left open
+        QoreIRInstruction* exit_cleanup = builder.createCatchCleanup(stmt->loc);
+        builder.getFunction()->catch_exit_depths[exit_cleanup] = static_cast<uint32_t>(catch_cleanup_depth);
+        // the exception (or thread_exit) then leaves the try statement as one that its catch block does not
+        // enter: through the propagation block, to the enclosing target or out of the frame; the frame's exit
+        // sequence of native code is not emitted again for each catch block
+        builder.createBranch(propagate_block, stmt->loc);
+        builder.setBlock(after_block);
+    }
+
+    // Move merge_block to the end of the block list so it is processed
+    // AFTER all invoke.cont blocks created during the try body lowering.
+    // LLVM lowering processes blocks in list order — emitInvokeCleanup in
+    // ReturnNothing must see all trackResultForCleanup allocas from the body.
+    // The thread_exit propagation block leaves the function when there is no
+    // enclosing handler, so it goes after them as well.
+    builder.getFunction()->moveBlockToEnd(propagate_block);
+    builder.getFunction()->moveBlockToEnd(merge_block);
+    builder.setBlock(merge_block);
+    return true;
+}
+
+bool QoreIRLowering::lowerThrowStatement(const ThrowStatement* throw_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = throw_stmt;
+    QoreIRValue value = lowerExpression(throw_stmt->getArgs(), error);
+    if (!value.isValid()) {
+        return false;
+    }
+    // NOTE: do NOT emit ScopeExits before Throw. The exception must be on xsink
+    // before on_error handlers fire (for CatchExceptionHelper/rethrow support).
+    // For exception-target case: the LandingPad fires scope exits after the invoke.
+    // For no-exception-target case: the Throw handler fires scope exits after raising.
+    // The catch blocks that the exception leaves are closed on their exception paths, after the handlers and the
+    // locals of the blocks in them have run and been released, as the AST interpreter leaves a catch block (see the
+    // catch exit block of the try statement, #5968); an innermost one without an exit block is closed here
+    emitCatchCloseForThrow(stmt->loc);
+    QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
+    builder.createThrow(value, handler, stmt->loc);
+    return true;
+}
+
+bool QoreIRLowering::lowerRethrowStatement(const RethrowStatement* rethrow_stmt, std::string& error) {
+    // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
+    const AbstractStatement* stmt = rethrow_stmt;
+    QoreValue args = rethrow_stmt->getArgs();
+    if (args && !args.isNothing()) {
+        QoreIRValue value = lowerExpression(args, error);
+        if (!value.isValid()) {
+            return false;
+        }
+        // NOTE: do NOT emit ScopeExits or CatchCleanup before Rethrow —
+        // rethrow needs td->catchException intact to get the exception to
+        // modify via replaceTop().  The catch scopes that it leaves are closed
+        // on their exception paths (see Throw above), except an innermost one
+        // without an exit block, which it closes after rethrowing.
+        QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
+        emitCatchVarReleaseForThrow(stmt->loc);
+        auto* rethrow_inst = builder.createRethrow(handler, stmt->loc);
+        rethrow_inst->catch_depth = catchScopesClosedByThrow();
+        // Attach args to the Rethrow instruction so the interpreter/JIT can
+        // call catch_get_exception()->replaceTop() with the new err/desc/arg.
+        rethrow_inst->operands.push_back(value);
+    } else {
+        // NOTE: do NOT emit ScopeExits before Rethrow — same reason as Throw above.
+        // Don't emit CatchCleanup before rethrow — rethrow needs td->catchException
+        // intact to get the exception to rethrow.  The catch scopes that it leaves
+        // are closed on their exception paths, or by it (see Throw above).
+        QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
+        emitCatchVarReleaseForThrow(stmt->loc);
+        auto* rethrow_inst = builder.createRethrow(handler, stmt->loc);
+        rethrow_inst->catch_depth = catchScopesClosedByThrow();
+    }
+    return true;
+}
+
 bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& error) {
     if (!stmt) {
         error = "null statement for IR lowering";
@@ -2100,6 +4842,9 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
     }
     if (stackReserveReached(error)) {
         return false;
+    }
+    if (stack_stats_start) {
+        recordStackStats();
     }
     if (!ensureBuilderContext(error)) {
         return false;
@@ -2145,1701 +4890,25 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
         return true;
     }
     if (auto* ret_stmt = dynamic_cast<const ReturnStatement*>(stmt)) {
-        // the handlers that the block cleanups of the return lower inline run with its value, which a return in one
-        // of them replaces (see pending_return, #5992); restored on every way out
-        PendingReturnScope pending_return_restore(*this);
-        // the hand-over of a return in a try statement of a handler body (see emitHandlerReturn()) is the state of
-        // this return only: the cleanups of the return can lower an inline handler with a return of its own, whose
-        // lowering would otherwise replace it (#6074); restored on every way out
-        struct HandoverTryRestore {
-            QoreIRLowering& l;
-            bool active;
-            QoreIRValue value;
-            HandoverTryRestore(QoreIRLowering& l) : l(l), active(l.handover_try_active), value(l.handover_try_value) {
-                l.handover_try_active = false;
-            }
-            ~HandoverTryRestore() {
-                l.handover_try_active = active;
-                l.handover_try_value = value;
-            }
-        } handover_try_restore(*this);
-        QoreValue expr = ret_stmt->getExpression();
-        if (!expr || expr.isNothing()) {
-            // a return without a value in a handler replaces the value of the return that the handler runs after with
-            // no value, releasing it at once (#5992)
-            releaseReplacedReturn(stmt->loc);
-            pending_return_restore.set(QoreIRValue());
-            // in a handler run out of line, the return replaces the return value of the function that the handler
-            // runs for with no value (#6074)
-            if (handler_body) {
-                emitHandlerReturn(QoreIRValue(), stmt->loc);
-            }
-            return lowerReturnWithoutValue(error);
-        }
-        // Evaluate the return expression BEFORE firing on_exit handlers.
-        // In AST mode, ReturnStatement::execImpl evaluates the expression first,
-        // then the enclosing StatementBlock fires on_block_exit handlers after
-        // the statement loop breaks on RC_RETURN.  The return expression may
-        // reference resources (files, connections) that on_exit handlers clean up,
-        // so we must preserve this ordering in the IR path.
-        // The temporaries of the expression live until the end of the return statement, which ends before the
-        // on_exit handlers run and the local variables are destroyed, as in the AST interpreter; they are released
-        // after the value is checked against the return type, which the statement does first.  When nothing that
-        // can observe the order runs between the statement and the Return - no handler, no local variable that can
-        // hold an object - the Return releases them, so the body keeps the plain form that the callee summaries of
-        // compiled code recognize
-        // A variable that can hold a weak reference - the variable of a foreach loop, or one assigned with := or @= -
-        // is read with a strong reference of its own, which is a temporary of the statement as well: it is released
-        // with the others, before the variable is destroyed when the statement leaves its block.
-        // A value read from a variable or a member is a temporary too, whose release a handler that runs before the
-        // Return observes when it changes what the value was read from: the temporary would keep the value that
-        // the handler replaces until the Return (qore#6003).
-        // A value read from a local variable that the cleanups of the return release, and that can be or hold an
-        // object, is a temporary that the release of the variable observes when something released after the
-        // variable can see the order: it would keep the variable's object until the Return, after the locals
-        // declared before it (qore#6309).  The temps are released by the statement's temp scope, whose DiscardTempsKeep
-        // the summaries of compiled code recognize (a release of each value on its own does not keep that form)
-        bool ret_temp_scope = builder.getExceptionTempScopeId()
-            && ((((expressionMayCreateIntermediateCallTemp(expr) || expressionReadsWeakCapableLocal(expr)
-                        || expressionReadsReleasedObjectLocal(expr))
-                    && returnCleanupObservesError(qore_ir_get_returned_local(expr)))
-                || (expressionMayCreateIntermediateContainerTemp(expr) && returnRunsHandlers())));
-        // a return in a handler that replaces the value of the return that the handler runs after releases it also
-        // when its expression or the check of its value raises an exception, as the AST interpreter releases it at
-        // the end of the return statement (ReturnStatement::execImpl()): the exception goes through a block that
-        // releases it on the way to the target of the statement (#5992).
-        // The block is made in the temp scope of the expression, so that the replaced value is released before
-        // the temporaries of the expression, as in the AST interpreter, where they are released with the
-        // statement's.
-        // The scope's mark is fused with the mark of the statement's scope, which the statement lowering emits just
-        // before (a PushTempMarkPair): the IR interpreter then dispatches one instruction for the two (qore#6444)
-        if (ret_temp_scope) {
-            builder.createNestedPushTempMark(nullptr);
-        }
-        QoreIRBasicBlock* replaced_release_block = replacesPendingReturn() ? createBlock("return.replaced.release")
-            : nullptr;
-        QoreIRBasicBlock* replaced_saved_target = getCurrentExceptionTarget();
-        QoreIRBasicBlock* replaced_saved_guard_target = guard_exception_target_override;
-        if (replaced_release_block) {
-            exception_stack.push_back(replaced_release_block);
-            if (guard_exception_target_override) {
-                guard_exception_target_override = replaced_release_block;
-            }
-        }
-        auto finish_replaced_release = [&]() {
-            if (!replaced_release_block) {
-                return;
-            }
-            exception_stack.pop_back();
-            guard_exception_target_override = replaced_saved_guard_target;
-            QoreIRBasicBlock* after_block = builder.getBlock();
-            builder.getFunction()->moveBlockToEnd(replaced_release_block);
-            builder.setBlock(replaced_release_block);
-            releaseReplacedReturn(stmt->loc);
-            if (replaced_saved_target) {
-                builder.createCheckException(stmt->loc)->exception_target = replaced_saved_target;
-                builder.createBranch(replaced_saved_target, stmt->loc);
-            } else {
-                builder.createRethrow(nullptr, stmt->loc)->synthetic = true;
-            }
-            builder.setBlock(after_block);
-            replaced_release_block = nullptr;
-        };
-        QoreIRValue lowered = lowerExpression(expr, error);
-        if (!lowered.isValid() || blockHasTerminator(builder.getBlock())) {
-            finish_replaced_release();
-            if (ret_temp_scope) {
-                builder.abandonTempScope();
-            }
-            return lowered.isValid();
-        }
-        // the value is checked against the declared return type in the return statement, as the AST interpreter
-        // checks it (ReturnStatement::execImpl()): when the statement leaves something whose behaviour depends on
-        // the error, the check is made before it leaves its blocks, so the handler of an enclosing try block catches
-        // the error and the on_error handlers of the blocks run; otherwise nothing runs between the statement and
-        // the Return, which checks the value for no value, and the caller checks its type.  qore_ir_optimize()
-        // removes the checks whose value facts prove the value is accepted as it is.  A return type with type
-        // parameters is checked by the caller, which knows the arguments that instantiate it.
-        const QoreTypeInfo* return_type = builder.getFunction()->return_type_info;
-        bool check_return = QoreTypeInfo::hasType(return_type) && return_type != anyTypeInfo
-            && !qore_type_contains_type_parameter(return_type)
-            && returnCleanupObservesError(qore_ir_get_returned_local(expr));
-        // a value that the return type rejects is the value of the return that the exception interrupts, which the
-        // AST interpreter releases after the locals of the blocks that the exception leaves: a value that is not a
-        // temp of the statement can be borrowed from one of them - a local variable's value - so the return takes its
-        // reference before the check, not after it, and native code keeps it in its cleanup slot until then (#5996)
-        bool ref_before_check = check_return && !ret_temp_scope;
-        // the value that the reference of the return is taken to, which a return in a handler that replaces this one
-        // releases with it (see pending_return_base, #5992)
-        QoreIRValue ret_base = lowered;
-        if (ref_before_check) {
-            lowered = builder.createRefSelf(lowered, stmt->loc)->result;
-        }
-        if (check_return) {
-            builder.createCheckReturnValue(lowered, return_type, getCurrentExceptionTarget(), stmt->loc);
-        }
-        // a return in a handler replaces the value of the return that the handler runs after, which is released
-        // once the new value is checked, before the temporaries of the statement, as the AST interpreter releases it
-        // at the end of the return statement (#5992)
-        releaseReplacedReturn(stmt->loc);
-        finish_replaced_release();
-        // in a handler run out of line, the value replaces the return value of the function that the handler runs
-        // for when the statement executes, before the handler's own handlers run, as the AST interpreter's handler
-        // has a reference to it (#6074)
-        if (handler_body) {
-            emitHandlerReturn(lowered, stmt->loc);
-        }
-        if (ret_temp_scope) {
-            QoreIRInstruction* keep = builder.createDiscardTempsKeep(lowered, stmt->loc);
-            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-                keep->exception_target = handler;
-            }
-            lowered = keep->result;
-            ret_base = lowered;
-        }
-        bool cleanup_before_return = catch_cleanup_depth > 0;
-        if (!cleanup_before_return) {
-            for (const auto& entry : cleanup_stack) {
-                if (entry.type == BlockCleanupEntry::Scope
-                        || entry.type == BlockCleanupEntry::Lvars
-                        || entry.type == BlockCleanupEntry::CatchVar
-                        || entry.type == BlockCleanupEntry::RefForeachRecord
-                        || entry.type == BlockCleanupEntry::RefForeach
-                        || entry.type == BlockCleanupEntry::ForeachSource
-                        || entry.type == BlockCleanupEntry::Context) {
-                    cleanup_before_return = true;
-                    break;
-                }
-            }
-        }
-        if (cleanup_before_return && !ref_before_check) {
-            lowered = builder.createRefSelf(lowered, stmt->loc)->result;
-        }
-        // Emit block cleanups for all active scopes (fires on_exit handlers,
-        // clears lvar values, and writes back any enclosing ref foreach list with
-        // its unvisited elements unchanged); the catch blocks that the return leaves are closed in their places
-        // among them, so the handlers of the blocks enclosing a catch block run after it is closed (qore#6017)
-        pending_return_restore.set(lowered, ret_base);
-        if (handover_try_active) {
-            // the value that the outermost try statement of the handler hands over when it ends (see emitHandlerReturn())
-            handover_try_value = lowered;
-        }
-        if (!emitBlockCleanups(0, error, false, CF_FILL_REMAINING | CF_CATCH_SCOPES | CF_RETURN_WALK)) {
-            return false;
-        }
-        // handlers run out of line past the inline cap in the cleanups can have handed a value over that replaces the
-        // value of the return (see QoreIRScopeExitInstruction::hand_over_return, #6137): the return gives that value,
-        // of a type that the parser did not check, and releases its own value, as the value that the handler's return
-        // replaced
-        bool handed_over = pending_return_handed_over && !blockHasTerminator(builder.getBlock());
-        // the value of the return before the TakeHandedOverReturn, which an exception in the cleanups interrupts
-        // (#6762)
-        QoreIRValue given = lowered;
-        if (handed_over) {
-            QoreIRValue taken = builder.createTakeHandedOverReturn(lowered, stmt->loc)->result;
-            builder.createReleaseOwnedTemp(lowered, stmt->loc);
-            if (ret_base.isValid() && ret_base.id != lowered.id) {
-                builder.createReleaseOwnedTemp(ret_base, stmt->loc);
-            }
-            lowered = taken;
-        }
-        // the Return is emitted even when a handler that the cleanups lowered inline ended the block (a throw or a
-        // thread_exit in it): it is unreachable then, but its value is defined before the cleanups, and it records the
-        // value of the return that the exception interrupts for the IR interpreter (its return slot) and for the try
-        // statements that can catch the exception (try_return_value_stack, qore#5941); emitBlockCleanups() lowers
-        // nothing after such a handler (#6030)
-        QoreIRReturnInstruction* ret = builder.createReturn(lowered);
-        // every try statement that the return leaves can catch an exception that interrupts it (qore#5941), the
-        // value given to the TakeHandedOverReturn too, which is the value of the return until it runs (#6762)
-        for (std::vector<uint32_t>& try_returns : try_return_value_stack) {
-            try_returns.push_back(lowered.id);
-            if (given.id != lowered.id) {
-                try_returns.push_back(given.id);
-            }
-        }
-        // record the parse-time type of the returned expression: the declared type of a member or otherwise the
-        // type recorded for the expression; ParseNode::getTypeInfo() is not used generally, since some nodes (such as
-        // method calls) resolve their types with parse-time APIs that are not available when lowering
-        if (handed_over) {
-            // the value can be one that a handler handed over (see above)
-            ret->value_parse_type = nullptr;
-        } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(expr.getInternalNode())) {
-            ret->value_parse_type = self_ref->getMemberTypeInfo();
-        } else if (!expr.hasNode()) {
-            ret->value_parse_type = expr.getFullTypeInfo();
-        } else {
-            ret->value_parse_type = getExprTypeInfo(expr);
-        }
-        return true;
+        return lowerReturnStatement(ret_stmt, error);
     }
     if (auto* if_stmt = dynamic_cast<const IfStatement*>(stmt)) {
-        // The locals declared in the condition (if (*T v = ...)) belong to the if statement: AST mode instantiates
-        // them for the statement and releases them when it ends (IfStatement::execImpl()), on every way out of it.
-        // They are released here at the end of the statement, by the block cleanups of a break, continue or return
-        // that leaves one of its branches, and on the way of an exception out of it to an enclosing catch.
-        const LVList* if_lvars = if_stmt->getLVList();
-        if (if_lvars && !if_lvars->size()) {
-            if_lvars = nullptr;
-        }
-        // a condition that is a boolean constant of the parse (ex: if (Option::HAVE_LIBRARY_DEBUGGING)) takes one
-        // branch only, as in the AST interpreter: the other is not lowered, so that its locals, temporaries and values
-        // cost the function nothing, also in the analyses made before the optimizer removes unreachable blocks, such
-        // as the classification of the locals (qore#8129); its locals are not the function's either (see
-        // collectStatementLocals())
-        {
-            const StatementBlock* taken;
-            if (if_stmt->getConstantBranch(taken)) {
-                return !taken || lowerStatementBlock(taken, error);
-            }
-        }
-        QoreIRBasicBlock* if_lvar_exception_cleanup_block = nullptr;
-        QoreIRBasicBlock* if_saved_exception_target = nullptr;
-        if (if_lvars) {
-            BlockCleanupEntry lvars_entry;
-            lvars_entry.type = BlockCleanupEntry::Lvars;
-            lvars_entry.lvars = if_lvars;
-            lvars_entry.loc = if_stmt->loc;
-            pushBlockCleanup(lvars_entry);
-            // a closure-use local has to be on the closure stack before the condition can capture it
-            for (unsigned i = 0; i < if_lvars->size(); ++i) {
-                if (if_lvars->lv[i]->closureUse()) {
-                    builder.createInstantiateLocal(if_lvars->lv[i], if_stmt->loc);
-                }
-            }
-            if ((if_saved_exception_target = getCurrentExceptionTarget())) {
-                if_lvar_exception_cleanup_block = createBlock("if.lvars.exception.cleanup");
-                if (!if_lvar_exception_cleanup_block) {
-                    cleanup_stack.pop_back();
-                    error = "IR builder failed to create the exception cleanup block of an if statement's locals";
-                    return false;
-                }
-                // a catch block in the branches whose statement raises is left at the cleanup (qore#6472)
-                pushExceptionAnchor(if_lvar_exception_cleanup_block);
-            }
-        }
-        // pops the compile-time state pushed for the condition's locals on a lowering failure
-        auto abandon_if_lvars = [&]() {
-            if (if_lvar_exception_cleanup_block) {
-                popExceptionAnchor();
-            }
-            if (if_lvars) {
-                cleanup_stack.pop_back();
-            }
-        };
-        // Match AST-mode condition lifetime: temporaries created while
-        // evaluating the condition must be released before either branch body
-        // mutates state.  Otherwise a condition such as `if (!h{k})` can keep
-        // `h` referenced while the then-block assigns `h{k}`, forcing COW of
-        // the whole hash on every insertion.
-        bool condition_needs_cleanup = expressionMayCreateNodeTemp(if_stmt->getCond());
-        if (condition_needs_cleanup) {
-            builder.createPushTempMark(if_stmt->loc);
-        }
-        QoreIRValue cond = lowerConditionValue(if_stmt->getCond(), error);
-        if (!cond.isValid()) {
-            abandon_if_lvars();
-            return false;
-        }
-        QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(if_stmt->getCond())
-            ? cond
-            : builder.createUnaryOp(QoreIROpcode::ToBool, cond, if_stmt->loc)->result;
-        if (condition_needs_cleanup) {
-            createDiscardTemps(if_stmt->loc);
-        }
-        QoreIRBasicBlock* then_block = createBlock("if.then");
-        QoreIRBasicBlock* merge_block = createBlock("if.merge");
-        QoreIRBasicBlock* else_block = if_stmt->getElseCode() ? createBlock("if.else") : merge_block;
-        if (!then_block || !merge_block || !else_block) {
-            abandon_if_lvars();
-            error = "IR builder failed to create blocks for if";
-            return false;
-        }
-        builder.createBranchIf(cond_bool, then_block, else_block);
-
-        builder.setBlock(then_block);
-        if (!lowerStatementBlock(if_stmt->getIfCode(), error)) {
-            abandon_if_lvars();
-            return false;
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(merge_block);
-        }
-
-        if (if_stmt->getElseCode()) {
-            builder.setBlock(else_block);
-            if (!lowerStatementBlock(if_stmt->getElseCode(), error)) {
-                abandon_if_lvars();
-                return false;
-            }
-            if (!blockHasTerminator(builder.getBlock())) {
-                builder.createBranch(merge_block);
-            }
-        }
-
-        // Move merge_block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the then/else body lowering.
-        builder.getFunction()->moveBlockToEnd(merge_block);
-        builder.setBlock(merge_block);
-        if (if_lvars) {
-            if (if_lvar_exception_cleanup_block) {
-                popExceptionAnchor();
-            }
-            // released in reverse order, after the branch's own locals, as in AST mode
-            for (int i = static_cast<int>(if_lvars->size()) - 1; i >= 0; --i) {
-                auto* ui = builder.createUninstantiateLocal(if_lvars->lv[i], if_stmt->loc);
-                // in a loop body the statement runs again in the next iteration, as a block's locals do
-                ui->is_block_exit = (loop_depth == 0);
-            }
-            auto* check_inst = builder.createCheckException(if_stmt->loc);
-            check_inst->exception_target = getCurrentExceptionTarget();
-            cleanup_stack.pop_back();
-            if (if_lvar_exception_cleanup_block) {
-                // an exception out of the statement releases its locals before it reaches the enclosing target
-                QoreIRBasicBlock* after_block = builder.getBlock();
-                builder.getFunction()->moveBlockToEnd(if_lvar_exception_cleanup_block);
-                builder.setBlock(if_lvar_exception_cleanup_block);
-                // a catch block in the branches whose statement raised the exception is left first (qore#6472)
-                emitAnchorCatchLeave(if_lvar_exception_cleanup_block, if_stmt->loc);
-                for (int i = static_cast<int>(if_lvars->size()) - 1; i >= 0; --i) {
-                    auto* ui = builder.createUninstantiateLocal(if_lvars->lv[i], if_stmt->loc);
-                    ui->is_block_exit = true;
-                }
-                auto* ex_check = builder.createCheckException(if_stmt->loc);
-                ex_check->exception_target = if_saved_exception_target;
-                builder.createBranch(if_saved_exception_target, if_stmt->loc);
-                builder.setBlock(after_block);
-            }
-        }
-        return true;
+        return lowerIfStatement(if_stmt, error);
     }
     if (auto* do_stmt = dynamic_cast<const DoWhileStatement*>(stmt)) {
-        QoreIRBasicBlock* body_block = createBlock("do.body");
-        QoreIRBasicBlock* cond_block = createBlock("do.cond");
-        QoreIRBasicBlock* latch_block = createBlock("do.latch");
-        QoreIRBasicBlock* exit_block = createBlock("do.exit");
-        if (!body_block || !cond_block || !latch_block || !exit_block) {
-            error = "IR builder failed to create blocks for do-while";
-            return false;
-        }
-        // Mark condition block as loop header for OSR detection
-        cond_block->is_loop_header = true;
-        // the statement checks for cancellation at the start of every iteration, before the body, as in the AST
-        // interpreter: on the branch that enters the loop and on the branch from the latch, which the condition
-        // takes for the next iteration, as only unconditional branches enter a block with loop_cancel
-        body_block->loop_cancel = QoreIRLoopCancel::DoWhile;
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(body_block);
-            setLoopCheckpointExceptionTarget(br, body_block);
-        }
-
-        builder.setBlock(body_block);
-        pushFlowTarget({exit_block, cond_block, false, cleanup_stack.size(), QoreIRValue()});
-        ++loop_depth;
-        if (!lowerStatementBlock(do_stmt->getCode(), error)) {
-            --loop_depth;
-            flow_stack.pop_back();
-            return false;
-        }
-        --loop_depth;
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(cond_block);
-            setLoopCheckpointExceptionTarget(br, cond_block);
-        }
-        flow_stack.pop_back();
-
-        builder.setBlock(cond_block);
-        // Bracket the condition with PushTempMark/DiscardTemps — see the
-        // WhileStatement case below for the rationale (per-iteration node
-        // temps from weak-ref LoadLocal in the condition must not persist).
-        bool condition_needs_cleanup = expressionMayCreateNodeTemp(do_stmt->getCond());
-        if (condition_needs_cleanup) {
-            builder.createPushTempMark(stmt->loc);
-        }
-        QoreIRValue cond = lowerConditionValue(do_stmt->getCond(), error);
-        if (!cond.isValid()) {
-            return false;
-        }
-        // Convert node values to scalar bool so the branch operand survives DiscardTemps.
-        QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(do_stmt->getCond())
-            ? cond
-            : builder.createUnaryOp(QoreIROpcode::ToBool, cond, stmt->loc)->result;
-        if (condition_needs_cleanup) {
-            createDiscardTemps(stmt->loc);
-        }
-        builder.createBranchIf(cond_bool, latch_block, exit_block);
-        builder.setBlock(latch_block);
-        {
-            auto* br = builder.createBranch(body_block);
-            setLoopCheckpointExceptionTarget(br, body_block);
-        }
-
-        // Move exit_block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the do-while body lowering.
-        builder.getFunction()->moveBlockToEnd(exit_block);
-        builder.setBlock(exit_block);
-
-        // Emit UninstantiateLocal for DoWhileStatement loop variables in reverse order
-        if (const LVList* loop_lvars = do_stmt->getLVList()) {
-            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-            }
-        }
-
-        return true;
+        return lowerDoWhileStatement(do_stmt, error);
     }
     if (auto* while_stmt = dynamic_cast<const WhileStatement*>(stmt)) {
-        QoreIRBasicBlock* cond_block = createBlock("while.cond");
-        QoreIRBasicBlock* body_block = createBlock("while.body");
-        QoreIRBasicBlock* exit_block = createBlock("while.exit");
-        if (!cond_block || !body_block || !exit_block) {
-            error = "IR builder failed to create blocks for while";
-            return false;
-        }
-        // Mark condition block as loop header for OSR detection
-        cond_block->is_loop_header = true;
-        // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
-        cond_block->loop_cancel = QoreIRLoopCancel::While;
-        QoreIRLoopInvariantHoists invariant_hoists;
-        if (!blockHasTerminator(builder.getBlock())) {
-            invariant_hoists = qoreIrHoistLoopInvariantValues(*this, builder, while_stmt->getCond(),
-                while_stmt->getCode(), QoreValue(), while_stmt->loc, error);
-            if (!error.empty()) {
-                return false;
-            }
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(cond_block);
-            setLoopCheckpointExceptionTarget(br, cond_block);
-        }
-        bool pushed_invariant_list_sizes = !invariant_hoists.list_sizes.empty();
-        bool pushed_invariant_values = !invariant_hoists.values.empty();
-        if (pushed_invariant_list_sizes) {
-            loop_invariant_list_sizes.push_back(std::move(invariant_hoists.list_sizes));
-        }
-        if (pushed_invariant_values) {
-            loop_invariant_values.push_back(std::move(invariant_hoists.values));
-        }
-        auto pop_invariant_hoists = [&]() {
-            if (pushed_invariant_values) {
-                loop_invariant_values.pop_back();
-            }
-            if (pushed_invariant_list_sizes) {
-                loop_invariant_list_sizes.pop_back();
-            }
-        };
-
-        builder.setBlock(cond_block);
-        // Bracket the condition with PushTempMark/DiscardTemps so per-iteration
-        // node temps (e.g., LoadLocal of a weak-ref local in the condition) get
-        // cleaned up every iteration: the condition is a statement of its own, as
-        // in the AST interpreter (qore_eval_condition(), QoreStatementTempScope).
-        // Without this, condition temps accumulate in the cleanup vector across
-        // iterations and any refSelf'd node values hold the object alive
-        // indefinitely (thread-object.qtest transparent thread pattern: worker
-        // loops on `self.stop` where self holds a weak ref; each iteration's
-        // LoadLocal refSelfs the unwrapped object, preventing the strong ref
-        // from dropping to zero when the outer scope releases its ref).
-        //
-        // The cond value may itself be a node (e.g. `while (data)` where data
-        // is a string — BranchIf calls getAsBool() on whatever type), so we
-        // convert to a scalar bool BEFORE DiscardTemps to prevent the cond
-        // value from being dropped.  The ToBool result is a scalar not in the
-        // cleanup vector, so it survives DiscardTemps.
-        // Try fused BranchIfLtLocalInt for int local < int local conditions
-        if (!tryEmitFusedBranchIfLtLocalInt(while_stmt->getCond(), body_block, exit_block)) {
-            bool condition_needs_cleanup = expressionMayCreateNodeTemp(while_stmt->getCond());
-            if (condition_needs_cleanup) {
-                builder.createPushTempMark(while_stmt->loc);
-            }
-            QoreIRValue cond = lowerConditionValue(while_stmt->getCond(), error);
-            if (!cond.isValid()) {
-                pop_invariant_hoists();
-                return false;
-            }
-            // Convert node values to scalar bool so the branch operand survives DiscardTemps.
-            QoreIRValue cond_bool = !condition_needs_cleanup
-                    || conditionValueSurvivesDiscardTemps(while_stmt->getCond())
-                ? cond
-                : builder.createUnaryOp(QoreIROpcode::ToBool, cond, while_stmt->loc)->result;
-            if (condition_needs_cleanup) {
-                createDiscardTemps(while_stmt->loc);
-            }
-            builder.createBranchIf(cond_bool, body_block, exit_block);
-        }
-        // Fused path: int comparisons don't create node temps, no cleanup needed.
-
-        builder.setBlock(body_block);
-        pushFlowTarget({exit_block, cond_block, false, cleanup_stack.size(), QoreIRValue()});
-        ++loop_depth;
-        if (!lowerStatementBlock(while_stmt->getCode(), error)) {
-            --loop_depth;
-            flow_stack.pop_back();
-            pop_invariant_hoists();
-            return false;
-        }
-        --loop_depth;
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(cond_block);
-            setLoopCheckpointExceptionTarget(br, cond_block);
-        }
-        flow_stack.pop_back();
-
-        // Move exit_block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the while body lowering.
-        builder.getFunction()->moveBlockToEnd(exit_block);
-        builder.setBlock(exit_block);
-
-        // Emit UninstantiateLocal for WhileStatement loop variables in reverse order
-        if (const LVList* loop_lvars = while_stmt->getLVList()) {
-            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-            }
-        }
-        pop_invariant_hoists();
-
-        return true;
+        return lowerWhileStatement(while_stmt, error);
     }
     if (auto* for_stmt = dynamic_cast<const ForStatement*>(stmt)) {
-        QoreIRBasicBlock* cond_block = createBlock("for.cond");
-        QoreIRBasicBlock* body_block = createBlock("for.body");
-        QoreIRBasicBlock* iter_block = createBlock("for.iter");
-        QoreIRBasicBlock* exit_block = createBlock("for.exit");
-        if (!cond_block || !body_block || !iter_block || !exit_block) {
-            error = "IR builder failed to create blocks for for";
-            return false;
-        }
-        // Mark condition block as loop header for OSR detection
-        cond_block->is_loop_header = true;
-        // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
-        cond_block->loop_cancel = QoreIRLoopCancel::For;
-        // The locals declared in the statement's initializer live until the loop ends.  When one can hold an object,
-        // whose destructor can raise an exception, they get the cleanups of a block's locals: a return from the body
-        // releases them through emitBlockCleanups() (a break or a continue does not: the flow target is pushed above
-        // their entry), an exception out of the loop releases them in their own cleanup block before it reaches the
-        // enclosing target, and the exception that their release at the loop's end raises goes to the enclosing
-        // target (qore#6084)
-        const LVList* for_lvars = for_stmt->getLVList();
-        bool for_lvars_cleanup = false;
-        if (for_lvars) {
-            for (unsigned i = 0; i < for_lvars->size(); ++i) {
-                if (qore_ir_type_may_hold_object(for_lvars->lv[i]->getTypeInfo())) {
-                    for_lvars_cleanup = true;
-                    break;
-                }
-            }
-        }
-        QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
-        QoreIRBasicBlock* for_saved_exception_target = nullptr;
-        // pops the compile-time state pushed for the locals unless the lowering of the statement has completed
-        struct ForLvarsState {
-            QoreIRLowering& lowering;
-            bool entry = false;
-            bool handler = false;
-            ~ForLvarsState() {
-                pop();
-            }
-            void pop() {
-                if (handler) {
-                    lowering.exception_stack.pop_back();
-                    handler = false;
-                }
-                if (entry) {
-                    lowering.cleanup_stack.pop_back();
-                    entry = false;
-                }
-            }
-        } for_lvars_state{*this};
-        if (for_lvars_cleanup) {
-            BlockCleanupEntry lvars_entry;
-            lvars_entry.type = BlockCleanupEntry::Lvars;
-            lvars_entry.lvars = for_lvars;
-            lvars_entry.loc = for_stmt->loc;
-            pushBlockCleanup(lvars_entry);
-            for_lvars_state.entry = true;
-            if ((for_saved_exception_target = getCurrentExceptionTarget())) {
-                for_lvar_exception_cleanup_block = createBlock("for.lvars.exception.cleanup");
-                if (!for_lvar_exception_cleanup_block) {
-                    error = "IR builder failed to create the exception cleanup block of a for statement's locals";
-                    return false;
-                }
-                exception_stack.push_back(for_lvar_exception_cleanup_block);
-                for_lvars_state.handler = true;
-            }
-        }
-        QoreValue init = for_stmt->getAssignment();
-        if (init && !init.isNothing()) {
-            // the value of the initializer is not used: it and its temps are released before the loop runs, as in
-            // the AST, so that they cannot make a container that the loop changes shared (see
-            // design/lvalue-loads-in-ir.md); a statement without a temp scope is not given one, as for
-            // lowerExpressionInTempScope()
-            bool init_scope = builder.getExceptionTempScopeId() && expressionMayCreateNodeTemp(init);
-            if (init_scope) {
-                builder.createPushTempMark(nullptr);
-            }
-            QoreIRValue lowered = lowerExpression(init, error);
-            if (!lowered.isValid() || blockHasTerminator(builder.getBlock())) {
-                if (init_scope) {
-                    builder.abandonTempScope();
-                }
-                if (!lowered.isValid()) {
-                    return false;
-                }
-            } else if (init_scope) {
-                createDiscardTemps(stmt->loc);
-            }
-        }
-        QoreValue cond_expr = for_stmt->getCond();
-        QoreValue iter_expr = for_stmt->getIterator();
-        QoreIRLoopInvariantHoists invariant_hoists;
-        if (!blockHasTerminator(builder.getBlock())) {
-            invariant_hoists = qoreIrHoistLoopInvariantValues(*this, builder, cond_expr,
-                for_stmt->getCode(), iter_expr, for_stmt->loc, error);
-            if (!error.empty()) {
-                return false;
-            }
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(cond_block);
-            setLoopCheckpointExceptionTarget(br, cond_block);
-        }
-        bool pushed_invariant_list_sizes = !invariant_hoists.list_sizes.empty();
-        bool pushed_invariant_values = !invariant_hoists.values.empty();
-        if (pushed_invariant_list_sizes) {
-            loop_invariant_list_sizes.push_back(std::move(invariant_hoists.list_sizes));
-        }
-        if (pushed_invariant_values) {
-            loop_invariant_values.push_back(std::move(invariant_hoists.values));
-        }
-        auto pop_invariant_hoists = [&]() {
-            if (pushed_invariant_values) {
-                loop_invariant_values.pop_back();
-            }
-            if (pushed_invariant_list_sizes) {
-                loop_invariant_list_sizes.pop_back();
-            }
-        };
-
-        builder.setBlock(cond_block);
-        // Try fused BranchIfLtLocalInt for int local < int local conditions
-        if (cond_expr && !cond_expr.isNothing()
-                && tryEmitFusedBranchIfLtLocalInt(cond_expr, body_block, exit_block)) {
-            // Fused condition+branch emitted — no node temps, no cleanup needed.
-        } else {
-            // Bracket the condition with PushTempMark/DiscardTemps — see the
-            // WhileStatement case above for the rationale (per-iteration node
-            // temps from weak-ref LoadLocal in the condition must not persist).
-            bool condition_needs_cleanup = cond_expr && !cond_expr.isNothing()
-                && expressionMayCreateNodeTemp(cond_expr);
-            if (condition_needs_cleanup) {
-                builder.createPushTempMark(stmt->loc);
-            }
-            QoreIRValue cond_value;
-            if (!cond_expr || cond_expr.isNothing()) {
-                cond_value = builder.createConstBool(true)->result;
-            } else {
-                cond_value = lowerConditionValue(cond_expr, error);
-                if (!cond_value.isValid()) {
-                    pop_invariant_hoists();
-                    return false;
-                }
-            }
-            // Convert node values to scalar bool so the branch operand survives DiscardTemps.
-            QoreIRValue cond_bool = (!condition_needs_cleanup
-                    || !cond_expr || cond_expr.isNothing() || conditionValueSurvivesDiscardTemps(cond_expr))
-                ? cond_value
-                : builder.createUnaryOp(QoreIROpcode::ToBool, cond_value, stmt->loc)->result;
-            if (condition_needs_cleanup) {
-                createDiscardTemps(stmt->loc);
-            }
-            builder.createBranchIf(cond_bool, body_block, exit_block);
-        }
-
-        builder.setBlock(body_block);
-        pushFlowTarget({exit_block, iter_block, false, cleanup_stack.size(), QoreIRValue()});
-        ++loop_depth;
-        if (!lowerStatementBlock(for_stmt->getCode(), error)) {
-            --loop_depth;
-            flow_stack.pop_back();
-            pop_invariant_hoists();
-            return false;
-        }
-        --loop_depth;
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(iter_block);
-        }
-        flow_stack.pop_back();
-
-        builder.setBlock(iter_block);
-        if (iter_expr && !iter_expr.isNothing()) {
-            // the value of the iterator is not used: it and its temps are released before the condition runs again,
-            // as in the AST, where the iterator is a statement of its own, as the initializer is
-            bool iter_scope = builder.getExceptionTempScopeId() && expressionMayCreateNodeTemp(iter_expr);
-            if (iter_scope) {
-                builder.createPushTempMark(nullptr);
-            }
-            QoreIRValue lowered = lowerExpression(iter_expr, error);
-            if (!lowered.isValid()) {
-                if (iter_scope) {
-                    builder.abandonTempScope();
-                }
-                pop_invariant_hoists();
-                return false;
-            }
-            if (iter_scope) {
-                if (blockHasTerminator(builder.getBlock())) {
-                    builder.abandonTempScope();
-                } else {
-                    createDiscardTemps(stmt->loc);
-                }
-            }
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            auto* br = builder.createBranch(cond_block);
-            setLoopCheckpointExceptionTarget(br, cond_block);
-        }
-
-        // Move exit_block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the for body lowering.
-        builder.getFunction()->moveBlockToEnd(exit_block);
-        builder.setBlock(exit_block);
-
-        // Emit UninstantiateLocal for ForStatement loop variables in reverse order
-        // (reverse order ensures destructors are called in LIFO order like in AST mode)
-        // The loop variables are declared in the for statement's initialization (e.g., "int j = 2")
-        // and must be cleaned up after the loop exits.
-        for_lvars_state.pop();
-        if (for_lvars) {
-            for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-                builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-            }
-        }
-        if (for_lvars_cleanup) {
-            // a destructor's exception goes to the enclosing target (qore#6084)
-            if (QoreIRBasicBlock* target = getCurrentExceptionTarget()) {
-                builder.createCheckException(stmt->loc)->exception_target = target;
-            }
-            if (for_lvar_exception_cleanup_block) {
-                // an exception out of the loop releases the locals before it reaches the enclosing target
-                QoreIRBasicBlock* after_block = builder.getBlock();
-                builder.getFunction()->moveBlockToEnd(for_lvar_exception_cleanup_block);
-                builder.setBlock(for_lvar_exception_cleanup_block);
-                for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-                    auto* ui = builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-                    ui->is_block_exit = true;
-                }
-                builder.createCheckException(stmt->loc)->exception_target = for_saved_exception_target;
-                builder.createBranch(for_saved_exception_target, stmt->loc);
-                builder.setBlock(after_block);
-            }
-        }
-        pop_invariant_hoists();
-
-        return true;
+        return lowerForStatement(for_stmt, error);
     }
     if (auto* foreach_stmt = dynamic_cast<const ForEachStatement*>(stmt)) {
-        // Reference iteration (foreach x in \list): natively compile with try/catch
-        // wrapping for exception safety.  The runtime helpers manage the opaque
-        // RefForeachState (init, get entry, record modified value, finalize/cleanup).
-        if (foreach_stmt->isRef()) {
-            // Phase 0: Initialize ref foreach state from ParseReferenceNode
-            QoreValue list_expr = foreach_stmt->getList();
-            auto* init_inst = builder.createRefForeachInit(list_expr, stmt->loc);
-            if (!exception_stack.empty()) {
-                init_inst->exception_target = exception_stack.back();
-            }
-            QoreIRValue state = init_inst->result;
-
-            // Check state != 0 (init failed → exception already set, skip loop)
-            QoreIRBasicBlock* check_size_block = createBlock("ref_foreach.check_size");
-            QoreIRBasicBlock* merge_block = createBlock("ref_foreach.merge");
-            if (!check_size_block || !merge_block) {
-                error = "IR builder failed to create blocks for ref foreach";
-                return false;
-            }
-            QoreIRValue zero = builder.createConstInt(0, stmt->loc)->result;
-            QoreIRValue state_ok = builder.createBinaryOp(QoreIROpcode::NeInt,
-                state, zero, stmt->loc)->result;
-            builder.createBranchIf(state_ok, check_size_block, merge_block);
-
-            // Phase 1: Check iteration count > 0
-            builder.setBlock(check_size_block);
-            QoreIRValue size = builder.createRefForeachSize(state, stmt->loc)->result;
-            QoreIRBasicBlock* cleanup_empty_block = createBlock("ref_foreach.cleanup_empty");
-            QoreIRBasicBlock* try_entry_block = createBlock("ref_foreach.try_entry");
-            if (!cleanup_empty_block || !try_entry_block) {
-                error = "IR builder failed to create blocks for ref foreach";
-                return false;
-            }
-            QoreIRValue size_gt_0 = builder.createBinaryOp(QoreIROpcode::GtInt,
-                size, zero, stmt->loc)->result;
-            builder.createBranchIf(size_gt_0, try_entry_block, cleanup_empty_block);
-
-            // Empty case: cleanup without write-back
-            builder.setBlock(cleanup_empty_block);
-            builder.createRefForeachCleanup(state, stmt->loc);
-            builder.createBranch(merge_block);
-
-            // Phase 2: Try/catch wrapped loop
-            builder.setBlock(try_entry_block);
-
-            // Push RefForeach entry to cleanup stack (for return path finalize)
-            BlockCleanupEntry ref_foreach_entry;
-            ref_foreach_entry.type = BlockCleanupEntry::RefForeach;
-            ref_foreach_entry.ref_foreach_state = state;
-            ref_foreach_entry.ref_foreach_exception_target = getCurrentExceptionTarget();
-            ref_foreach_entry.loc = stmt->loc;
-            pushBlockCleanup(ref_foreach_entry);
-
-            // Set up try scope for exception safety
-            uint32_t try_scope_id = ++scope_counter;
-            scope_stack.push_back(try_scope_id);
-            {
-                BlockCleanupEntry scope_entry;
-                scope_entry.type = BlockCleanupEntry::Scope;
-                scope_entry.scope_id = try_scope_id;
-                // Try-level scope registers no handlers itself; anchor
-                // handler_start to the current block_handlers size so
-                // emitBlockCleanups() on return unwinding doesn't re-inline
-                // enclosing-block handlers (see identical guard in the
-                // TryStatement lowering path).
-                scope_entry.handler_start = block_handlers.size();
-                pushBlockCleanup(scope_entry);
-            }
-            builder.createScopeEnter(try_scope_id);
-
-            // Create loop structure blocks
-            QoreIRBasicBlock* preheader_block = createBlock("ref_foreach.preheader");
-            QoreIRBasicBlock* header_block = createBlock("ref_foreach.header");
-            QoreIRBasicBlock* body_block = createBlock("ref_foreach.body");
-            QoreIRBasicBlock* latch_block = createBlock("ref_foreach.latch");
-            QoreIRBasicBlock* break_handler_block = createBlock("ref_foreach.break_handler");
-            QoreIRBasicBlock* exit_normal_block = createBlock("ref_foreach.exit_normal");
-            QoreIRBasicBlock* catch_block = createBlock("ref_foreach.catch");
-            if (!preheader_block || !header_block || !body_block || !latch_block
-                    || !break_handler_block || !exit_normal_block || !catch_block) {
-                error = "IR builder failed to create blocks for ref foreach loop";
-                scope_stack.pop_back();
-                cleanup_stack.pop_back();  // Scope
-                cleanup_stack.pop_back();  // RefForeach
-                return false;
-            }
-            header_block->is_loop_header = true;
-            // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
-            header_block->loop_cancel = QoreIRLoopCancel::Foreach;
-
-            // Preheader: initialize index counter
-            builder.createBranch(preheader_block, stmt->loc);
-            builder.setBlock(preheader_block);
-            QoreIRValue init_index = builder.createConstInt(0, stmt->loc)->result;
-            {
-                auto* br = builder.createBranch(header_block, stmt->loc);
-                setLoopCheckpointExceptionTarget(br, header_block, catch_block);
-            }
-
-            // Header: PHI for index, compare with size
-            builder.setBlock(header_block);
-            auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
-            QoreIRValue index_val = index_phi->result;
-            QoreIRValue cmp_val = builder.createBinaryOp(QoreIROpcode::LtInt,
-                index_val, size, stmt->loc)->result;
-            builder.createBranchIf(cmp_val, body_block, exit_normal_block);
-
-            // Body: get entry, assign to loop var, push $#, execute body
-            builder.setBlock(body_block);
-
-            // Push exception handler for body instructions
-            QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
-            guard_exception_target_override = catch_block;
-            // a catch block in the body whose statement raises is left at the catch block (qore#6472)
-            pushExceptionAnchor(catch_block);
-            size_t try_scope_depth = scope_stack.size() - 1;  // depth before try scope
-            exception_scope_depth_stack.push_back(try_scope_depth);
-
-            // Get entry and assign to loop variable
-            auto* get_entry_inst = builder.createRefForeachGetEntry(state, index_val, stmt->loc);
-            get_entry_inst->exception_target = catch_block;
-            QoreIRValue entry_val = get_entry_inst->result;
-
-            QoreValue var_expr = foreach_stmt->getVar();
-            // the loop variable is assigned through its lvalue path, with the exception target of the body.  The AST
-            // interpreter assigns it each element as it is, so that an element that is a weak reference makes the
-            // variable a weak reference, which does not keep the target alive while the body runs; a store in
-            // AssignmentMode::Element does the same, as for a foreach over a list (qore#6633)
-            AssignmentMode ref_element_mode = AssignmentMode::Normal;
-            const VarRefNode* ref_var_node = nullptr;
-            const QoreTypeInfo* ref_var_type = nullptr;
-            if (var_expr && !var_expr.isNothing()) {
-                ref_var_node = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
-                ref_var_type = ref_var_node ? getVarRefTypeInfo(ref_var_node) : nullptr;
-                if (ref_var_node && qore_ir_type_may_hold_weak_reference(ref_var_type)) {
-                    ref_element_mode = AssignmentMode::Element;
-                    if (ref_var_node->getType() == VT_LOCAL && ref_var_node->ref.id) {
-                        foreach_element_locals.insert(ref_var_node->ref.id);
-                    }
-                }
-            }
-            // a simple variable is stored as the variable of a foreach over a list is, which native code reads as a
-            // variable that can hold a weak reference; any other lvalue is assigned through its lvalue path
-            if (ref_element_mode == AssignmentMode::Element && ref_var_node
-                    && ref_var_node->getType() != VT_IMMEDIATE && !QoreTypeInfo::isReference(ref_var_type)) {
-                if (!storeVarRef(ref_var_node, entry_val, error, "foreach assignment", nullptr, nullptr,
-                        ref_element_mode)) {
-                    return false;
-                }
-            } else if (var_expr && !var_expr.isNothing()
-                    && !tryEmitLValuePathOp(QoreIROpcode::LValuePathAssign, var_expr, &entry_val, stmt->loc,
-                        error, ref_element_mode).isValid()) {
-                if (error.empty()) {
-                    error = "unsupported foreach variable for native lowering";
-                }
-                return false;
-            }
-
-            // Push implicit element ($#) for the current iteration; an exception that leaves the function from the
-            // body restores it as for a value foreach (qore#7379; see below)
-            QoreIRInstruction* push_element = builder.createPushImplicitElement(index_val, stmt->loc);
-            push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::AfterHandlers;
-            QoreIRValue old_element = push_element->result;
-
-            // Push RefForeachRecord entry to cleanup stack (for return path record)
-            BlockCleanupEntry record_entry;
-            record_entry.type = BlockCleanupEntry::RefForeachRecord;
-            record_entry.ref_foreach_state = state;
-            record_entry.old_implicit_element = old_element;
-            record_entry.var_expr = var_expr;
-            record_entry.loc = stmt->loc;
-            pushBlockCleanup(record_entry);
-
-            // Set up flow target: break → break_handler, continue → latch
-            // old_implicit_element is INVALID — the break_handler block handles $# pop
-            FlowTarget ft;
-            ft.break_target = break_handler_block;
-            ft.continue_target = latch_block;
-            ft.is_switch = false;
-            ft.cleanup_stack_depth = cleanup_stack.size();
-            pushFlowTarget(ft);
-
-            // an exception that leaves the body restores the implicit element before the loop's catch block, which
-            // continues to the handlers of the enclosing blocks (qore#6432); guarded instructions use it too
-            QoreIRBasicBlock* element_exception_next = nullptr;
-            QoreIRBasicBlock* element_exception_block = beginForeachElementExceptionRestore(element_exception_next,
-                error);
-            if (!element_exception_block) {
-                if (error.empty()) {
-                    error = "IR builder failed to create the reference foreach element exception block";
-                }
-                flow_stack.pop_back();
-                cleanup_stack.pop_back();  // RefForeachRecord
-                popExceptionAnchor();
-                exception_scope_depth_stack.pop_back();
-                guard_exception_target_override = prev_guard_override;
-                scope_stack.pop_back();
-                cleanup_stack.pop_back();  // Scope
-                cleanup_stack.pop_back();  // RefForeach
-                return false;
-            }
-            guard_exception_target_override = element_exception_block;
-
-            // Lower the loop body: $# in it is this loop's index, also in a foreach nested in the body of another
-            // foreach, whose index would otherwise be the virtual implicit element (qore#6383)
-            StatementBlock* body = foreach_stmt->getCode();
-            VirtualImplicitContext saved_implicit = virtual_implicit;
-            virtual_implicit.arg0 = QoreIRValue();
-            virtual_implicit.arg1 = QoreIRValue();
-            virtual_implicit.element = index_val;
-            virtual_implicit.active = true;
-            virtual_implicit.runtime = false;
-            if (body) {
-                ++loop_depth;
-                if (!lowerStatementBlock(body, error)) {
-                    virtual_implicit = saved_implicit;
-                    --loop_depth;
-                    popExceptionAnchor();  // element exception block
-                    flow_stack.pop_back();
-                    cleanup_stack.pop_back();  // RefForeachRecord
-                    popExceptionAnchor();
-                    exception_scope_depth_stack.pop_back();
-                    guard_exception_target_override = prev_guard_override;
-                    scope_stack.pop_back();
-                    cleanup_stack.pop_back();  // Scope
-                    cleanup_stack.pop_back();  // RefForeach
-                    return false;
-                }
-                --loop_depth;
-            }
-            virtual_implicit = saved_implicit;
-            popExceptionAnchor();  // element exception block
-            guard_exception_target_override = catch_block;
-            emitForeachElementExceptionRestore(element_exception_block, element_exception_next, old_element,
-                stmt->loc);
-            flow_stack.pop_back();
-
-            // Pop RefForeachRecord from cleanup stack (only needed during body lowering)
-            cleanup_stack.pop_back();
-
-            // Normal body exit falls through to latch block
-            if (!blockHasTerminator(builder.getBlock())) {
-                builder.createBranch(latch_block, stmt->loc);
-            }
-
-            // Latch: pop $#, read back modified var, record, increment, branch to header
-            builder.setBlock(latch_block);
-            builder.createPopImplicitElement(old_element, stmt->loc);
-            QoreIRValue modified = lowerExpression(var_expr, error);
-            if (!modified.isValid()) {
-                popExceptionAnchor();
-                exception_scope_depth_stack.pop_back();
-                guard_exception_target_override = prev_guard_override;
-                scope_stack.pop_back();
-                cleanup_stack.pop_back();  // Scope
-                cleanup_stack.pop_back();  // RefForeach
-                return false;
-            }
-            builder.createRefForeachRecord(state, modified, stmt->loc);
-            QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
-            QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
-                index_val, one, stmt->loc)->result;
-            {
-                auto* br = builder.createBranch(header_block, stmt->loc);
-                setLoopCheckpointExceptionTarget(br, header_block, catch_block);
-            }
-
-            // Complete PHI node
-            index_phi->incoming.push_back({init_index, preheader_block});
-            index_phi->incoming.push_back({next_index, latch_block});
-            index_phi->operands.push_back(init_index);
-            index_phi->operands.push_back(next_index);
-
-            // Break handler: pop $#, record, scope exit, finalize with fill remaining
-            builder.setBlock(break_handler_block);
-            builder.createPopImplicitElement(old_element, stmt->loc);
-            // Reading the last element can raise while the loop scope is still open, as on the latch path.
-            QoreIRValue break_modified = lowerExpression(var_expr, error);
-
-            // Pop exception handler
-            popExceptionAnchor();
-            exception_scope_depth_stack.pop_back();
-            guard_exception_target_override = prev_guard_override;
-
-            // Pop try scope and RefForeach from cleanup stack
-            scope_stack.pop_back();
-            cleanup_stack.pop_back();  // Scope
-            cleanup_stack.pop_back();  // RefForeach
-
-            if (!break_modified.isValid()) {
-                return false;
-            }
-            builder.createRefForeachRecord(state, break_modified, stmt->loc);
-            builder.createScopeExit(try_scope_id, false);
-            QoreIRValue fill_true = builder.createConstInt(1, stmt->loc)->result;
-            // the write-back assigns the list to the lvalue, which can refuse it, and releases the list it replaces,
-            // which can run a destructor: an exception goes to the handler of an enclosing try block, as in the AST
-            // interpreter, where the statement raises it (ForEachStatement::execRef(), qore#6197); the handler of the
-            // loop was popped above
-            builder.createRefForeachFinalize(state, fill_true, stmt->loc)->exception_target
-                = getCurrentExceptionTarget();
-            builder.createBranch(merge_block);
-
-            // Exit normal: scope exit, finalize without fill remaining
-            builder.setBlock(exit_normal_block);
-            builder.createScopeExit(try_scope_id, false);
-            QoreIRValue fill_false = builder.createConstInt(0, stmt->loc)->result;
-            // an exception raised by the write-back goes to the handler of an enclosing try block (see above)
-            builder.createRefForeachFinalize(state, fill_false, stmt->loc)->exception_target
-                = getCurrentExceptionTarget();
-            builder.createBranch(merge_block);
-
-            // Catch: landing pad, cleanup without write-back, rethrow to outer handler
-            builder.setBlock(catch_block);
-            builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
-            // a catch block in the body whose statement raised the exception is left first (qore#6472)
-            emitAnchorCatchLeave(catch_block, stmt->loc);
-            builder.createRefForeachCleanup(state, stmt->loc);
-            // the loop variables are released before the exception leaves the statement, as the AST interpreter's
-            // foreach statement releases them when it unwinds, before the handlers of the enclosing blocks run; a
-            // closure-bound variable was otherwise released by the exit of the function, after its handlers
-            if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
-                for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                    auto* ui = builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-                    ui->is_block_exit = true;
-                }
-            }
-            {
-                // Route the synthetic rethrow to the outer exception handler (if any)
-                // so try/catch blocks around the ref foreach can catch the exception
-                QoreIRBasicBlock* outer_handler = exception_stack.empty()
-                    ? nullptr : exception_stack.back();
-                auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
-                rethrow_inst->synthetic = true;
-            }
-
-            // Move merge block to end (after invoke.cont blocks from body lowering)
-            builder.getFunction()->moveBlockToEnd(merge_block);
-            builder.setBlock(merge_block);
-
-            if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
-                for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                    builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-                }
-            }
-            // a body without a $# of the statement reads its index nowhere (qore#7270)
-            if (qore_ir_foreach_elides_implicit_element(foreach_stmt)) {
-                qore_ir_elide_foreach_implicit_element(builder.getFunction(), old_element);
-            }
-            return true;
-        }
-
-        {
-            QoreValue list_expr = foreach_stmt->getList();
-            std::vector<LazyPipelineStage> source_stages;
-            QoreValue base_source;
-            if (!collectLazyPipelineStages(list_expr, base_source, source_stages, error)) {
-                return false;
-            }
-            // a list of selectors with ranges is iterated lazily, as the AST interpreter iterates it, when the body
-            // can observe the evaluation of its selectors (qore#5675)
-            QoreValue foreach_var = foreach_stmt->getVar();
-            if (decideLazySelectorSource(base_source, source_stages, {}, &foreach_var, foreach_stmt->getCode())
-                    || !source_stages.empty()) {
-                return lowerForeachLazyPipelineFused(foreach_stmt, base_source, source_stages, error);
-            }
-        }
-
-        // Evaluate the list expression BEFORE creating loop blocks, so that any
-        // blocks created during expression evaluation (e.g., invoke.cont blocks
-        // from guarded calls in try-catch) appear before the loop header in the
-        // block list. This ensures IteratorCreate's block is processed before
-        // IteratorNext's block during LLVM lowering.
-        QoreValue list_expr = foreach_stmt->getList();
-        QoreValue var_expr = foreach_stmt->getVar();
-        const auto* foreach_var = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
-        const QoreTypeInfo* foreach_var_type = foreach_var ? getVarRefTypeInfo(foreach_var) : nullptr;
-        const QoreTypeInfo* list_type = getExprTypeInfo(list_expr);
-        const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(list_type);
-        if (!element_type) {
-            element_type = QoreTypeInfo::getReturnComplexListOrNothing(list_type);
-        }
-        bool direct_typed_list = !QORE_ENV_IS_SET("QORE_DISABLE_IR_TYPED_FOREACH")
-            && foreach_var && foreach_var->getType() != VT_IMMEDIATE
-            && !QoreTypeInfo::isReference(foreach_var_type)
-            && ((element_type == bigIntTypeInfo && foreach_var_type == bigIntTypeInfo)
-                || (element_type == floatTypeInfo && foreach_var_type == floatTypeInfo)
-                || (element_type == boolTypeInfo && foreach_var_type == boolTypeInfo)
-                || (element_type == stringTypeInfo && foreach_var_type == stringTypeInfo));
-        // keys, a slice or a list of indices whose operand can hold an object is iterated with the iterator that the
-        // AST interpreter gets from the operator, which keeps the hash or the sequence for the whole loop (qore#5770)
-        ForeachSourceOperator source;
-        if (list_expr && !list_expr.isNothing()) {
-            getForeachSource(list_expr, source);
-        }
-        if (source) {
-            direct_typed_list = false;
-        }
-        QoreIRValue list_val;
-        QoreIRValue iter_val;
-        if (source) {
-            iter_val = lowerForeachSourceIterator(source, stmt->loc, error);
-            if (!iter_val.isValid()) {
-                return false;
-            }
-        } else if (list_expr && !list_expr.isNothing()) {
-            // only the value iterated is kept while the body runs, as in the AST
-            list_val = lowerExpressionInTempScope(list_expr, stmt->loc, error, true);
-            if (!list_val.isValid()) {
-                return false;
-            }
-        } else {
-            // Empty list - just create a nothing constant
-            list_val = builder.createConstNothing(stmt->loc)->result;
-        }
-
-        QoreIRValue retained_list;
-        bool guard_typed_list = direct_typed_list;
-        if (source) {
-            // the iterator keeps what the loop needs; the list expression has no value of its own
-        } else if (direct_typed_list) {
-            const QoreIRValueFacts* facts = builder.getFunction()->getValueFacts(list_val);
-            guard_typed_list = !facts
-                || facts->assigned_state != QoreIRAssignedState::Assigned
-                || !facts->never_nothing;
-            // Match the iterator's ownership and copy-on-write behavior. The
-            // retained value is released at loop exit and on non-local exits.
-            retained_list = builder.createRefSelf(list_val, stmt->loc)->result;
-            list_val = retained_list;
-        } else {
-            // The parse-tree iterator_func pointer is a compile-time artifact
-            // that does not exist at runtime in AOT-compiled binaries.
-            iter_val = withExceptionTarget(builder.createIteratorCreate(list_val, nullptr, stmt->loc))->result;
-        }
-
-        // Create basic blocks for the loop structure AFTER evaluating the list
-        // expression and creating the iterator
-        const char* block_prefix = direct_typed_list ? "foreach.typed" : "foreach";
-        QoreIRBasicBlock* preheader_block = createBlock(std::string(block_prefix) + ".preheader");
-        QoreIRBasicBlock* header_block = createBlock(std::string(block_prefix) + ".header");
-        QoreIRBasicBlock* body_block = createBlock(std::string(block_prefix) + ".body");
-        QoreIRBasicBlock* latch_block = createBlock(std::string(block_prefix) + ".latch");
-        QoreIRBasicBlock* exit_block = createBlock(std::string(block_prefix) + ".exit");
-        if (!preheader_block || !header_block || !body_block || !latch_block || !exit_block) {
-            error = "IR builder failed to create blocks for foreach";
-            return false;
-        }
-        // Mark header block as loop header for OSR detection
-        header_block->is_loop_header = true;
-        // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
-        header_block->loop_cancel = QoreIRLoopCancel::Foreach;
-
-        // the index of the first element, created before the loop if the loop saves its element (see below), in the
-        // preheader otherwise
-        QoreIRValue init_index;
-
-        // The implicit element ($#): a body without a $# of the statement reads its index nowhere, whatever it calls
-        // (qore#7270), and the loop does not set it; the code below decides for a body with one whether the index
-        // only has virtual reads, and then removes the setting.  A loop that sets it saves the enclosing element once,
-        // before the loop, with the PushImplicitElement that sets the index of the first element, and sets the index
-        // of each next element at the latch (QoreIRBuilder::createSetImplicitElement()): the saved element is the
-        // same for the whole loop, which the restorations use (qore#7379).  The element is thus set before the next
-        // element is assigned to the variable, which nothing reads (the variable is a variable reference, and the
-        // iterator's next() and the destructors that the assignment runs are functions, which do not see it); an
-        // exception that the iteration raises restores the enclosing element before the handlers of the function
-        // run, in the loop's element exception block, or at the frame's exit after the handlers of the frame, as the
-        // AST interpreter's foreach statement restores it when the exception unwinds it (qore#6432).
-        bool analyze_implicit_element =
-            !QORE_ENV_IS_SET("QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT");
-        bool body_reads_implicit_element = !qore_ir_foreach_elides_implicit_element(foreach_stmt);
-        QoreIRValue old_element;
-        // the end of the loop when its iterator is done, which restores the enclosing element
-        QoreIRBasicBlock* done_block = nullptr;
-        QoreIRBasicBlock* element_exception_next = nullptr;
-        QoreIRBasicBlock* element_exception_block = nullptr;
-        // the exception stack outside the element exception block (see pushForeachElementCleanup())
-        size_t element_exception_depth = exception_stack.size();
-        QoreIRBasicBlock* element_outer_target = getCurrentExceptionTarget();
-        if (body_reads_implicit_element) {
-            done_block = createBlock(std::string(block_prefix) + ".done");
-            if (!done_block) {
-                error = "IR builder failed to create blocks for foreach";
-                return false;
-            }
-            init_index = builder.createConstInt(0, stmt->loc)->result;
-            QoreIRInstruction* push_element = builder.createPushImplicitElement(init_index, stmt->loc);
-            // an exception that leaves the function from the loop restores it at the frame's exit, after the handlers
-            // of the blocks in the body ran with the loop's element, so that the caller's code that reads the
-            // thread's implicit element (a find expression, a context statement) sees its own (qore#7379)
-            push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::AfterHandlers;
-            old_element = push_element->result;
-            // an exception that leaves the loop for a handler of this function restores it first (qore#6432)
-            element_exception_block = beginForeachElementExceptionRestore(element_exception_next, error);
-            if (element_exception_next && !element_exception_block) {
-                return false;
-            }
-        }
-        // pops the anchor of the element exception block on a failure
-        auto pop_element_anchor = [&]() {
-            if (element_exception_block) {
-                popExceptionAnchor();
-            }
-        };
-        QoreIRBasicBlock* loop_done_block = done_block ? done_block : exit_block;
-
-        if (guard_typed_list) {
-            // A declared list lvalue can still be unassigned. Preserve foreach
-            // semantics by treating runtime NOTHING as an empty source.
-            QoreIRValue nothing = builder.createConstNothing(stmt->loc)->result;
-            QoreIRValue is_nothing = builder.createBinaryOp(
-                QoreIROpcode::EqHard, list_val, nothing, stmt->loc)->result;
-            builder.createBranchIf(is_nothing, loop_done_block, preheader_block, stmt->loc);
-        } else {
-            builder.createBranch(preheader_block, stmt->loc);
-        }
-
-        // Preheader: initialize index counter and branch to header
-        builder.setBlock(preheader_block);
-        QoreIRValue foreach_limit;
-        if (direct_typed_list) {
-            foreach_limit = builder.createListSize(list_val, stmt->loc)->result;
-        }
-        if (!init_index.isValid()) {
-            init_index = builder.createConstInt(0, stmt->loc)->result;
-        }
-        {
-            auto* br = builder.createBranch(header_block, stmt->loc);
-            setLoopCheckpointExceptionTarget(br, header_block);
-        }
-
-        // Header block: PHI for index, check for next value and branch
-        builder.setBlock(header_block);
-
-        // Create PHI for iteration index ($#) - will be completed after body
-        auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
-        QoreIRValue index_val = index_phi->result;
-
-        QoreIRValue value_val;
-        // the iterator's next(), which can raise (an AbstractIterator object), branches to the statement's exception
-        // cleanup below once it exists
-        QoreIRInstruction* foreach_next_inst = nullptr;
-        if (direct_typed_list) {
-            // One fused terminator keeps the interpreter dispatch cost at the
-            // same granularity as IteratorNext while AOT emits a direct load.
-            // The entry size preserves iterator bounds when the source grows;
-            // the fused operation also checks live size to handle removals.
-            auto* next = builder.createTypedForeachNext(list_val, index_val, foreach_limit,
-                element_type, loop_done_block, body_block, stmt->loc);
-            if (!exception_stack.empty()) {
-                next->exception_target = exception_stack.back();
-            }
-            value_val = next->result;
-            builder.setBlock(body_block);
-        } else {
-            foreach_next_inst = withExceptionTarget(builder.createIteratorNext(
-                iter_val, loop_done_block, body_block, stmt->loc));
-            value_val = foreach_next_inst->result;
-            builder.setBlock(body_block);
-        }
-
-        // Body block: assign value to loop variable, execute body
-
-        // Assign the value to the loop variable
-        // the instructions of the assignment, in the block where it starts: an exception that it raises (a
-        // destructor of the variable's previous element) goes to the statement's exception cleanup block, which
-        // releases the element, the iterator, the list and the loop variables first, as for an exception of the
-        // body (qore#6244; see below)
-        QoreIRBasicBlock* element_store_block = builder.getBlock();
-        size_t element_store_start = element_store_block->instructions.size();
-        if (var_expr && !var_expr.isNothing()) {
-            // The AST interpreter assigns the variable each element as it is, so that an element that is a weak
-            // reference makes the variable a weak reference, which does not keep the target alive while the body
-            // runs; a store in AssignmentMode::Element does the same.  A loop whose elements or variable cannot be
-            // a weak reference keeps the normal store, which the optimizations of the compiled tiers apply to.
-            const auto* var_node = dynamic_cast<const VarRefNode*>(var_expr.getInternalNode());
-            const QoreTypeInfo* var_type = var_node ? getVarRefTypeInfo(var_node) : nullptr;
-            AssignmentMode element_mode = qore_ir_type_may_hold_weak_reference(element_type)
-                    && qore_ir_type_may_hold_weak_reference(var_node ? var_type : nullptr)
-                ? AssignmentMode::Element : AssignmentMode::Normal;
-            if (element_mode == AssignmentMode::Element && var_node && var_node->getType() == VT_LOCAL
-                    && var_node->ref.id) {
-                foreach_element_locals.insert(var_node->ref.id);
-            }
-            // Simple variable targets can use normal assignment lowering; complex
-            // lvalues and reference-typed vars are assigned through their lvalue path.
-            if (var_node && var_node->getType() != VT_IMMEDIATE
-                    && !QoreTypeInfo::isReference(var_type)) {
-                if (!storeVarRef(var_node, value_val, error, "foreach assignment", nullptr, nullptr, element_mode)) {
-                    pop_element_anchor();
-                    return false;
-                }
-            } else if (!tryEmitLValuePathOp(QoreIROpcode::LValuePathAssign, var_expr, &value_val, stmt->loc,
-                    error, element_mode).isValid()) {
-                if (error.empty()) {
-                    error = "unsupported foreach variable for native lowering";
-                }
-                pop_element_anchor();
-                return false;
-            }
-        }
-
-        // Register a cleanup entry so a non-local exit (return / thread_exit) from
-        // inside the body restores $# to the caller's value (the element that the loop saved before it began, if it
-        // sets the element).  Break and continue are handled on their own paths (break pops via
-        // ft.old_implicit_element below; continue goes to the latch, which sets the next index), so this entry is
-        // pushed *before* ft.cleanup_stack_depth is captured: emitBlockCleanups()
-        // for break/continue stops above it and will not double-pop, while a return
-        // walks the whole cleanup stack and fires it.  Matches the reference foreach,
-        // which pops $# from its RefForeachRecord cleanup entry.
-        // A return from the body leaves the foreach statement before its iterator is exhausted: as in the AST
-        // interpreter, where ForEachStatement::execImpl() returns before the enclosing blocks run their cleanups, the
-        // iterator and the list are released first, then the loop variables, and then the cleanups of the enclosing
-        // blocks run, such as their on_exit handlers.  Only a loop whose list or variables can hold an object, whose
-        // destructor shows when it is released, has these entries; a typed loop over a list of scalars has none.
-        // Break and continue do not visit them (ft.cleanup_stack_depth is captured above them): the loop exit
-        // releases the iterator and the variables, and the temp scope of the statement the list.
-        // the restoration of the element is the last cleanup of the loop that a return runs
-        pushForeachElementCleanup(old_element, element_exception_depth, element_outer_target, stmt->loc);
-        size_t foreach_source_entries = 0;
-        // the iterator of keys, a slice or a list of indices keeps a hash or a sequence that can hold an object
-        if (!direct_typed_list && iter_val.isValid() && (source || qore_ir_type_may_hold_object(element_type))) {
-            if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
-                BlockCleanupEntry lvars_entry;
-                lvars_entry.type = BlockCleanupEntry::Lvars;
-                lvars_entry.lvars = loop_lvars;
-                lvars_entry.loc = stmt->loc;
-                pushBlockCleanup(lvars_entry);
-                ++foreach_source_entries;
-            }
-            BlockCleanupEntry source_entry;
-            source_entry.type = BlockCleanupEntry::ForeachSource;
-            source_entry.foreach_iterator = iter_val;
-            source_entry.foreach_list = list_val;
-            // the reference that the loop holds to the element besides the variable's
-            source_entry.foreach_element = value_val;
-            source_entry.loc = stmt->loc;
-            pushBlockCleanup(source_entry);
-            ++foreach_source_entries;
-        }
-
-        // Lower the loop body with proper break/continue targets
-        // break → exit_block (break handler pops $# via old_implicit_element)
-        // continue → latch_block (pops $# and increments index)
-        // an exception that leaves the body for a handler of this function - a catch block, or the anchor of a block
-        // with handlers (see lowerStatementBlock()) - releases the iterator, the list and the loop variables first, as
-        // the AST's foreach statement does when the exception unwinds it
-        QoreIRBasicBlock* foreach_exception_cleanup_block = nullptr;
-        QoreIRBasicBlock* foreach_saved_exception_target = foreach_source_entries
-            ? getCurrentExceptionTarget() : nullptr;
-        if (foreach_saved_exception_target) {
-            foreach_exception_cleanup_block = createBlock("foreach.exception.cleanup");
-            if (!foreach_exception_cleanup_block) {
-                error = "IR builder failed to create the foreach exception cleanup block";
-                cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);
-                pop_element_anchor();
-                return false;
-            }
-            // a catch block in the body whose statement raises is left at the cleanup (qore#6472)
-            pushExceptionAnchor(foreach_exception_cleanup_block);
-            // an exception that the iterator's next() raises releases the element of the previous iteration, the
-            // iterator, the list and the loop variables first too, as the AST's foreach statement does (qore#5655)
-            if (foreach_next_inst) {
-                foreach_next_inst->exception_target = foreach_exception_cleanup_block;
-            }
-            // and one that the assignment of the element to the variable raises (qore#6244); an assignment that
-            // created blocks of its own keeps its targets
-            if (builder.getBlock() == element_store_block) {
-                auto& insts = element_store_block->instructions;
-                for (size_t i = element_store_start; i < insts.size(); ++i) {
-                    if (insts[i]->exception_target == foreach_saved_exception_target) {
-                        insts[i]->exception_target = foreach_exception_cleanup_block;
-                    }
-                }
-            }
-        }
-
-        FlowTarget ft;
-        ft.break_target = exit_block;
-        ft.continue_target = latch_block;
-        ft.is_switch = false;
-        ft.cleanup_stack_depth = cleanup_stack.size();
-        ft.old_implicit_element = old_element;
-        pushFlowTarget(ft);
-        StatementBlock* body = foreach_stmt->getCode();
-        VirtualImplicitContext saved_implicit = virtual_implicit;
-        virtual_implicit.arg0 = QoreIRValue();
-        virtual_implicit.arg1 = QoreIRValue();
-        virtual_implicit.element = index_val;
-        virtual_implicit.active = true;
-        virtual_implicit.runtime = false;
-        int saved_ast_count = ast_delegate_count;
-        auto count_implicit_element_observers = [&]() {
-            size_t observers = 0;
-            size_t check_count = 0;
-            for (const auto& block : builder.getFunction()->blocks) {
-                for (const auto& inst : block->instructions) {
-                    if (++check_count % 100 == 0
-                            && qore_check_cancel(nullptr,
-                                "IR foreach implicit-element analysis")) {
-                        return std::numeric_limits<size_t>::max();
-                    }
-                    QoreIROpcode op = inst->opcode;
-                    if (op == QoreIROpcode::Invoke) {
-                        op = static_cast<const QoreIRInvokeInstruction*>(inst.get())
-                            ->invoke_opcode;
-                    }
-                    // a context statement and a find expression evaluate their expressions (the data, where and
-                    // sort expressions of a context statement, the source, find and where expressions of a find
-                    // expression) as AST at run time, where a $# in them reads the thread's implicit element
-                    // (qore#6341)
-                    if (getOpcodeIsCallInvoke(static_cast<int>(op))
-                            || op == QoreIROpcode::InvokeMethodDirect
-                            || op == QoreIROpcode::DotEvalMethodDirect
-                            || op == QoreIROpcode::InvokeDotEvalMethodDirect
-                            || op == QoreIROpcode::LoadImplicitElement
-                            || op == QoreIROpcode::OnBlockExit
-                            || (inst->opcode == QoreIROpcode::Context
-                                && static_cast<const QoreIRContextInstruction*>(inst.get())
-                                    ->reads_implicit_element)
-                            || (inst->opcode == QoreIROpcode::Find
-                                && static_cast<const QoreIRFindInstruction*>(inst.get())
-                                    ->reads_implicit_element)
-                            // a foreach over a reference evaluates its reference expression as AST at run time when
-                            // it starts and when it writes the list back, where a $# in it reads the thread's
-                            // implicit element (qore#6424)
-                            || op == QoreIROpcode::RefForeachInit
-                            || op == QoreIROpcode::RefForeachFinalize) {
-                        ++observers;
-                    }
-                }
-            }
-            return observers;
-        };
-        size_t implicit_observers_before = analyze_implicit_element && body_reads_implicit_element
-            ? count_implicit_element_observers()
-            : std::numeric_limits<size_t>::max();
-        if (body) {
-            ++loop_depth;
-            if (!lowerStatementBlock(body, error)) {
-                --loop_depth;
-                virtual_implicit = saved_implicit;
-                flow_stack.pop_back();
-                cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
-                if (foreach_exception_cleanup_block) {
-                    popExceptionAnchor();
-                }
-                pop_element_anchor();
-                return false;
-            }
-            --loop_depth;
-        }
-        virtual_implicit = saved_implicit;
-        flow_stack.pop_back();
-        cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
-        if (foreach_exception_cleanup_block) {
-            popExceptionAnchor();
-        }
-
-        // QORE_DISABLE_IR_FOREACH_VIRTUAL_ELEMENT keeps the setting for every loop: it makes
-        // qore_ir_foreach_elides_implicit_element() false (so body_reads_implicit_element is true) and disables the
-        // analysis of the virtual reads, as before qore#7379
-        bool elide_implicit_element = !body_reads_implicit_element
-            || (analyze_implicit_element
-                && implicit_observers_before != std::numeric_limits<size_t>::max()
-                && ast_delegate_count == saved_ast_count
-                && count_implicit_element_observers() == implicit_observers_before);
-
-        // Normal body exit falls through to latch block
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(latch_block, stmt->loc);
-        }
-
-        // Latch block: increment index, set it as the implicit element of the next element, branch to header
-        builder.setBlock(latch_block);
-
-        // Increment index for next iteration
-        QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
-        QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt, index_val, one,
-            stmt->loc)->result;
-        if (!elide_implicit_element) {
-            builder.createSetImplicitElement(next_index, old_element, stmt->loc);
-        }
-        {
-            auto* br = builder.createBranch(header_block, stmt->loc);
-            // a cancellation raised on entering the next iteration unwinds the foreach statement: its exception
-            // cleanup releases the iterator, the list and the loop variables before the enclosing handler runs, as
-            // the AST's foreach statement does
-            setLoopCheckpointExceptionTarget(br, header_block, foreach_exception_cleanup_block);
-        }
-        // the loop's element exception block, the handler of the whole loop (qore#7379)
-        if (element_exception_block) {
-            popExceptionAnchor();
-            emitForeachElementExceptionRestore(element_exception_block, element_exception_next, old_element,
-                stmt->loc);
-        }
-        // the end of the loop when its iterator is done restores the enclosing element
-        if (done_block) {
-            builder.getFunction()->moveBlockToEnd(done_block);
-            builder.setBlock(done_block);
-            builder.createPopImplicitElement(old_element, stmt->loc);
-            builder.createBranch(exit_block, stmt->loc);
-        }
-        // a body whose $# has only virtual reads: the loop does not set the element (qore#7270), and the
-        // PushImplicitElement before the loop is removed with its restorations (the set of the next element is not
-        // emitted)
-        if (elide_implicit_element && old_element.isValid()) {
-            qore_ir_elide_foreach_implicit_element(builder.getFunction(), old_element);
-        }
-
-        // Complete the PHI node with incoming values
-        index_phi->incoming.push_back({init_index, preheader_block});
-        index_phi->incoming.push_back({next_index, latch_block});
-        index_phi->operands.push_back(init_index);
-        index_phi->operands.push_back(next_index);
-
-        // Move exit_block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the foreach body lowering.
-        builder.getFunction()->moveBlockToEnd(exit_block);
-        // Exit block
-        builder.setBlock(exit_block);
-
-        if (direct_typed_list) {
-            auto* decref = builder.createDecref(retained_list, stmt->loc);
-            if (!exception_stack.empty()) {
-                decref->exception_target = exception_stack.back();
-            }
-        }
-        // the list is released when the statement ends, before its loop variables, as in the AST interpreter: a break
-        // leaves the loop before the iterator is exhausted, so the iterator is released here with the reference that
-        // it holds to the list, and not at the end of the frame (an exhausted iterator has been released by
-        // IteratorNext, which cleared its handle), and the list temporary is released before the variables rather
-        // than at the end of the statement's temp scope
-        // The reference that the loop holds to the current element besides the variable's (the value that
-        // IteratorNext gave) is released first: native code keeps it until the next element or the end of the frame,
-        // so that after a break the element outlived the loop variable when the variable no longer held it
-        if (foreach_source_entries) {
-            if (value_val.isValid()) {
-                builder.createReleaseOwnedTemp(value_val, stmt->loc);
-            }
-            builder.createIteratorRelease(iter_val, stmt->loc);
-            if (list_val.isValid()) {
-                builder.createReleaseOwnedTemp(list_val, stmt->loc);
-            }
-        }
-
-        // Foreach loop variables live for the duration of the foreach
-        // statement. Clean them up at the loop exit so nested block locals
-        // declared before an inner foreach do not pop the inner loop variable
-        // out of LIFO order.
-        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
-            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-            }
-        }
-        // a destructor that the releases ran raises its exception here, as a block's exit does
-        if (foreach_source_entries) {
-            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        }
-        if (foreach_exception_cleanup_block) {
-            emitForeachExceptionCleanup(foreach_exception_cleanup_block, foreach_saved_exception_target, iter_val,
-                list_val, value_val, foreach_stmt->getLVList(), stmt->loc);
-        }
-        return true;
+        return lowerForEachStatement(foreach_stmt, error);
     }
     if (auto* on_block_exit_stmt = dynamic_cast<const OnBlockExitStatement*>(stmt)) {
-        // Phase 1: Inline handler lowering on normal paths
-        //
-        // Register handler in block_handlers for inline lowering at normal exit points.
-        // Handler code is lowered directly into parent IR context via lowerStatementBlock(),
-        // which correctly accesses outer-scope variables (same value frame, same slot cache).
-
-        StatementBlock* handler_code = on_block_exit_stmt->getCode();
-        if (handler_code) {
-            // Phase 2a: Emit OnBlockExit instruction so handlers are registered for exception-path execution
-            if (scope_stack.empty()) {
-                error = "on-block-exit statement has no owning IR scope";
-                return false;
-            }
-            auto* obe_inst = builder.createOnBlockExit(on_block_exit_stmt, scope_stack.back(), stmt->loc);
-
-            // Register for inline lowering at exit points and handler IR compilation
-            block_handlers.emplace_back(InlineHandler{
-                on_block_exit_stmt->getType(),
-                handler_code,
-                stmt->loc,
-                obe_inst,  // enable compileAllHandlerIRs() to compile this handler
-                // the statement is being lowered, one level deeper than its own depth
-                static_cast<uint16_t>(debug_nest_depth ? debug_nest_depth - 1 : 0),
-                debug_catch_child_depth,
-                virtual_implicit,
-                // in top-level code whose statements have different options, the handler runs with the options of
-                // the statement that declares it, as in the AST interpreter, also when it runs after statements with
-                // other options (qore#6293)
-                top_level_code_parse_options ? stmt : nullptr
-            });
-            // the handler's own locals are released where the block that declares it releases its locals (qore#6831)
-            if (!block_unwind_locs.empty()) {
-                block_handlers.back().owner_unwind_mapped = block_unwind_locs.back().first;
-                block_handlers.back().owner_unwind_loc = block_unwind_locs.back().second;
-            }
-        }
-
-        return true;
+        return lowerOnBlockExitStatement(on_block_exit_stmt, error);
     }
     if (auto* debug_stmt = dynamic_cast<const DebugStatement*>(stmt)) {
         // Lower debug statements inline rather than delegating to AST.
@@ -3858,81 +4927,7 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
         return true;
     }
     if (auto* assert_stmt = dynamic_cast<const AssertStatement*>(stmt)) {
-        // Fully lower assert: inline the condition check and emit a throw on the
-        // failure path.  No AST delegation — the entire assert is compiled to IR.
-        QoreValue cond = assert_stmt->getCondition();
-        if (!cond) {
-            // No condition — unconditional assert failure (rare, but handle it)
-            QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
-            QoreIRValue msg = builder.createConstString("assertion failed", stmt->loc)->result;
-            QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
-            QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
-            builder.createThrow(throw_list, handler, stmt->loc);
-            return true;
-        }
-        QoreIRValue cond_val = lowerConditionValue(cond, error);
-        if (!cond_val.isValid()) {
-            return false;
-        }
-        QoreIRBasicBlock* fail_block = createBlock("assert.fail");
-        QoreIRBasicBlock* merge_block = createBlock("assert.merge");
-        if (!fail_block || !merge_block) {
-            error = "IR builder failed to create blocks for assert";
-            return false;
-        }
-        builder.createBranchIf(cond_val, merge_block, fail_block);
-
-        // Failure path: construct and throw ASSERTION-ERROR
-        builder.setBlock(fail_block);
-        QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
-        QoreValue message = assert_stmt->getMessage();
-        QoreIRValue msg;
-        if (message && !message.isNothing()) {
-            if (message.getType() == NT_PARSE_LIST || message.getType() == NT_LIST) {
-                // sprintf format case: @assert(cond, "fmt %d", x)
-                // May be NT_PARSE_LIST (runtime args) or NT_LIST (constant-folded at parse time)
-                QoreIRValue list_val = lowerExpression(message, error);
-                if (!list_val.isValid()) {
-                    return false;
-                }
-                // the formatting can raise an exception (ex: ENCODING-CONVERSION-ERROR for an argument that cannot
-                // be converted to the format's encoding), which goes to the handler of an enclosing try block, as
-                // in the AST interpreter (qore#6197)
-                auto* sprintf_inst = builder.createExprOp(QoreIROpcode::Sprintf, message, {list_val}, stmt->loc);
-                sprintf_inst->exception_target = getCurrentExceptionTarget();
-                msg = sprintf_inst->result;
-            } else {
-                // Single message expression — convert to string for the error desc
-                QoreIRValue raw_msg = lowerExpression(message, error);
-                if (!raw_msg.isValid()) {
-                    return false;
-                }
-                // the value is given to Sprintf as it is, which makes the message with
-                // AssertStatement::makeMessage(), as the AST interpreter does: a string keeps its encoding (a "%s"
-                // format converted it to the encoding of the format, which raised ENCODING-CONVERSION-ERROR for a
-                // string that has no representation in it), a list is formatted as the arguments of sprintf(), and
-                // any other value is converted with getAsString(); an exception raised by the formatting goes to the
-                // handler of an enclosing try block (see above)
-                auto* sprintf_inst = builder.createExprOp(QoreIROpcode::Sprintf, QoreValue(), {raw_msg},
-                    stmt->loc);
-                sprintf_inst->exception_target = getCurrentExceptionTarget();
-                msg = sprintf_inst->result;
-            }
-        } else {
-            msg = builder.createConstString("assertion failed", stmt->loc)->result;
-        }
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
-        // the catch blocks that the exception leaves are closed on their exception paths (see the catch exit block
-        // of the try statement, #5968), except an innermost one without an exit block, which is closed here
-        emitCatchCloseForThrow(stmt->loc);
-        QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
-        builder.createThrow(throw_list, handler, stmt->loc);
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(merge_block);
-        }
-
-        builder.setBlock(merge_block);
-        return true;
+        return lowerAssertStatement(assert_stmt, error);
     }
     if (dynamic_cast<const SummarizeStatement*>(stmt)) {
         error = "unsupported IR statement lowering: legacy summarize statement has no native lowering";
@@ -3946,194 +4941,7 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
         return false;
     }
     if (auto* context_stmt = dynamic_cast<const ContextStatement*>(stmt)) {
-        // Native IR lowering of `context` — mirrors the non-ref Foreach shape.
-        // ContextInit evaluates the context data hash + per-row where/sort
-        // filters inside the runtime Context ctor and returns an opaque
-        // Context* state handle.  The loop body is inlined here; control
-        // flow (break/continue/return) is native IR.
-        std::string name = context_stmt->name ? context_stmt->name : "";
-        QoreValue sort_exp;
-        int sort_type = -1;
-        if (context_stmt->sort_ascending) {
-            sort_exp = context_stmt->sort_ascending;
-            sort_type = CM_SORT_ASCENDING;
-        } else if (context_stmt->sort_descending) {
-            sort_exp = context_stmt->sort_descending;
-            sort_type = CM_SORT_DESCENDING;
-        }
-        auto* init_inst = builder.createContext(name, context_stmt->exp,
-            context_stmt->where_exp, sort_exp, sort_type, stmt->loc);
-        init_inst->reads_implicit_element = context_stmt->reads_implicit_element;
-        if (!exception_stack.empty()) {
-            init_inst->exception_target = exception_stack.back();
-        }
-        QoreIRValue state = init_inst->result;
-
-        StatementBlock* code = context_stmt->code;
-        if (!code) {
-            // No body: still destroy to pop the thread-local stack frame
-            // (Context ctor pushed itself even when there's nothing to run).
-            builder.createContextDestroy(state, stmt->loc);
-            return true;
-        }
-
-        // Get iteration count from the state handle (no exceptions).
-        QoreIRValue max_pos = builder.createContextMaxPos(state, stmt->loc)->result;
-
-        // Create loop blocks.
-        QoreIRBasicBlock* preheader_block = createBlock("context.preheader");
-        QoreIRBasicBlock* header_block = createBlock("context.header");
-        QoreIRBasicBlock* body_block = createBlock("context.body");
-        QoreIRBasicBlock* latch_block = createBlock("context.latch");
-        QoreIRBasicBlock* break_handler_block = createBlock("context.break_handler");
-        QoreIRBasicBlock* exit_normal_block = createBlock("context.exit_normal");
-        QoreIRBasicBlock* catch_block = createBlock("context.catch");
-        QoreIRBasicBlock* merge_block = createBlock("context.merge");
-        if (!preheader_block || !header_block || !body_block || !latch_block
-                || !break_handler_block || !exit_normal_block || !catch_block
-                || !merge_block) {
-            error = "IR builder failed to create blocks for context loop";
-            return false;
-        }
-        header_block->is_loop_header = true;
-
-        // Push Context entry to cleanup_stack so return-from-body destroys
-        // the frame before unwinding.  Must sit BELOW the try Scope entry
-        // so the reverse-walk order on return is: body locals → Scope → Context.
-        BlockCleanupEntry context_entry;
-        context_entry.type = BlockCleanupEntry::Context;
-        context_entry.context_state = state;
-        context_entry.loc = stmt->loc;
-        pushBlockCleanup(context_entry);
-
-        // Set up try scope so exceptions from the body still run ContextDestroy.
-        uint32_t try_scope_id = ++scope_counter;
-        scope_stack.push_back(try_scope_id);
-        {
-            BlockCleanupEntry scope_entry;
-            scope_entry.type = BlockCleanupEntry::Scope;
-            scope_entry.scope_id = try_scope_id;
-            scope_entry.handler_start = block_handlers.size();
-            pushBlockCleanup(scope_entry);
-        }
-        builder.createScopeEnter(try_scope_id);
-
-        // Install exception handler override for the body.
-        QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
-        guard_exception_target_override = catch_block;
-        // a catch block in the body whose statement raises is left at the catch block (qore#6472)
-        pushExceptionAnchor(catch_block);
-        size_t try_scope_depth = scope_stack.size() - 1;
-        exception_scope_depth_stack.push_back(try_scope_depth);
-
-        // Branch to preheader.
-        builder.createBranch(preheader_block, stmt->loc);
-
-        // Preheader: init index counter.
-        builder.setBlock(preheader_block);
-        QoreIRValue init_index = builder.createConstInt(0, stmt->loc)->result;
-        {
-            auto* br = builder.createBranch(header_block, stmt->loc);
-            setLoopCheckpointExceptionTarget(br, header_block);
-        }
-
-        // Header: PHI for index, compare with max_pos.
-        builder.setBlock(header_block);
-        auto* index_phi = builder.createPhi({}, stmt->loc, QoreIRPhiValueKind::NativeInt);
-        QoreIRValue index_val = index_phi->result;
-        QoreIRValue cmp = builder.createBinaryOp(QoreIROpcode::LtInt,
-            index_val, max_pos, stmt->loc)->result;
-        builder.createBranchIf(cmp, body_block, exit_normal_block);
-
-        // Body: set the current row on the Context handle, then execute body.
-        builder.setBlock(body_block);
-        builder.createContextSetPos(state, index_val, stmt->loc);
-
-        // Install break/continue targets.
-        FlowTarget ft;
-        ft.break_target = break_handler_block;
-        ft.continue_target = latch_block;
-        ft.is_switch = false;
-        ft.cleanup_stack_depth = cleanup_stack.size();
-        pushFlowTarget(ft);
-
-        ++loop_depth;
-        if (!lowerStatementBlock(code, error)) {
-            --loop_depth;
-            flow_stack.pop_back();
-            popExceptionAnchor();
-            exception_scope_depth_stack.pop_back();
-            guard_exception_target_override = prev_guard_override;
-            scope_stack.pop_back();
-            cleanup_stack.pop_back();  // Scope
-            cleanup_stack.pop_back();  // Context
-            return false;
-        }
-        --loop_depth;
-        flow_stack.pop_back();
-
-        // Normal body exit falls through to latch.
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(latch_block, stmt->loc);
-        }
-
-        // Latch: increment index, branch back to header.
-        builder.setBlock(latch_block);
-        QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
-        QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
-            index_val, one, stmt->loc)->result;
-        {
-            auto* br = builder.createBranch(header_block, stmt->loc);
-            setLoopCheckpointExceptionTarget(br, header_block);
-        }
-
-        // Complete the PHI.
-        index_phi->incoming.push_back({init_index, preheader_block});
-        index_phi->incoming.push_back({next_index, latch_block});
-        index_phi->operands.push_back(init_index);
-        index_phi->operands.push_back(next_index);
-
-        // Pop exception handler.
-        popExceptionAnchor();
-        exception_scope_depth_stack.pop_back();
-        guard_exception_target_override = prev_guard_override;
-
-        // Pop try Scope + Context cleanup entries (rest of the lowering
-        // emits them explicitly on each exit block).
-        scope_stack.pop_back();
-        cleanup_stack.pop_back();  // Scope
-        cleanup_stack.pop_back();  // Context
-
-        // Break handler: exit try scope, destroy, merge.
-        builder.setBlock(break_handler_block);
-        builder.createScopeExit(try_scope_id, false);
-        builder.createContextDestroy(state, stmt->loc);
-        builder.createBranch(merge_block);
-
-        // Normal exit: exit try scope, destroy, merge.
-        builder.setBlock(exit_normal_block);
-        builder.createScopeExit(try_scope_id, false);
-        builder.createContextDestroy(state, stmt->loc);
-        builder.createBranch(merge_block);
-
-        // Catch: landingpad, destroy, rethrow.
-        builder.setBlock(catch_block);
-        builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
-        // a catch block in the body whose statement raised the exception is left first (qore#6472)
-        emitAnchorCatchLeave(catch_block, stmt->loc);
-        builder.createContextDestroy(state, stmt->loc);
-        {
-            QoreIRBasicBlock* outer_handler = exception_stack.empty()
-                ? nullptr : exception_stack.back();
-            auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
-            rethrow_inst->synthetic = true;
-        }
-
-        // Move merge block to end so LLVM lowering processes it after any
-        // invoke.cont blocks created during the body lowering.
-        builder.getFunction()->moveBlockToEnd(merge_block);
-        builder.setBlock(merge_block);
-        return true;
+        return lowerContextStatement(context_stmt, error);
     }
     if (auto* thread_exit_stmt = dynamic_cast<const ThreadExitStatement*>(stmt)) {
         // a thread_exit in a try statement unwinds through the try statement's landing pad, as an exception does:
@@ -4161,713 +4969,16 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
         return lowerLoopJump(false, jt, stmt->loc, error);
     }
     if (auto* switch_stmt = dynamic_cast<const SwitchStatement*>(stmt)) {
-        QoreValue switch_expr = switch_stmt->getSwitchExp();
-        // only the value switched on is kept while a case runs, as in the AST
-        QoreIRValue switch_val = lowerExpressionInTempScope(switch_expr, stmt->loc, error, true);
-        if (!switch_val.isValid()) {
-            return false;
-        }
-
-        QoreIRBasicBlock* match_block = createBlock("switch.match");
-        QoreIRBasicBlock* end_block = createBlock("switch.end");
-        if (!match_block || !end_block) {
-            error = "IR builder failed to create blocks for switch";
-            return false;
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(match_block);
-        }
-        // with %broken-loop-statement, the switch statement takes a continue as a break, as
-        // SwitchStatement::execImpl() does (qore#7606)
-        QoreIRBasicBlock* switch_continue = switch_stmt->getSemanticPolicy().brokenLoop() ? end_block : nullptr;
-
-        struct CaseInfo {
-            const CaseNode* node = nullptr;
-            QoreIRBasicBlock* block = nullptr;
-        };
-        std::vector<CaseInfo> cases;
-        const CaseNode* def_case = nullptr;
-        for (const CaseNode* cur = switch_stmt->getCases(); cur; cur = cur->next) {
-            QoreIRBasicBlock* case_block = createBlock("switch.case");
-            if (!case_block) {
-                error = "IR builder failed to create switch case block";
-                return false;
-            }
-            cases.push_back({cur, case_block});
-            if (cur->isDefault()) {
-                def_case = cur;
-            }
-        }
-
-        // Check if we can use optimized SwitchInt (all cases are integer constants with equality)
-        // Requirements:
-        // 1. Switch expression must be guaranteed int type (not float, string, NOTHING, etc.)
-        // 2. All non-default cases must be integer constants with soft equality
-        bool use_switch_int = guaranteedIntType(&switch_expr);
-        std::vector<std::pair<int64_t, QoreIRBasicBlock*>> int_cases;
-        QoreIRBasicBlock* default_block_for_switch = nullptr;
-
-        // First pass: check if all non-default cases are integer equality checks
-        for (size_t i = 0; i < cases.size() && use_switch_int; ++i) {
-            const CaseNode* node = cases[i].node;
-            if (node->isDefault()) {
-                default_block_for_switch = cases[i].block;
-                continue;
-            }
-            // Check for regex cases - not supported
-            if (dynamic_cast<const CaseNodeRegex*>(node)) {
-                use_switch_int = false;
-                break;
-            }
-            // Check for range operators - not supported for SwitchInt
-            if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
-                // only equality is compatible with SwitchInt: an int switch value compared with an int case value is
-                // equal as the SwitchInt compares them
-                if (op_case->getOperator() != QoreSwitchCaseOperator::Equals) {
-                    use_switch_int = false;
-                    break;
-                }
-            }
-            // Check if case value is an integer constant
-            if (node->val.getType() != NT_INT) {
-                use_switch_int = false;
-                break;
-            }
-            int_cases.push_back({node->val.getAsBigInt(), cases[i].block});
-        }
-
-        // Use SwitchInt if all conditions are met
-        if (use_switch_int && !int_cases.empty()) {
-            builder.setBlock(match_block);
-
-            // If no default case, use end_block
-            if (!default_block_for_switch) {
-                default_block_for_switch = end_block;
-            }
-
-            // Convert to QoreIRSwitchCase format
-            std::vector<QoreIRSwitchCase> switch_cases;
-            for (const auto& ic : int_cases) {
-                switch_cases.push_back({ic.first, ic.second});
-            }
-
-            builder.createSwitchInt(switch_val, default_block_for_switch, switch_cases);
-
-            // Lower case bodies (same as before)
-            pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
-            for (size_t i = 0; i < cases.size(); ++i) {
-                builder.setBlock(cases[i].block);
-                if (cases[i].node->code) {
-                    if (!lowerStatementBlock(cases[i].node->code, error)) {
-                        flow_stack.pop_back();
-                        return false;
-                    }
-                }
-                if (!blockHasTerminator(builder.getBlock())) {
-                    if (i + 1 < cases.size()) {
-                        builder.createBranch(cases[i + 1].block);
-                    } else {
-                        builder.createBranch(end_block);
-                    }
-                }
-            }
-            flow_stack.pop_back();
-            builder.setBlock(end_block);
-            return true;
-        }
-
-        // Check if we can use optimized SwitchString (all cases are string constants with equality)
-        // Requirements:
-        // 1. Switch expression must be guaranteed string type
-        // 2. All non-default cases must be string constants with soft equality
-        bool assigned_string_case_transform = false;
-        if (switch_expr.hasNode()) {
-            auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(
-                switch_expr.getInternalNode());
-            MethodCallNode* method_call =
-                dot ? dot->getMethodCall() : nullptr;
-            const char* method_name =
-                method_call ? method_call->getName() : nullptr;
-            if (dot && method_call && method_call->isPseudo()
-                    && qoreIrCallHasNoArgs(method_call)
-                    && method_name
-                    && (!strcmp(method_name, "lwr")
-                        || !strcmp(method_name, "upr"))) {
-                QoreParseAnalysis base_analysis;
-                bool have_base_analysis =
-                    getAnalysis(dot->getExpression(), base_analysis)
-                    && base_analysis.hasFlag(
-                        QoreParseAnalysis::KnownTypeInfo);
-                const QoreTypeInfo* base_type = have_base_analysis
-                    ? selectAnalysisType(base_analysis) : nullptr;
-                assigned_string_case_transform = base_type
-                    && QoreTypeInfo::isType(
-                        qore_get_value_type(base_type), NT_STRING)
-                    && (base_analysis.hasFlag(
-                            QoreParseAnalysis::NeverNothing)
-                        || (base_analysis.hasFlag(
-                                QoreParseAnalysis::DefinitelyAssigned)
-                            && !QoreTypeInfo::parseAcceptsReturns(
-                                base_type, NT_NOTHING)));
-            }
-        }
-        bool use_switch_string = guaranteedStringType(&switch_expr)
-            || assigned_string_case_transform;
-        std::vector<std::pair<std::string, QoreIRBasicBlock*>> string_cases;
-        QoreIRBasicBlock* default_block_for_str_switch = nullptr;
-
-        // First pass: check if all non-default cases are string equality checks
-        for (size_t i = 0; i < cases.size() && use_switch_string; ++i) {
-            const CaseNode* node = cases[i].node;
-            if (node->isDefault()) {
-                default_block_for_str_switch = cases[i].block;
-                continue;
-            }
-            // Check for regex cases - not supported
-            if (dynamic_cast<const CaseNodeRegex*>(node)) {
-                use_switch_string = false;
-                break;
-            }
-            // Check for range operators - not supported for SwitchString
-            // an operator case is compared with its operator (even "case ==", whose
-            // QoreLogicalEqualsOperatorNode::softEqual() raises an encoding conversion error, which a SwitchString
-            // lookup does not), so it is in the comparison chain
-            if (dynamic_cast<const CaseNodeWithOperator*>(node)) {
-                use_switch_string = false;
-                break;
-            }
-            // Check if case value is a string constant
-            if (node->val.getType() != NT_STRING) {
-                use_switch_string = false;
-                break;
-            }
-            QoreStringValueHelper str(node->val);
-            // the lookup treats a case's bytes as ASCII characters, so a case in an encoding in which they are other
-            // characters (such as UTF-7 "+-" for "+", or ISO646-FR 0x5c for U+00E7) is in the comparison chain
-            if (!qore_encoding_private::get(*str->getEncoding())->isAsciiIdentical() || !str->isDataAscii()
-                    || std::memchr(str->c_str(), '\0', str->size())) {
-                use_switch_string = false;
-                break;
-            }
-            string_cases.push_back({str->c_str(), cases[i].block});
-        }
-
-        // Use SwitchString if all conditions are met
-        if (use_switch_string && !string_cases.empty()) {
-            builder.setBlock(match_block);
-
-            // If no default case, use end_block
-            if (!default_block_for_str_switch) {
-                default_block_for_str_switch = end_block;
-            }
-
-            // Convert to QoreIRSwitchStringCase format
-            std::vector<QoreIRSwitchStringCase> switch_cases;
-            for (const auto& sc : string_cases) {
-                switch_cases.push_back({sc.first, sc.second});
-            }
-
-            builder.createSwitchString(switch_val, default_block_for_str_switch, switch_cases);
-
-            // Lower case bodies (same as before)
-            pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
-            for (size_t i = 0; i < cases.size(); ++i) {
-                builder.setBlock(cases[i].block);
-                if (cases[i].node->code) {
-                    if (!lowerStatementBlock(cases[i].node->code, error)) {
-                        flow_stack.pop_back();
-                        return false;
-                    }
-                }
-                if (!blockHasTerminator(builder.getBlock())) {
-                    if (i + 1 < cases.size()) {
-                        builder.createBranch(cases[i + 1].block);
-                    } else {
-                        builder.createBranch(end_block);
-                    }
-                }
-            }
-            flow_stack.pop_back();
-            builder.setBlock(end_block);
-            return true;
-        }
-
-        // Fall through to comparison chain approach
-        builder.setBlock(match_block);
-        QoreIRBasicBlock* check_block = match_block;
-        QoreIRBasicBlock* default_block = nullptr;
-        for (size_t i = 0; i < cases.size(); ++i) {
-            const CaseNode* node = cases[i].node;
-            if (node->isDefault()) {
-                default_block = cases[i].block;
-                continue;
-            }
-
-            builder.setBlock(check_block);
-            QoreIRBasicBlock* next_check = createBlock("switch.check");
-            if (!next_check) {
-                error = "IR builder failed to create switch check block";
-                return false;
-            }
-
-            QoreIRValue match_value;
-            if (auto* regex_case = dynamic_cast<const CaseNodeRegex*>(node)) {
-                // Use SwitchRegexMatch instruction which directly calls CaseNodeRegex::matches()
-                // without creating temporary AST nodes that would corrupt the switch statement
-                auto* inst = builder.createSwitchRegexMatch(regex_case, switch_val, node->loc);
-                if (!inst) {
-                    error = "IR builder failed to create a switch regex case match";
-                    return false;
-                }
-                if (!exception_stack.empty()) {
-                    inst->exception_target = exception_stack.back();
-                }
-                match_value = inst->result;
-            } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
-                // the case matches when value OP x is true as the condition of an if statement: its comparison is
-                // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
-                const QoreValue& cmp = op_case->getComparison();
-                if (!cmp) {
-                    error = "the comparison of a switch case with an operator was not parse-initialized";
-                    return false;
-                }
-                struct SwitchCaseValueHelper {
-                    QoreIRValue& value;
-                    QoreValue& expr;
-                    QoreIRValue old;
-                    QoreValue old_expr;
-                    SwitchCaseValueHelper(QoreIRValue& value, QoreValue& expr, QoreIRValue new_value,
-                            QoreValue new_expr) : value(value), expr(expr), old(value), old_expr(expr) {
-                        value = new_value;
-                        expr = new_expr;
-                    }
-                    ~SwitchCaseValueHelper() {
-                        value = old;
-                        expr = old_expr;
-                    }
-                } switch_case_value_helper(switch_case_value, switch_case_expr, switch_val, switch_expr);
-                // the temporaries created by the comparison are released before the case code runs, as for the
-                // condition of an if statement
-                bool cmp_needs_cleanup = expressionMayCreateNodeTemp(cmp);
-                if (cmp_needs_cleanup) {
-                    builder.createPushTempMark(node->loc);
-                }
-                QoreIRValue cond = lowerConditionValue(cmp, error);
-                if (!cond.isValid()) {
-                    return false;
-                }
-                match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(cmp)
-                    ? cond
-                    : builder.createUnaryOp(QoreIROpcode::ToBool, cond, node->loc)->result;
-                if (cmp_needs_cleanup) {
-                    createDiscardTemps(node->loc);
-                }
-            } else {
-                // Use SwitchCaseMatch which calls CaseNode::matches(),
-                // matching the AST switch statement behavior.
-                auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
-                if (!exception_stack.empty()) {
-                    inst->exception_target = exception_stack.back();
-                }
-                match_value = inst->result;
-            }
-
-            builder.createBranchIf(match_value, cases[i].block, next_check);
-            check_block = next_check;
-        }
-
-        builder.setBlock(check_block);
-        if (!default_block && def_case) {
-            for (const auto& info : cases) {
-                if (info.node == def_case) {
-                    default_block = info.block;
-                    break;
-                }
-            }
-        }
-        if (default_block) {
-            builder.createBranch(default_block);
-        } else {
-            builder.createBranch(end_block);
-        }
-
-        pushFlowTarget({end_block, switch_continue, true, cleanup_stack.size(), QoreIRValue()});
-        for (size_t i = 0; i < cases.size(); ++i) {
-            builder.setBlock(cases[i].block);
-            if (cases[i].node->code) {
-                if (!lowerStatementBlock(cases[i].node->code, error)) {
-                    flow_stack.pop_back();
-                    return false;
-                }
-            }
-            if (!blockHasTerminator(builder.getBlock())) {
-                if (i + 1 < cases.size()) {
-                    builder.createBranch(cases[i + 1].block);
-                } else {
-                    builder.createBranch(end_block);
-                }
-            }
-        }
-        flow_stack.pop_back();
-
-        builder.setBlock(end_block);
-        return true;
+        return lowerSwitchStatement(switch_stmt, error);
     }
     if (auto* try_stmt = dynamic_cast<const TryStatement*>(stmt)) {
-        // see try_depth; restored on every way out
-        struct TryDepthRestore {
-            int& depth;
-            TryDepthRestore(int& d) : depth(d) {
-                ++depth;
-            }
-            ~TryDepthRestore() {
-                --depth;
-            }
-        } try_depth_restore(try_depth);
-        QoreIRBasicBlock* try_block = createBlock("try.body");
-        QoreIRBasicBlock* catch_block = createBlock("try.catch");
-        QoreIRBasicBlock* merge_block = createBlock("try.merge");
-        if (!try_block || !catch_block || !merge_block) {
-            error = "IR builder failed to create blocks for try";
-            return false;
-        }
-        if (!blockHasTerminator(builder.getBlock())) {
-            builder.createBranch(try_block);
-        }
-
-        builder.setBlock(try_block);
-        QoreIRBasicBlock* prev_guard_override = guard_exception_target_override;
-        // the exception target outside the try statement (see BlockCleanupEntry::try_outer_target)
-        QoreIRBasicBlock* try_outer_target = getCurrentExceptionTarget();
-        guard_exception_target_override = catch_block;
-        exception_stack.push_back(catch_block);
-        size_t try_scope_depth = scope_stack.size();
-        exception_scope_depth_stack.push_back(try_scope_depth);
-        try_catch_cleanup_depth_stack.push_back(catch_cleanup_depth);
-        try_return_value_stack.emplace_back();
-
-        // Allocate a try-level scope ID and emit ScopeEnter to save the OBE count
-        // at try entry. This is used by the LandingPad to execute on_error/on_exit
-        // handlers for scopes entered within the try body when an invoke exception
-        // jumps directly to the catch block (bypassing normal ScopeExit).
-        uint32_t try_scope_id = ++scope_counter;
-        scope_stack.push_back(try_scope_id);
-        {
-            BlockCleanupEntry scope_entry;
-            scope_entry.type = BlockCleanupEntry::Scope;
-            scope_entry.scope_id = try_scope_id;
-            // The try scope itself never registers on_exit/on_success/on_error
-            // handlers — any such handlers inside the try body belong to inner
-            // StatementBlocks and are cleaned up by their own Scope entries.
-            // Anchor handler_start to the current block_handlers size so that
-            // emitBlockCleanups() on break/continue/return unwinding past this
-            // try scope does NOT re-inline handlers belonging to ENCLOSING
-            // blocks (which would fire them twice).
-            scope_entry.handler_start = block_handlers.size();
-            // the end of the try statement for an exit from its try block (#5992)
-            scope_entry.try_end_depth = try_depth;
-            scope_entry.try_outer_target = try_outer_target;
-            scope_entry.try_end_target = catch_block;
-            pushBlockCleanup(scope_entry);
-            // the code that an exit lowers after it has left the try scope runs outside the try statement, whose catch
-            // block is the handler pushed just before (qore#6643): its exceptions go to the handler outside
-            BlockCleanupEntry& pushed = cleanup_stack.back();
-            assert(exception_stack.size() >= 1 && exception_stack.back() == catch_block);
-            pushed.exception_depth = exception_stack.size() - 1;
-            pushed.outer_exception_target = try_outer_target;
-        }
-        builder.createScopeEnter(try_scope_id);
-        // the catch blocks without exit blocks in the try block whose statements' exceptions go to its landing pad
-        // are left there (see lowerStatementBlock())
-        anchor_catch_stack.push_back({catch_block, catch_cleanup_depth, {}, false});
-
-        if (try_stmt->getTryBlock() && !lowerStatementBlock(try_stmt->getTryBlock(), error)) {
-            anchor_catch_stack.pop_back();
-            scope_stack.pop_back();
-            cleanup_stack.pop_back();
-            exception_stack.pop_back();
-            exception_scope_depth_stack.pop_back();
-            try_catch_cleanup_depth_stack.pop_back();
-            guard_exception_target_override = prev_guard_override;
-            return false;
-        }
-        AnchorCatchInfo try_catches = std::move(anchor_catch_stack.back());
-        anchor_catch_stack.pop_back();
-        exception_stack.pop_back();
-        exception_scope_depth_stack.pop_back();
-        try_catch_cleanup_depth_stack.pop_back();
-        guard_exception_target_override = prev_guard_override;
-        if (!blockHasTerminator(builder.getBlock())) {
-            // On normal path, emit ScopeExit for the try-level scope (no-op since
-            // inner scopes already cleaned up their handlers)
-            builder.createScopeExit(try_scope_id, false);
-            scope_stack.pop_back();
-            cleanup_stack.pop_back();
-            builder.createBranch(merge_block);
-        } else {
-            scope_stack.pop_back();
-            cleanup_stack.pop_back();
-        }
-
-        // whether the catch block has an exit block (see below)
-        // (a catch variable that a closure can capture has one too: the exception paths that release the catch
-        // variable of a catch block without one do so whether the catch block ran or not)
-        const bool catch_needs_exit = try_stmt->getCatchBlock()
-            && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock())
-                || (try_stmt->getCatchVar() && try_stmt->getCatchVar()->closureUse()));
-        // a catch block with an exception target (its exit block or an enclosing one) comes after the blocks of the
-        // try block, which the lowering to native code processes in the order of the list (its temp scopes, the
-        // values that it defines): a statement of the catch block that raises spans blocks then, and its temp scope
-        // must not be open while the blocks of the try block that come after the landing pad are lowered (#5968)
-        if (catch_needs_exit || getCurrentExceptionTarget()) {
-            builder.getFunction()->moveBlockToEnd(catch_block);
-        }
-        builder.setBlock(catch_block);
-        // Pass the scope_stack depth and try_scope_id so the LandingPad can
-        // execute on_error/on_exit handlers for scopes entered within the try body
-        builder.createLandingPad(try_scope_depth, try_scope_id, stmt->loc);
-        // a catch block without an exit block in the try block whose statement raised the exception is left before
-        // the exception is caught: its catch variable is released, which does nothing if it did not run or was left
-        // already; the landing pad closed the catch blocks opened in the try block (#5968)
-        for (LocalVar* var : try_catches.vars) {
-            auto* ui = builder.createUninstantiateLocal(var, stmt->loc);
-            ui->is_block_exit = true;
-        }
-        QoreIRInstruction* catch_inst = builder.createCatchException(stmt->loc);
-        // the returns of the try block, whose value the try statement releases when it catches an exception that
-        // interrupted one of them (qore#5941); those of the catch block are those of the enclosing try statement
-        if (!try_return_value_stack.empty()) {
-            if (!try_return_value_stack.back().empty()) {
-                builder.getFunction()->catch_interrupted_returns[catch_inst] = std::move(try_return_value_stack.back());
-            }
-            try_return_value_stack.pop_back();
-        }
-        // A thread_exit unwinds through the try block like an exception, but the catch block is not
-        // entered (TryStatement::execImpl() catches only an exception, and does not run the catch block
-        // while the thread is exiting).  CatchException branches to its exception target when the sink
-        // holds a thread_exit, after deleting any exception pending with it (qore_catch_thread_exit()),
-        // and that block keeps unwinding to the enclosing handler, or out of the function, as a synthetic
-        // rethrow, which propagates what is on the sink without touching td->catchException.  It is
-        // created here, at the try statement, so that it carries the statement's temp scope.
-        QoreIRBasicBlock* propagate_block = createBlock("try.propagate");
-        if (!propagate_block) {
-            error = "IR builder failed to create the thread_exit propagation block for try";
-            return false;
-        }
-        catch_inst->exception_target = propagate_block;
-        {
-            QoreIRBasicBlock* catch_entry_block = builder.getBlock();
-            builder.setBlock(propagate_block);
-            QoreIRBasicBlock* outer_handler = exception_stack.empty() ? nullptr : exception_stack.back();
-            auto* rethrow_inst = builder.createRethrow(outer_handler, stmt->loc);
-            rethrow_inst->synthetic = true;
-            builder.setBlock(catch_entry_block);
-        }
-        // the catch block is closed (CatchCleanup) in its place among the cleanups of a return, break or continue
-        // that leaves it, after its own blocks and its exception variable and before the blocks that enclose it
-        // (qore#6017)
-        {
-            BlockCleanupEntry catch_scope_entry;
-            catch_scope_entry.type = BlockCleanupEntry::CatchScope;
-            catch_scope_entry.catch_result_id = catch_inst->result.id;
-            catch_scope_entry.loc = stmt->loc;
-            // the end of the try statement for an exit from its catch block (#5992)
-            catch_scope_entry.try_end_depth = try_depth;
-            catch_scope_entry.try_outer_target = try_outer_target;
-            // a catch block's exceptions are not caught by its own try statement
-            catch_scope_entry.try_end_target = try_outer_target;
-            pushBlockCleanup(catch_scope_entry);
-        }
-        LocalVar* catch_var = try_stmt->getCatchVar();
-        if (catch_var) {
-            maybeInsertNotNothingGuard(catch_inst->result, nullptr, catch_inst->loc, catch_var->getTypeInfo());
-            builder.createStoreLocal(catch_var, catch_inst->result, stmt->loc);
-            if (parse_context) {
-                parse_context->markLocalAssignment(catch_var, true, catch_var->getTypeInfo());
-            }
-            // Push a CatchVar cleanup entry so non-local exits (break, continue,
-            // return, throw) within the catch block uninstantiate the catch_var
-            // before unwinding.  The thread local-var stack is strictly LIFO —
-            // if we leave the catch_var on the stack, the enclosing block's
-            // UninstantiateLocal for its own lvars will pop the catch_var
-            // instead, leading to thread_find_lvar asserts when the catch
-            // fires again (identity mismatch between expected and actual top).
-            BlockCleanupEntry catch_var_entry;
-            catch_var_entry.type = BlockCleanupEntry::CatchVar;
-            catch_var_entry.catch_var = catch_var;
-            catch_var_entry.loc = stmt->loc;
-            pushBlockCleanup(catch_var_entry);
-        }
-        ++catch_cleanup_depth;
-        // An exception (or a thread_exit) that leaves the catch block leaves it through its exit block, which closes
-        // it: the exception paths of the blocks and statements in the catch block, which run their handlers and
-        // release their locals, lead to it, and it releases the catch variable and closes the catch scope (restoring
-        // td->catchException and deleting the caught exception) before the exception goes on to the enclosing
-        // target or leaves the frame, as TryStatement::execImpl() deletes the exception after the catch block,
-        // before the enclosing blocks are left (#5968).  The catch block's handlers and those of the blocks in it
-        // so run with its exception, which a rethrow in them raises again.
-        QoreIRBasicBlock* catch_exit_block = nullptr;
-        if (catch_needs_exit) {
-            catch_exit_block = createBlock("try.catch.exit");
-            if (!catch_exit_block) {
-                --catch_cleanup_depth;
-                if (catch_var) {
-                    cleanup_stack.pop_back();
-                }
-                assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
-                cleanup_stack.pop_back();
-                error = "IR builder failed to create the exit block of a catch block";
-                return false;
-            }
-            exception_stack.push_back(catch_exit_block);
-            // the catch blocks without exit blocks in this one whose statements' exceptions go to its exit block are
-            // left there first (see lowerStatementBlock())
-            anchor_catch_stack.push_back({catch_exit_block, catch_cleanup_depth, {}, false});
-        }
-        catch_exit_stack.push_back({catch_exit_block != nullptr, catch_var});
-        // the exception exits of native code close a catch block without an exit block that a statement raising an
-        // exception, or a thread_exit, leaves with the frame (see QoreIRToLLVM::emitExceptionExitCatchUnwind())
-        if (!catch_exit_block && try_stmt->getCatchBlock()
-                && qore_ir_simple_catch_block_can_raise(try_stmt->getCatchBlock())) {
-            builder.getFunction()->catch_exit_unwind = true;
-        }
-        // a catch block without an exit block whose statements' exceptions go to the exception path of an enclosing
-        // block is left there, before that block's handlers and locals (see lowerStatementBlock())
-        // the anchor is the innermost one, except in a handler lowered inline at an exit, which runs with the exception
-        // target of the block that declares it, below the anchors of the statements that the exit leaves (qore#6472)
-        if (!catch_exit_block && try_stmt->getCatchBlock()) {
-            QoreIRBasicBlock* catch_exception_target = getCurrentExceptionTarget();
-            for (auto i = anchor_catch_stack.rbegin(), e = anchor_catch_stack.rend(); i != e; ++i) {
-                if (i->anchor == catch_exception_target) {
-                    i->any = true;
-                    if (catch_var) {
-                        i->vars.push_back(catch_var);
-                    }
-                    break;
-                }
-            }
-        }
-        // the statements of the catch block are marked for the debugger's exception events (#5816)
-        int old_debug_catch_child_depth = debug_catch_child_depth;
-        debug_catch_child_depth = debug_nest_depth;
-        bool catch_ok = !try_stmt->getCatchBlock() || lowerStatementBlock(try_stmt->getCatchBlock(), error,
-            catch_exit_block ? nullptr : catch_var);
-        debug_catch_child_depth = old_debug_catch_child_depth;
-        AnchorCatchInfo exit_catches;
-        if (catch_exit_block) {
-            exception_stack.pop_back();
-            exit_catches = std::move(anchor_catch_stack.back());
-            anchor_catch_stack.pop_back();
-        }
-        catch_exit_stack.pop_back();
-        if (!catch_ok) {
-            --catch_cleanup_depth;
-            if (catch_var) {
-                cleanup_stack.pop_back();
-            }
-            assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
-            cleanup_stack.pop_back();
-            return false;
-        }
-        --catch_cleanup_depth;
-        if (catch_var) {
-            cleanup_stack.pop_back();
-        }
-        assert(cleanup_stack.back().type == BlockCleanupEntry::CatchScope);
-        cleanup_stack.pop_back();
-        if (!blockHasTerminator(builder.getBlock())) {
-            // Fallthrough path: uninstantiate catch_var before CatchCleanup so
-            // the stack pop order matches the push order (LIFO invariant).
-            if (catch_var) {
-                auto* ui = builder.createUninstantiateLocal(catch_var, stmt->loc);
-                ui->is_block_exit = true;
-            }
-            // Clean up catch scope before merging: restore previous td->catchException
-            // and delete the caught exception.  This only runs on the catch path's
-            // fallthrough to merge.  Rethrow handles its own cleanup.
-            // Return/throw/break/continue from catch emit their own CatchCleanup.
-            builder.createCatchCleanup(stmt->loc);
-            builder.createBranch(merge_block);
-        }
-        if (catch_exit_block) {
-            QoreIRBasicBlock* after_block = builder.getBlock();
-            builder.getFunction()->moveBlockToEnd(catch_exit_block);
-            builder.setBlock(catch_exit_block);
-            // a nested catch block without an exit block whose statement raised the exception is left first
-            emitCatchLeave(exit_catches, stmt->loc);
-            if (catch_var) {
-                auto* ui = builder.createUninstantiateLocal(catch_var, stmt->loc);
-                ui->is_block_exit = true;
-            }
-            // closes the catch blocks opened since the try statement began: this one, and a nested one without an
-            // exit block that the exception left open
-            QoreIRInstruction* exit_cleanup = builder.createCatchCleanup(stmt->loc);
-            builder.getFunction()->catch_exit_depths[exit_cleanup] = static_cast<uint32_t>(catch_cleanup_depth);
-            // the exception (or thread_exit) then leaves the try statement as one that its catch block does not
-            // enter: through the propagation block, to the enclosing target or out of the frame; the frame's exit
-            // sequence of native code is not emitted again for each catch block
-            builder.createBranch(propagate_block, stmt->loc);
-            builder.setBlock(after_block);
-        }
-
-        // Move merge_block to the end of the block list so it is processed
-        // AFTER all invoke.cont blocks created during the try body lowering.
-        // LLVM lowering processes blocks in list order — emitInvokeCleanup in
-        // ReturnNothing must see all trackResultForCleanup allocas from the body.
-        // The thread_exit propagation block leaves the function when there is no
-        // enclosing handler, so it goes after them as well.
-        builder.getFunction()->moveBlockToEnd(propagate_block);
-        builder.getFunction()->moveBlockToEnd(merge_block);
-        builder.setBlock(merge_block);
-        return true;
+        return lowerTryStatement(try_stmt, error);
     }
     if (auto* throw_stmt = dynamic_cast<const ThrowStatement*>(stmt)) {
-        QoreIRValue value = lowerExpression(throw_stmt->getArgs(), error);
-        if (!value.isValid()) {
-            return false;
-        }
-        // NOTE: do NOT emit ScopeExits before Throw. The exception must be on xsink
-        // before on_error handlers fire (for CatchExceptionHelper/rethrow support).
-        // For exception-target case: the LandingPad fires scope exits after the invoke.
-        // For no-exception-target case: the Throw handler fires scope exits after raising.
-        // The catch blocks that the exception leaves are closed on their exception paths, after the handlers and the
-        // locals of the blocks in them have run and been released, as the AST interpreter leaves a catch block (see the
-        // catch exit block of the try statement, #5968); an innermost one without an exit block is closed here
-        emitCatchCloseForThrow(stmt->loc);
-        QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
-        builder.createThrow(value, handler, stmt->loc);
-        return true;
+        return lowerThrowStatement(throw_stmt, error);
     }
     if (auto* rethrow_stmt = dynamic_cast<const RethrowStatement*>(stmt)) {
-        QoreValue args = rethrow_stmt->getArgs();
-        if (args && !args.isNothing()) {
-            QoreIRValue value = lowerExpression(args, error);
-            if (!value.isValid()) {
-                return false;
-            }
-            // NOTE: do NOT emit ScopeExits or CatchCleanup before Rethrow —
-            // rethrow needs td->catchException intact to get the exception to
-            // modify via replaceTop().  The catch scopes that it leaves are closed
-            // on their exception paths (see Throw above), except an innermost one
-            // without an exit block, which it closes after rethrowing.
-            QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
-            emitCatchVarReleaseForThrow(stmt->loc);
-            auto* rethrow_inst = builder.createRethrow(handler, stmt->loc);
-            rethrow_inst->catch_depth = catchScopesClosedByThrow();
-            // Attach args to the Rethrow instruction so the interpreter/JIT can
-            // call catch_get_exception()->replaceTop() with the new err/desc/arg.
-            rethrow_inst->operands.push_back(value);
-        } else {
-            // NOTE: do NOT emit ScopeExits before Rethrow — same reason as Throw above.
-            // Don't emit CatchCleanup before rethrow — rethrow needs td->catchException
-            // intact to get the exception to rethrow.  The catch scopes that it leaves
-            // are closed on their exception paths, or by it (see Throw above).
-            QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
-            emitCatchVarReleaseForThrow(stmt->loc);
-            auto* rethrow_inst = builder.createRethrow(handler, stmt->loc);
-            rethrow_inst->catch_depth = catchScopesClosedByThrow();
-        }
-        return true;
+        return lowerRethrowStatement(rethrow_stmt, error);
     }
 
     error = "unsupported statement for IR lowering";

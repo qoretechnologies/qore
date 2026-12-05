@@ -693,6 +693,27 @@ AOT artifacts require complete serialized metadata. Source text can be embedded
 for diagnostics or inspection, but it is not a runtime fallback for missing AOT
 metadata.
 
+### Stack of the lowering
+
+The lowering of a function recurses with the nesting of its statements and expressions, and checks the stack at each
+statement and expression: it stops at the lowering stack reserve, and the function runs on the AST tier. The stack that
+it needs is therefore the stack of one nesting level times the nesting of the code. `QoreIRLowering::lowerStatement()`
+checks the stack, lowers only the simplest statements itself (expression, `@debug`, `break`, `continue`, `thread_exit`
+statements) and dispatches the others: a block to `lowerStatementBlock()`, and each compound or other kind of statement
+to a function of its own that is not inlined (`lowerIfStatement()`, `lowerForEachStatement()`, ...), so that a nesting
+level has the small frame of `lowerStatement()`, the frame of the statement that it lowers and that of
+`lowerStatementBlock()` for the statement's block. When one function lowered every kind of statement, a compiler that
+does not share the stack slots of the cases of a function (Clang at -O0) gave it a frame of 3872 bytes, and a nesting
+level of every kind of statement took 4992 bytes, against 2224 with GCC; now 1248-3200 bytes with Clang 21 and 1040-2240
+bytes with GCC 13 at -O0, the most for a foreach statement with both (qore#8621).
+
+`QORE_IR_LOWERING_STACK_STATS=1` writes, for each function whose statements `UserVariantBase::lowerIRFunction()` lowers
+without an error (before the IR is verified), the stack from the start of its lowering to its deepest statement stack
+check, as `IR-LOWERING-STACK: <name>: <bytes>` on stderr. It does not follow the lowerings that run in their own
+`QoreIRLowering` (the bodies of block-exit handlers and background expressions), nor the lowerings of AOT compilation
+and of top-level code; `qore/stack/ir-lowering-stack-per-level` checks with it that a nesting level of each of eight
+kinds of statements takes at most 4KB.
+
 ### Lvalues
 
 Every lvalue that `check_lvalue()` accepts is lowered to an lvalue path
