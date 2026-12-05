@@ -2371,6 +2371,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! one-shot, set with QoreSocketObject::dbgForceSslErrorSslAtNextWrite()
     std::atomic<bool> dbg_force_ssl_error_ssl{false};
 
+    //! Debug-only: the next SSL read fails with SSL_ERROR_SSL and an empty error queue, as OpenSSL 4.0 refuses an
+    //! operation on a connection that an earlier fatal error ended (qore#8477); one-shot, set with
+    //! QoreSocketObject::dbgForceSslReadRefused()
+    std::atomic<bool> dbg_force_ssl_read_refused{false};
+
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()

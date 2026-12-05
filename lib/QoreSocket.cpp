@@ -13244,10 +13244,19 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
             }
             // the same error as a failed write of the transport without staging (SSL_ERROR_SYSCALL in
             // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
-            // or reset the connection can be read
+            // or reset the connection can be read, unless OpenSSL refuses that after a failed write that it made
+            // itself (QORE_TLS_READ_AFTER_WRITE_FAILURE): the socket is then closed here too, so that a failed write
+            // has the same result whether its ciphertext was staged or not (qore#8477)
             write_failed.store(true, std::memory_order_release);
+            int sockerr = sock_get_error();
             ERR_clear_error();
-            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "could not send a buffered TLS record");
+            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sockerr, "could not send a buffered TLS record");
+#if !QORE_TLS_READ_AFTER_WRITE_FAILURE
+            if (!qs.h2_session) {
+                SSLSocketReferenceHelper ssrh(this);
+                qore_socket_close_private_from_controller(&qs);
+            }
+#endif
             return -1;
         }
         int consumed = BIO_nread(staged->network, &data, sent);
@@ -13322,6 +13331,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    bool dbg_forced_read_refused = false;
     // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
     // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
     // qore#8065)
@@ -13343,6 +13353,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         ERR_clear_error();
         switch (action) {
             case READ:
+#ifdef DEBUG
+                // test hook: the read fails as OpenSSL 4.0 refuses an operation on a connection that an earlier fatal
+                // error ended: SSL_ERROR_SSL without a queued reason (dbg_force_ssl_read_refused(); qore#8477)
+                if (qs.dbg_force_ssl_read_refused.exchange(false)) {
+                    rc = 0;
+                    dbg_forced_read_refused = true;
+                    break;
+                }
+#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
                 break;
             case WRITE:
@@ -13429,6 +13448,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             dbg_forced_want_write = false;
             err = SSL_ERROR_WANT_WRITE;
         }
+        if (dbg_forced_read_refused) {
+            err = SSL_ERROR_SSL;
+            ERR_clear_error();
+        }
         if (dbg_forced_error_ssl) {
             // a real TLS protocol error, as SSL_write_ex() queues it for a bad record, so the error path for a
             // queued TLS-library error runs; errno holds a stale peer-close error, which must not be taken for the
@@ -13485,10 +13508,13 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         } else if (err == SSL_ERROR_SYSCALL) {
             // A write that fails because the peer closed or reset the connection leaves the socket open, as a plain
             // socket's does: what the peer sent before it closed - an early HTTP response, say - is still in the
-            // receive buffer and can be read.  OpenSSL puts no TLS alert on the connection for a failed write of the
-            // transport, so its read side stays usable.
-            bool keep_open = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
-            if (keep_open) {
+            // receive buffer and can be read.  OpenSSL 3 puts no TLS alert on the connection for a failed write of
+            // the transport and lets it be read; OpenSSL 4.0 refuses every operation on the connection after it, so
+            // the socket is closed then, as after any other fatal error (QORE_TLS_READ_AFTER_WRITE_FAILURE,
+            // qore#8477).
+            bool peer_close = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
+            bool keep_open = QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close;
+            if (peer_close) {
                 // the connection had a fatal error: no close_notify alert is sent when it is closed (see
                 // sendCloseNotify())
                 write_failed.store(true, std::memory_order_release);
@@ -13521,9 +13547,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // transport is SSL_ERROR_SYSCALL, above)
             // must call sslError() before closing; close_internal() derefs ssl, which would
             // bring refs down to 1, violating sslError()'s assert(refs > 1) invariant
-            if (!sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport)) {
-                xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "error in Socket::%s(): the " \
-                    "openssl library reported a fatal I/O error while calling %s()", mname, get_action_method(action));
+            sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport);
+            // the failure is always raised: an error code is never returned without an exception.  sslError() raises
+            // nothing for a read with an empty error queue, which it takes for the end of the connection; OpenSSL 4.0
+            // reports an operation on a connection that an earlier fatal error ended as SSL_ERROR_SSL without
+            // queueing a reason (qore#8477)
+            if (!*xsink) {
+                xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): %s() failed with a protocol error "
+                    "for which the openssl library gave no reason; the TLS connection cannot be used", mname,
+                    get_action_method(action));
             }
             // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
             if (!qs.h2_session) {

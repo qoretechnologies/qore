@@ -445,8 +445,23 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
         assertEq(FaultBodySize, rv.response.body.size(), "the fault body is delivered");
     }
 
+    #! Asserts that @a rv is the fault of an @ref EarlyPeer answered during the write of the request headers over TLS
+    /** With OpenSSL 4, nothing can be read after the failed write (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE), so the
+        TLS write error is reported; the peer answers and resets the connection while the client is still writing the
+        header block, which is larger than the socket buffers, so the answer is never read before the write fails
+        (qore#8477)
+    */
+    private checkTlsHeaderWriteFault(hash<auto> rv) {
+        if (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE) {
+            checkFault(rv);
+            return;
+        }
+        assertEq(NOTHING, rv.response, "no response is delivered after the failed write (OpenSSL 4)");
+        assertEq("SOCKET-SSL-ERROR", rv.err, sprintf("the TLS write error is reported (got %y: %y)", rv.err, rv.desc));
+    }
+
     tlsEarlyFaultDuringHeaderWriteTest() {
-        checkFault(largeHeaderExchange(True, 431));
+        checkTlsHeaderWriteFault(largeHeaderExchange(True, 431));
     }
 
     #! With no answer, the TLS write error is reported as it is
@@ -457,16 +472,36 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
     }
 
     #! The original race over TLS: the peer answers from the request headers and resets during the upload
+    /** With OpenSSL 4 (@ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE is @ref False), nothing can be read from
+        the connection once the write of the upload has failed, and the socket is closed then (qore#8477): the fault
+        is delivered only if the client read it before the write failed, which depends on the timing.  Otherwise the
+        request fails with the error of the write, if the client had not read the response header yet
+        (\c SOCKET-SSL-ERROR), or with the error of the response cut short by the closed socket, if it had
+        (\c SOCKET-NOT-OPEN, from the body read that cannot be started; qore#8516).  With an earlier OpenSSL, the
+        fault is always delivered.
+    */
     tlsRepeatedEarlyFaultTest() {
         for (int i = 0; i < 12; ++i) {
             EarlyPeer peer((<EarlyPlan>{"read": "header", "status": 413},), True);
             on_exit peer.stopAndCheck();
             HTTPClient hc = client(peer);
             on_exit hc.disconnect();
-            hash<auto> response = hc.send(upload, "POST", "/toobig", {"Content-Type": "application/octet-stream"},
-                True);
-            assertEq(413, response.status_code, sprintf("the peer's fault is delivered (run %d)", i));
-            assertEq(FaultBodySize, response.body.size(), sprintf("the fault body is delivered (run %d)", i));
+            hash<auto> rv;
+            try {
+                rv.response = hc.send(upload, "POST", "/toobig", {"Content-Type": "application/octet-stream"}, True);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+                rv.desc = ex.desc;
+            }
+            if (!rv.response && !Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE) {
+                assertTrue(rv.err == "SOCKET-SSL-ERROR" || rv.err == "SOCKET-NOT-OPEN",
+                    sprintf("the error of the failed write or of the response cut short is reported (run %d; got "
+                        "%y: %y)", i, rv.err, rv.desc));
+                continue;
+            }
+            assertEq(NOTHING, rv.err, sprintf("no error is raised (run %d; got %y: %y)", i, rv.err, rv.desc));
+            assertEq(413, rv.response.status_code, sprintf("the peer's fault is delivered (run %d)", i));
+            assertEq(FaultBodySize, rv.response.body.size(), sprintf("the fault body is delivered (run %d)", i));
         }
     }
 
@@ -529,7 +564,11 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
             rv.desc = ex.desc;
         }
         assertEq("POST /streamed HTTP/1.1", peer.getObserved(), "the peer read the start of the request");
-        checkFault(rv);
+        if (tls) {
+            checkTlsHeaderWriteFault(rv);
+        } else {
+            checkFault(rv);
+        }
     }
 
     streamedEarlyFaultDuringHeaderWriteTest() {

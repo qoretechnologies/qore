@@ -27675,6 +27675,26 @@ static QoreValue f_dbg_force_ssl_error_ssl(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+//! Debug-only: the next TLS read of a socket fails with SSL_ERROR_SSL and an empty OpenSSL error queue
+/** That is how OpenSSL 4.0 refuses an operation on a TLS connection that an earlier fatal error ended (qore#8477);
+    the read must raise SOCKET-SSL-ERROR and close the socket.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_ssl_read_refused(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_ssl_read_refused() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceSslReadRefused();
+    return QoreValue();
+}
+
 //! Debug-only: the next TLS write of a socket finds the socket buffer full, so its ciphertext is staged, and the
 //! drain of the staged ciphertext fails as when the peer reset the connection (errno EPIPE)
 /** The write is reported as a write that the peer's reset made fail without staging is: SOCKET-SSL-ERROR with the
@@ -27750,12 +27770,16 @@ bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
     return true;
 }
 
-//! Debug-only: a response header read operation of an HTTP/1 client cannot be created (one-shot)
+//! Debug-only: a response header or body read operation of an HTTP/1 client cannot be created (one-shot)
 /** The socket is closed right before the operation is created, so its real construction fails.  Tests clear it with
     dbg_clear_http1_header_read_op_failure() when they end.
 
-    @param site the site where the operation fails (\c "request-sent", \c "streaming-send", \c "full-duplex",
-    \c "interim-response", \c "send-failure-recovery", \c "proxy-connect"); none: the next creation fails
+    @param site the site where the operation fails; header reads: \c "request-sent", \c "streaming-send",
+    \c "full-duplex", \c "interim-response", \c "send-failure-recovery", \c "proxy-connect",
+    \c "proxy-connect-interim"; body reads (qore#8516): \c "content-length-body", \c "chunked-body",
+    \c "chunk-data", \c "chunk-crlf", \c "next-chunk-size", \c "chunked-body-trailer",
+    \c "chunked-body-trailer-line", \c "close-delimited-body", \c "close-delimited-body-more",
+    \c "streaming-close-delimited-body", \c "streaming-body"; none: the next creation fails
 */
 static QoreValue f_dbg_fail_http1_header_read_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -49283,6 +49307,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tcp_peer_window", f_dbg_tcp_peer_window, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_ssl_error_ssl", f_dbg_force_ssl_error_ssl, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_force_ssl_read_refused", f_dbg_force_ssl_read_refused, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

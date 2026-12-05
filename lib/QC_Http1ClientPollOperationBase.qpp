@@ -818,13 +818,7 @@ QoreHashNode* Http1ClientPollOperationPriv::startBufferedFullDuplex(ExceptionSin
         read_op = new SocketReadHttpResponseHeaderPollOperation(&read_xsink, sock_obj);
         if (read_xsink) {
             read_op->deref(&read_xsink);
-            QoreStringValueHelper err_str(read_xsink.getExceptionErr());
-            QoreStringValueHelper desc_str(read_xsink.getExceptionDesc());
-            std::string err(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR");
-            std::string desc(*desc_str ? desc_str->c_str() : "the response read could not be started");
-            // the argument of the exception is given with the error (setError() references it)
-            setError(err.c_str(), desc.c_str(), xsink, read_xsink.getExceptionArg());
-            read_xsink.clear();
+            setReadStartError(read_xsink, xsink);
             return nullptr;
         }
     }
@@ -1110,6 +1104,11 @@ SocketPollOperationBase* Http1ClientPollOperationPriv::newHeaderReadOp(Exception
         return op;
     }
     op->deref(&read_xsink);
+    setReadStartError(read_xsink, xsink);
+    return nullptr;
+}
+
+void Http1ClientPollOperationPriv::setReadStartError(ExceptionSink& read_xsink, ExceptionSink* xsink) {
     QoreStringValueHelper err_str(read_xsink.getExceptionErr());
     QoreStringValueHelper desc_str(read_xsink.getExceptionDesc());
     std::string err(*err_str ? err_str->c_str() : "HTTP1-RECV-ERROR");
@@ -1117,7 +1116,26 @@ SocketPollOperationBase* Http1ClientPollOperationPriv::newHeaderReadOp(Exception
     // the argument of the exception is given with the error (setError() references it)
     setError(err.c_str(), desc.c_str(), xsink, read_xsink.getExceptionArg());
     read_xsink.clear();
-    return nullptr;
+}
+
+int Http1ClientPollOperationPriv::setBodyReadOp(SocketPollOperationBase* op, ExceptionSink& read_xsink,
+        ExceptionSink* xsink) {
+    assert(!current_op);
+    if (read_xsink) {
+        // the operation owns the socket reference that the caller took
+        op->deref(&read_xsink);
+        setReadStartError(read_xsink, xsink);
+        return -1;
+    }
+    // an exception raised before the operation was created (ex: by the dispatch of streamed data) ends the read, as
+    // when the operation was created with the caller's exception sink; the operation is released
+    if (*xsink) {
+        op->deref(xsink);
+        return -1;
+    }
+    setCurrentOp(op);
+    op->setSelf(*self);
+    return 0;
 }
 
 QoreHashNode* Http1ClientPollOperationPriv::recoverResponseAfterSendFailure(const std::string& err,
@@ -2321,13 +2339,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             releaseCurrentOp(xsink);
             sock_obj->ref();
             SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n"));
-            setCurrentOp(new SocketRecvHttpLinePollOperation(xsink, *pattern, sock_obj, true, false,
-                "chunk size line"));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("chunked-body");
+            if (setBodyReadOp(new SocketRecvHttpLinePollOperation(&read_xsink, *pattern, sock_obj, true,
+                false, "chunk size line"), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             req_state = ReqState::RECV_CHUNK_SIZE;
             return handleRecvChunkSize(xsink);
         } else if (response_content_length > 0) {
@@ -2344,13 +2362,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                     return nullptr;
                 }
                 sock_obj->ref();
-                setCurrentOp(new SocketRecvPollOperation(xsink, (ssize_t)response_content_length,
-                    sock_obj, false));
-                if (*xsink) {
-                    releaseCurrentOp(xsink);
+                // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+                ExceptionSink read_xsink;
+                dbgFailBodyReadOp("content-length-body");
+                if (setBodyReadOp(new SocketRecvPollOperation(&read_xsink, (ssize_t)response_content_length,
+                    sock_obj, false), read_xsink, xsink)) {
                     return nullptr;
                 }
-                current_op->setSelf(*self);
             }
             req_state = ReqState::RECV_BODY_LENGTH;
             return handleRecvBodyLength(xsink);
@@ -2373,12 +2391,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             }
             releaseCurrentOp(xsink);
             sock_obj->ref();
-            setCurrentOp(new SocketRecvDataPollOperation(xsink, sock_obj, false));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("close-delimited-body");
+            if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             req_state = ReqState::RECV_BODY_CLOSE;
             QoreHashNode* rv = handleRecvBodyClose(xsink);
             if (rv && streaming_active_io) {
@@ -2397,12 +2415,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             connection_close = true;
             releaseCurrentOp(xsink);
             sock_obj->ref();
-            setCurrentOp(new SocketRecvDataPollOperation(xsink, sock_obj, false));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("streaming-close-delimited-body");
+            if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             req_state = ReqState::RECV_BODY_CLOSE;
             QoreHashNode* rv = handleRecvBodyClose(xsink);
             if (rv) {
@@ -2572,13 +2590,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
             trailer_bytes = 0;
             sock_obj->ref();
             SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n"));
-            setCurrentOp(new SocketRecvHttpLinePollOperation(xsink, *pattern, sock_obj, true, false,
-                "chunked body trailer"));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("chunked-body-trailer");
+            if (setBodyReadOp(new SocketRecvHttpLinePollOperation(&read_xsink, *pattern, sock_obj, true, false,
+                    "chunked body trailer"), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             req_state = ReqState::RECV_CHUNK_CRLF;
             return handleRecvChunkCrlf(xsink);
         }
@@ -2606,12 +2624,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
         // Read chunk data + trailing CRLF (chunk_size + 2 bytes)
         releaseCurrentOp(xsink);
         sock_obj->ref();
-        setCurrentOp(new SocketRecvPollOperation(xsink, (ssize_t)(chunk_size + 2), sock_obj, false));
-        if (*xsink) {
-            releaseCurrentOp(xsink);
+        // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+        ExceptionSink read_xsink;
+        dbgFailBodyReadOp("chunk-data");
+        if (setBodyReadOp(new SocketRecvPollOperation(&read_xsink, (ssize_t)(chunk_size + 2), sock_obj, false),
+                read_xsink, xsink)) {
             return nullptr;
         }
-        current_op->setSelf(*self);
         req_state = ReqState::RECV_CHUNK_DATA;
         return handleRecvChunkData(xsink);
     }
@@ -2673,12 +2692,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkData(ExceptionSink* x
         }
         // the CRLF that ends the data of the chunk
         sock_obj->ref();
-        setCurrentOp(new SocketRecvPollOperation(xsink, 2, sock_obj, false));
-        if (*xsink) {
-            releaseCurrentOp(xsink);
+        // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+        ExceptionSink read_xsink;
+        dbgFailBodyReadOp("chunk-crlf");
+        if (setBodyReadOp(new SocketRecvPollOperation(&read_xsink, 2, sock_obj, false), read_xsink, xsink)) {
             return nullptr;
         }
-        current_op->setSelf(*self);
         req_state = ReqState::RECV_CHUNK_DATA_END;
         return handleRecvChunkDataEnd(xsink);
     }
@@ -2767,13 +2786,13 @@ QoreHashNode* Http1ClientPollOperationPriv::readNextChunkSize(ExceptionSink* xsi
     releaseCurrentOp(xsink);
     sock_obj->ref();
     SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n"));
-    setCurrentOp(new SocketRecvHttpLinePollOperation(xsink, *pattern, sock_obj, true, false,
-        "chunk size line"));
-    if (*xsink) {
-        releaseCurrentOp(xsink);
+    // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+    ExceptionSink read_xsink;
+    dbgFailBodyReadOp("next-chunk-size");
+    if (setBodyReadOp(new SocketRecvHttpLinePollOperation(&read_xsink, *pattern, sock_obj, true, false,
+            "chunk size line"), read_xsink, xsink)) {
         return nullptr;
     }
-    current_op->setSelf(*self);
     req_state = ReqState::RECV_CHUNK_SIZE;
     return handleRecvChunkSize(xsink);
 }
@@ -2784,12 +2803,12 @@ int Http1ClientPollOperationPriv::startStreamingBodyRecv(int64_t remaining, Exce
     ssize_t read_size = remaining < (int64_t)STREAMING_CHUNK_SIZE ? (ssize_t)remaining
         : (ssize_t)STREAMING_CHUNK_SIZE;
     sock_obj->ref();
-    setCurrentOp(new SocketRecvSomePollOperation(xsink, read_size, sock_obj, false));
-    if (*xsink) {
-        releaseCurrentOp(xsink);
+    // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+    ExceptionSink read_xsink;
+    dbgFailBodyReadOp("streaming-body");
+    if (setBodyReadOp(new SocketRecvSomePollOperation(&read_xsink, read_size, sock_obj, false), read_xsink, xsink)) {
         return -1;
     }
-    current_op->setSelf(*self);
     return 0;
 }
 
@@ -2865,13 +2884,13 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkCrlf(ExceptionSink* x
             releaseCurrentOp(xsink);
             sock_obj->ref();
             SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n"));
-            setCurrentOp(new SocketRecvHttpLinePollOperation(xsink, *pattern, sock_obj, true, false,
-                "chunked body trailer", trailer_bytes));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("chunked-body-trailer-line");
+            if (setBodyReadOp(new SocketRecvHttpLinePollOperation(&read_xsink, *pattern, sock_obj, true, false,
+                    "chunked body trailer", trailer_bytes), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             return handleRecvChunkCrlf(xsink);
         }
 
@@ -2937,12 +2956,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
             // Read more data
             releaseCurrentOp(xsink);
             sock_obj->ref();
-            setCurrentOp(new SocketRecvDataPollOperation(xsink, sock_obj, false));
-            if (*xsink) {
-                releaseCurrentOp(xsink);
+            // a read that cannot be started (the socket was closed) fails the request with setError() (qore#8516)
+            ExceptionSink read_xsink;
+            dbgFailBodyReadOp("close-delimited-body-more");
+            if (setBodyReadOp(new SocketRecvDataPollOperation(&read_xsink, sock_obj, false), read_xsink, xsink)) {
                 return nullptr;
             }
-            current_op->setSelf(*self);
             return handleRecvBodyClose(xsink);
         }
 
