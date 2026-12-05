@@ -1742,7 +1742,7 @@ class Counter;
 DLLLOCAL void q_set_scan_wait_notify(Counter* c);
 
 //! the state of another thread's scan, faked by q_dbg_wait_scan_complete()
-struct QoreDbgScanSlot {
+struct DLLLOCAL QoreDbgScanSlot {
     //! the thread; a TID that no running thread uses
     int tid;
     //! the scan it runs, or 0

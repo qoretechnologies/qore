@@ -490,8 +490,16 @@ public:
     DLLLOCAL bool dbgWaitForStopWaiters(int count, int64 timeout_ms) {
         std::shared_ptr<FinishState> fs = finish_state;
         std::unique_lock<std::mutex> l(fs->mx);
-        return fs->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
-            [&fs, count] () { return fs->waiters >= count; });
+        // a loop, not wait_for() with a predicate: a lambda as a template argument of wait_for() makes libqore export
+        // that instance, which DLLLOCAL on this function does not prevent (qore#8563)
+        const std::chrono::steady_clock::time_point end
+            = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (fs->waiters < count) {
+            if (fs->cv.wait_until(l, end) == std::cv_status::timeout) {
+                return fs->waiters >= count;
+            }
+        }
+        return true;
     }
 
 protected:

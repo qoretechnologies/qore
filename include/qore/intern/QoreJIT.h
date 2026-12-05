@@ -1235,10 +1235,10 @@ public:
     /** @return false if the JIT refused, as for a synchronous compile; else the mutex is held: release it with
         releaseCompileLock()
     */
-    bool lockForSyncCompileForTest();
+    DLLLOCAL bool lockForSyncCompileForTest();
 
     //! For tests: the number of synchronous compiles that wait for the compilation mutex
-    int syncCompileWaitersForTest();
+    DLLLOCAL int syncCompileWaitersForTest();
 
     //! For tests: waits until a synchronous compile waits for the compilation mutex (see sync_compile_waiters)
     /** @return false if no synchronous compile waited within \a timeout_ms milliseconds

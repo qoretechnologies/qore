@@ -31,3 +31,20 @@ qore_rt_dbg_synthetic_block_step_event
 
 # called by the keyed-hash macros in include/qore/intern/qore_keyed_hash.h, which the code of modules can expand
 qore_intern_dbg_keyed_hash_site
+
+# instances of std templates for ThreadLocalProgramData::DbgAttachFrame, a debug-only struct: ThreadLocalProgramData is
+# exported, and hiding the struct makes GCC warn (-Wattributes) for it and for the types that hold it; listed, not
+# deliberate: qore#8604 hides them
+std::_Vector_base::~_Vector_base<ThreadLocalProgramData::DbgAttachFrame>
+std::__new_allocator::allocate<ThreadLocalProgramData::DbgAttachFrame>
+std::__reverse<ThreadLocalProgramData::DbgAttachFrame>
+std::__uninitialized_default_n_1::__uninit_default_n<ThreadLocalProgramData::DbgAttachFrame>
+std::swap<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::_Guard_alloc::~_Guard_alloc<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::_M_check_len<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::_M_default_append<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::_M_realloc_append<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::back<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::emplace_back<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::empty<ThreadLocalProgramData::DbgAttachFrame>
+std::vector::resize<ThreadLocalProgramData::DbgAttachFrame>

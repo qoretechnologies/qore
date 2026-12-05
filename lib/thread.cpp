@@ -224,7 +224,14 @@ struct DLLLOCAL QoreDbgFinishHoldReleaser {
         }
         dbg_finish_hold->released = true;
         dbg_finish_hold->cv.notify_all();
-        dbg_finish_hold->cv.wait_for(l, std::chrono::seconds(5), [] () { return !dbg_finish_hold->held; });
+        // a loop, not wait_for() with a predicate: a lambda as a template argument of wait_for() makes libqore export
+        // that instance (qore#8563)
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (dbg_finish_hold->held) {
+            if (dbg_finish_hold->cv.wait_until(l, end) == std::cv_status::timeout) {
+                break;
+            }
+        }
     }
 };
 static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser;

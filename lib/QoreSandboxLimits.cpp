@@ -117,7 +117,7 @@ void QoreThreadCpuClock::release() {
     QoreSandboxCallBudget::onEvent()).  Everything here is done with the watchdog lock held, which is a leaf: expiry
     sets the threads' bits in QoreSandboxCallBudget::fireEvent(), after the lock has been released.
 */
-class QoreSandboxBudgetTimer {
+class DLLLOCAL QoreSandboxBudgetTimer {
 public:
     //! the result of attaching a thread
     enum AttachResult {

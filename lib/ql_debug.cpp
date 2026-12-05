@@ -7507,7 +7507,7 @@ public:
     SOA record are not cached).  The lookups ask a DNS server that the test runs in its own thread: it reads each query
     when it is sent and answers it as the case says, so every answer comes in a known order.
 */
-class QoreCaresCheckTest {
+class DLLLOCAL QoreCaresCheckTest {
 public:
     static void run(UnitTestCounters& c) {
         DnsServer dns;
@@ -8866,7 +8866,7 @@ private:
     }
 };
 #else
-class QoreCaresCheckTest {
+class DLLLOCAL QoreCaresCheckTest {
 public:
     static void run(UnitTestCounters& c) {
     }
