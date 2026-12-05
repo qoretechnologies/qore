@@ -46,6 +46,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreClassList.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreTypeInfo.h"
@@ -77,7 +78,6 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
-#include <system_error>
 #include <set>
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
@@ -8352,18 +8352,38 @@ bool QoreProgram::checkAllowDebugging(ExceptionSink* xsink) {
 
 void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
     // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
-    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
-    // gets no manager (qore#8347)
+    // be sandboxed, so that no descriptor that sandboxed code creates takes its number (qore#8347; see
+    // qore_refill_standard_descriptors(), and Program::setSandboxManager() in QC_Program.qpp for Qore code).  This
+    // variant reports no error: if a descriptor cannot be reopened, the Program's code is also governed by the manager
+    // that denies every policy access, so that it cannot create the descriptors that a policy governs
     if (sm) {
-        int fd = -1;
-        if (qore_refill_standard_descriptors(fd)) {
-            int err = errno;
-            throw std::system_error(err, std::generic_category(), "cannot set the sandbox manager of the Program: "
-                "standard descriptor " + std::to_string(fd) + " is closed and cannot be reopened on the null device");
+        // created first, so that std::bad_alloc leaves the Program as it was
+        qore_sandbox_prepare_deny_all();
+        ExceptionSink refill_xsink;
+        if (qore_refill_standard_descriptors(&refill_xsink)) {
+            refill_xsink.clear();
+            // before the manager is set, so that the code is never governed by the manager alone
+            priv->addDenyAllSandbox();
         }
     }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
     priv->setOwnSandboxManager(sm, false, false);
+}
+
+int QoreProgram::setSandboxManager(QoreSandboxManager* sm, ExceptionSink* xsink) {
+    assert(xsink);
+    // see setSandboxManager(QoreSandboxManager*); a standard descriptor that cannot be reopened is reported, and the
+    // Program gets no manager, as with Program::setSandboxManager() (qore#8347); the C++ API makes no check of the
+    // caller's permission to replace the manager
+    try {
+        if (priv->setOwnSandboxManager(sm, false, false, xsink)) {
+            return -1;
+        }
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "QoreProgram::setSandboxManager()");
+        return -1;
+    }
+    return 0;
 }
 
 const AbstractQoreFunctionVariant* QoreProgram::runtimeFindCall(const char* name, const QoreListNode* params, ExceptionSink* xsink) const {

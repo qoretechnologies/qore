@@ -2736,7 +2736,8 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
     }
 }
 
-int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace) {
+int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace,
+        ExceptionSink* refill_xsink) {
     // the manager that denies every policy access exists before the Program can be governed by a policy, so that the
     // policy lookup never allocates it (qore#8286); created before anything is changed, so that a failure leaves the
     // Program as it was, and the gate of sandboxed code closed if no code was sandboxed before
@@ -2751,6 +2752,11 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
         QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
         if (no_replace && cur && cur != sm) {
             return -1;
+        }
+        // the closed standard descriptors are reopened only once the call is allowed, and before anything is
+        // changed (qore#8347)
+        if (sm && refill_xsink && qore_refill_standard_descriptors(refill_xsink)) {
+            return -2;
         }
         if (sm) {
             // its isolation domain is fixed from now on
@@ -3109,6 +3115,12 @@ void qore_program_private::addCreatorSandbox(QoreSandboxManager* sm, QoreSandbox
         throw;
     }
     bump();
+}
+
+void qore_program_private::addDenyAllSandbox() {
+    QoreSandboxManager* deny_all = qore_deny_all_sandbox_manager.load(std::memory_order_acquire);
+    assert(deny_all);
+    addCreatorSandbox(deny_all, deny_all);
 }
 
 QoreParseCreatorSandbox::~QoreParseCreatorSandbox() {

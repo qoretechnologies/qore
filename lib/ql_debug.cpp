@@ -185,6 +185,7 @@
 #include <array>
 #include <set>
 #include <system_error>
+#include <typeinfo>
 #include <thread>
 #include <latch>
 
@@ -18966,15 +18967,9 @@ public:
             ExceptionSink rq_xsink;
             CountingAction* action = new CountingAction(delivered, errors);
             bool need_cancel = false;
-            QoreListNode* buffered = op->registerStream(r, action, need_cancel, &rq_xsink);
+            op->registerStream(r, action, need_cancel, &rq_xsink);
             if (need_cancel) {
                 action->deref(&rq_xsink);
-            }
-            if (buffered) {
-                if (!need_cancel) {
-                    op->dispatchBufferedResponses(r, action, buffered, &rq_xsink);
-                }
-                buffered->deref(&rq_xsink);
             }
             rq_xsink.clear();
         };
@@ -28974,6 +28969,8 @@ static QoreValue f_dbg_async_io_wait_wait_registration_close(const QoreListNode*
 }
 
 //! Debug-only: advances the QUIC test clock of the process; see qore_quic_test_advance_clock()
+/** The process must not fork while an advance runs (see qore_quic_test_advance_clock())
+*/
 static QoreValue f_dbg_quic_advance_clock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64_t total = qore_quic_test_advance_clock(get_param_value(params, 0).getAsBigInt(), xsink);
     return *xsink ? QoreValue() : QoreValue(total);
@@ -28990,7 +28987,7 @@ static QoreValue f_dbg_quic_clock_advance_ms(const QoreListNode* params, Runtime
 /** A test that holds a step of an operation on an I/O thread reads with it that the advance waits for the step
 */
 static QoreValue f_dbg_quic_wait_clock_parking(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int timeout_ms = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return QoreValue();
@@ -29880,60 +29877,120 @@ static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* par
     return rv.release();
 }
 
-//! Makes the reopening of a closed standard descriptor on the null device fail in this thread while it is in scope
-//! (qore#8347)
-class DbgStandardRefillFailHelper {
+//! Sets the plan of qore_refill_standard_descriptors() in this thread while it is in scope (qore#8347)
+class DbgStandardRefillPlanHelper {
 public:
-    DLLLOCAL DbgStandardRefillFailHelper() : old(qore_dbg_set_standard_refill_fails(true)) {
+    DLLLOCAL DbgStandardRefillPlanHelper(QoreDbgStandardRefillPlan& plan)
+            : old(qore_dbg_set_standard_refill_plan(&plan)) {
     }
 
-    DLLLOCAL ~DbgStandardRefillFailHelper() {
-        qore_dbg_set_standard_refill_fails(old);
+    DLLLOCAL ~DbgStandardRefillPlanHelper() {
+        qore_dbg_set_standard_refill_plan(old);
     }
 
-    DbgStandardRefillFailHelper(const DbgStandardRefillFailHelper&) = delete;
-    DbgStandardRefillFailHelper& operator=(const DbgStandardRefillFailHelper&) = delete;
+    DbgStandardRefillPlanHelper(const DbgStandardRefillPlanHelper&) = delete;
+    DbgStandardRefillPlanHelper& operator=(const DbgStandardRefillPlanHelper&) = delete;
 
 private:
-    bool old;
+    QoreDbgStandardRefillPlan* old;
 };
 
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
-    DbgStandardRefillFailHelper fail;
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = true;
+    DbgStandardRefillPlanHelper ph(plan);
     return call->invoke(nullptr, xsink);
 }
 
-//! Gives a new Program a sandbox manager with the C++ API while the reopening of a closed standard descriptor on the
-//! null device fails (qore#8347)
-/** Returns a hash with \c threw (std::system_error was thrown), \c error (its error code, or 0) and \c sandboxed
-    (qore_program_is_sandboxed() of the Program afterwards); the failure is only seen while a standard descriptor is
-    closed
+//! Gives \a pgm the manager \a sm with a variant of QoreProgram::setSandboxManager() of the C++ API (qore#8347)
+/** \a api is \c "void" for setSandboxManager(QoreSandboxManager*) or \c "xsink" for
+    setSandboxManager(QoreSandboxManager*, ExceptionSink*); with \a fail, the reopening of a closed standard
+    descriptor on the null device fails.  Returns a hash with \c threw (a C++ exception left the call: its type name is
+    \c exception) and \c rc (the return value of the \c "xsink" variant); an exception that the \c "xsink" variant
+    raised is left in \a xsink
 */
-static QoreValue f_dbg_standard_refill_fail_set_manager(const QoreListNode* params, RuntimeConfig& rc,
+static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    // the Program is released however the function ends
-    auto pgm_deleter = [xsink](QoreProgram* p) {
-        p->waitForTerminationAndDeref(xsink);
-    };
-    std::unique_ptr<QoreProgram, decltype(pgm_deleter)> pgm(
-        new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)), pgm_deleter);
-    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, xsink);
+    const QoreObject* pobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const QoreObject* smobj = get_param_value(params, 1).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    const QoreStringNode* api = get_param_value(params, 2).get<const QoreStringNode>();
+    bool fail = get_param_value(params, 3).getAsBool();
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = fail;
     bool threw = false;
-    int error = 0;
+    const char* exception = "";
+    int64 rv_rc = 0;
     try {
-        DbgStandardRefillFailHelper fail;
-        pgm->setSandboxManager(*sm);
-    } catch (const std::system_error& e) {
+        DbgStandardRefillPlanHelper ph(plan);
+        if (*api == "xsink") {
+            rv_rc = pgm->setSandboxManager(*sm, xsink);
+        } else {
+            pgm->setSandboxManager(*sm);
+        }
+    } catch (const std::exception& e) {
         threw = true;
-        error = e.code().value();
+        exception = typeid(e).name();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("threw", threw, xsink);
-    rv->setKeyValue("error", error, xsink);
-    rv->setKeyValue("sandboxed", qore_program_is_sandboxed(pgm.get()), xsink);
+    rv->setKeyValue("exception", new QoreStringNode(exception), xsink);
+    rv->setKeyValue("rc", rv_rc, xsink);
+    return rv.release();
+}
+
+//! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
+//! (qore#8347)
+/** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
+    exception raised, if any; it is not raised), \c race_opened_fd, and the faults left unused (\c getfd_eintr,
+    \c open_eintr, \c race_fd)
+*/
+static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
+    QoreDbgStandardRefillPlan plan;
+    plan.open_fails = h->getKeyValue("open_fails").getAsBool();
+    plan.setfd_fails = h->getKeyValue("setfd_fails").getAsBool();
+    plan.getfd_eintr = static_cast<int>(h->getKeyValue("getfd_eintr").getAsBigInt());
+    plan.open_eintr = static_cast<int>(h->getKeyValue("open_eintr").getAsBigInt());
+    QoreValue race_fd = h->getKeyValue("race_fd");
+    plan.race_fd = race_fd.isNothing() ? -1 : static_cast<int>(race_fd.getAsBigInt());
+    QoreStringValueHelper race_path(h->getKeyValue("race_path"));
+    if (!race_path->empty()) {
+        plan.race_path = race_path->c_str();
+    }
+    plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    ExceptionSink refill_xsink;
+    int refill_rc;
+    {
+        DbgStandardRefillPlanHelper ph(plan);
+        refill_rc = qore_refill_standard_descriptors(&refill_xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("rc", refill_rc, xsink);
+    if (refill_xsink) {
+        QoreValue ex = refill_xsink.getExceptionErr();
+        rv->setKeyValue("err", ex.refSelf(), xsink);
+        QoreValue desc = refill_xsink.getExceptionDesc();
+        rv->setKeyValue("desc", desc.refSelf(), xsink);
+        refill_xsink.clear();
+    }
+    rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
+    rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
+    rv->setKeyValue("race_fd", plan.race_fd, xsink);
     return rv.release();
 }
 
@@ -30655,6 +30712,14 @@ static QoreValue f_dbg_release_data_breakpoint_add_gate(const QoreListNode* para
         ExceptionSink* xsink) {
     qore_dbg_release_data_watch_add_gate(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
+}
+
+//! Debug-only: returns the number of records of the writes of watched values for the other Programs made so far in
+//! the process (qore#5565): each write that another Program's data breakpoints may have to compare makes one record;
+//! DEBUG builds only
+static QoreValue f_dbg_data_breakpoint_foreign_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_data_watch_foreign_records();
 }
 
 //! Debug-only: stops the next parse of the Program once it has started (issue #6206)
@@ -44555,7 +44620,7 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
             (long long)session_id);
         return QoreValue();
     }
-    return dbg_quic_wait_until([&session]() { return !session->getBytesInFlight(); }, static_cast<int>(timeout_ms));
+    return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
 }
 
 //! Debug-only: waits until a QUIC session has no data in flight and can send at once (qore#7638)
@@ -45625,11 +45690,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
-    operation submitted a request and is about to register it, after waking its I/O thread, so that the request is
-    sent and its response can arrive before the registration; \c "h3-response-buffered": an HTTP/3 client poll
-    operation received the response of a request that is not registered yet and kept it for the registration (with a
-    release Counter of 0, it only reports it); \c "h3-race-winner": the address family race of an HTTP/3 client
-    connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
+    operation is entering registerStream() (fires for every registerStream() caller: submitRequest() and the
+    registerStreamWith*() methods), after waking its I/O thread, so that the request is sent and its response can
+    arrive before registration completes; \c "h3-response-buffered": an HTTP/3 client poll operation received the
+    response of a request that is not registered yet and kept it for the registration (with a release Counter of 0, it
+    only reports it); \c "h3-buffered-dispatch": an HTTP/3 client poll operation's registerStream() took the first
+    buffered response batch and released stream_lock, right before dispatching it to the action, so a concurrent I/O
+    thread output or stream reset can arrive during registration (qore#8513); \c "h3-race-winner": the address family
+    race of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it
+    over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "send-drain-after-timeout": an HTTP/2 or HTTP/3 client
     connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
@@ -45654,13 +45723,21 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     Counter of 0, so that it only reports it; qore#8432); \c "quic-clock-before-park": an advance of the QUIC test
     clock (dbg_quic_advance_clock()) waited for the worker and I/O threads of the asynchronous I/O controller and is
     about to park the I/O threads; \c "quic-clock-parked": an advance of the QUIC test clock parked the I/O threads and
-    is about to check that they are quiet (both on the advancing thread; qore#8472)
+    is about to check that they are quiet (both on the advancing thread; qore#8472); \c "server-abort-inner": an
+    HTTP/2 or HTTP/3 server poll operation's abort() closed the operation and released its lock, and is about to abort
+    its inner operations, which waits for the I/O thread of the socket (the aborting thread, armed for the server
+    operation; qore#8496); \c "server-abort-wait": another abort() of such an operation found its inner operations
+    taken by the first and is about to wait until they are aborted (the waiting thread, without the operation's lock,
+    armed for the server operation; qore#8496); \c "server-shutdown-notice": Http3ServerPollOperation::shutdown()
+    submitted the shutdown notice of a session and is about to record its outcome (the shutting-down thread, without
+    the operation's lock, armed for the server operation; qore#8496)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points (the object is compared, not
-    referenced)
+    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
+    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points (the object is
+    compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -45703,6 +45780,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h3-buffered-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BufferedDispatch);
     } else if (!strcmp(name->c_str(), "h3-race-winner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3RaceWinner);
     } else if (!strcmp(name->c_str(), "send-drain-wait")) {
@@ -45731,6 +45810,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockBeforePark);
     } else if (!strcmp(name->c_str(), "quic-clock-parked")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockParked);
+    } else if (!strcmp(name->c_str(), "server-abort-inner")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortInner);
+    } else if (!strcmp(name->c_str(), "server-abort-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortWait);
+    } else if (!strcmp(name->c_str(), "server-shutdown-notice")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ServerShutdownNotice);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -49956,8 +50041,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
-    qns.addBuiltinVariant("dbg_standard_refill_fail_set_manager", f_dbg_standard_refill_fail_set_manager,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_standard_refill_set_manager", f_dbg_standard_refill_set_manager, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", stringTypeInfo, QORE_PARAM_NO_ARG, "api",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
+    qns.addBuiltinVariant("dbg_standard_refill_run", f_dbg_standard_refill_run, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "plan");
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
@@ -50000,6 +50089,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_data_breakpoint_add_gate", f_dbg_release_data_breakpoint_add_gate,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage");
+    qns.addBuiltinVariant("dbg_data_breakpoint_foreign_records", f_dbg_data_breakpoint_foreign_records,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_arm_parse_start_gate", f_dbg_arm_parse_start_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG,
         "fail");

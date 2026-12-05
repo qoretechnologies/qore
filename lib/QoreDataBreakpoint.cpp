@@ -719,6 +719,10 @@ void qore_dbg_data_watch_add_gate(int stage) {
     dw_add_gate.cv.notify_all();
     dw_add_gate.cv.wait(ul, [stage] { return dw_add_gate.released >= stage; });
 }
+
+int64 qore_dbg_data_watch_foreign_records() {
+    return static_cast<int64>(dw_foreign_seq.load(std::memory_order_acquire));
+}
 #endif
 
 void qore_data_watch_note_write(const Var* var) {

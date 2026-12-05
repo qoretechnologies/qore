@@ -855,18 +855,17 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             # the advance parks the I/O threads, and waits for the held step
             before_park_release.dec();
             bool parking = call_function("dbg_quic_wait_clock_parking", 30s);
-            assertTrue(parking, "the advance waits for the I/O threads while the step runs");
             if (!parking) {
-                # the advance did not wait for the step: it ends without it
+                # the advance did not wait for the step: the step is released and the advance's end is waited for
+                # before the failed assertion ends the case, so that the response is not aborted while they run
+                step_release.dec();
                 advanced.get(60s);
             }
+            assertTrue(parking, "the advance waits for the I/O threads while the step runs");
             assertEq(before, call_function("dbg_quic_clock_advance_ms"),
                 "the clock is not advanced while the step runs");
             step_release.dec();
-            auto rv = advanced.get(60s);
-            if (parking) {
-                assertEq(before + 3600 * 1000, rv, "the clock is advanced once the step has run");
-            }
+            assertEq(before + 3600 * 1000, advanced.get(60s), "the clock is advanced once the step has run");
         });
     }
 

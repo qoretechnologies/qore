@@ -1249,6 +1249,11 @@
     - \c Qore::CFLAGS keeps reusable compiler options with their quoting, without build-machine prefix maps
     @endparblock
 
+    @par Building RPMs on Fedora and Enterprise Linux
+    Building %Qore RPMs on Fedora and Enterprise Linux requires \c debugedit 5.1 or later to process the debug
+    information in @ref aot_modules "AOT-compiled modules"
+    (<a href="https://github.com/qoretechnologies/qore/issues/8478">issue 8478</a>).
+
     @par OpenSSL 3.5 Is Required
     Building %Qore requires OpenSSL 3.5 or later for QUIC and HTTP/3. If CMake finds an older version, set
     \c OPENSSL_ROOT_DIR to the supported installation (see \c BUILDING,
@@ -1657,11 +1662,10 @@
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
-    @par Automatic PCRE2 JIT Disabling Under Valgrind
-    %Qore disables PCRE2 regex JIT automatically under any Valgrind tool (always on Linux; elsewhere when built with
-    \c <valgrind/valgrind.h>); set \c QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind or \c QORE_PCRE2_NO_JIT=1 to
-    disable it explicitly (see @ref environment_variables;
-    <a href="https://github.com/qoretechnologies/qore/issues/8475">issue 8475</a>).
+    @par JIT Compilation for Regular Expressions
+    %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
+    platforms built with <tt>valgrind/valgrind.h</tt>). The @ref environment_variables "QORE_PCRE2_NO_JIT" setting
+    overrides the default (1 disables JIT, 0 enables it when available).
 
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
@@ -2061,8 +2065,8 @@
 
     @par New Required Libraries and Async Networking Stack
     Building %Qore requires Brotli, Zstd, LZ4, Eigen3, ICU, libprotobuf, Kerberos 5 (GSSAPI), LibYAML and the async
-    networking stack (nghttp2, ngtcp2, nghttp3, c-ares), which the build downloads and links statically when no
-    adequate system installation is found, so the @ref Qore::Option "Option" constants \c HAVE_BROTLI, \c HAVE_ZSTD,
+    networking stack (nghttp2, ngtcp2, nghttp3, c-ares 1.34.9 or later), which the build downloads and links statically if needed,
+    so the @ref Qore::Option "Option" constants \c HAVE_BROTLI, \c HAVE_ZSTD,
     \c HAVE_LZ4, \c HAVE_HTTP2 and \c HAVE_HTTP3 are always \c True; ONNX Runtime is optional (see \c BUILDING).
 
     @par Faster Thread-Local Variable Access on x86_64 Linux
@@ -2856,11 +2860,15 @@
         option), then closes its connections that are left before it returns (see
         @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()";
         <a href="https://github.com/qoretechnologies/qore/issues/7692">issue 7692</a>)
+      - request error logs mask sensitive values in @ref HttpServer::http_mask_value() "header fields" and request URLs
+        (<a href="https://github.com/qoretechnologies/qore/issues/8485">issue 8485</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the trailer fields of a chunked request body are not merged into the request's header fields
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
+      - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
+        Location, Content-Location, Refresh, Link, Referer and Destination headers
       - see @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -3593,9 +3601,18 @@
       \c qore/QoreString.h, can be included directly in a C++20 translation unit
       (<a href="https://github.com/qoretechnologies/qore/issues/8279">issue 8279</a>)
 
+    - after an @ref exception_memory "allocation failure", %Qore unwinds partially initialized block variables and
+      releases values held by a catch block, list operation or failed object construction or deserialization
+      (<a href="https://github.com/qoretechnologies/qore/issues/8447">issue 8447</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8467">issue 8467</a> and <a href="https://github.com/qoretechnologies/qore/issues/8468">issue 8468</a>)
+
     - if %Qore cannot allocate the parameters for a @ref background "background thread", it releases the reserved
       thread ID and raises an @ref exception_memory "allocation exception"
       (<a href="https://github.com/qoretechnologies/qore/issues/8324">issue 8324</a>)
+
+    - a TLS client using @ref Qore::Socket "Socket" with @ref Qore::SSL_VERIFY_PEER "peer verification" raises
+      \c SOCKET-SSL-ERROR during connection setup if OpenSSL cannot set the host name to verify
+      (<a href="https://github.com/qoretechnologies/qore/issues/8464">issue 8464</a>)
 
     - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
       operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and

@@ -14,7 +14,12 @@
 # - restricting, isolation: a manager that the standard-stream rule restricts
 # - trusted: a manager that the rule allows
 # - none: no manager (no sandbox is activated)
-# - failure: the activation while reopening a standard descriptor fails (debug builds), then again without the failure
+# - cpp, cpp-xsink: as restricting, with the C++ API variants (debug builds)
+# - failure: the activation while reopening a standard descriptor fails, with the Qore API and both C++ API variants,
+#   then again without the failure (debug builds)
+# - branch-race, branch-restart, branch-eintr, branch-setfd: no activation; the reopening runs alone with a debug plan
+#   of a concurrent change of the descriptor table or of a fault (debug builds)
+# - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
 
 %modern
 %no-child-restrictions
@@ -29,6 +34,8 @@ auto sub open_case(string api) {
         switch (api) {
             case \"socket\": {
                 Socket s();
+                # kept, so that a descriptor that a refused bind created stays open and is seen
+                Kept += s;
                 if (s.bind(\"127.0.0.1:0\")) {
                     return \"BIND-ERROR\";
                 }
@@ -46,6 +53,19 @@ auto sub open_case(string api) {
         return ex.err;
     }
 }
+
+#! the sockets created by the cases
+list<auto> Kept;
+
+#! gives a Program a new manager and returns the error code of its exception, or \"done\"
+string sub replace_manager(Program pgm) {
+    try {
+        pgm.setSandboxManager(new SandboxManager());
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
 
 string out_path = ARGV[0];
@@ -53,6 +73,19 @@ string run_ctx = ARGV[1];
 list<int> closed = ARGV[2] == "all" ? (0, 1, 2) : (ARGV[2].toInt(),);
 
 list<string> lines;
+
+#! ends the process if the library is not a debug build, whose debug builtins the debug contexts call
+/** The results file then has only the line \c "skip - no-debug-build"; the parent skips the test cases of these
+    contexts without a debug build, so this is reached only when the child runs on its own
+*/
+sub need_debug_build() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        File sf();
+        sf.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write("skip - no-debug-build\n");
+        exit(0);
+    }
+}
 
 #! returns a new manager for the context
 SandboxManager sub new_manager() {
@@ -83,11 +116,32 @@ string sub descriptors(auto held) {
     return held.getPollableDescriptor().toString();
 }
 
-# the manager and the Program are set up before the descriptors are closed: the activation is giving the manager to
-# the Program
-*SandboxManager sm = run_ctx == "none" ? NOTHING : new_manager();
+# the manager and the Programs are set up before the descriptors are closed: the activation is giving the manager to
+# a Program; the debug contexts ("cpp", "cpp-xsink", "failure" and the "branch-" contexts) need a debug build
+bool branch = run_ctx =~ /^branch-/;
+*SandboxManager sm = (run_ctx == "none" || branch) ? NOTHING : new_manager();
 Program p(PO_NO_CHILD_PO_RESTRICTIONS);
 p.parse(CaseCode, "cases");
+# the Program that the C++ API gives the manager to in the failure context
+*Program p2;
+if (run_ctx == "failure") {
+    p2 = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+    p2.parse(CaseCode, "cases");
+}
+# in the "unauthorized" context, the Program of the cases and the Program whose manager it tries to replace are
+# sandboxed while the standard descriptors are open
+*Program p3;
+if (run_ctx == "unauthorized") {
+    p.setSandboxManager(sm);
+    p3 = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+    p3.setSandboxManager(new_manager());
+}
+# the file that another thread opens in the "branch-race" and "branch-restart" contexts
+string race_path = out_path + ".race";
+{
+    File rf();
+    rf.open2(race_path, O_CREAT | O_WRONLY | O_TRUNC);
+}
 
 # the descriptors that the process creates when it first uses sockets, pipes and files (the async I/O controller's)
 # are created before the standard descriptors are closed, so that the cases get the closed numbers if they are free
@@ -97,6 +151,14 @@ foreach string api in (("socket", "pipe", "file")) {
 }
 held = ();
 
+# the host's next descriptor while the standard descriptors are open
+int baseline;
+{
+    File bf();
+    bf.open2("/dev/null", O_RDONLY);
+    baseline = bf.getPollableDescriptor();
+}
+
 # native code closes the standard descriptors, which the parent opened on /dev/null
 foreach int fd in (closed) {
     hash<auto> c = cpp_api_fd_write_and_close(fd, "/dev/null", "");
@@ -105,8 +167,61 @@ foreach int fd in (closed) {
     }
 }
 
+#! returns the descriptor flags of the standard descriptors (-1: closed), space-separated
+string sub std_fd_flags() {
+    return foldl $1 + " " + $2, (map cpp_api_fd_flags($1).toString(), (0, 1, 2));
+}
+
+#! returns the result of running the reopening with a plan, as result lines
+list<string> sub run_branch(hash<auto> plan) {
+    need_debug_build();
+    hash<auto> r = call_function("dbg_standard_refill_run", plan);
+    list<string> rv = (
+        sprintf("branch rc %d", r.rc),
+        sprintf("branch err %s", r.err ?? "-"),
+        sprintf("branch inheritable-msg %y", (r.desc ?? "") =~ /inheritable/),
+        sprintf("branch race-opened %d", r.race_opened_fd),
+        sprintf("branch unused %d %d %d", r.getfd_eintr, r.open_eintr, r.race_fd),
+    );
+    # the host's next descriptor: a descriptor that the reopening left open would take the baseline number
+    File nf();
+    nf.open2("/dev/null", O_RDONLY);
+    rv += sprintf("branch next %s", nf.getPollableDescriptor() == baseline ? "baseline" : "other");
+    return rv;
+}
+
 try {
+    switch (run_ctx) {
+        # another thread takes descriptor 0 between its check and the open
+        case "branch-race":
+            lines += run_branch({"race_fd": 0, "race_path": race_path});
+            break;
+        # another thread takes descriptor 2 between its check and the open and closes descriptors 0 and 1
+        case "branch-restart":
+            lines += run_branch({"race_fd": 2, "race_path": race_path, "race_close_mask": 3});
+            break;
+        # the checks and the opens are interrupted
+        case "branch-eintr":
+            lines += run_branch({"getfd_eintr": 2, "open_eintr": 2});
+            break;
+        # close-on-exec cannot be cleared on the reopened descriptor
+        case "branch-setfd":
+            lines += run_branch({"setfd_fails": True});
+            break;
+    }
+
+    if (run_ctx == "unauthorized") {
+        # a refused replacement changes nothing in the process: the standard descriptors and their flags are as they
+        # were
+        string before = std_fd_flags();
+        lines += sprintf("unauthorized result %s", p.callFunction("replace_manager", p3));
+        string after = std_fd_flags();
+        lines += sprintf("unauthorized unchanged %y", before == after);
+        lines += sprintf("unauthorized flags %s -> %s", before, after);
+    }
+
     if (run_ctx == "failure") {
+        need_debug_build();
         # the activation while the null device cannot be opened is refused, and the Program has no manager
         try {
             call_function("dbg_standard_refill_fail", sub () {
@@ -117,10 +232,26 @@ try {
             lines += sprintf("activation qore %s", ex.err);
         }
         lines += sprintf("activation manager %s", exists p.getSandboxManager() ? "set" : "none");
-        # the same with the C++ API
-        hash<auto> h = call_function("dbg_standard_refill_fail_set_manager");
-        lines += sprintf("activation cpp %s", h.threw ? "threw" : "done");
-        lines += sprintf("activation cpp-sandboxed %y", h.sandboxed);
+        # the C++ API variant that reports errors refuses it in the same way
+        try {
+            hash<auto> h = call_function("dbg_standard_refill_set_manager", p2, sm, "xsink", True);
+            lines += sprintf("activation cpp-xsink %s", h.threw ? "threw" : "done");
+        } catch (hash<ExceptionInfo> ex) {
+            lines += sprintf("activation cpp-xsink %s", ex.err);
+        }
+        lines += sprintf("activation cpp-xsink-manager %s", exists p2.getSandboxManager() ? "set" : "none");
+        # the variant that reports no error sets the manager, and the code is also governed by the manager that
+        # denies every policy access: it cannot open a socket or a file
+        {
+            hash<auto> h = call_function("dbg_standard_refill_set_manager", p2, sm, "void", True);
+            lines += sprintf("activation cpp-void %s", h.threw ? "threw" : "done");
+            lines += sprintf("activation cpp-void-manager %s", exists p2.getSandboxManager() ? "set" : "none");
+            foreach string api in (("socket", "file")) {
+                auto v = p2.callFunction("open_case", api);
+                held += v;
+                lines += sprintf("activation cpp-void-%s %s", api, v.typeCode() == NT_STRING ? v : "opened");
+            }
+        }
         # the closed descriptors are still closed: the lowest one is the next descriptor of the host
         {
             File f();
@@ -128,43 +259,66 @@ try {
             lines += sprintf("activation still-closed %y", f.getPollableDescriptor() == closed[0]);
         }
     }
-    if (sm) {
-        p.setSandboxManager(sm);
+    if (sm && run_ctx != "unauthorized") {
+        switch (run_ctx) {
+            # the C++ API variants
+            case "cpp":
+                need_debug_build();
+                call_function("dbg_standard_refill_set_manager", p, sm, "void", False);
+                break;
+            case "cpp-xsink":
+                need_debug_build();
+                call_function("dbg_standard_refill_set_manager", p, sm, "xsink", False);
+                break;
+            default:
+                p.setSandboxManager(sm);
+                break;
+        }
     }
 
-    # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
-    foreach string api in (("socket", "pipe", "file")) {
-        auto v = p.callFunction("open_case", api);
-        held += v;
-        lines += sprintf("pgm %s %s", api, descriptors(v));
-    }
+    if (!branch && run_ctx != "unauthorized") {
+        # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
+        foreach string api in (("socket", "pipe", "file")) {
+            auto v = p.callFunction("open_case", api);
+            held += v;
+            lines += sprintf("pgm %s %s", api, descriptors(v));
+        }
 
-    # the host's next descriptor
-    {
+        # the host's next descriptor
         File f();
         f.open2("/dev/null", O_RDONLY);
         lines += sprintf("host file %d", f.getPollableDescriptor());
     }
 
-    # a refilled descriptor is inherited by the programs that the process starts, as the standard descriptors are
-    if (sm) {
-        foreach int fd in (closed) {
-            lines += sprintf("inherited %d %d", fd, system(sprintf("sh -c 'true %s&%d'", fd ? ">" : "<", fd)));
+    # a reopened descriptor is inherited by the programs that the process starts, as the standard descriptors are:
+    # open and not close-on-exec (FD_CLOEXEC is 1)
+    if (sm || branch) {
+        foreach int fd in (branch ? (0, 1, 2) : closed) {
+            int flags = cpp_api_fd_flags(fd);
+            lines += sprintf("inherited %d %y", fd, flags >= 0 && !(flags & 1));
         }
     }
 } catch (hash<ExceptionInfo> ex) {
     lines += sprintf("error - %s:%s", ex.err, ex.desc);
 }
 
-# the results file is opened before the refilled descriptors are checked, which closes them
+# the results file is opened before the descriptors are checked, which closes them
 File f();
 f.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
-if (sm) {
-    # a refilled descriptor is open on the null device
-    foreach int fd in (closed) {
-        hash<auto> c = cpp_api_fd_write_and_close(fd, "/dev/null", "");
-        lines += sprintf("null %d %y", fd, c.same_file && !c.close_rc);
+if (sm || branch) {
+    # what a standard descriptor is open on: the null device, the file that another thread opened, or neither
+    foreach int fd in (branch ? (0, 1, 2) : closed) {
+        string what;
+        if (cpp_api_fd_write_and_close(fd, race_path, "").same_file) {
+            what = "race";
+        } else if (cpp_api_fd_write_and_close(fd, "/dev/null", "").same_file) {
+            what = "null";
+        } else {
+            what = "other";
+        }
+        lines += sprintf("is %d %s", fd, what);
     }
 }
+unlink(race_path);
 f.write(join("\n", lines) + "\n");
 f.close();
