@@ -17,8 +17,9 @@
     made, so its call makes no lookup: the call enters the Program of the class to run the method, and that entry
     applies the same isolation check.  The reference is made by the tenant's code, by trusted code outside the build
     and by trusted code in the build; it is called with positional and named arguments and through call_function_args(),
-    on warm call sites, in every execution mode and in a qcc executable.  The objects are of the tenant's class, made in
-    different ways.
+    on warm call sites.  The CI jobs run it in each execution mode and as a qcc executable.  The objects are of the
+    tenant's class, made in different ways.  Where the reference is not the tenant's own, the refusal of the first two
+    objects is asserted to come from the entry into the Program of the class.
 */
 public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
     constructor() : Test("ResolvedMethodReferenceIsolationTest", "1.0") {
@@ -81,13 +82,13 @@ public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
         Program a = ta.pgm;
         hash<auto> b = tenant("b");
         hash<auto> alt = tenant("b", True);
-        # (description, object, the Program of its class): objects of the tenant's class made in different ways, whose
-        # sandbox provenance may or may not identify the class's Program
+        # (description, object, the Program of its class, whether the Program entry refuses the call): objects of the
+        # tenant's class made in different ways
         list<list<auto>> objs = (
-            ("variant 1", alt.obj, alt.pgm),
-            ("variant 2", alt.obj.copy(), alt.pgm),
-            ("variant 3", b.obj, b.pgm),
-            ("variant 4", Class::getClass(b.obj).newObject(), b.pgm),
+            ("variant 1", alt.obj, alt.pgm, True),
+            ("variant 2", alt.obj.copy(), alt.pgm, True),
+            ("variant 3", b.obj, b.pgm, False),
+            ("variant 4", Class::getClass(b.obj).newObject(), b.pgm, False),
         );
 
         # runs a call site in a trusted build that sandboxed code of domain "a" called; returns the result or the error
@@ -97,6 +98,7 @@ public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
                 rv.value = f(o);
             } catch (hash<ExceptionInfo> ex) {
                 rv.err = ex.err;
+                rv.desc = ex.desc;
             }
             return rv;
         });
@@ -106,27 +108,27 @@ public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
             Program pgm = oh[2];
             code tenant_ref = pgm.callFunction("mk_ref", obj);
             code host_ref = hostRef(obj);
-            # (name, call site)
+            # (name, call site, whether it is a reference that is not the tenant's own)
             list<list<auto>> cases = (
-                ("call by name", auto sub (object o) { return o.ownMethod(11); }),
-                ("tenant reference", auto sub (object o) { return tenant_ref(11); }),
+                ("call by name", auto sub (object o) { return o.ownMethod(11); }, False),
+                ("tenant reference", auto sub (object o) { return tenant_ref(11); }, False),
                 ("tenant reference, call_function_args()", auto sub (object o) {
                     return call_function_args(tenant_ref, 11);
-                }),
-                ("tenant reference, named argument", auto sub (object o) { return tenant_ref(x: 11); }),
-                ("trusted reference", auto sub (object o) { return host_ref(11); }),
+                }, False),
+                ("tenant reference, named argument", auto sub (object o) { return tenant_ref(x: 11); }, False),
+                ("trusted reference", auto sub (object o) { return host_ref(11); }, True),
                 ("trusted reference, call_function_args()", auto sub (object o) {
                     return call_function_args(host_ref, 11);
-                }),
-                ("trusted reference, named argument", auto sub (object o) { return host_ref(x: 11); }),
+                }, True),
+                ("trusted reference, named argument", auto sub (object o) { return host_ref(x: 11); }, True),
                 ("reference made in the build", auto sub (object o) {
                     code r = \o.ownMethod();
                     return r(11);
-                }),
+                }, True),
                 ("reference made in the build, named argument", auto sub (object o) {
                     code r = \o.ownMethod();
                     return r(x: 11);
-                }),
+                }, True),
             );
             foreach list<auto> c in (cases) {
                 string name = sprintf("%s, object %s", c[0], oh[0]);
@@ -139,6 +141,9 @@ public class ResolvedMethodReferenceIsolationTest inherits QUnit::Test {
                     int calls = obj.calls;
                     hash<auto> rv = a.callFunction("call", build, (c[1], obj));
                     assertEq("SANDBOX-ISOLATION-ERROR", rv.err, msg + ": refused");
+                    if (oh[3] && c[2]) {
+                        assertRegex("entering a Program", rv.desc, msg + ": refused by the Program entry");
+                    }
                     assertEq(NOTHING, rv.value, msg + ": no value");
                     assertEq(calls, obj.calls, msg + ": the method did not run");
                 }
