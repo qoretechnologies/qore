@@ -56,10 +56,16 @@ if (!(foldl $1 || $2, (map $1.debugger, targets))) {
 }
 host.setExecMode(Modes{mode});
 map host.loadModule($1), mods;
-# a port that is bound and not listening: a connection to it is refused
-Socket bound();
-bound.bind("127.0.0.1:0");
-int port = bound.getSocketInfo().port;
+# a port that no socket listens on and that no other process can take while the calls are made: the local port of a
+# connection on the loopback interface, which every platform refuses a connection request to at once; a socket that
+# is bound and not listening does not do: Linux refuses a connection request to it, but macOS drops it, and the
+# connect then waits for its timeout
+Socket listener();
+listener.bind("127.0.0.1:0");
+listener.listen();
+Socket client();
+client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port));
+int port = client.getSocketInfo().port;
 {
     string src = HostClasses{part} + "\n";
     foreach hash<MemberTarget> t in (targets) {
