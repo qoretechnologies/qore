@@ -64,6 +64,7 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         qcc = TestInterpreter::qcc_compiler();
         addTestCase("above the threshold the exit slots are frame slots and no PHI has more incoming values",
             \testAbove());
+        addTestCase("an invalid threshold is the default", \testInvalidThreshold());
         addTestCase("the form changes exactly above the threshold", \testBoundary());
         addTestCase("the default threshold", \testDefaultThreshold());
         addTestCase("a function under the threshold is unchanged", \testUnder());
@@ -72,28 +73,66 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! big() of Large statements: its exit slots are in the frame, and its optimized code has no PHI over the threshold
+    #! big() of Large statements: its exit slots are in the frame, and its optimized code has no PHI over the
+    #! threshold; with the intrinsic and with the frame made as an alloca, which is grown, with its memset
     testAbove() {
         string code = getCode(Large);
         string ast = runAst(code);
-        hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1");
-        assertEq(ast, r.stdout, "the output of the AST");
-        int phi = getLargestPhi(r.stderr);
-        assertLe(Threshold, phi, "no PHI over the threshold in the final module");
-        hash<auto> s = getStats(r.stderr);
-        assertGt(Threshold, s.exit_edges, "the merged exit has more edges than the threshold: " + s.line);
-        assertGt(0, s.exit_slots, "slots moved to the frame: " + s.line);
-        assertGt(s.exit_slots, s.slots, "the moved slots are slots of the frame: " + s.line);
+        foreach bool intrinsic in ((True, False)) {
+            string lbl = intrinsic ? "intrinsic" : "alloca";
+            string form = intrinsic ? "" : " QORE_JIT_DISABLE_FRAME_INTRINSIC=1";
+            hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1" + form);
+            assertEq(ast, r.stdout, lbl + ": the output of the AST");
+            string big = getBigDefine(r.stderr);
+            int phi = getLargestPhiIn(big);
+            assertLe(Threshold, phi, lbl + ": no PHI over the threshold in the final module");
+            hash<auto> s = getStats(r.stderr);
+            assertEq(lbl, s.frame, lbl + ": the form of the frame: " + s.line);
+            assertGt(Threshold, s.exit_edges, lbl + ": the merged exit has more edges than the threshold: " + s.line);
+            assertGt(0, s.exit_slots, lbl + ": slots moved to the frame: " + s.line);
+            assertGt(s.exit_slots, s.slots, lbl + ": the moved slots are slots of the frame: " + s.line);
 
-        # negative: with the move turned off, the same function has PHIs of an incoming value for each edge of the
-        # merged exit, and its frame has no exit slots
-        hash<auto> off = runJit(code, "QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0");
-        assertEq(ast, off.stdout, "turned off: the output of the AST");
-        hash<auto> soff = getStats(off.stderr);
-        assertEq(s.exit_edges, soff.exit_edges, "turned off: the same edges: " + soff.line);
-        assertEq(0, soff.exit_slots, "turned off: no slot moved: " + soff.line);
-        assertEq(s.slots - s.exit_slots, soff.slots, "turned off: the frame has the other slots: " + soff.line);
-        assertGt(Threshold, getLargestPhi(off.stderr), "turned off: a PHI over the threshold");
+            # negative: with the move turned off, the same function has PHIs of an incoming value for each edge of
+            # the merged exit, and its frame has no exit slots
+            hash<auto> off = runJit(code, "QORE_DUMP_LLVM_IR=1 QORE_JIT_EXIT_FRAME_SLOT_EDGES=0" + form);
+            assertEq(ast, off.stdout, lbl + ": turned off: the output of the AST");
+            hash<auto> soff = getStats(off.stderr);
+            assertEq(lbl, soff.frame, lbl + ": turned off: the form of the frame: " + soff.line);
+            assertEq(s.exit_edges, soff.exit_edges, lbl + ": turned off: the same edges: " + soff.line);
+            assertEq(0, soff.exit_slots, lbl + ": turned off: no slot moved: " + soff.line);
+            assertEq(s.slots - s.exit_slots, soff.slots, lbl + ": turned off: the frame has the other slots: "
+                + soff.line);
+            # a slot address for each moved slot
+            assertEq(soff.frame_users + s.exit_slots, s.frame_users, lbl + ": the users of the grown frame: "
+                + s.line);
+            string big_off = getBigDefine(off.stderr);
+            assertGt(Threshold, getLargestPhiIn(big_off), lbl + ": turned off: a PHI over the threshold");
+
+            # the frame in the final code has the slots, and its memset was grown past the slots it had: the zeros
+            # of the moved slots, whose stores were removed, come from it
+            assertEq(s.slots, getFrameSize(big), lbl + ": the size of the frame in the final code");
+            assertEq(soff.slots, getFrameSize(big_off), lbl + ": turned off: the size of the frame");
+            int memset = getLargestMemset(big);
+            assertGt(soff.slots * 8, memset, lbl + ": the memset of the frame covers the moved slots");
+            assertLe(s.slots * 8, memset, lbl + ": the memset is within the frame");
+            assertLe(soff.slots * 8, getLargestMemset(big_off), lbl + ": turned off: the memset of the frame");
+        }
+    }
+
+    #! a value of QORE_JIT_EXIT_FRAME_SLOT_EDGES that is not a number of decimal digits in the range of size_t
+    #! gives the default threshold
+    testInvalidThreshold() {
+        string code = getCode(Large);
+        hash<auto> s = getStats(runJit(code, "").stderr);
+        assertGt(Threshold, s.exit_edges, "above the default threshold: " + s.line);
+        assertGt(0, s.exit_slots, "slots moved: " + s.line);
+        foreach string value in (("abc", "-1", "+300", " 1", "12x", "", "99999999999999999999999")) {
+            hash<auto> v = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%s", quote(value))).stderr);
+            assertEq(s - "line", v - "line", sprintf("%y: the statistics of the default: %s", value, v.line));
+        }
+        # positive control: a valid value above the edges keeps the slots
+        hash<auto> v = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", s.exit_edges)).stderr);
+        assertEq(0, v.exit_slots, "a valid threshold of the edges: no slot moved: " + v.line);
     }
 
     #! with the threshold set to the edges of big(), its slots stay; one less, and they move
@@ -260,6 +299,28 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
             int incoming = (line.split("[ ").size()) - 1;
             if (incoming > largest) {
                 largest = incoming;
+            }
+        }
+        return largest;
+    }
+
+    #! returns the slots of the cleanup frame in the final code of a function: the alloca that the frame is lowered
+    #! to, an array or a count of i64
+    private int getFrameSize(string code) {
+        *list<*string> m = regex_extract(code, "%cleanup_frame[0-9]* = alloca (?:\\[([0-9]+) x i64\\]|i64, i64 "
+            "([0-9]+))");
+        assertNeq(NOTHING, m, "the cleanup frame is in the final code");
+        return (m[0] ?? m[1] ?? "0").toInt();
+    }
+
+    #! returns the length of the largest memset in \a code
+    private static int getLargestMemset(string code) {
+        int largest = 0;
+        foreach *string len in (regex_extract(code, "@llvm\\.memset\\.[^(]*\\([^\n]*, i8 0, i64 ([0-9]+),",
+                RE_Global)) {
+            int l = (len ?? "0").toInt();
+            if (l > largest) {
+                largest = l;
             }
         }
         return largest;

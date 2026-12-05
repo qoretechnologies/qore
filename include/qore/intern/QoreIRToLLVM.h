@@ -1129,9 +1129,11 @@ private:
     MadeCleanupFrame made_cleanup_frame;
 
     //! The default of getExitFrameSlotEdges()
-    /** The rtstack and calls functions of 200 to 800 statements of qore#8317 have 999 to 8063 edges into their
-        merged exit; the threshold is lower, so that a function has no PHI of more incoming values than it from that
-        exit, and tuned with the perf rows, whose functions have fewer edges (their code is not changed)
+    /** In the rtstack and calls functions of 200 to 800 statements of qore#8317, the optimized merged exit has PHIs
+        of 2063 to 8063 incoming values (rtstack) and 999 to 3999 (calls), one per predecessor of the exit after the
+        optimizer merges its blocks; the threshold counts the edges into the exit's heads before optimization
+        (exitEdges(), fewer than that), and is low enough that a function has no PHI of more incoming values than it
+        from that exit; the functions of the perf rows have fewer edges (their code is not changed)
     */
     static constexpr size_t DefaultExitFrameSlotEdges = 256;
     //! Returns the most edges into the merged exit of a function (exitEdges()) whose allocas that the exit reads are

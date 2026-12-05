@@ -1719,8 +1719,9 @@ the temporaries that the exits release inline (the first
 boxed-local cleanup values (`box_cleanup`, `trackBoxedTempCleanup()`) and the
 locals released inline. As allocas, SROA promotes them, and the value of each at
 the merged exit becomes a PHI with an incoming value for each of its edges, nearly
-all the constant 0: 2063 to 8063 incoming values in functions of 200 to 800
-statements. On x86-64, PHI elimination puts a copy of the constant in each
+all the constant 0: 2063 to 8063 PHI incoming values (one per predecessor of the
+optimized exit) in the rtstack functions of 200 to 800 statements, 999 to 3999
+in the calls functions. On x86-64, PHI elimination puts a copy of the constant in each
 predecessor, and the register coalescer rematerializes each and then walks every
 def and use of the PHI's register (`reMaterializeTrivialDef()` ->
 `updateRegDefsUses()`, LLVM 21), which is quadratic: up to 45% of llc. So when

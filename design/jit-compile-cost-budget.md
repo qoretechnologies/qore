@@ -262,8 +262,8 @@ alloca.
 
 Every exception check of a function branches to its merged exit, which releases the temporaries released inline at
 the exits and the boxed-local cleanup values. As allocas, SROA promoted them into PHIs with an incoming value for each
-edge of the exit (2063 to 8063 incoming values, nearly all the constant 0, in the rtstack functions of 200 to 800
-statements), and x86-64's register coalescer is quadratic in those: for each copy of the constant that PHI
+edge of the exit (PHI incoming values, one per predecessor of the optimized exit, nearly all the constant 0: 2063
+to 8063 in the rtstack functions of 200 to 800 statements, 999 to 3999 in the calls functions), and x86-64's register coalescer is quadratic in those: for each copy of the constant that PHI
 elimination puts in a predecessor, `reMaterializeTrivialDef()` calls `updateRegDefsUses()`, which walks every def and
 use of the PHI's register (65092 calls and 525 million operand visits, 44.6% of llc's instructions for rtstack-800).
 aarch64 copies zero from `xzr`, which is not rematerialized. Above `DefaultExitFrameSlotEdges` (256) edges into the
@@ -287,6 +287,16 @@ and 5-23% on aarch64 (within 1.3% on calls). Demoting the large PHIs to stack sl
 most of the speed but grew `.text` by up to 23%, as it stores the incoming value in every predecessor; the frame slots
 keep only the stores that the code already has. The functions of the perf rows have merged exits under the threshold,
 so their code is unchanged.
+
+The edge count (`QoreIRToLLVM::exitEdges()`) is a lower bound of the exit that the optimizer makes: it counts the
+direct predecessors of the four heads of the exit before the optimizer merges blocks, so the exception edges that reach
+`error_return` through release chains, the `exception_receivers` switch or the edges that restore the implicit context
+are not counted. A function can be under the threshold by the count and still have a larger exit after merging; that
+costs compile time only, never correctness, as the code does the same either way.
+
+The moved slots are permanent 8-byte slots of the frame, without the lifetime markers that the allocas had, so they
+take stack for the whole call: `exit-edges=315 exit-slots=217` is about 1.7 KB of frame, and deep recursion through
+such a function uses that much more stack per call.
 
 ## LLVM's per-pass limits
 
