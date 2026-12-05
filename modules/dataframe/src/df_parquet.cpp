@@ -421,40 +421,40 @@ static bool qoreParquetReadOptions(const QoreHashNode* options, QoreParquetReadO
 }
 
 static bool qoreParquetCompressionFromName(const std::string& name,
-        parquet::Compression::type& compression) {
+        parquet::Compression::type& compression, const char** canonical_out = nullptr) {
     std::string lower = qoreParquetLower(name);
+    const char* canonical = nullptr;
     if (lower == "none" || lower == "uncompressed") {
         compression = parquet::Compression::UNCOMPRESSED;
+        canonical = "none";
     } else if (lower == "snappy") {
         compression = parquet::Compression::SNAPPY;
+        canonical = "snappy";
     } else if (lower == "gzip" || lower == "gz") {
         compression = parquet::Compression::GZIP;
+        canonical = "gzip";
     } else if (lower == "brotli" || lower == "br") {
         compression = parquet::Compression::BROTLI;
+        canonical = "brotli";
     } else if (lower == "zstd") {
         compression = parquet::Compression::ZSTD;
-    } else if (lower == "lz4" || lower == "lz4_raw" || lower == "lz4-raw") {
+        canonical = "zstd";
+    } else if (lower == "lz4") {
         // Arrow writes parquet::Compression::LZ4 as the Parquet codec LZ4_RAW; Parquet has no codec for the LZ4
         // frame format (Arrow's LZ4_FRAME), and its codec LZ4 (Hadoop framing, Arrow's LZ4_HADOOP) is deprecated
         // but still read
         compression = parquet::Compression::LZ4;
+        canonical = "lz4";
+    } else if (lower == "lz4_raw" || lower == "lz4-raw") {
+        compression = parquet::Compression::LZ4;
+        canonical = "lz4_raw";
     } else {
         return false;
     }
-    return true;
-}
-
-//! Returns the canonical Parquet compression codec name for an Arrow compression enum (qore#8537)
-static const char* qoreParquetCanonicalCodecName(parquet::Compression::type compression) {
-    switch (compression) {
-        case parquet::Compression::UNCOMPRESSED: return "none";
-        case parquet::Compression::SNAPPY:       return "snappy";
-        case parquet::Compression::GZIP:         return "gzip";
-        case parquet::Compression::BROTLI:       return "brotli";
-        case parquet::Compression::ZSTD:         return "zstd";
-        case parquet::Compression::LZ4:          return "lz4";
-        default:                                 return "unknown";
+    if (canonical_out) {
+        *canonical_out = canonical;
     }
+    return true;
 }
 
 #ifdef DEBUG
@@ -497,14 +497,14 @@ static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWrit
     if (!compression.isNullOrNothing()) {
         std::string codec = qoreParquetStringValue(compression);
         parsed.has_compression = true;
-        if (!qoreParquetCompressionFromName(codec, parsed.compression)) {
+        const char* canonical = nullptr;
+        if (!qoreParquetCompressionFromName(codec, parsed.compression, &canonical)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
                 "unsupported Parquet compression '%s'; expected one of: none, snappy, gzip, brotli, zstd, lz4, lz4_raw",
                 codec.c_str());
             return false;
         }
         if (!qoreParquetCodecIsAvailable(parsed.compression)) {
-            const char* canonical = qoreParquetCanonicalCodecName(parsed.compression);
             if (codec != canonical) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
                     "Parquet compression codec '%s' (%s) is not available in the linked Apache Arrow library",
