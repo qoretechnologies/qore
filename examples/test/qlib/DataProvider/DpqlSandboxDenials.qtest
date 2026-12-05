@@ -32,6 +32,41 @@
 
 %exec-class DpqlSandboxDenialsTest
 
+#! Mock connection object for testing getSchemeEx() catch block in DpqlActionSession
+class MockDpqlConnection {
+    string getType() {
+        return "dpqlschemetest";
+    }
+
+    bool hasDataProvider() {
+        return True;
+    }
+}
+
+#! Test subclass overriding resolveConnection() and resolveConnectionScheme() to exercise both catch blocks
+class TestConnectionDpqlSession inherits DataProvider::DpqlActionSession {
+    public {
+        *string conn_err;
+        string conn_desc = "";
+        *string scheme_err;
+        string scheme_desc = "";
+    }
+
+    private object resolveConnection(string connection) {
+        if (exists conn_err) {
+            throw conn_err, conn_desc;
+        }
+        return new MockDpqlConnection();
+    }
+
+    private hash<auto> resolveConnectionScheme(string scheme) {
+        if (exists scheme_err) {
+            throw scheme_err, scheme_desc;
+        }
+        return {"schemes": {"dpqlschemetest": True}};
+    }
+}
+
 #! Tests that DpqlActionSession preserves typed sandbox/policy denials (qore#8594)
 public class DpqlSandboxDenialsTest inherits QUnit::Test {
     public {
@@ -174,6 +209,12 @@ public namespace DpqlDenialFixture {
             \ctorDenialTest(), ("SANDBOX-ACCESS-ERROR",));
         addTestCase("constructor DB-SANDBOX-ERROR preserved",
             \ctorDenialTest(), ("DB-SANDBOX-ERROR",));
+        addTestCase("constructor KRB5-SANDBOX-ERROR preserved",
+            \ctorDenialTest(), ("KRB5-SANDBOX-ERROR",));
+        addTestCase("constructor SANDBOX-CALL-GOVERNED-ERROR preserved",
+            \ctorDenialTest(), ("SANDBOX-CALL-GOVERNED-ERROR",));
+        addTestCase("constructor custom *-SANDBOX-ERROR preserved",
+            \ctorDenialTest(), ("CUSTOM-SANDBOX-ERROR",));
         addTestCase("constructor PERMISSION-DENIED preserved",
             \ctorDenialTest(), ("PERMISSION-DENIED",));
         addTestCase("constructor SANDBOX-REGISTRATION-ERROR preserved",
@@ -186,6 +227,9 @@ public namespace DpqlDenialFixture {
         addTestCase("constructor non-string error wrapped in CONTEXT-ERROR", \ctorNonStringErrorTest());
         addTestCase("child traversal sandbox denials preserved", \childTraversalDenialsTest());
         addTestCase("child traversal ordinary error wrapped in CONTEXT-ERROR", \childTraversalOrdinaryErrorTest());
+        addTestCase("get_connection sandbox denials preserved and ordinary error wrapped", \getConnectionGuardTest());
+        addTestCase("ConnectionSchemeCache::getSchemeEx sandbox denials preserved and ordinary error wrapped",
+            \getSchemeExGuardTest());
         addTestCase("sandboxed caller APP-SANDBOX-ACCESS-DENIED preserved end-to-end", \realSandboxDenialTest());
 
         set_return_value(main());
@@ -271,20 +315,25 @@ public namespace DpqlDenialFixture {
     }
 
     featureConstantTest() {
-        # Verify module version bumped to 3.14
+        # Verify module version is >= 3.14 (survives future version bumps)
         hash<auto> mod_info = get_module_hash().DataProvider;
-        assertEq("3.14", mod_info.version);
+        assertGe(0, compare_version(mod_info.version, "3.14"));
 
-        # Verify DataProvider::DpqlPreservesSandboxDenials exists and is True via reflection
+        # Verify DataProvider::DpqlPreservesSandboxDenials and DpqlSandboxDenialErrorCodes exist via reflection
         Constant c = Constant::forName("DataProvider::DpqlPreservesSandboxDenials");
         assertEq(True, c.getValue());
+        Constant codes_c = Constant::forName("DataProvider::DpqlSandboxDenialErrorCodes");
+        hash<auto> codes = codes_c.getValue();
+        assertTrue(codes."KRB5-SANDBOX-ERROR");
+        assertTrue(codes."SANDBOX-CALL-GOVERNED-ERROR");
+        assertTrue(codes."PERMISSION-DENIED");
 
         # Verify direct compile-time access in a Program
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p.parse("
 %requires DataProvider
 bool sub check_const() {
-    return DataProvider::DpqlPreservesSandboxDenials;
+    return DataProvider::DpqlPreservesSandboxDenials && DataProvider::DpqlSandboxDenialErrorCodes.\"KRB5-SANDBOX-ERROR\";
 }
 ", "feature-const-check");
         assertEq(True, p.callFunction("check_const"));
@@ -382,6 +431,108 @@ bool sub check_const() {
         assertEq("CONTEXT-ERROR", ex.err);
         assertRegex("error acquiring data provider", ex.desc);
         assertRegex("ORDINARY-CHILD-ERROR: child ordinary detail", ex.desc);
+    }
+
+    getConnectionGuardTest() {
+        string conn_app = sprintf("dpql-conn-guard-%d", getpid());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": conn_app,
+            "display_name": "DPQL Conn Guard Fixture",
+            "short_desc": "Fixture app for get_connection guard",
+            "desc": "Fixture app for get_connection guard",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "conn.svg",
+            "scheme": "dpqlconntest",
+            "dynamic": True,
+        });
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(conn_app);
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": conn_app,
+            "action": "inspect",
+            "path": "/",
+            "display_name": "Inspect",
+            "short_desc": "Inspect",
+            "desc": "Inspect",
+            "action_code": DPAT_API,
+        });
+
+        string spec = "@" + conn_app + "/inspect{connection=c1}";
+        foreach string code in (("NETWORK-ACCESS-DENIED", "PERMISSION-DENIED", "KRB5-SANDBOX-ERROR")) {
+            TestConnectionDpqlSession session();
+            session.conn_err = code;
+            session.conn_desc = "conn denial for " + code;
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq(code, ex.err);
+            assertEq("conn denial for " + code, ex.desc);
+        }
+
+        # Ordinary control: CONNECTION-ERROR must still wrap in CONTEXT-ERROR
+        {
+            TestConnectionDpqlSession session();
+            session.conn_err = "CONNECTION-ERROR";
+            session.conn_desc = "unknown connection c1";
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq("CONTEXT-ERROR", ex.err);
+            assertRegex("unable to resolve connection \"c1\"", ex.desc);
+            assertRegex("CONNECTION-ERROR: unknown connection c1", ex.desc);
+        }
+    }
+
+    getSchemeExGuardTest() {
+        string scheme_app = sprintf("dpql-scheme-guard-%d", getpid());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": scheme_app,
+            "display_name": "DPQL Scheme Guard Fixture",
+            "short_desc": "Fixture app for getSchemeEx guard",
+            "desc": "Fixture app for getSchemeEx guard",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "scheme.svg",
+            "scheme": "dpqlschemetest",
+            "dynamic": True,
+        });
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(scheme_app);
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": scheme_app,
+            "action": "inspect",
+            "path": "/",
+            "display_name": "Inspect",
+            "short_desc": "Inspect",
+            "desc": "Inspect",
+            "action_code": DPAT_API,
+        });
+
+        string spec = "@" + scheme_app + "/inspect{connection=c1}";
+        foreach string code in (("APP-SANDBOX-ACCESS-DENIED", "SANDBOX-ACCESS-ERROR", "SANDBOX-CALL-GOVERNED-ERROR")) {
+            TestConnectionDpqlSession session();
+            session.scheme_err = code;
+            session.scheme_desc = "scheme denial for " + code;
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq(code, ex.err);
+            assertEq("scheme denial for " + code, ex.desc);
+        }
+
+        # Ordinary control: SCHEME-ERROR must still wrap in CONTEXT-ERROR
+        {
+            TestConnectionDpqlSession session();
+            session.scheme_err = "SCHEME-ERROR";
+            session.scheme_desc = "unknown scheme dpqlschemetest";
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq("CONTEXT-ERROR", ex.err);
+            assertRegex("ConnectionProvider module is required for scheme \"dpqlschemetest\"", ex.desc);
+            assertRegex("SCHEME-ERROR: unknown scheme dpqlschemetest", ex.desc);
+        }
     }
 
     realSandboxDenialTest() {
