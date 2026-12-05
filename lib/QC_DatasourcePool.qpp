@@ -544,6 +544,105 @@ DatasourcePool::constructor(hash<auto> options, *Qore::Thread::Queue[Queue] queu
    dsp_constructor_hash(options, self, queue.release(), argument, xsink);
 }
 
+//! Creates a DatasourcePool object with the configuration of a snapshot, whose connections are chosen by the code that created the snapshot
+/** The pool is created as by @ref Qore::SQL::DatasourceCreatorProof::newPool() "DatasourceCreatorProof::newPool()"
+    with the configuration of the snapshot: its creator and the setters of its connection values and options have the
+    raw datasource policy and the functional domains of the code that created the snapshot, also for every connection
+    that the pool opens later, while the restrictions, sandbox and policy of the calling code are recorded as for any
+    pool, so the network and filesystem policy of the running code governs its destinations (see
+    @ref sandbox_raw_datasources).
+
+    Unlike \c newPool(), this constructor can be called by the constructor of a subclass, and it takes an event queue:
+    a host that creates objects of its own subclass from a configuration that it chose, while it serves code that a
+    sandbox governs, creates a snapshot with a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" that it
+    keeps private (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") and
+    passes it to the constructor of its subclass (see @ref sandbox_raw_datasource_host_duties).
+
+    @param creator the snapshot that gives the configuration of the pool, in the form of the constructor that takes a
+    hash or of the one that takes a datasource string (with the \c "min" and \c "max" options of
+    @ref datasourcepool_min_max "DatasourcePool minimum and maximum connections"), and the code that chose it
+    @param min_connections the minimum number of connections of the pool; if given, it replaces the \c "min" option of
+    the configuration of the snapshot (see @ref datasourcepool_min_max "DatasourcePool minimum and maximum
+    connections"); the limits of a pool do not choose its target, so code that was lent a snapshot can size its pool
+    @param max_connections the maximum number of connections of the pool; if given, it replaces the \c "max" option of
+    the configuration of the snapshot
+    @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
+    @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
+    passing @ref nothing will clear any event queue
+    @param argument an optional argument to be included in the \c arg key of datasource events
+
+    @par Example:
+    @code{.py}
+class MyPool inherits DatasourcePool {
+    constructor(DatasourceCreatorSnapshot creator, int min, int max, Queue queue)
+            : DatasourcePool(creator, min, max, queue, "my-pool") {
+    }
+}
+# proof: a DatasourceCreatorProof created by trusted code at startup and kept private
+MyPool pool(proof.newSnapshot(config), 2, 10, queue);
+    @endcode
+
+    @throw DATASOURCE-PARSE-ERROR, DATASOURCEPOOL-CONSTRUCTOR-ERROR, DATASOURCEPOOL-UNSUPPORTED-DATABASE and the other
+    errors of the constructors that take the configuration of the snapshot as a hash or a datasource string
+
+    @note Use @ref Qore::Option::HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS "HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS" to check
+    for this constructor (\c %ifdef HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS)
+
+    @since %Qore 3.0 (qore#8539)
+*/
+DatasourcePool::constructor(Qore::SQL::DatasourceCreatorSnapshot[DatasourceCreatorSnapshot] creator,
+        *softint min_connections, *softint max_connections, *Qore::Thread::Queue[Queue] queue, auto argument) {
+    ReferenceHolder<Queue> q(queue.release(), xsink);
+    QoreValue config = creator->getConfig();
+    ReferenceHolder<QoreHashNode> h(xsink);
+    if (config.getType() == NT_STRING) {
+        // a short string is stored inline in the value, with no string node; converted to the default encoding and
+        // checked for a NUL character first
+        QoreStringValueHelper str(config);
+        h = q_parse_datasource_string(**str, xsink);
+        if (!h) {
+            assert(*xsink);
+            return;
+        }
+    }
+    const QoreHashNode* opts = h ? *h : config.get<const QoreHashNode>();
+    assert(opts);
+    // the limits of the pool, given apart from the snapshot, replace those of its configuration: they do not choose
+    // the target (qore#8539)
+    // NOTHING and NULL mean that the value is not given
+    bool has_min = !get_param_value(args, 1).isNullOrNothing();
+    bool has_max = !get_param_value(args, 2).isNullOrNothing();
+    ReferenceHolder<QoreHashNode> limited(xsink);
+    if (has_min || has_max) {
+        // untyped copies: the configuration and its options can be typed hashes (of strings, for example), which the
+        // limits would not fit
+        limited = new QoreHashNode(autoTypeInfo);
+        limited->merge(opts, xsink);
+        QoreValue ov = opts->getKeyValue("options");
+        ReferenceHolder<QoreHashNode> nopts(new QoreHashNode(autoTypeInfo), xsink);
+        if (ov.getType() == NT_HASH) {
+            nopts->merge(ov.get<const QoreHashNode>(), xsink);
+        }
+        if (has_min) {
+            nopts->setKeyValue("min", min_connections, xsink);
+        }
+        if (has_max) {
+            nopts->setKeyValue("max", max_connections, xsink);
+        }
+        limited->setKeyValue("options", nopts.release(), xsink);
+        if (*xsink) {
+            return;
+        }
+        opts = *limited;
+    }
+    // the records that the creation makes have the domains and the raw datasource policy of the code that created
+    // the snapshot, given to this creation only (qore#8320)
+    DatasourcePool* dsp = dsp_create_from_hash(opts, q.release(), argument, xsink, creator->getCreator().get());
+    if (dsp) {
+        self->setPrivate(CID_DATASOURCEPOOL, dsp);
+    }
+}
+
 //! Throws an exception if any transactions are in progress and returns immediately; the object is destroyed after any in-progress requests are completed
 /**
     @par Example:

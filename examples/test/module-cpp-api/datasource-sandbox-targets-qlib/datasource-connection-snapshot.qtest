@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dbitargetprobe
+%requires DbDataProvider
+%requires QUnit
+
+%exec-class DatasourceConnectionSnapshotTest
+
+#! the URL of the connections that the tests create
+const Url = "db://dbitargetprobe:u/p@db%127.0.0.1";
+
+#! a pool subclass of the host
+class HostPool inherits DatasourcePool {
+    constructor(DatasourceCreatorSnapshot creator, *int min, *int max, *Queue queue, auto arg)
+            : DatasourcePool(creator, min, max, queue, arg) {
+    }
+}
+
+#! a datasource subclass of the host
+class HostDatasource inherits Datasource {
+    constructor(DatasourceCreatorSnapshot creator) : Datasource(creator) {
+    }
+}
+
+#! a connection of the host that creates objects of its own subclasses from the snapshot of the connection
+class HostConnection inherits DbDataProvider::DatasourceConnection {
+    constructor(string name, string desc, string url) : DatasourceConnection(name, desc, url) {
+    }
+
+    #! returns the connection's snapshot
+    *DatasourceCreatorSnapshot snapshot() {
+        return getCreatorSnapshot();
+    }
+
+    #! creates a pool of the host's subclass for the connection; refused if the connection has no snapshot
+    HostPool pool(int min, int max) {
+        *DatasourceCreatorSnapshot s = getCreatorSnapshot();
+        if (!s) {
+            throw "NO-SNAPSHOT", "the connection has no snapshot";
+        }
+        return new HostPool(s, min, max);
+    }
+
+    #! creates a datasource of the host's subclass for the connection
+    HostDatasource datasource() {
+        return new HostDatasource(getCreatorSnapshot());
+    }
+
+    #! changes the target of the connection
+    setHost(string host) {
+        ds_urlh.host = host;
+    }
+}
+
+#! opens the given datasource or pool and selects; returns "ok" or the error
+string sub try_use(AbstractDatasource ds) {
+    try {
+        ds.select("checked");
+        if (ds instanceof Datasource) {
+            cast<Datasource>(ds).close();
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the error of the code, or "ok"
+string sub run(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! Tests DbDataProvider::DatasourceConnection::getCreatorSnapshot() with the snapshot constructors (qore#8539)
+/** A host's subclass of a connection creates objects of its own pool and datasource subclasses for the connection
+    with the snapshot that the connection took when it was created: their target is the choice of the code that created
+    the connection, the sandbox of the code that creates them governs their destinations, and the pool limits are
+    given apart from the snapshot.
+*/
+public class DatasourceConnectionSnapshotTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const Source = "
+auto sub call(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceConnectionSnapshotTest", "1.0", \ARGV) {
+        addTestCase("a connection created by the host", \testHostConnection());
+        addTestCase("a connection created for sandboxed code", \testGovernedConnection());
+        addTestCase("a changed target has no snapshot", \testChangedTarget());
+        addTestCase("the sandbox governs the destinations", \testDestinations());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern\n" + Source, "datasource-connection-snapshot");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a sandbox that allows every network and filesystem access and denies raw datasources (the default)
+    static SandboxManager open() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    testHostConnection() {
+        # registered by the host before any sandboxed code runs
+        HostConnection conn("n", "d", Url);
+        assertTrue(conn.snapshot() instanceof DatasourceCreatorSnapshot, "the connection has a snapshot");
+        Program p = sandboxed(open());
+        # the host creates its pool for the sandboxed code: the target is the connection's creator's choice
+        string rv = p.callFunction("call", auto sub () {
+            HostPool pool = conn.pool(1, 2);
+            on_exit delete pool;
+            assertEq(2, pool.getMaximum(), "the limits given");
+            return try_use(pool);
+        });
+        assertEq("ok", rv, "a host pool for a host connection");
+        assertEq("ok", p.callFunction("call", auto sub () { return try_use(conn.datasource()); }),
+            "a host datasource for a host connection");
+        # the plain creation from the connection's configuration is the sandboxed code's choice
+        assertEq("DATASOURCE-ACCESS-DENIED", p.callFunction("call", auto sub () {
+            return run(sub () { DatasourcePool pool(parse_datasource("dbitargetprobe:u/p@db%127.0.0.1")); });
+        }), "a pool created from the configuration for sandboxed code");
+    }
+
+    testGovernedConnection() {
+        Program p = sandboxed(open());
+        # a connection that host code creates while it serves the sandboxed code is the sandbox's choice: the
+        # connection itself is refused, so no snapshot of it can be taken
+        assertEq("DATASOURCE-ACCESS-DENIED", p.callFunction("call", auto sub () {
+            return run(sub () { HostConnection conn("n", "d", Url); });
+        }), "a connection created for sandboxed code");
+    }
+
+    testChangedTarget() {
+        HostConnection conn("n", "d", Url);
+        conn.setHost("127.0.0.2");
+        assertEq(NOTHING, conn.snapshot(), "no snapshot for a changed target");
+        assertEq("NO-SNAPSHOT", run(sub () { conn.pool(1, 1); }), "no pool for a changed target");
+    }
+
+    testDestinations() {
+        HostConnection conn("n", "d", Url);
+        SandboxManager sm = open();
+        sm.addNetworkDeniedIPRange("127.0.0.0/8");
+        sm.addNetworkDeniedIPRange("::1/128");
+        Program p = sandboxed(sm);
+        DbiTargetProbe::reset();
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("call", auto sub () {
+            return run(sub () { HostPool pool = conn.pool(1, 1); delete pool; });
+        }), "a host pool to a destination that the sandbox denies");
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("call", auto sub () { return try_use(conn.datasource()); }),
+            "a host datasource to a destination that the sandbox denies");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+    }
+}

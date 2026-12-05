@@ -156,6 +156,18 @@ Sites that create a **host-chosen** target for sandboxed code:
   datasource for any target under its creator's record, so hosts keep it private and never lend it (lending a datasource,
   a pool or a snapshot is safe).  A proof constructed by sandboxed code captures the sandboxed record and is refused at
   open (tested).
+- The `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot` (qore#8539): a host's own
+  subclass (Qorus's `QorusDatasourcePool`, with an event queue) cannot be made by `newPool()`, which creates only the
+  base class; its constructor passes a snapshot of the host's proof to the base constructor, which creates the object
+  as `DatasourceCreatorSnapshot::newDatasource()` does (the snapshot's record is the chooser source; the running code's
+  policy manager governs the destinations).  A snapshot that sandboxed code made, directly or with its own proof, is
+  refused at open whoever calls the constructor (`datasource-snapshot-constructors.qtest`).  The pool constructor takes
+  `min`/`max` apart from the snapshot (they do not choose the target).  `DbDataProvider::DatasourceConnection::
+  getCreatorSnapshot()` gives a subclass the connection's own snapshot (the record of the code that created or
+  deserialized it, bound to `ds_urlh`, `NOTHING` once `ds_urlh` changed), so a host's pool of a registered connection
+  keeps the registration-time chooser without a proof that would re-attest a configuration
+  (`datasource-connection-snapshot.qtest`).  The snapshot is transient: a connection deserialized in another process
+  takes a snapshot of the deserializing code.
 - `sqlutil_new_ds()` fed by the host's credential resolver (`SqlUtil.qm`): the resolver's proof is created when trusted
   code registers it (`ds_resolve_proof`; `checkSharedRegistrationOf()` guards registration), kept in the module's
   private state and used only by `sqlutil_resolve_ds()` for the resolver's own result, behind the existing

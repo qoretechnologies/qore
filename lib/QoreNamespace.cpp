@@ -2216,6 +2216,7 @@ QoreNamespace* RootQoreNamespace::rootGetQoreNamespace() const {
 }
 
 extern void preinitBreakpointClass();
+DLLLOCAL void preinitDatasourceCreatorSnapshotClass();
 
 //! Marks the classes, hashdecls (with the concrete declarations that they have made) and enums of a namespace of
 //! the static system namespace and of its subnamespaces
@@ -2543,6 +2544,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initColumnarResultClass(*sqlns));
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
+    // the constructors of Datasource and DatasourcePool take a DatasourceCreatorSnapshot, whose class returns a
+    // Datasource (qore#8539)
+    preinitDatasourceCreatorSnapshotClass();
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));

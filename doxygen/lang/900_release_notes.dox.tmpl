@@ -1666,6 +1666,12 @@
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
+    @par Host Datasource Subclasses from a Creator Snapshot
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors take a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", so a host's own subclass keeps a host-chosen
+    target under the sandbox's destination policy (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
+
     @par JIT Compilation for Regular Expressions
     %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
     platforms built with <tt>valgrind/valgrind.h</tt>). The @ref environment_variables "QORE_PCRE2_NO_JIT" setting

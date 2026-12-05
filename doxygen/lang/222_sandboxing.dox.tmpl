@@ -1006,6 +1006,16 @@ authenticate();
       @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
       with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
       deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+    - a host that creates objects of its own subclass of @ref Qore::SQL::Datasource "Datasource" or
+      @ref Qore::SQL::DatasourcePool "DatasourcePool" (with an event queue, for example) from a configuration that it
+      chose, and wants the sandbox of the code that it serves to govern their destinations, passes a snapshot made with
+      its proof (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") to the
+      base constructor that takes a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" (qore#8539):
+      the host is the code that chose the target, while the sandbox of the running code governs the destinations, as
+      with \c newPool() of the proof, which creates only a @ref Qore::SQL::DatasourcePool "DatasourcePool".  For a
+      \c db:// connection, the snapshot of the code that created the connection
+      (@ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()")
+      keeps that code's choice instead; the pool limits are given to the constructor
     - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
       open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
       datasources and pools that its code created
