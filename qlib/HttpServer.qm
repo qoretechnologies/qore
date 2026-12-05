@@ -3208,7 +3208,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @param address the bind address of the listener
         @param name the name of the listener
     */
-    private listenerStoppedIntern(string lid, string lhash, auto address, string name) {
+    private:internal listenerStoppedIntern(string lid, string lhash, auto address, string name) {
         # pinned for the on_exit: see @ref httpserver_lock_pin
         WaitGroup c_pin = c;
         # decrement listener count (guard against double-call from async cleanup + stop)
