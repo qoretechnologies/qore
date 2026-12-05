@@ -5,7 +5,7 @@ On Linux x86-64, opening an Oracle connection can produce Memcheck reports in th
 With an Oracle connection configured in `QORE_DB_CONNSTR_ORACLE` or `QORE_DB_CONNSTR`, `run_tests.sh` includes the Oracle suppressions in `VALGRIND_OPTS` for the Valgrind processes its tests start. For a manual run from the source root, use the same options. The longer stacks and retained debug information let Memcheck identify the Oracle frames after the client unloads its legacy provider.
 
 ```sh
-QORE_PCRE2_NO_JIT=1 valgrind --keep-debuginfo=yes --num-callers=36 \
+QORE_PCRE2_NO_JIT=1 valgrind --fair-sched=yes --keep-debuginfo=yes --num-callers=36 \
     --suppressions=examples/test/valgrind-oracle-ic23.supp \
     --leak-check=full --show-leak-kinds=definite,indirect \
     --errors-for-leak-kinds=definite,indirect --error-exitcode=97 \
