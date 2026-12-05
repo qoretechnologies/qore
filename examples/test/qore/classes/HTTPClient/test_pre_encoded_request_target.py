@@ -62,7 +62,7 @@ class PreEncodedRequestTargetTest(unittest.TestCase):
     def exchange(self, paths, expected, mode):
         command = ["qore", "-b", "--enable-debug", "--exec-mode=" + os.getenv("QORE_EXEC_MODE", "jit")]
         if log_directory := os.getenv("QORE_TEST_VALGRIND_DIR"):
-            command = ["valgrind", "--error-exitcode=90", "--leak-check=full",
+            command = ["valgrind", "--fair-sched=yes", "--error-exitcode=90", "--leak-check=full",
                        "--show-leak-kinds=definite,indirect,possible",
                        "--errors-for-leak-kinds=definite,indirect,possible",
                        "--log-file=" + str(Path(log_directory) / (self._testMethodName + ".log")), *command]
