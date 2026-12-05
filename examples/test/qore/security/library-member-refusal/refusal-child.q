@@ -56,16 +56,27 @@ if (!(foldl $1 || $2, (map $1.debugger, targets))) {
 }
 host.setExecMode(Modes{mode});
 map host.loadModule($1), mods;
-# a port that no socket listens on and that no other process can take while the calls are made: the local port of a
-# connection on the loopback interface, which every platform refuses a connection request to at once; a socket that
-# is bound and not listening does not do: Linux refuses a connection request to it, but macOS drops it, and the
-# connect then waits for its timeout
-Socket listener();
-listener.bind("127.0.0.1:0");
-listener.listen();
-Socket client();
-client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port));
-int port = client.getSocketInfo().port;
+# a port that no socket listens on, which a connection request to is refused at once, held for the life of the child
+# so that no other socket can take it; the sockets that hold it are kept until the child ends
+# - Linux (and the other platforms): a socket that is explicitly bound and does not listen; the kernel refuses a
+#   connection request to it, and never assigns an explicitly bound port as the local port of another connection, so
+#   the connection of a call cannot connect to itself.  The local port of a connection does not do here: Linux can
+#   assign the same local port to another outgoing connection whose address and port pair differs, so a call that
+#   connects to that port could rarely be given it as its own local port and connect to itself
+# - macOS: the local port of a connection on the loopback interface; macOS drops a connection request to a socket
+#   that is bound and does not listen, so a connect waits for its timeout, but it refuses one to the local port of a
+#   connection at once, and it never assigns a port that is in use as the local port of another connection
+Socket refused_listener();
+Socket refused_holder();
+int port;
+if (PlatformOS == "Darwin") {
+    refused_listener.bind("127.0.0.1:0");
+    refused_listener.listen();
+    refused_holder.connect(sprintf("127.0.0.1:%d", refused_listener.getSocketInfo().port));
+} else {
+    refused_holder.bind("127.0.0.1:0");
+}
+port = refused_holder.getSocketInfo().port;
 {
     string src = HostClasses{part} + "\n";
     foreach hash<MemberTarget> t in (targets) {
