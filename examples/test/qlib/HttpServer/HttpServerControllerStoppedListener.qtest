@@ -1,0 +1,274 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+/*  qore#8666: a listener whose accepts the async I/O controller stopped on its own (here: the server's async target
+    was deleted) is stopped by the server too: the server no longer lists it, the listener refuses new connections
+    (its listening socket is closed), the controller logs its stop once, and a later stop of the listener by its ID,
+    name or bind address does nothing, also for the last listener of a server that protects it.  The other listeners
+    of the server serve on.  The server stops such a listener in a thread of its own: a stop of the server, also in
+    its destructor, waits for the thread, which then leaves the listener to the server's stop, and an error of the
+    thread is logged.
+*/
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%exec-class HttpServerControllerStoppedListenerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! captures the server's and the controller's messages about the stop
+class StopCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! the server's messages about the stop of a listener by the controller
+        Queue server_stops();
+        #! the controller's messages about the stop of a listener whose target was deleted
+        Queue controller_stops();
+        #! the server's errors of the stop of a listener whose accepts the controller stopped
+        Queue stop_errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (params =~ /is stopped: the async I\/O controller stopped accepting on it/) {
+            server_stops.push(params);
+        } else if (params =~ /async target of listener .* was deleted: the listener accepts no new connections/) {
+            controller_stops.push(params);
+        } else if (params =~ /could not be stopped after the async I\/O controller stopped accepting on it/) {
+            stop_errors.push(params);
+        }
+    }
+}
+
+#! answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! a server whose code deletes its async target
+class TargetDroppingServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    dropTarget() {
+        delete asyncTarget;
+    }
+}
+
+class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerControllerStoppedListener", "1.0") {
+        addTestCase("a listener stopped by the controller is stopped by the server", \stoppedTest());
+        addTestCase("the protected last listener stopped by the controller is stopped by the server",
+            \lastListenerTest());
+        addTestCase("a stop of the server waits for the thread that stops a listener stopped by the controller",
+            \serverStopRaceTest(), False);
+        addTestCase("the destructor of the server waits for the thread that stops a listener stopped by the "
+            "controller", \serverStopRaceTest(), True);
+        addTestCase("an error of the thread that stops a listener stopped by the controller is logged",
+            \stopErrorTest());
+        set_return_value(main());
+    }
+
+    stoppedTest() {
+        hash<auto> s = startServer(False, 2);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        hash<auto> info = srv.getListeners(){id};
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before the target is deleted");
+
+        srv.dropTarget();
+        checkStopped(srv, cap, id, s.ports[0], info);
+        # the other listener of the server, which accepted no connection since, was not stopped
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+    }
+
+    lastListenerTest() {
+        hash<auto> s = startServer(True, 1);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        int id = s.ids[0];
+        hash<auto> info = srv.getListeners(){id};
+        assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before the target is deleted");
+
+        srv.dropTarget();
+        checkStopped(srv, s.capture, id, s.ports[0], info);
+        assertEq({}, srv.getListeners(), "the server has no listener left");
+    }
+
+    #! the server is stopped (or deleted) while the thread that stops a listener stopped by the controller waits in
+    #! its hook: the stop waits for the thread, which then leaves the listener to the server's stop (qore#8666)
+    serverStopRaceTest(bool destroy) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the case needs the test hooks of a debug build of the library");
+        }
+        hash<auto> s = startServer(False, 1);
+        *TargetDroppingServer srv = s.server;
+        # a server that the case deleted has stopped
+        on_exit {
+            if (srv) {
+                srv.stop();
+            }
+        }
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+
+        # the thread that stops the listener waits in its hook until the stop of the server waits for it
+        Queue in_thread();
+        Queue stop_waits();
+        Counter go_on(1);
+        on_exit {
+            if (go_on.getCount()) {
+                go_on.dec();
+            }
+        }
+        # the order in which the thread and the stop of the server end
+        Queue order();
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopHook", sub (HttpServer hs, int lid) {
+            in_thread.push(lid);
+            go_on.waitForZero(HangGuard);
+            order.push("thread");
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopHook");
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook", sub (HttpServer hs, int n) {
+            stop_waits.push(n);
+            # the thread goes on once the stop waits for it
+            go_on.dec();
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook");
+        call_static_method("HttpServer::HttpServer", "dbgSetRunStopEndHook", sub (HttpServer hs) {
+            order.push("stop");
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetRunStopEndHook");
+
+        srv.dropTarget();
+        assertNeq("HTTP/1.1 200 OK", get(s.ports[0]), "the connection is not served");
+        assertEq(id, in_thread.get(HangGuard), "the thread that stops the listener runs");
+
+        Queue stopped();
+        background sub () {
+            try {
+                if (destroy) {
+                    delete srv;
+                } else {
+                    srv.stop();
+                }
+                stopped.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # the stop waits for the thread, which has not ended
+        assertEq(1, stop_waits.get(HangGuard), "the stop waits for the thread that stops the listener");
+        assertEq("stopped", stopped.get(HangGuard), "the stop ends");
+        # the stop ended after the thread
+        assertEq("thread", order.get(HangGuard), "the thread ends first");
+        assertEq("stop", order.get(HangGuard), "the stop ends after the thread");
+        # the thread ended before the stop went on, and it did not stop the listener: the server's stop did
+        assertEq(0, cap.server_stops.size(), "the thread leaves the listener to the server's stop");
+        assertEq(0, cap.stop_errors.size(), "no error is logged");
+        if (!destroy) {
+            assertEq({}, srv.getListeners(), "the server has no listener left");
+        }
+        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+    }
+
+    #! an error of the thread that stops a listener stopped by the controller is logged, and the listener can be
+    #! stopped by the application then (qore#8666)
+    stopErrorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the case needs the test hooks of a debug build of the library");
+        }
+        hash<auto> s = startServer(False, 1);
+        TargetDroppingServer srv = s.server;
+        on_exit srv.stop();
+        StopCapture cap = s.capture;
+        int id = s.ids[0];
+        call_static_method("HttpServer::HttpServer", "dbgSetControllerStopHook", sub (HttpServer hs, int lid) {
+            throw "TEST-ERROR", "the stop of the listener fails";
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetControllerStopHook");
+
+        srv.dropTarget();
+        assertNeq("HTTP/1.1 200 OK", get(s.ports[0]), "the connection is not served");
+        assertRegex(sprintf("listener %d .*TEST-ERROR: the stop of the listener fails", id),
+            cap.stop_errors.get(HangGuard), "the error is logged");
+        # the server did not stop the listener, which the application stops
+        assertTrue(srv.getListeners().hasKey(id), "the server still lists the listener");
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the application stopped the listener");
+        assertEq(0, cap.server_stops.size(), "the server did not stop the listener");
+        assertEq(0, cap.stop_errors.size(), "the error is logged once");
+    }
+
+    #! checks the stop of a listener by the controller and the server
+    private checkStopped(TargetDroppingServer srv, StopCapture cap, int id, int port, hash<auto> info) {
+        # the accept of this connection finds the target deleted: the controller stops the listener's accepts (its
+        # listening socket is closed first) and closes the connection without a response
+        assertNeq("HTTP/1.1 200 OK", get(port), "the connection is not served");
+        # the server is told before the connection is closed, and has reserved the stop of the listener
+        string msg = cap.server_stops.get(HangGuard);
+        assertRegex(sprintf("listener %d .*: its async target was deleted", id), msg, "the server logs the stop");
+        # a stop by the application waits for the server's stop of the listener, and raises no error
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertRegex("SOCKET-CONNECT-ERROR", get(port), "the listening socket is closed");
+        # later stops of the listener do nothing
+        srv.stopListenerID(id);
+        srv.stopListenerIDNoWait(id);
+        srv.stopListener(info.name);
+        # the bind address that the listener is found by once its port is known
+        srv.stopListener(sprintf("127.0.0.1:%d", port));
+        # an unknown listener is still an error
+        assertThrows("INVALID-LISTENER-ERROR", \srv.stopListenerID(), id + 1000);
+        # the controller logged the stop once, and the server once
+        assertEq(1, cap.controller_stops.size(), "the controller logs the stop once");
+        assertEq(0, cap.server_stops.size(), "the server logs the stop once");
+    }
+
+    #! starts a server with \a n listeners on 127.0.0.1
+    private hash<auto> startServer(bool protect, int n) {
+        StopCapture cap();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(cap);
+        TargetDroppingServer srv(<HttpServerOptionInfo>{"logger": logger, "protect_last_listener": protect});
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        list<int> ids;
+        list<int> ports;
+        for (int i = 0; i < n; ++i) {
+            hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            ids += h.id;
+            ports += h.port;
+        }
+        srv.waitForAsyncIo();
+        return {"server": srv, "capture": cap, "ids": ids, "ports": ports};
+    }
+
+    #! returns the start of the response to a request, or the error of the connection
+    private string get(int port) {
+        Socket s();
+        try {
+            s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+            s.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            # a closed connection ends the read (hang guard only)
+            string r = s.recv(-1, HangGuard);
+            return r.substr(0, 15);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
