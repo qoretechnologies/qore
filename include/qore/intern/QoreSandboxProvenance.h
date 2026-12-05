@@ -446,6 +446,12 @@ DLLLOCAL std::string qore_caller_tenant_id();
 //! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
 //! qore_get_call_reference_provenance() would return them; takes no reference
 DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
+
+#ifdef DEBUG
+//! Returns true if the registry records a context for the call reference (not the tag of an unclean origin, which a
+//! flagged reference gains when the first host attestation exists, qore#8257); takes no reference; for assertions
+DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallReferenceNode* ref);
+#endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

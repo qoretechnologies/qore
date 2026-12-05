@@ -47948,6 +47948,27 @@ static QoreValue f_dbg_attest_set_creation_hook(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Returns the state of the publication of a host attestation that is being created (qore#8257)
+/** For the creation hook (dbg_attest_set_creation_hook()): \c tagged: the lookup gives the call reference the host
+    attestation's tag (qore_get_call_reference_provenance()); \c mask: the attestation mask of the current Program;
+    \c used: qore_host_attestation_used
+*/
+static QoreValue f_dbg_attest_publication_state(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* ref = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    bool tagged = false;
+    if (QoreSandboxContext* context = qore_get_call_reference_provenance(ref)) {
+        tagged = context->attest_untrusted.load(std::memory_order_relaxed);
+        context->deref();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("tagged", tagged, xsink);
+    rv->setKeyValue("mask", static_cast<int64>(qore_program_private::get(*getProgram())->attestation_mask.load(
+        std::memory_order_acquire)), xsink);
+    rv->setKeyValue("used", qore_host_attestation_used.load(std::memory_order_acquire), xsink);
+    return rv.release();
+}
+
 //! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
 static QoreValue f_dbg_attest_mark_current_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -49047,6 +49068,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_attest_mark_library_thread_clean", f_dbg_attest_mark_library_thread_clean,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_attest_publication_state", f_dbg_attest_publication_state, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "ref");
     qns.addBuiltinVariant("dbg_attest_set_creation_hook", f_dbg_attest_set_creation_hook,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
         codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");

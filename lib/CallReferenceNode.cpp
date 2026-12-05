@@ -103,12 +103,18 @@ QoreSandboxContext* attest_unclean_origin_context() {
 
 //! returns true if the reference or closure was created on a thread whose chain origin was not clean (qore#8257)
 /** See qore_capture_call_reference_origin(); a closure by its type code (only QoreClosureBase's constructor gives
-    NT_RUNTIME_CLOSURE), a reference of an internal class by qore_get_resolved_call_reference_intern(); any other has no
-    flag
+    NT_RUNTIME_CLOSURE), a reference of an internal class by qore_get_resolved_call_reference_intern(); a binding
+    (SandboxManager::bindCall(), a capability) has the flag of the callback that it binds, so that binding a flagged
+    callback needs no registry entry while no attestation exists, and a capability registered again is returned as it
+    is; any other has no flag
 */
 static bool qore_call_reference_attest_unclean_origin(const ResolvedCallReferenceNode* ref) {
     if (ref->getType() == NT_RUNTIME_CLOSURE) {
         return static_cast<const QoreClosureBase*>(ref)->attestUncleanOrigin();
+    }
+    // a binding is never bound again (qore_bind_sandbox_call() unwraps it), so this recurses at most once
+    if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        return qore_call_reference_attest_unclean_origin(bound);
     }
     const ResolvedCallReferenceNodeIntern* intern = qore_get_resolved_call_reference_intern(ref);
     return intern && intern->attestUncleanOrigin();
@@ -443,6 +449,17 @@ bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
     return (count & QORE_CRP_ATTEST_BIT) && qore_call_reference_attest_unclean_origin(ref);
 }
 
+#ifdef DEBUG
+bool qore_call_reference_has_recorded_provenance(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_provenance_entries(call_reference_provenance_count.load(std::memory_order_relaxed))) {
+        return false;
+    }
+    auto& registry = call_reference_provenance_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mutex);
+    return registry.contexts.find(ref) != registry.contexts.end();
+}
+#endif
+
 QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
     const size_t count = call_reference_provenance_count.load(std::memory_order_acquire);
     if (!count) {
@@ -456,8 +473,9 @@ QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferen
         std::shared_lock<std::shared_mutex> lock(registry.mutex);
         auto i = registry.contexts.find(ref);
         if (i != registry.contexts.end()) {
-            // the context recorded for it gets the tag (it is the reference's own: monotonic, so concurrent lookups
-            // agree)
+            // the context recorded for it gets the tag (monotonic, so concurrent lookups agree); the context can also
+            // be the provenance of an object (qore_sandbox_owned_creation_context() returns the owner's), which then
+            // carries the tag as well, which fails closed: it only makes an attestation refuse more
             if (attest && !i->second->attest_untrusted.load(std::memory_order_relaxed)
                     && qore_call_reference_attest_unclean_origin(ref)) {
                 i->second->attest_untrusted.store(true, std::memory_order_relaxed);
@@ -789,9 +807,11 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(const QoreProgram*
 bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, const QoreProgram* pgm) const {
     assert(td == qore_get_thread_data() && pgm == runtime_get_program(td));
     // the sandbox provenance and the origin restrictions recorded for the reference, which a call applies
-    // (QoreSandboxProvenanceHelper); a reference has them from its construction on, or never; tested first, so that a
-    // call path that relies on this predicate to skip QoreSandboxProvenanceHelper (the call-reference entries of AOT
-    // code) never skips recorded provenance, also of a reference that records no creator context
+    // (QoreSandboxProvenanceHelper); a reference has a recorded context from its construction on, or never, and a
+    // reference flagged with an unclean origin gets the host attestation's tag once the first attestation exists
+    // (qore#8257); tested first, so that a call path that relies on this predicate to skip QoreSandboxProvenanceHelper
+    // (the call-reference entries of AOT code) never skips recorded provenance or the tag, also of a reference that
+    // records no creator context
     if (QoreSandboxContext* context = qore_get_call_reference_provenance(this)) {
         context->deref();
         return false;

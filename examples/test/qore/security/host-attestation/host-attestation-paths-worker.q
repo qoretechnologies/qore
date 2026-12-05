@@ -245,10 +245,6 @@ if (HAVE_DETERMINISTIC_GC) {
         h.other.other = h;
     }
     results."host-cycle-destructor" = q.get() + "," + q.get();
-} else {
-    results."restricted-cycle-destructor" = "UNTRUSTED-FRAME,UNTRUSTED-FRAME";
-    results."sandboxed-cycle-destructor" = "UNTRUSTED-FRAME,UNTRUSTED-FRAME";
-    results."host-cycle-destructor" = "OK,OK";
 }
 
 # a debugger of the host whose callback runs on the tenant's call (not in a run that must stay on the IR tier, as a
@@ -277,10 +273,6 @@ results."module-init-barrier" = call_function("dbg_module_init_barrier_call", \s
     on_exit call_function("dbg_fail_next_module_init_barrier_records", 0);
     results."module-init-barrier-unrecorded" = call_function("dbg_module_init_barrier_call", \svc()).result;
 }
-%else
-results."call-site-lost" = "BROKEN-NESTING";
-results."module-init-barrier" = "BARRIER";
-results."module-init-barrier-unrecorded" = "BARRIER";
 %endif
 
 # a child process: the host's main thread in the child
@@ -295,8 +287,6 @@ if (Option::HAVE_FORK) {
     p.write.close();
     # the child closes its end of the pipe when it exits: read to the end
     results."fork-child" = p.read.read(-1) ?? "none";
-} else {
-    results."fork-child" = "OK";
 }
 
 # sorted, as the lines are compared

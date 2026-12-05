@@ -250,6 +250,12 @@ class HostAttestationTest inherits QUnit::Test {
             "pre-u-thread-closure-bound-bound-now=TAINTED-PROVENANCE",
             "pre-u-thread-closure-bound-host-thread=TAINTED-PROVENANCE",
             "pre-u-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again-host-thread=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-host-thread=TAINTED-PROVENANCE",
             "pre-u-thread-closure-host-thread=TAINTED-PROVENANCE",
         );
 
@@ -276,29 +282,46 @@ class HostAttestationTest inherits QUnit::Test {
         #! the output of the worker of the other ways in which code reaches a host service
         /** asynchronous I/O completions, code of a tenant that runs in another Program, module initialization, a call
             site that could not be recorded, destructors of objects in cycles, a debugger's callbacks, a Program that a
-            library module creates from a tenant's code and a child process; the worker prints the values of the cases
-            that need the debug hooks of a debug build itself in a release build
+            library module creates from a tenant's code and a child process; the worker makes the checks that need a
+            debug build, deterministic GC or fork() only where they can be made: their lines are ExpectedPathsDebug,
+            ExpectedPathsCycles and ExpectedPathsFork
         */
         const ExpectedPaths = (
             "asyncio-host-timer-after-tenant=OK",
             "asyncio-io-host=OK",
             "asyncio-io-tenant=UNTRUSTED-FRAME",
-            "call-site-lost=BROKEN-NESTING",
             "debugger-callback=UNTRUSTED-FRAME",
-            "fork-child=OK",
-            "host-cycle-destructor=OK,OK",
-            "module-init-barrier-unrecorded=BARRIER",
-            "module-init-barrier=BARRIER",
             "module-init-listener=BARRIER",
             "module-program-from-tenant-code=DISALLOWED-FRAME",
-            "restricted-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
             "restricted-foreign-code-closure-replay=UNTRUSTED-FRAME",
             "restricted-foreign-code-direct=NOT-OWNER",
             "restricted-foreign-code-host-call=UNTRUSTED-FRAME",
-            "sandboxed-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
             "sandboxed-foreign-code-closure-replay=UNTRUSTED-FRAME",
             "sandboxed-foreign-code-direct=NOT-OWNER",
             "sandboxed-foreign-code-host-call=UNTRUSTED-FRAME",
+        );
+
+        #! the output of the worker's checks of the other paths that need the debug hooks of a debug build
+%ifdef QoreDebug
+        const ExpectedPathsDebug = (
+            "call-site-lost=BROKEN-NESTING",
+            "module-init-barrier-unrecorded=BARRIER",
+            "module-init-barrier=BARRIER",
+        );
+%else
+        const ExpectedPathsDebug = ();
+%endif
+
+        #! the output of the worker's checks of destructors of objects in cycles, made only with deterministic GC
+        const ExpectedPathsCycles = (
+            "host-cycle-destructor=OK,OK",
+            "restricted-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "sandboxed-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+        );
+
+        #! the output of the worker's check of a child process, made only where fork() is available
+        const ExpectedPathsFork = (
+            "fork-child=OK",
         );
 
 %ifdef QoreDebug
@@ -344,13 +367,32 @@ class HostAttestationTest inherits QUnit::Test {
     }
 
     #! the expected output of the worker for a process without restricted or sandboxed code
-    private static string expectedUnrestricted() {
-        return (map $1 + "\n", sort(ExpectedUnrestricted + ExpectedUnrestrictedDebug)).join("");
+    /** @param stage the stage of the creation of the attestation at which the worker's debug hook runs: the state of
+        the publication that it sees there (a debug build only): the lookup tags a closure made on a thread that is not
+        clean from QACS_LOOKUP_NOTED (1) on, the Program has the bit of the first attestation (index 0) from
+        QACS_MASKS_SET (2) on, and captures compute origins only after the creation
+    */
+    private static string expectedUnrestricted(int stage = 0) {
+        list<string> lines = ExpectedUnrestricted + ExpectedUnrestrictedDebug;
+%ifdef QoreDebug
+        lines += sprintf("publication-state=tagged:%y,mask:%d,used:%y", stage >= 1, stage >= 2 ? 1 : 0, False);
+%endif
+        return (map $1 + "\n", sort(lines)).join("");
     }
 
     #! the expected output of the worker of the other paths
+    /** The worker makes the checks that need a debug build, deterministic GC or fork() only where they can be made, and
+        prints nothing for them otherwise
+    */
     private static string expectedPaths(*bool no_debugger) {
-        return (map $1 + "\n", ExpectedPaths, !no_debugger || !$1.equalPartial("debugger-")).join("");
+        list<string> lines = ExpectedPaths + ExpectedPathsDebug;
+        if (HAVE_DETERMINISTIC_GC) {
+            lines += ExpectedPathsCycles;
+        }
+        if (Option::HAVE_FORK) {
+            lines += ExpectedPathsFork;
+        }
+        return (map $1 + "\n", sort(lines), !no_debugger || !$1.equalPartial("debugger-")).join("");
     }
 
     #! the environment of a run, with \a lib as a trusted module directory
@@ -385,8 +427,9 @@ class HostAttestationTest inherits QUnit::Test {
             + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
         # the other stages of the creation at which the debug hook creates the closures and references
         foreach int stage in (1, 2) {
-            assertEq(expectedUnrestricted(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
-                + worker + " ast " + stage, ExecModeHarness::NativeCheck::None), "stage " + stage);
+            assertEq(expectedUnrestricted(stage), ExecModeHarness::run(prefix + quote(qore_bin)
+                + " -b --enable-debug --exec-mode=ast " + worker + " ast " + stage, ExecModeHarness::NativeCheck::None),
+                "stage " + stage);
         }
     }
 

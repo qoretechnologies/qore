@@ -72,10 +72,19 @@ made."pre-main-ref" = \svc();
 made."pre-u-ref" = u.callFunction("t_ref");
 # a binding of a closure made on the tenant's thread, before the attestation: the binding keeps the closure's flag
 made."pre-u-thread-closure-bound" = SandboxManager::bindCall(made."pre-u-thread-closure");
+# a capability of such a closure, and the same capability registered again: neither launders the closure's flag
+made."pre-u-thread-closure-cap" = SandboxManager::createSystemPolicyCall(made."pre-u-thread-closure");
+made."pre-u-thread-closure-cap-again" = SandboxManager::createSystemPolicyCall(made."pre-u-thread-closure-cap");
 
 %ifdef QoreDebug
+# the state of the publication of the attestation at the stage of the creation given: whether the lookup gives a
+# closure that the tenant's thread made before the tag, the attestation mask of this Program, and whether captures
+# compute origins yet; each order of the steps of the publication other than its own gives another state at a stage
+*string publication_state;
 # while the attestation is created: at the stage of the creation given
 call_function("dbg_attest_set_creation_hook", stage, sub () {
+    hash<auto> state = call_function("dbg_attest_publication_state", made."pre-u-thread-closure");
+    publication_state = sprintf("tagged:%y,mask:%d,used:%y", state.tagged, state.mask, state.used);
     made."staged-u-thread-closure" = u.callFunction("t_thread", \svc_make());
     made."staged-host-thread-closure" = svc_thread(\svc_make());
     made."staged-main-closure" = svc_make();
@@ -92,6 +101,9 @@ made."post-main-closure" = svc_make();
 made."post-u-ref" = u.callFunction("t_ref");
 
 hash<string, auto> results;
+%ifdef QoreDebug
+results."publication-state" = publication_state ?? "none";
+%endif
 foreach hash<auto> i in (made.pairIterator()) {
     # the host calls each one on its main thread, on a thread of its own, and through a binding made now
     results{i.key} = i.value();

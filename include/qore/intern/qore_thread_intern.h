@@ -2031,8 +2031,8 @@ public:
     //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
     //! the attestation treat it as no context
     DLLLOCAL bool isAttestTagOnly() const {
-        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask) && !manager && !policy_manager
-            && !provenance_manager && !provenance_policy_manager
+        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask)
+            && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
             && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
             && !program_creation.carries();
     }
