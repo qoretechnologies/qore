@@ -1943,6 +1943,51 @@ DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xs
 */
 DLLLOCAL int qore_refill_standard_descriptors(ExceptionSink* xsink);
 
+//! True once a sandbox manager was given to a Program in the process (qore#8533)
+/** Set by qore_refill_standard_descriptors() when it succeeds, and by QoreProgram::setSandboxManager(QoreSandboxManager*)
+    when it sets the manager although the reopening failed; never cleared.  From then on, no socket that the library
+    creates takes a standard descriptor number (qore_move_from_standard_descriptor()).
+*/
+DLLLOCAL extern std::atomic<bool> qore_standard_descriptors_reserved;
+
+//! The part of qore_move_from_standard_descriptor() and qore_qf_private::moveFromStandardDescriptor() for a descriptor
+//! numbered 0, 1 or 2 (qore#8347, qore#8533)
+/** @param fd the descriptor, numbered 0, 1 or 2
+    @param reserved true if the descriptor is moved whenever qore_standard_descriptors_reserved is set, false if it is
+    moved only for code that the rule of the standard I/O objects restricts
+
+    @return see qore_move_from_standard_descriptor()
+*/
+DLLLOCAL int qore_move_from_standard_descriptor_intern(int fd, bool reserved);
+
+//! Moves a socket that the library has just created off the standard descriptor numbers (qore#8533)
+/** A descriptor numbered 0, 1 or 2 that was created while a standard descriptor was closed is a standard stream of the
+    process for every Program and for the programs that the process starts.  Once a sandbox was activated in the
+    process (qore_standard_descriptors_reserved), whatever thread creates it, or when the code that it is created for
+    is restricted by the rule of the standard I/O objects, such a descriptor is duplicated above 2 (close-on-exec) and
+    closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
+    thread holds on a closed standard number at that moment and closes afterwards, which leaves the number free with
+    the sandbox active; this covers the sockets that the library creates at the time they are created.  The
+    descriptors of Files use qore_qf_private::moveFromStandardDescriptor(), which applies only the second condition.
+
+    The common case costs one comparison.  POSIX only: does nothing on Windows.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (fails closed)
+*/
+DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return qore_move_from_standard_descriptor_intern(fd, true);
+#endif
+}
+
 #ifdef DEBUG
 //! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in
 //! the thread that sets them (debug builds, tests; qore#8347)
@@ -1973,6 +2018,36 @@ struct QoreDbgStandardRefillPlan {
     @return the previous plan
 */
 DLLLOCAL QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefillPlan* plan);
+
+//! What the last call of qore_refill_standard_descriptors() in the process found and did with each standard
+//! descriptor (debug builds, tests; qore#8533)
+/** Another thread can open a descriptor on a closed standard number at any time (a library reading a configuration
+    file, for example), which the reopening then leaves to it; a test checks what a standard descriptor refers to
+    afterwards only when the reopening reopened it
+*/
+struct QoreDbgStandardRefillRecord {
+    //! the states of the standard descriptors
+    enum State {
+        //! not checked (an earlier one failed)
+        Unchecked = 0,
+        //! found open (the device and inode of the file are set)
+        Open = 1,
+        //! reopened on the null device
+        Reopened = 2,
+        //! found closed, and not reopened (the reopening failed)
+        Closed = 3,
+    };
+
+    //! the state of each standard descriptor
+    State state[3] = {Unchecked, Unchecked, Unchecked};
+    //! the device of the file of a descriptor found open
+    int64 dev[3] = {0, 0, 0};
+    //! the inode of the file of a descriptor found open
+    int64 ino[3] = {0, 0, 0};
+};
+
+//! Returns the record of the last call of qore_refill_standard_descriptors() in the process (debug builds; qore#8533)
+DLLLOCAL QoreDbgStandardRefillRecord qore_dbg_last_standard_refill();
 #endif
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams

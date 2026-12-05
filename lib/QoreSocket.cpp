@@ -7632,7 +7632,8 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        fd = ::socket(domain, type, protocol);
+        // never on a standard descriptor number (qore#8533)
+        fd = qore_move_from_standard_descriptor(::socket(domain, type, protocol));
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
