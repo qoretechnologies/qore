@@ -46,7 +46,10 @@ public hashdecl ChildResult {
     Before it starts the child, the function listens on a TCP port of \c 127.0.0.1 (port 0: one of its own); the
     launcher connects to it before it runs anything and sends its PID with a random token that only this call knows
     (in its environment), so that a connection that is not the launcher's is ignored.  The wait for the PID is the
-    wait for this connection, limited by the time limit; when backquote() returns without a connection (the launcher
+    wait for this connection, limited by the time limit; the line of each accepted connection is waited for at most
+    LineLimit, so that a connection that sends nothing is closed and does not hold the launcher's behind it.  A PID
+    that must not be killed with its process group (check_child_pid(): 0, 1, or the PID or process group of the
+    caller) is an error, and nothing is killed; when backquote() returns without a connection (the launcher
     could not be started), its thread connects and says so, so that the wait ends at once.  There are no retries and
     no sleeps: each wait ends at an event or at the time limit.
 
@@ -81,14 +84,17 @@ public hashdecl ChildResult {
     @param timeout_ms the time limit of the child process, from the call (it includes the start of the launcher);
     must be positive; each wait after the child is killed or given up, and the join of the thread, has its own
     limit (CleanupTimeout)
+    @param hooks hooks for the tests of the helper itself (see ChildTestHooks); not used otherwise
 
     @return the output of the process, whether it ended within the time limit, and the exit status of the command
 
-    @throw DATAFRAME-TEST-CHILD-ERROR the time limit is not positive; the launcher did not send its PID within the
+    @throw DATAFRAME-TEST-CHILD-ERROR the time limit is not positive; the launcher sent a PID that must not be killed
+    (check_child_pid(); nothing is killed then); the launcher did not send its PID within the
     time limit, or ended without sending it; the process did not end after it was killed; or the thread of the
     process did not end
 */
-public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout timeout_ms) {
+public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout timeout_ms,
+        *hash<ChildTestHooks> hooks) {
     if (timeout_ms <= 0) {
         throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the time limit must be positive; got %y", timeout_ms);
     }
@@ -100,13 +106,17 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     listener.listen();
     on_exit listener.close();
     int port = listener.getPort();
+    if (hooks.listening) {
+        hooks.listening(port);
+    }
+    int line_limit_ms = hooks.line_limit_ms ?? LineLimit;
 
     # the script is passed to the shell of the launcher in the environment, so that it is not quoted for system()
     string script = "unset " + LauncherEnv.values().join(" ") + " && " + (setup ? setup + " && " : "") + "exec "
         + cmd;
     string shell_cmd = LauncherEnv.SCRIPT + "=" + quote_shell(script) + " " + LauncherEnv.PORT + "=" + port + " "
         + LauncherEnv.TOKEN + "=" + token + " " + LauncherEnv.TIMEOUT + "=" + CleanupTimeout + " exec "
-        + quote_shell(TestInterpreter::qore_interpreter()) + " -e " + quote_shell(Launcher);
+        + quote_shell(TestInterpreter::qore_interpreter()) + " -e " + quote_shell(hooks.launcher ?? Launcher);
 
     Queue result();
     Counter running(1);
@@ -141,6 +151,8 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     # True if the wait for the PID ended at the time limit (the clock is not compared with the deadline: a wait with a
     # limit in whole milliseconds can end just before it)
     bool timed_out;
+    # the error of a launcher's connection whose PID line has the token but a PID that must not be killed
+    *string protocol_error;
     try {
         # the PID, or the end of backquote() without a launcher
         while (!pid) {
@@ -151,25 +163,39 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
             }
             *string line;
             string buf = "";
+            # the launcher sends its line as soon as it has connected: a connection that sends nothing does not hold
+            # the wait for the others for longer than the limit of a line
+            date line_deadline = now_us() + milliseconds(line_limit_ms);
+            bool line_limit_first = line_deadline < deadline;
             try {
-                line = read_line(s, \buf, deadline);
+                line = read_line(s, \buf, line_limit_first ? line_deadline : deadline);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "SOCKET-TIMEOUT") {
                     rethrow;
                 }
-                # the line did not arrive within the time limit: the PID is not known; the launcher, if this is its
-                # connection, kills its group when the connection is closed
+                # the launcher, if this is its connection, kills its group when the connection is closed
                 s.close();
+                if (line_limit_first) {
+                    continue;
+                }
+                # the line did not arrive within the time limit: the PID is not known
                 timed_out = True;
                 break;
             }
-            if (*list<*string> m = (line =~ x/^(\S+) (pid=([0-9]+)|end)$/)) {
+            if (*list<*string> m = (line =~ x/^(\S+) (pid=([0-9]{1,10})|end)$/)) {
                 if (m[0] == token) {
                     if (m[1] == "end") {
                         s.close();
                         break;
                     }
-                    pid = m[2].toInt();
+                    int p = m[2].toInt();
+                    protocol_error = check_child_pid(p);
+                    if (protocol_error) {
+                        # nothing is killed; the launcher, if it runs, kills its group when the connection is closed
+                        s.close();
+                        break;
+                    }
+                    pid = p;
                     conn = s;
                     conn_buf = buf;
                     continue;
@@ -218,8 +244,8 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                 }
             }
         } else {
-            # no PID: nothing is killed by PID; a launcher that connects later is refused, and one that connected but
-            # was not accepted sees its connection reset, and kills its group
+            # no PID (or one that must not be killed): nothing is killed by PID; a launcher that connects later is
+            # refused, and one that connected but was not accepted sees its connection reset, and kills its group
             listener.close();
             try {
                 res = result.get(CleanupTimeout);
@@ -228,9 +254,11 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                     rethrow;
                 }
             }
-            string desc = timed_out
-                ? sprintf("the launcher of the child process did not send its PID within %d ms", timeout_ms)
-                : "the child process ended before its launcher sent its PID";
+            string desc = protocol_error
+                ? protocol_error
+                : (timed_out
+                    ? sprintf("the launcher of the child process did not send its PID within %d ms", timeout_ms)
+                    : "the child process ended before its launcher sent its PID");
             if (res.typeCode() == NT_STRING) {
                 desc += sprintf("; output: %y", res);
             }
@@ -285,6 +313,67 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     limit guards against a process out of reach, such as one that made a session of its own and holds the output
 */
 const CleanupTimeout = 60000;
+
+#! the hooks of run_bounded_child() for the tests of the helper itself
+public hashdecl ChildTestHooks {
+    #! the code of the launcher instead of Launcher, ex: one that sends a PID line of its own
+    *string launcher;
+    #! called with the port of the listening socket before the child process is started
+    *code listening;
+    #! the limit of the wait for the line of an accepted connection instead of LineLimit, in milliseconds
+    *int line_limit_ms;
+}
+
+#! the limit in milliseconds of the wait for the line of an accepted connection (within the time limit of the call)
+/** The launcher sends its PID line as soon as it has connected, so this only limits the wait for a connection that is
+    not the launcher's and sends nothing, which then does not hold the launcher's connection behind it for long.
+*/
+public const LineLimit = 5000;
+
+#! returns an error message if a PID that a launcher sent must not be killed with its process group, else nothing
+/** The launcher is a child process that leads a new process group, so its PID is greater than 1 and is neither the
+    PID nor the process group of the calling process; kill() with the negative of 0 or 1, or of the caller's group,
+    would kill the caller's group or every process of the user.
+
+    @param pid the PID that the launcher sent
+*/
+public *string sub check_child_pid(int pid) {
+    if (pid <= 1 || pid > 0x7fffffff) {
+        return sprintf("the launcher of the child process sent an invalid PID: %d", pid);
+    }
+    if (pid == getpid()) {
+        return sprintf("the launcher of the child process sent the PID of the calling process: %d", pid);
+    }
+    if (pid == get_own_pgrp()) {
+        return sprintf("the launcher of the child process sent the process group of the calling process: %d", pid);
+    }
+}
+
+#! returns the process group of the calling process
+/** %Qore has no getpgrp(): on Linux, it is read from \c /proc/self/stat (the field after the state, which follows the
+    command name in parentheses); elsewhere, it is taken from \c ps.
+
+    @throw DATAFRAME-TEST-CHILD-ERROR the process group cannot be determined
+*/
+public int sub get_own_pgrp() {
+    if (is_file("/proc/self/stat")) {
+        string stat = ReadOnlyFile::readTextFile("/proc/self/stat");
+        int end = stat.rfind(")");
+        if (end >= 0) {
+            # state ppid pgrp ...
+            list<string> fields = trim(stat.substr(end + 1)).split(" ");
+            if (fields.size() > 2 && fields[2] =~ /^[0-9]+$/) {
+                return fields[2].toInt();
+            }
+        }
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("cannot read the process group from /proc/self/stat: %y", stat);
+    }
+    string out = trim(backquote("ps -o pgid= -p " + getpid()));
+    if (out !~ /^[0-9]+$/) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("cannot read the process group from ps: %y", out);
+    }
+    return out.toInt();
+}
 
 #! the environment variables that pass the script, the port and token of the caller and the time limit to the
 #! launcher

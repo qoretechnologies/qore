@@ -37,6 +37,8 @@ class DataFrameTestChildTest inherits QUnit::Test {
         addTestCase("the child dies with its parent", \parentDeathTest());
         addTestCase("a time limit that is not positive", \badTimeoutTest());
         addTestCase("lines that arrive in one read", \readLineTest());
+        addTestCase("a PID that must not be killed", \invalidPidTest());
+        addTestCase("a connection that sends nothing", \silentConnectionTest());
         set_return_value(main());
     }
 
@@ -238,6 +240,61 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
         assertEq("token pid=12", read_line(s, \buf, deadline));
         assertEq("token rc=3", read_line(s, \buf, deadline), "the second line is not lost");
         assertEq(NOTHING, read_line(s, \buf, deadline), "the end of the connection");
+    }
+
+    #! a launcher that sends a PID whose process group must not be killed (0, 1, the PID or the process group of the
+    #! caller): the call raises an error and kills nothing
+    /** The launcher is replaced (ChildTestHooks::launcher) by one that sends the PID line with the token and then
+        waits for its connection to end, and prints that it was not killed; a kill of the group of 0 or of the caller
+        would end this test process, and one of -1 every process of the user.
+    */
+    invalidPidTest() {
+        list<int> pids = (0, 1, getpid(), get_own_pgrp());
+        foreach int pid in (pids) {
+            string launcher = sprintf("%%modern
+Socket s();
+s.connect(\"127.0.0.1:\" + ENV.DATAFRAME_TEST_CHILD_PORT, 60s);
+s.send(ENV.DATAFRAME_TEST_CHILD_TOKEN + \" pid=%d\\n\");
+try {
+    s.recv(1);
+} catch (hash<ExceptionInfo> ex) {
+}
+printf(\"the launcher was not killed\\n\");
+", pid);
+            *hash<ExceptionInfo> error;
+            try {
+                run_bounded_child("", "true", WaitLimit, <ChildTestHooks>{"launcher": launcher});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq("DATAFRAME-TEST-CHILD-ERROR", error.err, sprintf("PID %d is an error", pid));
+            assertRegex(sprintf("^the launcher of the child process sent .*: %d; output: \"the launcher was not "
+                "killed\\\\n\"$", pid), error.desc ?? "", sprintf("PID %d: the launcher is not killed", pid));
+            assertTrue(exists check_child_pid(pid), sprintf("PID %d is refused", pid));
+        }
+        assertEq(NOTHING, check_child_pid(0x7ffffffe), "a PID of another process is accepted");
+    }
+
+    #! a connection that sends nothing is closed after the limit of a line, and the launcher's connection behind it
+    #! is read then
+    /** The connection is made before the child process is started (ChildTestHooks::listening), so it is accepted
+        first; with the limit of a line of 1 s, the call ends well within its time limit, which a wait for the line of
+        the connection until the time limit would exceed.
+    */
+    silentConnectionTest() {
+        Socket silent();
+        on_exit silent.close();
+        hash<ChildResult> res = run_bounded_child("", "echo ok", 30s, <ChildTestHooks>{
+            "listening": sub (int port) {
+                silent.connect("127.0.0.1:" + port, WaitLimit);
+            },
+            "line_limit_ms": 1000,
+        });
+        assertTrue(res.done, "the command ends within the time limit");
+        assertEq("ok\n", res.output);
+        assertEq(0, res.rc);
+        # the helper closed the connection that sent nothing
+        assertThrows("SOCKET-CLOSED", \silent.recv(), (1, WaitLimit));
     }
 
     #! returns the output of the parent, or a note that it is not available within the limit
