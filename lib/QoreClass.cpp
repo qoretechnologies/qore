@@ -9247,6 +9247,9 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
         // references are released by the caller afterwards (qore#8504); does not throw
         for (BCNode* n : *scl) {
             n->holdUnreferencedClass(cls);
+            // the node of a builtin class names a class of its list (linkBaseClass()): the rebuild adds the classes
+            // in the order of the nodes, and so keeps the class of each ID that the replaced list kept
+            assert(!sys || !n->sclass || referencesAncestor(*n->sclass->priv));
         }
     } catch (...) {
         try {
@@ -9355,9 +9358,13 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
     // - the node of a builtin class names the class that the list has with the ID instead: the members, the abstract
     //   methods and the registry of data of a builtin class are taken from the classes of its nodes
     //   (BCNode::initializeMembers(), mergeAbstract(), finalizeBuiltinData()), which must be those of its list
-    // - the node of a user class (the AOT loader adds the base classes of user classes here) keeps naming its class,
-    //   which the AOT image of the class names by its path, and references it, as the node of a parsed class does
-    //   (BCNode::holdUnreferencedClass())
+    // - the node of a user class (the AOT loader adds the base classes of user classes here) keeps naming its class
+    //   and references it, as the node of a parsed class does (BCNode::holdUnreferencedClass()): the signature of a
+    //   class is made from the names of the classes of its nodes (do_sig()), and the AOT loader has it made again for
+    //   each class with base classes (has_sig_changes), so a node repointed to the copy (or to the class) of another
+    //   name would give the loaded class another signature than the same class has when parsed, and the classes would
+    //   not be compatible across Programs; the batch order of the AOT loader (getBatchClassOrder()) and
+    //   rebuildBaseClassSmlOf() read the classes of the nodes too
     // does not throw
     if (node && !rc) {
         if (!refs && sys) {
@@ -9384,7 +9391,8 @@ bool qore_class_private::referencesAncestor(const qore_class_private& p) const {
     }
     // the list has one entry for each class ID; it is searched from its end, where a base class is, after its own
     // ancestors, so that the check of a class of a deep hierarchy does not take time that grows with its depth
-    // (issue #6106)
+    // (issue #6106); it is scanned, not looked up in the index of the list by ID (BCSMList::useIndex()), which is not
+    // safe for the readers that hold no lock (BCNode::initialize()); the scan finds the only entry of the ID
     BCSMList::View v = scl->sml.view();
     for (auto i = v.rbegin(), e = v.rend(); i != e; ++i) {
         if (i->first->getID() == p.classID) {

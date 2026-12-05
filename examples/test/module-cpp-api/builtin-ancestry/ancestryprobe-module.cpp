@@ -5199,18 +5199,23 @@ void link_and_record(QoreClass* x, const QoreClass* parent, const std::string& p
     rv->setKeyValue(prefix + "_referenced", ref_count(parent) > refs, xsink);
 }
 
-//! AncestryProbe::linkImportCopy(Program target, code import, code release, bool copy_first, bool diamond): a builtin
-//! class that inherits a class and its import copy, which share a class ID (qore#8504)
+//! AncestryProbe::linkImportCopy(Program target, code import, code release, bool copy_first, bool diamond,
+//! bool user_x): a class that inherits a class and its import copy, which share a class ID (qore#8504)
 /** \c B inherits the open \c A and is imported into \a target by \a import, called with the path of \c B (as
     <tt>p.importClass(path, "LinkB")</tt>) and, if \a diamond, the path of \c C (below): the copy is registered with
-    \c A, as \c B is.  The builtin class \c X then
-    inherits the copy \c LinkB and either \c B itself or, if \a diamond, \c C, a subclass of \c B; \c X gets the copy
-    first if \a copy_first.  Its list of ancestors has one entry for the class ID of \c B and of the copy: the class
-    of the ID added first.  Returns, with the prefixes \c orig (\c B or \c C) and \c copy, whether \c X is registered
-    with each, whether its list has it, and whether \c X took a reference to it.  Then \a release is called, to
-    release \a target and with it the copy unless \c X references it, and \c A is completed, which builds the lists
-    of ancestors of \c B, \c C and \c X again from their base classes.  A class that inherits \c B and the copy directly is refused when it is initialized,
-    with a parse error in the Program of the caller (it inherits one class twice).  Returns nothing in a release build
+    \c A, as \c B is.  The class \c X then inherits the copy \c LinkB and either \c B itself or, if \a diamond,
+    \c C, a subclass of \c B; \c X gets the copy first if \a copy_first.  \c X is a builtin class, or, if \a user_x,
+    a class that is not builtin (<tt>QoreClass(name, path, QDOM_DEFAULT)</tt>, as the AOT loader creates the classes
+    of a module), which takes its base classes through the same QoreClass::addBaseClass().  Its list of ancestors has
+    one entry for the class ID of \c B and of the copy: the class of the ID added first.  Returns, with the prefixes
+    \c orig (\c B or \c C) and \c copy, whether \c X is registered with each, whether its list has it, and whether
+    \c X took a reference to it.  Then \a release is called, to release \a target and with it the copy unless \c X
+    references it, and \c A is completed, which builds the lists of ancestors of \c B, \c C and \c X again from
+    their base classes; then \c node0 and \c node1 give the class that each base class node of \c X names:
+    \c "orig", \c "copy", \c "b" (\c B, if \a diamond) or \c "other".  A builtin \c X is initialized before the
+    release, a user \c X only when it is registered after \c A is complete (QoreClass::initializeBuiltin() is for
+    builtin classes).  A class that inherits \c B and the copy directly is refused when it is initialized, with a
+    parse error in the Program of the caller (it inherits one class twice).  Returns nothing in a release build
 */
 QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     class_ref_count_t ref_count = reinterpret_cast<class_ref_count_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_ref_count"));
@@ -5226,6 +5231,7 @@ QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, Exception
     HARD_QORE_VALUE_PARAM(release_cb, const ResolvedCallReferenceNode, args, 2);
     bool copy_first = HARD_QORE_VALUE_BOOL(args, 3);
     bool diamond = HARD_QORE_VALUE_BOOL(args, 4);
+    bool user_x = HARD_QORE_VALUE_BOOL(args, 5);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     Scenario s(getProgram()->getRootNS()->findCreateNamespacePath("AncestryProbeLinkCopy"));
     QoreClass* early = s.create("Early");
@@ -5244,6 +5250,7 @@ QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, Exception
         s.add(orig);
     }
     QoreClass* x = nullptr;
+    const QoreClass* copy = nullptr;
     {
         // the Program is released before the callback that releases its object
         ReferenceHolder<QoreProgram> tgt(target, xsink);
@@ -5251,11 +5258,17 @@ QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, Exception
         cb_args->push(new QoreStringNode(s.path(b)), xsink);
         cb_args->push(diamond ? QoreValue(new QoreStringNode(s.path(orig))) : QoreValue(), xsink);
         ValueHolder v(import_cb->invoke(*cb_args, xsink), xsink);
-        const QoreClass* copy = *xsink ? nullptr : target->findClass("LinkB", xsink);
+        copy = *xsink ? nullptr : target->findClass("LinkB", xsink);
         if (copy) {
             rv->setKeyValue("copy_same_id", copy->getID() == b->getID(), xsink);
             rv->setKeyValue("copy_linked_a", is_linked(copy, a), xsink);
-            x = s.create("X");
+            if (user_x) {
+                // as the AOT loader creates a class (QoreAOTBinaryDeserializer): not a builtin class
+                std::string name = "UserX" + std::to_string(b->getID());
+                x = new QoreClass(name.c_str(), ("AncestryProbeLinkCopy::" + name).c_str(), QDOM_DEFAULT);
+            } else {
+                x = s.create("X");
+            }
             if (copy_first) {
                 link_and_record(x, copy, "copy", ref_count, is_linked, *rv, xsink);
                 link_and_record(x, orig, "orig", ref_count, is_linked, *rv, xsink);
@@ -5263,8 +5276,10 @@ QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, Exception
                 link_and_record(x, orig, "orig", ref_count, is_linked, *rv, xsink);
                 link_and_record(x, copy, "copy", ref_count, is_linked, *rv, xsink);
             }
-            x->initializeBuiltin();
-            s.add(x);
+            if (!user_x) {
+                x->initializeBuiltin();
+                s.add(x);
+            }
         } else if (!*xsink) {
             xsink->raiseException("ANCESTRY-PROBE-ERROR", "class 'LinkB' not found in the target Program");
         }
@@ -5275,6 +5290,22 @@ QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, Exception
     // A is completed also after an exception
     a->initializeBuiltin();
     s.add(a);
+    // the classes that the base class nodes of X name after the completion of A, which built the list of X again
+    // from them; the copy is only compared, as it is released unless X references it
+    if (x && !*xsink) {
+        int n = 0;
+        QoreParentClassIterator i(*x);
+        while (i.next()) {
+            const QoreClass* pc = &i.getParentClass();
+            const char* role = pc == orig ? "orig" : (pc == copy ? "copy" : (pc == b ? "b" : "other"));
+            rv->setKeyValue("node" + std::to_string(n++), new QoreStringNode(role), xsink);
+        }
+        rv->setKeyValue("nodes", n, xsink);
+    }
+    if (user_x && x) {
+        // registered, and so initialized, only now, also after an exception
+        s.add(x);
+    }
     if (*xsink) {
         return QoreValue();
     }
@@ -6142,9 +6173,10 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("linkCircular", f_link_circular, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("linkImportCopy", f_link_import_copy, QCF_NO_FLAGS, QDOM_DEFAULT,
-        autoHashOrNothingTypeInfo, 5, objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo,
+        autoHashOrNothingTypeInfo, 6, objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo,
         QORE_PARAM_NO_ARG, "import", codeTypeInfo, QORE_PARAM_NO_ARG, "release", boolTypeInfo,
-        QORE_PARAM_NO_ARG, "copy_first", boolTypeInfo, QORE_PARAM_NO_ARG, "diamond");
+        QORE_PARAM_NO_ARG, "copy_first", boolTypeInfo, QORE_PARAM_NO_ARG, "diamond", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "user_x");
     module_ns->addBuiltinVariant("parentReleasedCompleted", f_parent_released_completed, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo);
     module_ns->addBuiltinVariant("abstractPublishWait", f_abstract_publish_wait, QCF_NO_FLAGS, QDOM_DEFAULT,

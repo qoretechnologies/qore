@@ -3454,7 +3454,10 @@ public:
     //! the node references its class (see holdUnreferencedClass()), released with the node (qore#8504); not a
     //! bit-field: it is set by the thread that completes a parent class under the lock of the registry of ancestries
     //! (qore_class_private::rebuildAncestors()) while other threads read the other fields of the node, and by the
-    //! thread that initializes the class, which can then be registered already
+    //! thread that initializes the class, which can then be registered already.  The copy constructor reads it
+    //! without that lock: it can change only while the ancestry of the copied class is not final, and a copy of such
+    //! a class is always built again by qore_class_private::relinkCopiedAncestry(), whose rebuildAncestors() takes the
+    //! reference for the nodes of the copy that need it
     std::atomic<bool> held_ref{false};
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
@@ -3497,8 +3500,12 @@ public:
         through another parent class, has only one of them in its list, and the node of the other one would name a
         class that can be released first (its Program deleted), and that the list of ancestors of the class, built
         again from its nodes (qore_class_private::rebuildAncestors()), walks afterwards.  The node of a user class keeps
-        naming its class: the AOT image of a class names its base classes by the paths of the classes of its nodes
-        (the node of a builtin class names the class of its list instead; see qore_class_private::linkBaseClass())
+        naming its class: the signature of the class is made from the names of the classes of its nodes (do_sig(),
+        made again by the AOT loader for each class with base classes), so a node repointed to a class of another
+        name would make the signature of a class loaded from an AOT image differ from the one of the same class
+        parsed, and the classes incompatible across Programs; the batch order of the AOT loader and
+        QoreAOTBinaryDeserializer::rebuildBaseClassSmlOf() read the classes of the nodes too (the node of a builtin class
+        names the class of its list instead; see qore_class_private::linkBaseClass())
     */
     DLLLOCAL void holdUnreferencedClass(const QoreClass* cls);
 

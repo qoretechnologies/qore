@@ -1134,50 +1134,75 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
 
     #! X inherits B, or C, a subclass of B, and the import copy of B, which has the class ID of B: X is registered
     #! only with the classes that its list of ancestors has, and the Program of the copy can be released before A is
-    #! complete (qore#8504)
+    #! complete; X is a builtin class or a class that is not builtin, as the AOT loader creates (qore#8504)
     linkImportCopyTest() {
-        foreach bool diamond in ((False, True)) {
-            foreach bool copy_first in ((False, True)) {
-                string label = sprintf("%s, %s", diamond ? "C" : "B", copy_first ? "copy first" : "original first");
-                # the probe is called in a Program of its own, whose parse error is raised by its next parse
-                Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
-                p.loadModule("ancestryprobe");
-                p.parse("*hash<auto> sub link_import_copy(bool copy_first, bool diamond) {
-    Program t(PO_NEW_STYLE);
-    return AncestryProbe::linkImportCopy(t, sub (string path, *string cpath) { t.importClass(path, \"LinkB\"); },
-        sub () { delete t; }, copy_first, diamond);
-}", "link-import-copy");
-                *hash<auto> h = p.callFunction("link_import_copy", copy_first, diamond);
-                if (!h) {
-                    testSkip("the libqore debug functions are only available in debug builds");
-                }
-                assertTrue(h.copy_same_id, label);
-                assertTrue(h.copy_linked_a, label);
-                # the list of ancestors of X keeps the class of the ID of B that is added first: X is registered with
-                # C, and with B or the copy, whichever its list keeps; before qore#8504 was fixed, X was registered
-                # with the other one too, which nothing referenced, and the release of the copy then failed an
-                # assertion of a debug build (qore_class_private::dropAncestryLinks())
-                bool orig_kept = diamond || !copy_first;
-                assertEq(orig_kept, h.orig_kept, label);
-                assertEq(orig_kept, h.orig_linked, label);
-                assertEq(copy_first, h.copy_kept, label);
-                assertEq(copy_first, h.copy_linked, label);
-                # X references only the classes that its list keeps: the node of the other one names the class that
-                # the list keeps for its ID
-                assertEq(orig_kept, h.orig_referenced, label);
-                assertEq(copy_first, h.copy_referenced, label);
-                if (diamond) {
-                    assertEq("", h.x_instantiate_error, label);
-                    assertTrue(h.x_has_b, label);
-                    assertTrue(h.x_has_early, label);
-                    p.parse("sub link_after() {}", "after");
-                } else {
-                    # a class cannot inherit one class twice: B and its copy are one class, and the initialization of X
-                    # raises a parse error in the Program that builds it (a module that does it fails to load)
-                    assertThrows("PARSE-EXCEPTION", "cannot inherit '[^']+' more than once",
-                        sub () { p.parse("sub link_after() {}", "after"); }, NOTHING, label);
+        foreach bool user_x in ((False, True)) {
+            foreach bool diamond in ((False, True)) {
+                foreach bool copy_first in ((False, True)) {
+                    linkImportCopyCase(user_x, diamond, copy_first);
                 }
             }
+        }
+    }
+
+    linkImportCopyCase(bool user_x, bool diamond, bool copy_first) {
+        string label = sprintf("%s X, %s, %s", user_x ? "user" : "builtin", diamond ? "C" : "B",
+            copy_first ? "copy first" : "original first");
+        # the probe is called in a Program of its own, whose parse error is raised by its next parse
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.loadModule("ancestryprobe");
+        p.parse("*hash<auto> sub link_import_copy(bool copy_first, bool diamond, bool user_x) {
+    Program t(PO_NEW_STYLE);
+    return AncestryProbe::linkImportCopy(t, sub (string path, *string cpath) { t.importClass(path, \"LinkB\"); },
+        sub () { delete t; }, copy_first, diamond, user_x);
+}", "link-import-copy");
+        *hash<auto> h = p.callFunction("link_import_copy", copy_first, diamond, user_x);
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        assertTrue(h.copy_same_id, label);
+        assertTrue(h.copy_linked_a, label);
+        # the list of ancestors of X keeps the class of the ID of B that is added first: X is registered with C, and
+        # with B or the copy, whichever its list keeps; before qore#8504 was fixed, X was registered with the other one
+        # too, which nothing referenced, and the release of the copy then failed an assertion of a debug build
+        # (qore_class_private::dropAncestryLinks())
+        bool orig_kept = diamond || !copy_first;
+        assertEq(orig_kept, h.orig_kept, label);
+        assertEq(orig_kept, h.orig_linked, label);
+        assertEq(copy_first, h.copy_kept, label);
+        assertEq(copy_first, h.copy_linked, label);
+        assertEq(2, h.nodes, label);
+        list<string> added = copy_first ? ("copy", "orig") : ("orig", "copy");
+        if (user_x) {
+            # the node of a class that the list does not keep keeps naming its class, which X references, so that the
+            # class outlives the Program of the copy, which is released before A is complete and the list of X is
+            # built again from its nodes
+            assertTrue(h.orig_referenced, label);
+            assertTrue(h.copy_referenced, label);
+            assertEq(added, (h.node0, h.node1), label);
+        } else {
+            # X references only the classes that its list keeps: the node of the other one names the class that the
+            # list keeps for its ID (B, which C inherits, for the copy if C is added first)
+            assertEq(orig_kept, h.orig_referenced, label);
+            assertEq(copy_first, h.copy_referenced, label);
+            list<string> named;
+            if (diamond) {
+                named = copy_first ? added : ("orig", "b");
+            } else {
+                named = copy_first ? ("copy", "copy") : ("orig", "orig");
+            }
+            assertEq(named, (h.node0, h.node1), label);
+        }
+        if (diamond) {
+            assertEq("", h.x_instantiate_error, label);
+            assertTrue(h.x_has_b, label);
+            assertTrue(h.x_has_early, label);
+            p.parse("sub link_after() {}", "after");
+        } else {
+            # a class cannot inherit one class twice: B and its copy are one class, and the initialization of X raises
+            # a parse error in the Program that builds it (a module that does it fails to load)
+            assertThrows("PARSE-EXCEPTION", "cannot inherit '[^']+' more than once",
+                sub () { p.parse("sub link_after() {}", "after"); }, NOTHING, label);
         }
     }
 
@@ -1216,7 +1241,7 @@ Program sub make_child() {
             pgms += c;
             keep += c.callFunction(\"make\");
         }
-    }, sub () { delete t; }, False, True);
+    }, sub () { delete t; }, False, True, False);
 }
 int sub release_kept() { int rv = keep.size(); remove keep; remove pgms; return rv; }", "link-user-copies");
         *hash<auto> h = p.callFunction("link_user_copies");
