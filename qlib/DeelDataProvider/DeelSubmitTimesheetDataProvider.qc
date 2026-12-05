@@ -39,7 +39,7 @@ public class DeelSubmitTimesheetRequestDataType inherits HashDataType {
             },
             "date_submitted": {
                 "type": StringType,
-                "display_name": "Date Submitted",
+                "display_name": "Date submitted",
                 "short_desc": "The timesheet date",
                 "desc": "The date for this timesheet entry (YYYY-MM-DD format)",
                 "required": True,
@@ -47,7 +47,7 @@ public class DeelSubmitTimesheetRequestDataType inherits HashDataType {
             },
             "quantity": {
                 "type": NumberType,
-                "display_name": "Hours (Quantity)",
+                "display_name": "Hours (quantity)",
                 "short_desc": "The number of hours worked",
                 "desc": "The number of hours worked for this timesheet entry",
                 "required": True,

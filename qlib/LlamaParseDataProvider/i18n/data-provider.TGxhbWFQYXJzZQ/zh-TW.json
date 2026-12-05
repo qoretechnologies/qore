@@ -392,7 +392,7 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
+          "source": "Cost effective",
           "message": "高性價比"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
@@ -404,7 +404,7 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
+          "source": "Tier version",
           "message": "層級版本"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
@@ -416,7 +416,7 @@
           "message": "要執行所選層級的哪一個日期版本。`latest` 會追隨最新版本；日期版本則會固定行為。**列出解析版本** 會回報每個層級目前接受的版本，其中任何一個都可以填在這裡——所提供的值來自已固定的 API 描述。"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -440,7 +440,7 @@
           "message": "附加到這個工作的任意鍵/值標籤。取得工作時會一併返回。無法用於搜尋。項目數量以及鍵與值的長度都有上限；過大的中繼資料會被拒絕。"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "已儲存的 Webhook 設定"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "以逗號分隔的特定頁面清單，使用1為基底的索引。支援單一頁面與範圍。範例：'1,3,5'（第1、3、5頁）、'1-5'（第1至第5頁，含），'1,3,5-8,10'（第1、3、5-8、10頁）。頁面會自動排序並去重複。重複頁面會導致錯誤"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
+          "source": "Bypass cache",
           "message": "略過快取"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "每頁額外逾時時間（秒），最大 300（5 分鐘）。總逾時時間 = 基礎時間 +（此值 × 頁數）"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP Proxy"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "要作業的組織。未設定時會使用 API 金鑰所屬的組織。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "納入在此時間戳記當時或之後建立的項目（含當時）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "返回一個解析工作。單就其本身而言只有工作的狀態；解析後的內容會在 `expand` 要求時一併返回。\n\n整份文件請要求 `markdown` 或 `text`，逐頁內容請要求 `items`，若要取得下載網址而非內容本身，請要求 `..._content_metadata` 值——當結果太大而放不進回應時就該這麼做。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "解析工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "要納入回應的輸出格式。未指定時，工作只會帶著狀態返回，不含解析後的內容。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
+          "source": "Structured items",
           "message": "結構化項目"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
@@ -2396,7 +2396,7 @@
           "message": "表單"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
+          "source": "Job metadata",
           "message": "工作中繼資料"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
@@ -2404,43 +2404,43 @@
           "message": "用量"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
+          "source": "Plain text download URL",
           "message": "純文字下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
+          "source": "Markdown download URL",
           "message": "Markdown 下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
+          "source": "Structured items download URL",
           "message": "結構化項目下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
+          "source": "Metadata download URL",
           "message": "中繼資料下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
+          "source": "Forms download URL",
           "message": "表單下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
+          "source": "Raw words download URL",
           "message": "原始字詞下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
+          "source": "Spreadsheet download URL",
           "message": "試算表下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
+          "source": "Output PDF download URL",
           "message": "輸出 PDF 下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
+          "source": "Images download URL",
           "message": "影像下載網址"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
+          "source": "Image filenames",
           "message": "影像檔名"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "取消待處理或執行中的解析工作。已完成、已失敗或已取消的工作無法再次取消。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "解析工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "ID（遞增）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
+          "source": "Newest first",
           "message": "最新在前"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
@@ -2792,7 +2792,7 @@
           "message": "要下載的檔案"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
+          "source": "Expires in",
           "message": "有效期限"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "要從中擷取的檔案或已完成的解析工作。檔案 ID 以 `dfl-` 開頭，解析工作 ID 以 `pjb-` 開頭。"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "使用 'latest' 以取得所選層級的最新版本，或使用日期字串（YYYY-MM-DD 格式）以鎖定該日期或之前最近的版本。作業回應始終報告作業執行時解析的具體版本，該版本在作業建立時即已固定；儲存的設定會保留所提供的值。"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "已儲存的 Webhook 設定"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -3500,11 +3500,11 @@
           "message": "要額外納入的欄位：configuration、extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
+          "source": "Configuration used",
           "message": "所使用的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
+          "source": "Per-field metadata",
           "message": "各欄位的中繼資料"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
@@ -3532,7 +3532,7 @@
           "message": "要作業的組織。未設定時會使用 API 金鑰所屬的組織。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "依設定 ID 篩選"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "納入在此時間戳記當時或之後建立的項目（含當時）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "返回一個擷取工作，完成後也會包含它產生的結構化資料。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "擷取工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "取消待處理或執行中的擷取工作。處於終止狀態的工作無法取消。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "擷取工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "刪除擷取工作以及它擷取出的資料。它所處理的文件不會被刪除。"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "擷取工作"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "以自然語言描述要擷取的資料結構"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
+          "source": "Example document",
           "message": "範例文件"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "要分類的檔案或已完成的解析工作。檔案 ID 以 `dfl-` 開頭，解析工作 ID 以 `pjb-` 開頭。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "規則符合時指派的文件類型"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "已儲存的 Webhook 設定"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "接收 webhook POST 通知的 URL"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "冪等鍵"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "要作業的組織。未設定時會使用 API 金鑰所屬的組織。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "依設定 ID 篩選"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "納入在此時間戳記當時或之後建立的項目（含當時）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "返回一個分類工作，完成後也會包含相符的文件類型、信心分數與判斷理由。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "分類工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "取消待處理或執行中的分類工作。處於終止狀態的工作無法取消。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "分類工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "檔案 ID 或解析工作 ID"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "已儲存的設定"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "每區段的最小頁數。較短的區段會合併至相鄰區段；設為 1 則停用合併。"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "冪等鍵"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "以專案為範圍的冪等鍵。重複使用同一個鍵會返回原本的工作；新的請求內容會被忽略。"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "已儲存的 Webhook 設定"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4676,7 +4676,7 @@
           "message": "上一次回應的 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "納入在此時間戳記當時或之後建立的項目（含當時）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "返回一個分割工作，完成後也會包含它辨識出的子文件。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "分割工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "取消待處理或處理中的分割工作。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "分割工作"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "刪除分割工作以及它辨識出的各個部分。它所處理的文件不會被刪除。"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "分割工作"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "以同一份設定處理來源目錄中的每個檔案，並返回已啟動的批次。\n\n如此便能讓整個資料夾走過同一條處理流程，而不必為每份文件發出一個請求。批次達到 `COMPLETED` 表示每個檔案都已對應到一個工作，並不表示每個檔案都成功——各檔案的結果請讀取 `results`。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "來源目錄"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "針對每個來源資料夾檔案執行的產品工作類型。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "已儲存的 Webhook 設定"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "上一次回應的 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -5072,7 +5072,7 @@
           "message": "僅返回在此日期當日或之後建立的批次"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "已取消"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "來源目錄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "要展開的欄位。支援的值：results。"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
+          "source": "Per-file results",
           "message": "各檔案的結果"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
@@ -7404,7 +7404,7 @@
           "message": "所選層級的版本。請使用 `latest`，或鎖定該層級的某個日期版本。\n\n目前各層級的 `latest`：\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\n完整清單：`GET /api/v2/parse/versions`。"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Webhook 配置 ID"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "分頁權杖。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
+          "source": "Latest version only",
           "message": "僅最新版本"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
@@ -10028,7 +10028,7 @@
           "message": "所選層級的版本。請使用 `latest`，或鎖定該層級的某個日期版本。\n\n目前各層級的 `latest`：\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\n完整清單：`GET /api/v2/parse/versions`。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Webhook 配置 ID"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -10872,7 +10872,7 @@
           "message": "僅返回以此名稱顯示的檔案"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
+          "source": "Name contains",
           "message": "名稱包含"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
@@ -10916,7 +10916,7 @@
           "message": "上一次回應的 next_page_token"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
+          "source": "Updated since",
           "message": "變更時間起"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -10928,7 +10928,7 @@
           "message": "納入在此時間戳記當時或之後更新的項目（含當時）"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "變更時間迄"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "更新後的顯示名稱。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
+          "source": "Move to directory",
           "message": "移至目錄"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
@@ -11336,7 +11336,7 @@
           "message": "將文件上傳到 LlamaParse，並返回已儲存的檔案。\n\n單獨上傳比為每個工作各傳一次網址更值得：文件只會儲存一次，之後以 ID 參照，因此對同一份文件進行解析、擷取與分類只需一次傳輸，而非三次。這也是傳送無法從公開網址取得之文件的方式。\n\n請以 `file_data` 直接提供文件，或以 `file_path` 指定。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
+          "source": "File contents",
           "message": "檔案內容"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -11404,11 +11404,11 @@
           "message": "試算表"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
+          "source": "Agent application",
           "message": "代理程式應用"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
+          "source": "User data",
           "message": "使用者資料"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -11488,7 +11488,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
@@ -11496,7 +11496,7 @@
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
+          "source": "Parsing instruction",
           "message": "剖析指示"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
@@ -11520,7 +11520,7 @@
           "message": "文件語言提示。"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
+          "source": "Poll interval (ms)",
           "message": "輪詢間隔 (ms)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
@@ -11532,7 +11532,7 @@
           "message": "等待擷取工作完成時的輪詢間隔（毫秒）。"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
+          "source": "Job timeout",
           "message": "工作逾時"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {

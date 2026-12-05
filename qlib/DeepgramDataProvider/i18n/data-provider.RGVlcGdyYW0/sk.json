@@ -364,7 +364,7 @@
           "message": "Verejná URL adresa zvukového súboru na prepis. Deepgram získa súbor z tejto URL adresy; musí byť dostupná z verejného internetu.\n\nMusí byť zadaný práve jeden z parametrov `url` alebo `audio`."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Zvukový súbor"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Jazykový kód BCP-47. Zadajte `multi` pre povolenie viacjazyčného režimu modelu Nova-3. Predvolená hodnota je `en` (angličtina)."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.display_name": {
-          "source": "Smart Format",
+          "source": "Smart format",
           "message": "Inteligentné formátovanie"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.short_desc": {
@@ -472,7 +472,7 @@
           "message": "v2 (abstraktívne)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.display_name": {
-          "source": "Detect Language",
+          "source": "Detect language",
           "message": "Rozpoznať jazyk"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Text na syntetizovanie do reči. Maximálna dĺžka závisí od modelu — zvyčajne do ~2000 znakov na požiadavku."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.display_name": {
-          "source": "Voice Model",
+          "source": "Voice model",
           "message": "Hlasový model"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Hlasový model Deepgram TTS — napr. `aura-asteria-en` (ženský, angličtina), `aura-luna-en`, `aura-stella-en`, `aura-athena-en`, `aura-hera-en`, `aura-orion-en` (mužský), `aura-arcas-en`, `aura-perseus-en`, `aura-angus-en` (írska angličtina), `aura-orpheus-en`, `aura-helios-en`, `aura-zeus-en`."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Audio Encoding",
+          "source": "Audio encoding",
           "message": "Kódovanie zvuku"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Žiadny (raw)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {

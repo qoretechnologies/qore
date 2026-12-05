@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -53,9 +54,12 @@
 
 #ifdef DEBUG
 //! a Counter decremented when the next scan starts waiting for another thread; see q_set_scan_wait_notify()
-static QoreThreadLock scan_wait_notify_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> scan_wait_notify_lock_storage;
+static QoreThreadLock& scan_wait_notify_lock = scan_wait_notify_lock_storage.value;
 static Counter* scan_wait_notify = nullptr;
-static QoreForkThreadLock scan_wait_notify_fork_handler(scan_wait_notify_lock, QFLR_LEAF, "scan_wait_notify");
+static QoreNeverDestroyed<QoreForkThreadLock> scan_wait_notify_fork_handler(scan_wait_notify_lock, QFLR_LEAF,
+    "scan_wait_notify");
 
 void q_set_scan_wait_notify(Counter* c) {
     Counter* old;
@@ -308,7 +312,9 @@ void hazard_slots_fork_child(int fork_tid) noexcept;
 /** Written only on the path where a scan already blocks waiting for another thread, so a plain mutex costs nothing
     that matters; it is a leaf lock.
 */
-std::mutex scan_wait_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> scan_wait_lock_storage;
+std::mutex& scan_wait_lock = scan_wait_lock_storage.value;
 std::map<int, QoreScanWaitRecord>* scan_waits = nullptr;
 // the scan bookkeeping can be used in a child process created with fork() (see QoreForkHandlers.h), where it no longer
 // lists the threads that do not exist
@@ -2094,9 +2100,13 @@ struct NodeWatch {
 // per bucket of addresses avoids taking the lock for a node that cannot be watched
 constexpr size_t NodeWatchBuckets = 4096;
 std::atomic<unsigned> node_watch_buckets[NodeWatchBuckets];
-std::mutex node_watch_lock;
-std::unordered_map<const AbstractQoreNode*, NodeWatch> node_watches;
-QoreForkStdMutex node_watch_fork_handler(node_watch_lock, QFLR_LEAF, "node_watches");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> node_watch_lock_storage;
+std::mutex& node_watch_lock = node_watch_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const AbstractQoreNode*, NodeWatch>> node_watches_storage;
+std::unordered_map<const AbstractQoreNode*, NodeWatch>& node_watches = node_watches_storage.value;
+QoreNeverDestroyed<QoreForkStdMutex> node_watch_fork_handler(node_watch_lock, QFLR_LEAF, "node_watches");
 
 size_t node_watch_bucket(const AbstractQoreNode* n) {
     uint64_t v = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(n));

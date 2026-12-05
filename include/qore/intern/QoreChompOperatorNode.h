@@ -37,7 +37,7 @@ class QoreChompOperatorNode : public QoreSingleExpressionOperatorNode<LValueOper
 protected:
     const QoreTypeInfo* returnTypeInfo;
 
-    DLLLOCAL static QoreString chomp_str;
+    DLLLOCAL static QoreString& chomp_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

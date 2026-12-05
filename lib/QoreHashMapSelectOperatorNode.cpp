@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -57,7 +58,9 @@ QoreHashMapSelectOperatorNode* QoreHashMapSelectOperatorNode::create(LexicalSema
     return node;
 }
 
-QoreString QoreHashMapSelectOperatorNode::map_str("map operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreHashMapSelectOperatorNode_map_str_storage("map operator expression");
+QoreString& QoreHashMapSelectOperatorNode::map_str = QoreHashMapSelectOperatorNode_map_str_storage.value;
 
 // if del is true, then the returned QoreString * should be mapd, if false, then it must not be
 QoreString *QoreHashMapSelectOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

@@ -62,7 +62,7 @@ public class CircleCommentDataType inherits HashDataType {
             },
             "likes_count": {
                 "type": IntOrNothingType,
-                "display_name": "Likes Count",
+                "display_name": "Likes count",
                 "short_desc": "Number of likes",
                 "desc": "The total number of likes on this comment",
             },

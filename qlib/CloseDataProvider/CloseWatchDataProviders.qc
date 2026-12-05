@@ -65,7 +65,7 @@ public class CloseWatchLeadCreatedDataProvider inherits CloseWatchDataProviderBa
         hash<auto> rv = CloseWatchDataProviderBase::getFakeExampleData();
         rv.data = {
             "id": "lead_EXAMPLE12345",
-            "display_name": "Acme Corporation",
+            "display_name": "Acme corporation",
             "status_id": "stat_EXAMPLE12345",
             "status_label": "Potential",
             "description": "A potential new customer",
@@ -122,7 +122,7 @@ public class CloseWatchLeadUpdatedDataProvider inherits CloseWatchDataProviderBa
         hash<auto> rv = CloseWatchDataProviderBase::getFakeExampleData();
         rv.data = {
             "id": "lead_EXAMPLE12345",
-            "display_name": "Acme Corporation",
+            "display_name": "Acme corporation",
             "status_id": "stat_EXAMPLE12345",
             "status_label": "Potential",
             "description": "A potential new customer",
@@ -132,7 +132,7 @@ public class CloseWatchLeadUpdatedDataProvider inherits CloseWatchDataProviderBa
             "date_updated": "2026-01-30T10:30:00Z",
             "created_by": "user_EXAMPLE12345",
         };
-        rv.previous_data = {"display_name": "Old Company Name"};
+        rv.previous_data = {"display_name": "Old company name"};
         rv.changed_fields = ("display_name",);
         return rv;
     }
@@ -181,7 +181,7 @@ public class CloseWatchLeadDeletedDataProvider inherits CloseWatchDataProviderBa
         hash<auto> rv = CloseWatchDataProviderBase::getFakeExampleData();
         rv.data = {
             "id": "lead_EXAMPLE12345",
-            "display_name": "Acme Corporation",
+            "display_name": "Acme corporation",
             "status_id": "stat_EXAMPLE12345",
             "status_label": "Potential",
             "description": "A potential new customer",

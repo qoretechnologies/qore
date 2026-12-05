@@ -481,12 +481,18 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @throw HTTP-NEGOTIATE-AUTH-ERROR the \c negotiate_auth option is set; the data provider does not support
         Kerberos/SPNEGO authentication
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection: the data provider makes its requests with the connection's async client (see
+        AbstractConnection::checkCallerClientDomains(); qore#6954)
+
         @note Before %ConnectionProvider 3.1, this method loaded a nonexistent \c HttpDataProvider module and always
         failed
 
         @see hasDataProvider()
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the module's code creates the data provider's client only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         # to avoid circular dependencies, this object loads the HttpClientDataProvider module and creates the data
         # provider object dynamically
         # for restricted code that was lent the connection: its creator's file path options, and no data provider
@@ -535,12 +541,16 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @return a socket poll operation object that will allow the connection goal to be reached with polling
 
         @throw HTTP-NEGOTIATE-AUTH-ERROR the \c negotiate_auth option is set
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
 
         @see supportsPollingApi()
 
         @since ConnectionProvider 1.7
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the module's code starts the poll operation only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
         if (opts.ping_method && opts.ping_path) {
             hash<auto> headers;
@@ -572,10 +582,15 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @return a poll operation for the async request
 
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
+        lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+
         @since ConnectionProvider 3.0
     */
     Qore::AbstractPollOperation startPollRequest(string method, string path, auto body,
             *hash<auto> headers, *Logger::LoggerInterface logger) {
+        # the module's code starts the request only for code that may use the network (qore#6954)
+        checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
         hash<auto> req_headers;
         req_headers += opts.headers;

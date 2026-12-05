@@ -484,7 +484,7 @@
           "message": "L'identificatore dell'applicazione mobile"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.YXBwX3VyaV9wYXRo.display_name": {
-          "source": "App URI Path",
+          "source": "App URI path",
           "message": "Percorso URI dell'app"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.YXBwX3VyaV9wYXRo.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Il percorso nell'app a cui indirizzare (es. `/store?id=123456`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.display_name": {
-          "source": "Install Type",
+          "source": "Install type",
           "message": "Tipo di installazione"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.short_desc": {
@@ -508,15 +508,15 @@
           "message": "Controlla cosa accade quando l'app non è installata"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOm5vX2luc3RhbGw.display_name": {
-          "source": "No Install",
+          "source": "No install",
           "message": "Senza installazione"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOmF1dG9faW5zdGFsbA.display_name": {
-          "source": "Auto Install",
+          "source": "Auto install",
           "message": "Installazione automatica"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF90eXBl.allowed-value.c3RyaW5nOnByb21vdGVfaW5zdGFsbA.display_name": {
-          "source": "Promote Install",
+          "source": "Promote install",
           "message": "Promuovi installazione"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWJpdGxpbms.option.ZGVlcGxpbmtz.field.aW5zdGFsbF91cmw.display_name": {
@@ -652,7 +652,7 @@
           "message": "L'ID del bitlink di cui recuperare il riepilogo dei clic (ad es. `bit.ly/abc123`)"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdA.display_name": {
-          "source": "Time Unit",
+          "source": "Time unit",
           "message": "Unità temporale"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdA.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Mese"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdHM.display_name": {
-          "source": "Number of Units",
+          "source": "Number of units",
           "message": "Numero di unità"
         },
         "app.Qml0bHk.action.Z2V0LWJpdGxpbmstY2xpY2tz.option.dW5pdHM.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Aggiunge una seconda metà personalizzata (slug) a un bitlink esistente per gli URL personalizzati del brand"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWN1c3RvbS1iaXRsaW5r.option.Y3VzdG9tX2JpdGxpbms.display_name": {
-          "source": "Custom Bitlink",
+          "source": "Custom bitlink",
           "message": "Bitlink personalizzato"
         },
         "app.Qml0bHk.action.Y3JlYXRlLWN1c3RvbS1iaXRsaW5r.option.Y3VzdG9tX2JpdGxpbms.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Cerca per parola chiave"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9hZnRlcg.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Creato dopo il"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9hZnRlcg.short_desc": {
@@ -776,7 +776,7 @@
           "message": "Filtra per data di creazione"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Creato prima del"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3JlYXRlZF9iZWZvcmU.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Archiviato"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.YXJjaGl2ZWQ.allowed-value.c3RyaW5nOm9mZg.display_name": {
-          "source": "Not Archived",
+          "source": "Not archived",
           "message": "Non archiviato"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.YXJjaGl2ZWQ.allowed-value.c3RyaW5nOmJvdGg.display_name": {
@@ -812,7 +812,7 @@
           "message": "Entrambi"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.display_name": {
-          "source": "Custom Bitlink",
+          "source": "Custom bitlink",
           "message": "Bitlink personalizzato"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.short_desc": {
@@ -820,11 +820,11 @@
           "message": "Filtra back-half personalizzati"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOm9u.display_name": {
-          "source": "Has Custom",
+          "source": "Has custom",
           "message": "Con personalizzazione"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOm9mZg.display_name": {
-          "source": "No Custom",
+          "source": "No custom",
           "message": "Nessun elemento personalizzato"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.Y3VzdG9tX2JpdGxpbms.allowed-value.c3RyaW5nOmJvdGg.display_name": {
@@ -952,7 +952,7 @@
           "message": "Il GUID dell'organizzazione a cui spostare il gruppo"
         },
         "app.Qml0bHk.action.dXBkYXRlLWdyb3Vw.option.YnNkcw.display_name": {
-          "source": "Branded Short Domains",
+          "source": "Branded short domains",
           "message": "Domini brevi personalizzati"
         },
         "app.Qml0bHk.action.dXBkYXRlLWdyb3Vw.option.YnNkcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "L'URL di destinazione per il codice QR. È necessario fornire o `long_url` o `bitlink_id`"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.display_name": {
-          "source": "Render Customizations",
+          "source": "Render customizations",
           "message": "Personalizzazioni del rendering"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Impostazioni di personalizzazione dell'aspetto per il codice QR, inclusi colori e motivo a punti"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "Colore di sfondo"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Il colore di sfondo come stringa esadecimale con canale alpha (es. `\"#FFFFFFFF\"`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.display_name": {
-          "source": "Dot Pattern Color",
+          "source": "Dot pattern color",
           "message": "Colore modello puntini"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Il colore del pattern dei punti del codice QR come stringa esadecimale (es. `\"#000000FF\"`)"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.display_name": {
-          "source": "Dot Pattern Type",
+          "source": "Dot pattern type",
           "message": "Tipo modello puntini"
         },
         "app.Qml0bHk.action.Y3JlYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Aggiorna il titolo, la destinazione, l'aspetto o lo stato di archiviazione di un codice QR"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "ID codice QR"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "L'URL di destinazione per il codice QR. È necessario fornire o `long_url` o `bitlink_id`"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.display_name": {
-          "source": "Render Customizations",
+          "source": "Render customizations",
           "message": "Personalizzazioni del rendering"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Impostazioni di personalizzazione dell'aspetto aggiornate per il codice QR"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "Colore di sfondo"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.YmFja2dyb3VuZF9jb2xvcg.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Il colore di sfondo come stringa esadecimale con canale alpha (es. `\"#FFFFFFFF\"`)"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.display_name": {
-          "source": "Dot Pattern Color",
+          "source": "Dot pattern color",
           "message": "Colore modello puntini"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fY29sb3I.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Il colore del pattern dei punti del codice QR come stringa esadecimale (es. `\"#000000FF\"`)"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.display_name": {
-          "source": "Dot Pattern Type",
+          "source": "Dot pattern type",
           "message": "Tipo modello puntini"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cmVuZGVyX2N1c3RvbWl6YXRpb25z.field.ZG90X3BhdHRlcm5fdHlwZQ.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Elenca i codici QR in un gruppo con filtri facoltativi"
         },
         "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "ID codice QR"
         },
         "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.cXJjb2RlX2lk.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Recupera un singolo codice QR tramite il suo ID"
         },
         "app.Qml0bHk.action.Z2V0LXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
-          "source": "QR Code ID",
+          "source": "QR code ID",
           "message": "ID codice QR"
         },
         "app.Qml0bHk.action.Z2V0LXFyLWNvZGU.option.cXJjb2RlX2lk.short_desc": {

@@ -147,7 +147,7 @@ public class MongoDbInsertResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "inserted_count": {
-                "display_name": "Inserted Count",
+                "display_name": "Inserted count",
                 "short_desc": "Number of documents inserted",
                 "type": IntType,
                 "desc": "The number of documents successfully inserted",

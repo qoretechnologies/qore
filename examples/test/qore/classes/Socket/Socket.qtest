@@ -2078,7 +2078,9 @@ class SocketTest inherits QUnit::Test {
         }
         assertEq("SOCKET-SSL-ERROR", ex1.err, sprintf("the write error (%s)", ex1.desc));
         assertEq(Err::EPIPE, ex1.arg, "the errno is the exception argument");
-        assertTrue(ns.isOpen(), "the socket stays open after the write failed");
+        # with OpenSSL 4, a TLS socket is closed after any failed write, staged or not (qore#8477)
+        assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE, ns.isOpen(),
+            "the socket stays open after the write failed if the TLS connection can still be read");
     }
 
     sslReadDisconnect(Queue q) {

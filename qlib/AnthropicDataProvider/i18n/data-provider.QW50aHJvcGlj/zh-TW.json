@@ -400,7 +400,7 @@
           "message": "可選的影像或 PDF，可包含在訊息中。影像會以 `image` 內容區塊傳送，PDF 則以 `document` 內容區塊傳送。支援的影像格式：`image/jpeg`、`image/png`、`image/gif`、`image/webp`。支援的文件格式：`application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -560,7 +560,7 @@
           "message": "停止前生成的最大權杖 (token) 數。Anthropic API 所必需"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示詞"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -608,7 +608,7 @@
           "message": "僅從每個後續權杖的前 K 個選項中抽樣。用於移除長尾低機率回應"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -620,7 +620,7 @@
           "message": "會使模型停止生成的自訂文字序列。當遇到任何提供的序列時，模型將停止"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -640,7 +640,7 @@
           "message": "自動選取最佳可用層級"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "僅限標準"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -684,7 +684,7 @@
           "message": "屬性定義。使用簡單的類型名稱作為值（例如 `city`: `string`、`temperature`: `number`）——它們會自動轉換為正確的 JSON Schema 格式"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必要屬性"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "必需的屬性名稱清單"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "結構類型"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -784,7 +784,7 @@
           "message": "最高投入度與徹底度"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考模式"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "模型會根據任務自行決定是否使用思考功能"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考預算權杖數"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "用於在多個請求間重複使用上下文的容器 ID。容器會將對話狀態儲存在伺服器上，以實現高效的多輪互動"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "對話金鑰"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "可選的影像或 PDF，可包含在訊息中。影像會以 `image` 內容區塊傳送，PDF 則以 `document` 內容區塊傳送。支援的影像格式：`image/jpeg`、`image/png`、`image/gif`、`image/webp`。支援的文件格式：`application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "停止前生成的最大權杖 (token) 數。Anthropic API 所必需"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示詞"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "僅從每個後續權杖的前 K 個選項中抽樣。用於移除長尾低機率回應"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "會使模型停止生成的自訂文字序列。當遇到任何提供的序列時，模型將停止"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務層級"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "自動選取最佳可用層級"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "僅限標準"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "屬性定義。使用簡單的類型名稱作為值（例如 `city`: `string`、`temperature`: `number`）——它們會自動轉換為正確的 JSON Schema 格式"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必要屬性"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "必需的屬性名稱清單"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "結構類型"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "最高投入度與徹底度"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考模式"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "模型會根據任務自行決定是否使用思考功能"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考預算權杖數"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "用於在多個請求間重複使用上下文的容器 ID。容器會將對話狀態儲存在伺服器上，以實現高效的多輪互動"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "對話金鑰"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "可選的影像或 PDF，可包含在訊息中。影像會以 `image` 內容區塊傳送，PDF 則以 `document` 內容區塊傳送。支援的影像格式：`image/jpeg`、`image/png`、`image/gif`、`image/webp`。支援的文件格式：`application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "來自助理的訊息"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示詞"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "要計入權杖數的系統提示詞"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考模式"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "模型會根據任務自行決定是否使用思考功能"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考預算權杖數"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "用於在多個請求間重複使用上下文的容器 ID。容器會將對話狀態儲存在伺服器上，以實現高效的多輪互動"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "對話金鑰"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "可選的影像或 PDF，可包含在訊息中。影像會以 `image` 內容區塊傳送，PDF 則以 `document` 內容區塊傳送。支援的影像格式：`image/jpeg`、`image/png`、`image/gif`、`image/webp`。支援的文件格式：`application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "將完成提示詞的模型（例如 `claude-sonnet-4-6-20250514`）"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.display_name": {
-          "source": "Output Config",
+          "source": "Output config",
           "message": "輸出設定"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "屬性定義。使用簡單的類型名稱作為值（例如 `city`: `string`、`temperature`: `number`）——它們會自動轉換為正確的 JSON Schema 格式"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必要屬性"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "必需的屬性名稱清單"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "結構類型"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "限制模型輸出以符合特定結構的 JSON Schema 物件。可實現結構化且機器可讀的回應。注意：針對 `object` 類型，`additionalProperties` 必須設定為 `false`。\n\n範例：\n```\ntype: object\nproperties:\n  sentiment:\n    type: string\n    description: The sentiment of the text\n  score:\n    type: number\n    description: Confidence score from 0 to 1\nrequired:\n  - sentiment\n  - score\nadditionalProperties: false\n```"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "服務等級"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "自動選取最佳可用層級"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "僅限標準"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "此請求要使用的代理技能。技能可透過建立文件（pptx、xlsx、docx、pdf）或自訂工作流程等任務的專門知識來擴展 Claude 的功能。選取技能時，將自動設定所需的程式碼執行工具和測試版標頭。\n\n格式：`{type}/{skill_id}`（例如 `anthropic/pptx`、`custom/skill_abc123`）。如果未提供類型前綴，則預設為 `custom`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "是否使用伺服器傳送事件 (SSE) 逐步串流回應"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "注入回應的隨機性量。範圍從 `0.0` 到 `1.0`。對於分析／選擇題任務，請使用較接近 `0.0` 的 `temperature`；對於創意和生成任務，請使用較接近 `1.0` 的值。預設值：`1.0`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.display_name": {
-          "source": "Extended Thinking",
+          "source": "Extended thinking",
           "message": "擴展思考"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "延伸思考的設定。預算必須至少為 `1024` 且小於 `max_tokens`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Budget Tokens",
+          "source": "Budget tokens",
           "message": "預算代幣"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "模型會根據任務自行決定是否使用思考功能"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考預算權杖數"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "用於延伸思考的最大權杖數量。必須至少為 `1024` 且小於 `max_tokens`。僅在思考模式為 `enabled` 時適用"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考模式"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "模型會根據任務自行決定是否使用思考功能"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "模型應如何使用提供的工具。設定 `type` 以控制工具使用行為"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.display_name": {
-          "source": "Disable Parallel Tool Use",
+          "source": "Disable parallel tool use",
           "message": "停用平行工具使用"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "是否停用平行工具使用。預設為 `False`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "工具名稱"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "模型必須使用工具"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.display_name": {
-          "source": "Specific Tool",
+          "source": "Specific tool",
           "message": "特定工具"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "定義工具預期參數的 JSON Schema 物件。必須包含 `type`、`properties`，並可選擇性包含 `required`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "工具名稱"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "要上傳至 Anthropic 以便在不同 API 呼叫之間重複使用的檔案。支援最大 500 MB 的 PDF、文字和圖片檔案"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "SKILL.md 前言 (frontmatter) 中使用的技能識別碼。最多 64 個字元，僅限小寫字母、數字和連字號。不能包含像 `anthropic` 或 `claude` 等保留字"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "顯示標題"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {
@@ -3068,7 +3068,7 @@
           "message": "每頁傳回的技能數量上限。預設值：`20`，最大值：`100`"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.display_name": {
-          "source": "Source Filter",
+          "source": "Source filter",
           "message": "來源篩選器"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "SKILL.md 前言 (frontmatter) 中使用的技能識別碼。最多 64 個字元，僅限小寫字母、數字和連字號。不能包含像 `anthropic` 或 `claude` 等保留字"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "顯示標題"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {

@@ -67,7 +67,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 ),
             },
             "date": {
-                "display_name": "Sales Order Date",
+                "display_name": "Sales order date",
                 "short_desc": "Date of the sales order",
                 "desc": "The date of the sales order (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -139,7 +139,7 @@ public class ZohoBooksSalesOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions to display on the sales order",
                 "type": SoftStringOrNothingType,

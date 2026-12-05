@@ -38,7 +38,7 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "limit": <DataProviderOptionInfo>{
-                "display_name": "Record Limit",
+                "display_name": "Record limit",
                 "short_desc": "Maximum number of records to pass through",
                 "desc": "The maximum number of records to pass through the pipeline; "
                     "once the limit is reached, all subsequent records are dropped",

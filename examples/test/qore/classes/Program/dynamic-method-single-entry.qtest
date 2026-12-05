@@ -186,15 +186,17 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
 
         # 9. Nested call into the same Program inside a side-effecting argument expression:
         # inner call switches context once, outer call switches context once (2 switches total, no stolen pending entry);
-        # in compiled modes, the permanent CheckCallTarget pre-check (for classes in other non-module Programs where
-        # runtimeMethodLookupIsStable() is false) adds 1 non-switching lookup entry before evaluating args; in AST mode,
-        # the lookup entry is released before side-effecting args and re-entered at the call, giving the exact same
-        # 3 entries, 3 exits, 2 context switches across all 4 modes.
+        # in compiled modes, the CheckCallTarget pre-check before the arguments enters the Program for its lookup the
+        # first time only: the call site caches it (qore#8451), so that a later call enters it once, after its
+        # arguments (2 entries); in AST mode, the lookup entry is released before side-effecting args and re-entered at
+        # the call (3 entries)
+        bool is_ast_mode = (new Program(PO_MODERN).getExecMode() == EM_AST);
         auto arg_fn = int sub() { return obj.add(2); };
         assertEq(82, callAddWithFn(obj, arg_fn));
         before = getEntryStats(p);
         assertEq(82, callAddWithFn(obj, arg_fn));
-        assertStatsDelta(p, before, 3, 3, 2,
+        int nested_entries = is_ast_mode ? 3 : 2;
+        assertStatsDelta(p, before, nested_entries, nested_entries, 2,
             "nested cross-Program call in side-effecting argument expression");
 %endif
 
@@ -312,7 +314,9 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         hash<auto> b_base = getEntryStats(p_base);
         b_sub = getEntryStats(p_sub);
         assertEq(16, callBaseLiteral(sub_obj));
-        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program)
+        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program); in a qcc
+        # executable, the warm call site's dispatch cache makes the entry of the lookup, which it skips
+        # (enterMethodEvalContext(), qore#8383), so that it is refused as the lookup is (qore#8466)
         assertStatsDelta(p_sub, b_sub, 1, 1, 0, "inherited method lookup enters p_sub once without switching context");
         assertStatsDelta(p_base, b_base, 1, 1, 1, "inherited method call enters p_base once");
 %endif

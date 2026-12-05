@@ -712,7 +712,9 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
       the C library and other code would free with the interposed allocator (valgrind redirects the C library's own
       functions instead, so a module is isolated under it)
     - in a process whose executable has a copy relocation of data defined in a shared library (other than the C
-      library's \c stdin, \c stdout and \c stderr, which are never replaced): the linker gives an executable that is
+      library's \c stdin, \c stdout and \c stderr, which are never replaced, and the guard of the stack protector,
+      \c __stack_chk_guard, which the dynamic linker sets before it relocates the executable and makes read-only, where
+      it is a global variable, as with glibc on aarch64, 32-bit ARM or RISC-V): the linker gives an executable that is
       not built with \c -fPIC (a position-dependent one, or one built with \c -fPIE) a copy of the data of a library
       that it reads, such as the %Qore library's \c QCS_DEFAULT, and the library then uses that copy; a module that is
       isolated binds to the library's own object instead, which nothing writes.  Where %Qore is built with GCC or Clang on a

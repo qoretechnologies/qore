@@ -31,7 +31,7 @@ public class SquareGetInventoryCountRequestDataType inherits HashDataType {
         const Fields = {
             "catalog_object_id": {
                 "type": StringType,
-                "display_name": "Catalog Object ID",
+                "display_name": "Catalog object ID",
                 "short_desc": "The item variation ID (required)",
                 "desc": "The ID of the catalog item variation to get inventory counts for",
                 "required": True,

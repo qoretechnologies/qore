@@ -448,7 +448,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -12760,7 +12760,7 @@
           "message": "Створює або оновлює шаблони регулярних рахунків-фактур.\n\n`Schedule` визначає повторення — його період, одиницю та наступну заплановану дату, — а `Status` визначає, чи Xero надсилає кожне повторення (`AUTHORISED`), чи залишає його як чернетку (`DRAFT`)."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
+          "source": "Repeating invoices",
           "message": "Регулярні рахунки-фактури"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
@@ -17288,7 +17288,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -29188,7 +29188,7 @@
           "message": "Необов'язковий опис для платежу, наприклад Пряме дебетування"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Кредитна нота"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
@@ -29236,7 +29236,7 @@
           "message": "Контакт"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Кредитна нота"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -32412,7 +32412,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -32436,7 +32436,7 @@
           "message": "Застосовує кредитну ноту до одного чи кількох рахунків.\n\n`Allocations` є **масивом** навіть для одного розподілу, і кожен елемент вказує `Invoice`, до якого він застосовується, та застосовану суму `Amount`. Кредитна нота повинна мати достатній залишок кредиту, а рахунок повинен мати статус `AUTHORISED`."
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "Кредитна нота"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -43500,7 +43500,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -43524,7 +43524,7 @@
           "message": "Створює або оновлює банківські транзакції.\n\n`BankTransactions` є **масивом**, навіть якщо транзакція одна. Кожна потребує `Type` — `SPEND` або `RECEIVE` — `Contact`, `BankAccount` та `LineItems`.\n\nБанківський рахунок має бути рахунком типу `BANK`, який пропонується в його спадному списку; для позиції потрібен `AccountCode` або `AccountID`, щоб вказати рахунок для проведення."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
+          "source": "Bank transactions",
           "message": "Банківські транзакції"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
@@ -43532,11 +43532,11 @@
           "message": "Транзакції для створення чи оновлення; масив, навіть якщо транзакція одна"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "Банківський рахунок"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "Банківський рахунок"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
@@ -48900,7 +48900,7 @@
           "message": "наприклад, unitdp=4 – (Unit Decimal Places) Ви можете ввімкнути використання чотирьох десяткових знаків для сум за одиницю"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49216,7 +49216,7 @@
           "message": "Сортувати за будь-яким елементом"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49368,7 +49368,7 @@
           "message": "Кількість записів, які повертаються на одній сторінці. За замовчуванням у Xero це 100, а максимум — 1000."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "Змінено з моменту"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49588,7 +49588,7 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
+          "source": "Task IDs",
           "message": "Ідентифікатори завдань"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {

@@ -56,7 +56,7 @@ public class BitlyCreateQrCodeRequestDataType inherits HashDataType {
             },
             "render_customizations": {
                 "type": new BitlyRenderCustomizationsDataType(AutoHashOrNothingType),
-                "display_name": "Render Customizations",
+                "display_name": "Render customizations",
                 "short_desc": "QR code appearance settings",
                 "desc": "Appearance customization settings for the QR code including "
                     "colors and dot pattern",

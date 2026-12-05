@@ -276,7 +276,7 @@ module SquareDataProvider {
                     "preselected": True,
                 },
                 "sort_field": <ActionOptionInfo>{
-                    "display_name": "Sort Field",
+                    "display_name": "Sort field",
                     "short_desc": "Field to sort by",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The field to sort results by",
@@ -520,23 +520,23 @@ module SquareDataProvider {
                     ),
                 },
                 "created_at_start": <ActionOptionInfo>{
-                    "display_name": "Created After",
+                    "display_name": "Created after",
                     "short_desc": "Created after date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return orders created at or after this timestamp (RFC 3339)",
                 },
                 "created_at_end": <ActionOptionInfo>{
-                    "display_name": "Created Before",
+                    "display_name": "Created before",
                     "short_desc": "Created before date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "updated_at_start": <ActionOptionInfo>{
-                    "display_name": "Updated After",
+                    "display_name": "Updated after",
                     "short_desc": "Updated after date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "updated_at_end": <ActionOptionInfo>{
-                    "display_name": "Updated Before",
+                    "display_name": "Updated before",
                     "short_desc": "Updated before date",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
@@ -693,7 +693,7 @@ module SquareDataProvider {
                                         "ref_data": "payments",
                 },
                 "version_token": <ActionOptionInfo>{
-                    "display_name": "Version Token",
+                    "display_name": "Version token",
                     "short_desc": "Version token for concurrency",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -760,7 +760,7 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "begin_time": <ActionOptionInfo>{
-                    "display_name": "Begin Time",
+                    "display_name": "Begin time",
                     "short_desc": "Start of time range",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return payments created at or after this timestamp (RFC 3339)",
@@ -857,7 +857,7 @@ module SquareDataProvider {
                     "ref_data": "customers",
                 },
                 "payment_request_type": <ActionOptionInfo>{
-                    "display_name": "Payment Type",
+                    "display_name": "Payment type",
                     "short_desc": "Payment request type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of payment request for this invoice",
@@ -1045,27 +1045,27 @@ module SquareDataProvider {
                     "ref_data": "locations",
                 },
                 "start_at": <ActionOptionInfo>{
-                    "display_name": "Start At",
+                    "display_name": "Start at",
                     "short_desc": "Start time",
                     "type": AbstractDataProviderTypeMap."date",
                     "required": True,
                     "desc": "Start time of the booking (RFC 3339 format)",
                 },
                 "team_member_id": <ActionOptionInfo>{
-                    "display_name": "Team Member ID",
+                    "display_name": "Team member ID",
                     "short_desc": "Team member",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "team_members",
                 },
                 "service_variation_id": <ActionOptionInfo>{
-                    "display_name": "Service Variation ID",
+                    "display_name": "Service variation ID",
                     "short_desc": "Service variation",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                 },
                 "service_variation_version": <ActionOptionInfo>{
-                    "display_name": "Service Version",
+                    "display_name": "Service version",
                     "short_desc": "Service variation version",
                     "type": AbstractDataProviderTypeMap."int",
                     "required": True,
@@ -1077,7 +1077,7 @@ module SquareDataProvider {
                     "ref_data": "customers",
                 },
                 "customer_note": <ActionOptionInfo>{
-                    "display_name": "Customer Note",
+                    "display_name": "Customer note",
                     "short_desc": "Note from customer",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1104,19 +1104,19 @@ module SquareDataProvider {
                     "preselected": True,
                 },
                 "start_at_min": <ActionOptionInfo>{
-                    "display_name": "Start At Min",
+                    "display_name": "Start at min",
                     "short_desc": "Earliest start time",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return bookings starting at or after this timestamp (RFC 3339)",
                 },
                 "start_at_max": <ActionOptionInfo>{
-                    "display_name": "Start At Max",
+                    "display_name": "Start at max",
                     "short_desc": "Latest start time",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return bookings starting before this timestamp (RFC 3339)",
                 },
                 "team_member_id": <ActionOptionInfo>{
-                    "display_name": "Team Member ID",
+                    "display_name": "Team member ID",
                     "short_desc": "Filter by team member",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "team_members",
@@ -1175,7 +1175,7 @@ module SquareDataProvider {
                                         "ref_data": "bookings",
                 },
                 "booking_version": <ActionOptionInfo>{
-                    "display_name": "Booking Version",
+                    "display_name": "Booking version",
                     "short_desc": "Booking version",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "The current version of the booking (for optimistic concurrency)",
@@ -1198,7 +1198,7 @@ module SquareDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "change_type": <ActionOptionInfo>{
-                    "display_name": "Change Type",
+                    "display_name": "Change type",
                     "short_desc": "Type of change",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1215,7 +1215,7 @@ module SquareDataProvider {
                     ),
                 },
                 "catalog_object_id": <ActionOptionInfo>{
-                    "display_name": "Catalog Object ID",
+                    "display_name": "Catalog object ID",
                     "short_desc": "Item variation",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1238,7 +1238,7 @@ module SquareDataProvider {
                     "example_value": "5",
                 },
                 "from_state": <ActionOptionInfo>{
-                    "display_name": "From State",
+                    "display_name": "From state",
                     "short_desc": "Starting state",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Starting inventory state for adjustment changes",
@@ -1262,7 +1262,7 @@ module SquareDataProvider {
                     ),
                 },
                 "to_state": <ActionOptionInfo>{
-                    "display_name": "To State",
+                    "display_name": "To state",
                     "short_desc": "Ending state",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Ending inventory state for adjustment changes",
@@ -1303,7 +1303,7 @@ module SquareDataProvider {
             "mutates_state": False,
             "options": {
                 "catalog_object_id": <ActionOptionInfo>{
-                    "display_name": "Catalog Object ID",
+                    "display_name": "Catalog object ID",
                     "short_desc": "Item variation ID",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1333,7 +1333,7 @@ module SquareDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "object_types": <ActionOptionInfo>{
-                    "display_name": "Object Types",
+                    "display_name": "Object types",
                     "short_desc": "Filter by object types",
                     "type": AbstractDataProviderTypeMap."*list",
                     "preselected": True,
@@ -1341,7 +1341,7 @@ module SquareDataProvider {
                         "DISCOUNT, TAX, MODIFIER, MODIFIER_LIST, IMAGE)",
                 },
                 "begin_time": <ActionOptionInfo>{
-                    "display_name": "Begin Time",
+                    "display_name": "Begin time",
                     "short_desc": "Updated after",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return objects updated at or after this timestamp (RFC 3339)",
@@ -1394,7 +1394,7 @@ module SquareDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "begin_time": <ActionOptionInfo>{
-                    "display_name": "Begin Time",
+                    "display_name": "Begin time",
                     "short_desc": "Start of time range",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Return refunds created at or after this timestamp (RFC 3339)",
@@ -1452,7 +1452,7 @@ module SquareDataProvider {
                     ),
                 },
                 "source_type": <ActionOptionInfo>{
-                    "display_name": "Source Type",
+                    "display_name": "Source type",
                     "short_desc": "Filter by source type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter refunds by payment source type",
@@ -1662,7 +1662,7 @@ module SquareDataProvider {
             "action_val": EVENT_NEW_EVENTS,
             "options": {
                 "event_types": <ActionOptionInfo>{
-                    "display_name": "Event Types",
+                    "display_name": "Event types",
                     "short_desc": "Event types to watch",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of Square event types to watch (e.g. 'payment.created'). "

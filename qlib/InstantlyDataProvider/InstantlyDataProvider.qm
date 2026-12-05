@@ -115,9 +115,9 @@ module InstantlyDataProvider {
                         <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                         <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                         <AllowedValueInfo>{"value": 3, "display_name": "Maintenance"},
-                        <AllowedValueInfo>{"value": -1, "display_name": "Connection Error"},
-                        <AllowedValueInfo>{"value": -2, "display_name": "Soft Bounce"},
-                        <AllowedValueInfo>{"value": -3, "display_name": "Sending Error"},
+                        <AllowedValueInfo>{"value": -1, "display_name": "Connection error"},
+                        <AllowedValueInfo>{"value": -2, "display_name": "Soft bounce"},
+                        <AllowedValueInfo>{"value": -3, "display_name": "Sending error"},
                     ),
                 },
             },
@@ -315,7 +315,7 @@ module InstantlyDataProvider {
                         <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                         <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                         <AllowedValueInfo>{"value": 3, "display_name": "Completed"},
-                        <AllowedValueInfo>{"value": 4, "display_name": "Running Subsequences"},
+                        <AllowedValueInfo>{"value": 4, "display_name": "Running subsequences"},
                     ),
                 },
                 "name": <ActionOptionInfo>{
@@ -502,7 +502,7 @@ module InstantlyDataProvider {
             },
             "options": {
                 "parent_campaign": <ActionOptionInfo>{
-                    "display_name": "Parent Campaign",
+                    "display_name": "Parent campaign",
                     "short_desc": "Filter by parent campaign UUID",
                     "desc": "The parent campaign UUID to list subsequences for (required)",
                     "type": AbstractDataProviderTypeMap."string",
@@ -977,7 +977,7 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
                 "interest_status": <ActionOptionInfo>{
-                    "display_name": "Interest Status",
+                    "display_name": "Interest status",
                     "short_desc": "Filter by interest status",
                     "desc": "Filter by interest status: `positive`, `neutral`, or `negative`",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -1092,7 +1092,7 @@ module InstantlyDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "ue_type": <ActionOptionInfo>{
-                    "display_name": "Email Type",
+                    "display_name": "Email type",
                     "short_desc": "Filter by email type",
                     "desc": "Filter emails by type: `1` = Campaign, `2` = Received, `3` = Sent, "
                         "`4` = Scheduled",

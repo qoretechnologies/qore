@@ -48,7 +48,7 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
                 "input_field_names": True,
             },
             "search": <DataProviderOptionInfo>{
-                "display_name": "Search Pattern",
+                "display_name": "Search pattern",
                 "short_desc": "Text or regex pattern to search for",
                 "desc": "The search string or regular expression pattern to find in the "
                     "field value; when regex mode is enabled, supports full Qore regular "
@@ -58,7 +58,7 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
                 "example_value": "old_value",
             },
             "replace": <DataProviderOptionInfo>{
-                "display_name": "Replacement String",
+                "display_name": "Replacement string",
                 "short_desc": "Replacement text",
                 "desc": "The replacement string to substitute for matches",
                 "type": AbstractDataProviderTypeMap."string",
@@ -66,7 +66,7 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
                 "example_value": "new_value",
             },
             "is_regex": <DataProviderOptionInfo>{
-                "display_name": "Use Regex",
+                "display_name": "Use regex",
                 "short_desc": "Use regex matching instead of literal",
                 "desc": "If `True`, the search pattern is treated as a regular expression; "
                     "if `False`, it is treated as a literal string",
@@ -75,7 +75,7 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
                 "default_value": False,
             },
             "regex_options": <DataProviderOptionInfo>{
-                "display_name": "Regex Options",
+                "display_name": "Regex options",
                 "short_desc": "Regular expression options for matching",
                 "desc": "A list of regular expression option names to apply when performing "
                     "regex matching (e.g. `RE_Global`, `RE_Caseless`)",

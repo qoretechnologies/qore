@@ -142,7 +142,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "similarity_boost": {
-                    "display_name": "Similarity Boost",
+                    "display_name": "Similarity boost",
                     "short_desc": "Adherence to the original voice",
                     "desc": "How closely the AI should adhere to the original voice. Higher values increase "
                         "similarity but may introduce artifacts. Range: `0.0` to `1.0`",
@@ -156,7 +156,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "use_speaker_boost": {
-                    "display_name": "Speaker Boost",
+                    "display_name": "Speaker boost",
                     "short_desc": "Enhanced speaker similarity",
                     "desc": "If `True`, boosts similarity to the original speaker. Increases latency slightly",
                     "type": AbstractDataProviderTypeMap."*bool",
@@ -189,7 +189,7 @@ public namespace ElevenLabsDataProvider {
         public {
             const Fields = {
                 "audio": {
-                    "display_name": "Audio Data",
+                    "display_name": "Audio data",
                     "short_desc": "The generated audio data",
                     "desc": "The generated audio data as a binary blob",
                     "type": AbstractDataProviderTypeMap."binary",
@@ -276,19 +276,19 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "can_be_finetuned": {
-                    "display_name": "Can Be Finetuned",
+                    "display_name": "Can be finetuned",
                     "short_desc": "Whether the model can be finetuned",
                     "desc": "Whether the model can be finetuned with custom voice data",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "can_do_text_to_speech": {
-                    "display_name": "Can Do Text to Speech",
+                    "display_name": "Can do text to speech",
                     "short_desc": "Whether the model supports TTS",
                     "desc": "Whether the model supports text-to-speech synthesis",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "can_do_voice_conversion": {
-                    "display_name": "Can Do Voice Conversion",
+                    "display_name": "Can do voice conversion",
                     "short_desc": "Whether the model supports voice conversion",
                     "desc": "Whether the model supports speech-to-speech voice conversion",
                     "type": AbstractDataProviderTypeMap."*bool",
@@ -312,7 +312,7 @@ public namespace ElevenLabsDataProvider {
         public {
             const Fields = {
                 "history_item_id": {
-                    "display_name": "History Item ID",
+                    "display_name": "History item ID",
                     "short_desc": "The unique identifier of the history item",
                     "desc": "The unique identifier of the history item",
                     "type": AbstractDataProviderTypeMap."string",
@@ -324,7 +324,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "voice_name": {
-                    "display_name": "Voice Name",
+                    "display_name": "Voice name",
                     "short_desc": "The name of the voice used",
                     "desc": "The name of the voice used for generation",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -390,7 +390,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "creation_time_unix": {
-                    "display_name": "Creation Time",
+                    "display_name": "Creation time",
                     "short_desc": "The creation timestamp",
                     "desc": "The Unix timestamp when the dictionary was created",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -450,7 +450,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "size_bytes": {
-                    "display_name": "Size (Bytes)",
+                    "display_name": "Size (bytes)",
                     "short_desc": "The size of the sample in bytes",
                     "desc": "The size of the voice sample file in bytes",
                     "type": AbstractDataProviderTypeMap."*int",
@@ -462,7 +462,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "duration_secs": {
-                    "display_name": "Duration (Seconds)",
+                    "display_name": "Duration (seconds)",
                     "short_desc": "Duration of the sample in seconds",
                     "desc": "The duration of the voice sample in seconds",
                     "type": AbstractDataProviderTypeMap."*float",
@@ -480,7 +480,7 @@ public namespace ElevenLabsDataProvider {
         public {
             const Fields = {
                 "generated_voice_id": {
-                    "display_name": "Generated Voice ID",
+                    "display_name": "Generated voice ID",
                     "short_desc": "The ID of the generated voice preview",
                     "desc": "The unique identifier for the generated voice preview",
                     "type": AbstractDataProviderTypeMap."string",
@@ -492,13 +492,13 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                 },
                 "media_type": {
-                    "display_name": "Media Type",
+                    "display_name": "Media type",
                     "short_desc": "The media type of the audio",
                     "desc": "The MIME media type of the generated audio (e.g., `audio/mpeg`)",
                     "type": AbstractDataProviderTypeMap."string",
                 },
                 "duration_secs": {
-                    "display_name": "Duration (Seconds)",
+                    "display_name": "Duration (seconds)",
                     "short_desc": "Duration of the preview in seconds",
                     "desc": "The duration of the generated audio preview in seconds",
                     "type": AbstractDataProviderTypeMap."*float",
@@ -549,7 +549,7 @@ public namespace ElevenLabsDataProvider {
         public {
             const Fields = {
                 "type": {
-                    "display_name": "Rule Type",
+                    "display_name": "Rule type",
                     "short_desc": "The type of pronunciation rule",
                     "desc": "The type of pronunciation rule",
                     "type": AbstractDataProviderTypeMap."string",
@@ -568,7 +568,7 @@ public namespace ElevenLabsDataProvider {
                     ),
                 },
                 "string_to_replace": {
-                    "display_name": "String to Replace",
+                    "display_name": "String to replace",
                     "short_desc": "The text string to match for replacement",
                     "desc": "The text string to match for pronunciation replacement",
                     "type": AbstractDataProviderTypeMap."string",

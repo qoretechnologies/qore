@@ -11,6 +11,10 @@
       class of @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is refused
       through reflection to code restricted from that class, as without reflection
       (<a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>)
+    - static method calls through reflection honor the functional-domain restrictions of the %Program that owns the
+      class as well as those of the caller (see @ref reflection_caller_privilege, issue #8073)
+    - copying an object through a reflected copy-method variant applies the same access rules as a direct copy
+      (see @ref reflection_caller_privilege, issue #8121)
     - code that a sandbox governs, and code whose parse options restrict a functional domain, may use the
       \c private and @ref private_members "private:internal" members, constants and methods of a class through
       reflection only where the language allows it (see @ref reflection_member_access); other code may use them as
@@ -20,6 +24,8 @@
       @ref Qore::Reflection::Namespace::getEnum() "Namespace::getEnum()" to list the enums of a namespace and to get
       an enum by name
     - added @ref Qore::Reflection::Class::tryGetConstant() "Class::tryGetConstant()"
+    - added @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "AbstractVariant::getDeprecationMessage()",
+      which returns the message of a @ref deprecated-functions "deprecated" modifier
     - added @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()", the static-method
       counterpart to @ref Qore::Reflection::Class::getNormalMethods() "Class::getNormalMethods()"; like every other
       \c get*() enumerator, it returns only the methods declared in the class itself

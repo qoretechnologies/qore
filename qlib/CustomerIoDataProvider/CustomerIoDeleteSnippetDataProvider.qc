@@ -31,7 +31,7 @@ public class CustomerIoDeleteSnippetRequestDataType inherits HashDataType {
         const Fields = {
             "snippet_name": {
                 "type": StringType,
-                "display_name": "Snippet Name",
+                "display_name": "Snippet name",
                 "short_desc": "The snippet name to delete",
                 "desc": "The unique name identifier for the snippet to delete",
                 "required": True,

@@ -82,7 +82,7 @@ IfStatement::~IfStatement() {
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE int IfStatement::execCommon(QoreValue& return_value, ExceptionSink *xsink) {
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // the condition and its temporaries are released before the branch runs
     bool b;
@@ -107,7 +107,7 @@ QORE_INTERN_ALWAYS_INLINE int IfStatement::execCommon(QoreValue& return_value, E
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE int IfStatement::execCommon(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink) {
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // the condition and its temporaries are released before the branch runs
     bool b;

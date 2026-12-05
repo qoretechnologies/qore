@@ -244,7 +244,7 @@
           "message": "Sucht die Datensätze einer materialisierten Sicht, die den Suchkriterien entsprechen.\n\nDie gespeicherten Daten der materialisierten Sicht werden unverändert gelesen, **ohne sie zu aktualisieren**; verwenden Sie die Aktion `refresh-materialized-view`, um sie zu aktualisieren. Ihre Datensätze können nicht erstellt, aktualisiert oder gelöscht werden."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materialisierte Sicht"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Sucht den einzelnen Datensatz einer materialisierten Sicht, der den Suchkriterien entspricht; mehr als ein passender Datensatz ist ein Fehler.\n\nDie gespeicherten Daten der materialisierten Sicht werden unverändert gelesen, **ohne sie zu aktualisieren**; verwenden Sie die Aktion `refresh-materialized-view`, um sie zu aktualisieren. Ihre Datensätze können nicht erstellt, aktualisiert oder gelöscht werden."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materialisierte Sicht"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Aktualisiert die gespeicherten Daten einer materialisierten Sicht aus ihrer definierenden Abfrage.\n\nDie Optionen hängen von der Datenbank ab:\n- **PostgreSQL**: `concurrent` aktualisiert, ohne Leser zu blockieren; dafür ist ein eindeutiger Index auf der materialisierten Sicht erforderlich\n- **Oracle**: `method` und `atomic_refresh`; die Aktualisierung führt implizit ein Commit aus und kann daher nicht in einer Transaktion erfolgen\n\nIn PostgreSQL wird die Aktualisierung festgeschrieben, sofern nicht bereits eine Transaktion läuft."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Materialisierte Sicht"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Der Name der materialisierten Sicht, wie die Datenbank ihn auflistet"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Gleichzeitige Aktualisierung"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Nur PostgreSQL: Bei `True` wird die materialisierte Sicht mit `REFRESH MATERIALIZED VIEW CONCURRENTLY` aktualisiert, was Leser nicht blockiert.\n\n**Voraussetzungen:** Die materialisierte Sicht muss einen eindeutigen Index haben, der nur Spaltennamen verwendet und keine `WHERE`-Klausel hat, und sie muss bereits befüllt sein.\n\nBei `False` (Standard) sperrt die Aktualisierung die materialisierte Sicht bis zu ihrem Abschluss gegen Lesezugriffe."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Aktualisierungsmethode"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Die seit der letzten Aktualisierung in den Protokollen der materialisierten Sicht aufgezeichneten Änderungen werden angewendet; die materialisierte Sicht muss die schnelle Aktualisierung unterstützen"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Atomare Aktualisierung"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

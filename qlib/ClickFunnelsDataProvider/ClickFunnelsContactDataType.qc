@@ -55,7 +55,7 @@ public class ClickFunnelsContactTagEntryDataType inherits HashDataType {
             },
             "applied_at": {
                 "type": DateOrNothingType,
-                "display_name": "Applied At",
+                "display_name": "Applied at",
                 "short_desc": "When the tag was applied",
                 "desc": "The timestamp when the tag was applied to the contact",
             },
@@ -130,13 +130,13 @@ public class ClickFunnelsContactDataType inherits HashDataType {
             },
             "unsubscribed_at": {
                 "type": DateOrNothingType,
-                "display_name": "Unsubscribed At",
+                "display_name": "Unsubscribed at",
                 "short_desc": "When the contact unsubscribed",
                 "desc": "The timestamp when the contact unsubscribed from communications",
             },
             "last_contacted_at": {
                 "type": DateOrNothingType,
-                "display_name": "Last Contacted At",
+                "display_name": "Last contacted at",
                 "short_desc": "When the contact was last contacted",
                 "desc": "The timestamp when the contact was last contacted",
             },

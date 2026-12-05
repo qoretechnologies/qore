@@ -29,11 +29,16 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cmath>
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreLogicalComparisonOperatorNode::logical_comparison_str("logical comparison (<=>) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalComparisonOperatorNode_logical_comparison_str_storage(
+    "logical comparison (<=>) operator expression");
+QoreString& QoreLogicalComparisonOperatorNode::logical_comparison_str
+    = QoreLogicalComparisonOperatorNode_logical_comparison_str_storage.value;
 
 static void set_binary_analysis_cmp(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

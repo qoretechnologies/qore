@@ -38,7 +38,7 @@ class QoreMultiplicationOperatorNode : public QoreBinaryOperatorNode<> {
 protected:
     const QoreTypeInfo* returnTypeInfo;
 
-    DLLLOCAL static QoreString multiplication_str;
+    DLLLOCAL static QoreString& multiplication_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

@@ -388,7 +388,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "內部備註"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -416,11 +416,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.display_name": {
@@ -476,11 +476,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y3VzdG9tZXI.display_name": {
@@ -556,7 +556,7 @@
           "message": "訊息的 HTML 內文。請提供 `body_text` 或 `body_html`"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "內文文字"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.short_desc": {
@@ -592,7 +592,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "內部備註"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -620,11 +620,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZXh0ZXJuYWxfaWQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "來自整合系統的訊息外部識別碼"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "來自客服專員"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.short_desc": {
@@ -776,11 +776,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.c3RhdHVz.display_name": {
@@ -832,7 +832,7 @@
           "message": "緊急"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "指派使用者"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -856,7 +856,7 @@
           "message": "要指派的使用者或團隊 ID"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "指派團隊"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "標籤的十六進位顏色代碼（例如 `#F58D86`）"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "新主旨行（最多 998 個字元）"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "指派使用者"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "要指派的使用者或團隊 ID"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "指派團隊"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "標籤的十六進位顏色代碼（例如 `#F58D86`）"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "標籤名稱"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "是否將工單標記為垃圾郵件"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.display_name": {
-          "source": "Snooze Until",
+          "source": "Snooze until",
           "message": "延後至"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "已關閉"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.display_name": {
-          "source": "Assignee User ID",
+          "source": "Assignee user ID",
           "message": "被指派使用者 ID"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "內部備註"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -1352,11 +1352,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.bGltaXQ.display_name": {
@@ -2124,7 +2124,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "內部備註"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2152,11 +2152,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2212,15 +2212,15 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "內文文字"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "訊息的主旨行（適用於電子郵件管道）"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "來自客服專員"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "要更新的訊息 ID"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "內文文字"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "內部備註"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2588,11 +2588,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2648,11 +2648,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "聯絡表單"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "說明中心"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.c3ViamVjdA.display_name": {
@@ -2668,7 +2668,7 @@
           "message": "該訊息更新後的主旨行"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "來自客服專員"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {

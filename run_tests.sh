@@ -85,8 +85,9 @@ print_usage () {
   echo "  QORE_TEST_PLATFORM_SUBSET"
   echo "                           Set to 'macos' to run only the tests that declare '# test-platform: macos - <why>'"
   echo "                           (the macOS CI job sets it): the tests whose checks depend on the platform."
-  echo "  QCC                      The qcc that the tests use (also QORE_QCC, QORE_QCC_EXECUTABLE, QCC_BIN; default: the"
-  echo "                           build's, and the one in the PATH for the tests that find none there).  On macOS,"
+  echo "  QCC                      Tests use the first nonempty override in this order: QCC, QORE_QCC,"
+  echo "                           QORE_QCC_EXECUTABLE, QCC_BIN. Without an override, a configured build uses"
+  echo "                           its sibling qcc; outside a configured build, tests can also search PATH. On macOS,"
   echo "                           a run with a build refuses a qore or a qcc that loads a libqore other than the"
   echo "                           build's, or that cannot be checked (not a Mach-O program) (#7029)."
   echo "  QORE_LIBDIR              The directory of the build's libqore, if set: qcc links the tests' programs with"
@@ -731,7 +732,7 @@ fi
 #     object, which may be older than a change that was built, so that the change is refused.
 # - in a tree without git (an archive), .git-archive-revision must name the commit (an archive that git makes has
 #   it, see .gitattributes), and it must be the build's;
-# - the qcc programs that the tests use (tests_qccs(): QCC, QORE_QCC, QORE_QCC_EXECUTABLE, QCC_BIN, the build's qcc, or the one
+# - the qcc that the tests use (tests_qcc(): QCC, QORE_QCC, QORE_QCC_EXECUTABLE, QCC_BIN, the build's qcc, or the one
 #   in the PATH) and the .qmod files that they load (the build's qlib-qmod or QORE_TEST_QMOD_DIR,
 #   and the build that each qlib/*.qmod symlink points into) must come from the same build: the qore next to each of
 #   them must be the qore used or name the same commit.
@@ -813,26 +814,20 @@ physical_file() {
     )
 }
 
-# Prints the qcc programs that the tests use, one per line: each one that QCC, QORE_QCC, QORE_QCC_EXECUTABLE or QCC_BIN names
-# (tests read different ones of them), the build's qcc in the directories that the tests look in (QORE_LIBDIR, which
-# must be the directory of the build's libqore, and next to qore: examples/test/TestInterpreter.qm and the tests that
-# look for qcc themselves), and the one in the PATH, which a test that finds none in the variable that it reads and in
-# the directory that it looks in takes
-tests_qccs() {
+# Match TestInterpreter::qcc_compiler() so the runner checks the compiler the tests will use.
+tests_qcc() {
     for qcc_candidate in "$QCC" "$QORE_QCC" "$QORE_QCC_EXECUTABLE" "$QCC_BIN"; do
         if [ -n "$qcc_candidate" ]; then
             case "$qcc_candidate" in
                 */*) echo "$qcc_candidate" ;;
                 *) command -v "$qcc_candidate" 2>/dev/null ;;
             esac
+            return
         fi
     done
-    for qcc_dir in "${QORE_LIBDIR:-$QORE_DIR}" "$QORE_DIR"; do
-        if [ -f "$qcc_dir/qcc" ]; then
-            echo "$qcc_dir/qcc"
-        fi
-    done
-    if [ ! -f "${QORE_LIBDIR:-$QORE_DIR}/qcc" ] || [ ! -f "$QORE_DIR/qcc" ]; then
+    if [ -f "$QORE_DIR/qcc" ] && [ -x "$QORE_DIR/qcc" ]; then
+        echo "$QORE_DIR/qcc"
+    elif [ ! -f "$QORE_DIR/CMakeCache.txt" ]; then
         command -v qcc 2>/dev/null
     fi
 }
@@ -1971,13 +1966,9 @@ check_build_parts() {
     if [ -z "$BUILD_HASH" ]; then
         return
     fi
-    tests_qcc_list=`tests_qccs`
-    if [ -n "$tests_qcc_list" ]; then
-        while IFS= read -r test_qcc; do
-            check_companion_build "the qcc that the tests use ($test_qcc)" "`dirname "$test_qcc"`"
-        done <<TESTS_QCC_EOF
-$tests_qcc_list
-TESTS_QCC_EOF
+    test_qcc=`tests_qcc`
+    if [ -n "$test_qcc" ]; then
+        check_companion_build "the qcc that the tests use ($test_qcc)" "`dirname "$test_qcc"`"
     fi
     if [ -n "$BUILD_QMOD_DIR" ]; then
         check_companion_build "the .qmod files in $BUILD_QMOD_DIR" "`dirname "$BUILD_QMOD_DIR"`"
@@ -2155,13 +2146,18 @@ fi
 export QORE_EXECUTABLE="$QORE"
 
 # Every Valgrind started by a test reads VALGRIND_OPTS. Keep the caller's options last.
+# --fair-sched=yes: Valgrind runs one thread at a time, and its default scheduler lets a thread that is ready to run
+# keep the CPU, and a busy thread (the background LLVM compile of --exec-mode=jit) does release the big lock but often
+# takes it straight back, so the threads that the test waits for starve, and waits of a few seconds fail that a native
+# run completes in a millisecond (qore#8575, qore#8560).  The fair scheduler hands the CPU to the ready threads in turn; it does
+# not cure valgrind's 20-50x slowdown, so a test may still lengthen or skip a short wait under valgrind.
 # Oracle's legacy provider is unloaded before Memcheck reports its allocations at exit.
 case ${QORE_DB_CONNSTR_ORACLE:-${QORE_DB_CONNSTR:-}} in
     oracle:*)
         VALGRIND_OPTS="--keep-debuginfo=yes --num-callers=36 --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind-oracle-ic23.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
         ;;
 esac
-export VALGRIND_OPTS="--suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+export VALGRIND_OPTS="--fair-sched=yes --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 
 # Keep qore tests hermetic by default. Developer shells often have Qorus or
 # application provider discovery configured, which can make negative provider
@@ -2244,25 +2240,20 @@ unset QORE_BIN
 # checked above).  DYLD_LIBRARY_PATH would not help, as macOS removes it from the environment of a protected program
 # (/bin/sh, /usr/bin/env, perl), which its children then do not get.  So the qore and the qcc that the tests use must
 # load the build's libqore by themselves: one from a build directory copied from another tree loads the other tree's,
-# and a qcc from another build or installation (QCC in the environment, or the one in the PATH that the tests take
-# when the build has none) compiles programs that load its own.  A run with a build refuses them (#7029), and a qore or
-# qcc that the loader cannot be asked about (a script, or a program that does not report the libqore it loads).  A
-# libqore that is not a Mach-O library (it exists, see above) is a stand-in that no program can load (the runner's
-# checkers), and is not checked.
+# and a qcc selected from another build or installation compiles programs that load its own. A run with a build
+# refuses them (#7029). It also refuses scripts and programs that do not report the libqore they load. A libqore
+# that is not a Mach-O library (it exists, see above) is a stand-in that no program can load (the runner's checkers),
+# and is not checked.
 if [ "$QORE_IS_BUILD_TREE" = "1" ] && [ "`uname -s`" = "Darwin" ] && is_macho "$LIBQORE"; then
     EXPECTED_LIBQORE=`physical_file "$LIBQORE" || echo "$LIBQORE"`
     check_loaded_libqore "the qore of the run ($QORE)" "$QORE"
     tests_qcc_hint=" Build the build's qcc (cmake --build <build> --target qcc), or name a qcc that loads the"\
-" build's libqore in QCC, QORE_QCC, QORE_QCC_EXECUTABLE and QCC_BIN and put it first in the PATH."
-    tests_qcc_list=`tests_qccs`
-    if [ -n "$tests_qcc_list" ]; then
-        while IFS= read -r check_qcc; do
-            check_loaded_libqore "the qcc that the tests use ($check_qcc)" "$check_qcc" "$tests_qcc_hint"
-        done <<TESTS_QCC_EOF
-$tests_qcc_list
-TESTS_QCC_EOF
+" build's libqore in QCC, QORE_QCC, QORE_QCC_EXECUTABLE or QCC_BIN."
+    test_qcc=`tests_qcc`
+    if [ -n "$test_qcc" ]; then
+        check_loaded_libqore "the qcc that the tests use ($test_qcc)" "$test_qcc" "$tests_qcc_hint"
     fi
-    unset tests_qcc_list tests_qcc_hint check_qcc
+    unset test_qcc tests_qcc_hint
 fi
 
 # Enable core dumps for crash diagnostics

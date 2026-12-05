@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DynamicMethodInlineCacheChecksTest
+
+#! a class of this Program that the child Program of deletedTest() inherits (not a copy imported into it)
+public class InlineCacheParentBase {
+    public int baseMethod(int x) {
+        return x + 10;
+    }
+}
+
+#! A warm call site refuses a call by name as its first call does, also where the method cache of the call site is used
+/** The method cache of an IR call site (its inline method cache) finds the method of a warm call site without the
+    lookup by name, which refuses the call when the isolation of the thread's trusted build refuses the Program of the
+    object's class (qore#8174) and when that Program has been deleted (qore#8207).  The IR interpreter does not inline
+    the methods of a Program that allows the debugger, so this test, whose deletion case calls a method of its own
+    Program, does not allow it (qore#8466); the checks that count the entries into the Programs are in
+    dynamic-method-cached-lookup-checks.qtest.
+*/
+public class DynamicMethodInlineCacheChecksTest inherits QUnit::Test {
+    constructor() : Test("DynamicMethodInlineCacheChecksTest", "1.0") {
+        addTestCase("warm call site refuses an isolated Program", \isolationTest());
+        addTestCase("warm call site refuses a deleted Program", \deletedTest());
+        addTestCase("warm call site refuses a Program being deleted", \tearingDownTest());
+        set_return_value(main());
+    }
+
+    # the call sites
+    private auto callBase(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private auto callOwn(auto o) {
+        return o.ownMethod(11);
+    }
+
+    private auto callParentBase(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private auto callTearBase(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private auto callTearOwn(auto o) {
+        return o.ownMethod(11);
+    }
+
+    #! returns a tenant Program of the isolation domain given, whose class IsoSub inherits IsoBase of a Program
+    #! without a sandbox manager, and an IsoSub object
+    /** @param alt selects the other order of setting up the tenant Program and its object
+    */
+    private static hash<auto> tenant(string domain, bool alt = False) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p_base(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+        p_base.parse("
+            public class IsoBase {
+                public int baseMethod(int x) {
+                    return x + 10;
+                }
+            }
+            public hash<auto> sub make_tenant(*SandboxManager m, string domain) {
+                Program p(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+                if (m) {
+                    p.setSandboxManager(m);
+                }
+                p.importClass('IsoBase');
+                p.parse('
+                    class IsoSub inherits IsoBase {
+                        int ownMethod(int x) { return x + 1; }
+                    }
+                    object sub mk_sub() { return new IsoSub(); }
+                    auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+                ', 'tenant-' + domain);
+                return {'pgm': p, 'obj': p.callFunction('mk_sub')};
+            }
+        ", "base-" + domain);
+        hash<auto> rv = p_base.callFunction("make_tenant", alt ? NOTHING : m, domain) + {"base": p_base};
+        if (alt) {
+            rv.pgm.setSandboxManager(m);
+        }
+        return rv;
+    }
+
+    isolationTest() {
+        hash<auto> ta = tenant("a");
+        hash<auto> alt = tenant("b", True);
+        hash<auto> b = tenant("b");
+        # objects of the tenant's class made in different ways, whose sandbox provenance may or may not identify the
+        # class's Program
+        list<list<auto>> objs = (
+            ("variant 1", alt.obj),
+            ("variant 2", alt.obj.copy()),
+            ("variant 3", b.obj),
+        );
+
+        # runs a call site in a trusted build that sandboxed code of domain "a" called; returns the result or the error
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code f, object o) {
+            hash<auto> rv;
+            try {
+                rv.value = f(o);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            return rv;
+        });
+
+        # (name, call site, value outside the build)
+        list<list<auto>> cases = (
+            ("inherited method of a class of another Program", auto sub (object o) { return callBase(o); }, 16),
+            ("method of the object's class", auto sub (object o) { return callOwn(o); }, 12),
+        );
+        foreach list<auto> oh in (objs) {
+            object obj = oh[1];
+            foreach list<auto> c in (cases) {
+                string name = sprintf("%s, object %s", c[0], oh[0]);
+                for (int i = 0; i < 3; ++i) {
+                    assertEq(c[2], c[1](obj), sprintf("%s: outside the build (call %d)", name, i + 1));
+                }
+                for (int i = 0; i < 3; ++i) {
+                    hash<auto> rv = ta.pgm.callFunction("call", build, (c[1], obj));
+                    string msg = sprintf("%s: in the build (call %d)", name, i + 1);
+                    assertEq("SANDBOX-ISOLATION-ERROR", rv.err, msg + ": refused");
+                    assertEq(NOTHING, rv.value, msg + ": no value");
+                }
+                assertEq(c[2], c[1](obj), name + ": outside the build after it");
+            }
+        }
+    }
+
+    deletedTest() {
+        # a class of a child Program that inherits a class of this Program, whose method runs in this Program
+        Program p(PO_MODERN);
+        p.parse("
+            class InheritSub inherits InlineCacheParentBase {
+                int ownMethod(int x) { return x + 1; }
+            }
+            object sub mk_sub() { return new InheritSub(); }
+        ", "tenant-inherit");
+        object obj = p.callFunction("mk_sub");
+        for (int i = 0; i < 3; ++i) {
+            assertEq(16, callParentBase(obj));
+            assertEq(12, callOwn(obj));
+        }
+        delete p;
+        assertThrows("PROGRAM-ERROR", \callParentBase(), obj, "method of a class of this Program after the child "
+            "Program is deleted");
+        assertThrows("PROGRAM-ERROR", \callOwn(), obj, "own method after the child Program is deleted");
+    }
+
+    #! a warm call site refuses a call through an object of a Program whose deletion waits for a thread in it
+    /** The debug build holds the teardown before it marks the Program, so that the calls are made after the mark,
+        while the teardown waits for the thread in the Program to leave it
+    */
+    tearingDownTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the teardown hold requires a debug build");
+        }
+        Program p(PO_MODERN);
+        p.parse("
+            class TearSub inherits InlineCacheParentBase {
+                int ownMethod(int x) { return x + 1; }
+            }
+            object sub mk_sub() { return new TearSub(); }
+            sub park(Queue entered, Queue release) { entered.push(1); release.get(); }
+            code sub get_park() { return \\park(); }
+        ", "tenant-teardown");
+        object obj = p.callFunction("mk_sub");
+        code park = p.callFunction("get_park");
+        for (int i = 0; i < 3; ++i) {
+            assertEq(16, callTearBase(obj));
+            assertEq(12, callTearOwn(obj));
+        }
+
+        # the teardown is held before it marks the Program
+        call_function("dbg_hold_program_teardown", p);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        Queue entered();
+        Queue release();
+        Counter parked();
+        # the parked thread and the teardown end in any case
+        on_exit {
+            # a hold that was not continued is continued (an error if it was)
+            try {
+                call_function("dbg_continue_program_teardown", 0);
+            } catch (hash<ExceptionInfo> ex) {
+                # the hold was continued
+            }
+            release.push(1);
+            parked.waitForZero();
+            deleted.waitForZero();
+        }
+        assertTrue(call_function("dbg_wait_program_teardown_held", 60000), "the teardown is held");
+        # a thread enters the Program and stays in it until it is released
+        parked.inc();
+        background sub () {
+            on_exit parked.dec();
+            park(entered, release);
+        }();
+        # bounded, so that the case ends if the thread cannot enter the Program
+        assertEq(1, entered.get(60s), "a thread is in the Program");
+        assertTrue(call_function("dbg_continue_program_teardown", 60000), "the teardown continues");
+        # the teardown marks the Program and waits for the thread in it to leave it
+        assertTrue(call_function("dbg_wait_program_teardown_final_waiting", 60000),
+            "the teardown waits for the thread");
+        assertEq(1, deleted.getCount(), "the Program is not deleted yet");
+
+        assertThrows("PROGRAM-ERROR", \callTearBase(), obj, "method of a class of this Program while the child "
+            "Program is deleted");
+        assertThrows("PROGRAM-ERROR", \callTearOwn(), obj, "own method while the child Program is deleted");
+    }
+}

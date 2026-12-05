@@ -52,7 +52,7 @@ public class PdfCoMergePdfRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },
@@ -64,20 +64,20 @@ public class PdfCoMergePdfRequestDataType inherits HashDataType {
             },
             "RenameMatchingFieldsDuringMerge": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Rename Matching Fields During Merge",
+                "display_name": "Rename matching fields during merge",
                 "short_desc": "Rename matching form field names during merge",
                 "desc": "Set to `True` to rename matching form field names during merge (default: "
                     "`True`)",
             },
             "GenerateBookmarks": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Generate Bookmarks",
+                "display_name": "Generate bookmarks",
                 "short_desc": "Add bookmarks for each merged document",
                 "desc": "Set to `True` to add bookmarks for each merged document",
             },
             "MergedDocumentTitle": {
                 "type": StringOrNothingType,
-                "display_name": "Merged Document Title",
+                "display_name": "Merged document title",
                 "short_desc": "Custom title for the merged document",
                 "desc": "Custom title for the merged document",
             },

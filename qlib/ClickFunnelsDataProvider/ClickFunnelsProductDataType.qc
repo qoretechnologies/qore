@@ -60,19 +60,19 @@ public class ClickFunnelsProductDataType inherits HashDataType {
             },
             "visible_in_store": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Visible in Store",
+                "display_name": "Visible in store",
                 "short_desc": "Whether visible in the store",
                 "desc": "Whether the product is visible in the store",
             },
             "visible_in_customer_center": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Visible in Customer Center",
+                "display_name": "Visible in customer center",
                 "short_desc": "Whether visible in the customer center",
                 "desc": "Whether the product is visible in the customer center",
             },
             "seo_title": {
                 "type": StringOrNothingType,
-                "display_name": "SEO Title",
+                "display_name": "SEO title",
                 "short_desc": "The SEO title",
                 "desc": "The SEO title for the product page",
             },

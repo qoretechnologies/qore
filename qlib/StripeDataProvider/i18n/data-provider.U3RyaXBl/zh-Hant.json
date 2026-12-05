@@ -536,7 +536,7 @@
           "message": "擷取單一餘額交易，顯示總額、Stripe 收取的費用以及記入餘額的淨額。\n\n`source` 欄位會連結回引起該交易的項目——收費、退款或爭議。"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "餘額交易"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "擷取關聯帳戶，包括其 `requirements`——Stripe 在帳戶能夠接受付款或接收提現之前仍然需要的資訊。\n\n檢查 `requirements.currently_due` 是入駐流程得知接下來需要向帳戶持有人索取哪些資訊的方式。"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "更新已連結帳戶。僅變更提供的欄位；其他所有欄位保持原樣。\n\n入駐流程正是透過此方式提交 Stripe 在帳戶的 `requirements` 中所要求的詳細資訊，例如 `business_profile`、`company` 或 `individual`。"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "發票"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "預設帳戶稅號"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "刪除關聯帳戶。\n\n**此操作無法復原。**Stripe 僅允許對平台本身建立且沒有剩餘餘額的帳戶執行此操作；持有資金的帳戶必須先進行提現。"
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "建立一次性 URL，將關聯帳戶持有人引導至 Stripe 託管的入駐流程，供其輸入 Stripe 所需的身分和銀行詳細資料。\n\n此連結**在建立幾分鐘後就會過期**且只能使用一次，因此請在使用者準備好被重新導向時立即建立，而非預先儲存。`refresh_url` 是連結過期時 Stripe 將其導向的目標位置，而 `return_url` 是完成時抵達的頁面。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "建立一次性 URL，讓已連結帳戶持有人登入其 Express 資訊主頁，以便查看撥款記錄並更新詳細資訊。\n\n僅適用於 Express 帳戶。此連結有效時間較短，因此請在使用者點擊時產生，而非預先產生。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "列出已連結帳戶用於接收款項提領的銀行帳戶與簽帳金融卡。\n\n將 `object` 設為 `bank_account` 或 `card` 以僅檢視其中一種。"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "將銀行帳戶或簽帳卡附加至關聯帳戶以作為提款目標。\n\n請提供由 Stripe 用戶端程式庫建立的權杖，而非原始銀行帳號或卡號，以確保詳細資訊不會進入您的系統。設定 `default_for_currency` 以將其設為該貨幣的提款目標。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "列出 Stripe 在關聯帳戶的法人實體上保存的人員——其董事、擁有者、主管和代表。\n\n法規要求在向帳戶提現之前必須識別這些人員，因此入駐流程會讀取此資訊以查看尚缺少哪些人員。"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "將人員新增至關聯帳戶的法人實體，並記錄其對該實體的 `relationship`（董事、所有人、主管或代表）。\n\nStripe 所需的詳細資料取決於國家/地區以及該人員的關係；帳戶的 `requirements` 會說明仍未完成的項目。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "關聯帳戶"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "所有發票將使用指定的設定進行收費。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "帳戶稅務編號"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "您可以附加到物件的[鍵值組](https://docs.stripe.com/api/metadata)。這對於以結構化格式儲存有關物件的附加資訊非常有用。可以透過向個別鍵提交空值來取消設定。可以透過向 `metadata` 提交空值來取消設定所有鍵。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "帳戶稅務編號"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "您可以附加到物件的[鍵值組](https://docs.stripe.com/api/metadata)。這對於以結構化格式儲存有關物件的附加資訊非常有用。可以透過向個別鍵提交空值來取消設定。可以透過向 `metadata` 提交空值來取消設定所有鍵。"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "帳戶稅務編號"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

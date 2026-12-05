@@ -52,6 +52,11 @@ import tempfile
 import unittest
 
 
+# Only the CI matrix has a dedicated job for this module. Local discovery runs every cell.
+if os.environ.get("QORE_CI_CMAKE_SUITE") == "runner":
+    raise unittest.SkipTest("the companion call-allocations CI job runs this module")
+
+
 ROOT = Path(__file__).resolve().parents[3]
 
 #: the numbers of parameters of the functions called: up to 8 arguments are on the C++ stack and up to 16 are counted by

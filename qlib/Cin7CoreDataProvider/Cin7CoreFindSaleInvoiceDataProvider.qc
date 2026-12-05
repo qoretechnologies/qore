@@ -71,7 +71,7 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
                 ),
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return invoices modified after this date/time",
@@ -228,7 +228,7 @@ public class Cin7CoreInvoiceDataType inherits HashDataType {
             },
             "AmountPaid": {
                 "type": FloatOrNothingType,
-                "display_name": "Amount Paid",
+                "display_name": "Amount paid",
                 "short_desc": "Amount paid",
                 "desc": "The amount that has been paid",
             },

@@ -4176,7 +4176,7 @@
           "message": "Konfigurácia virtuálnej súkromnej siete (VPC), ktorá obsahuje zdroje, ktoré používate pre tento pracovný zákaz. Viac informácií nájdete v článku [Protect your model customization jobs using a VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/vpc-model-customization.html)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID Bezpečnostných Skupín"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "Pole identifikátorov pre každú bezpečnostnú skupinu v sieti VPC na použitie."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "ID podsietí"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWN1c3RvbWl6YXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4416,7 +4416,7 @@
           "message": "Parametrová konfigurácia VPC pre súkromnú Virtual Private Cloud (VPC), ktorá obsahuje zdroje, ktoré používate na importovací prácu."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID Bezpečnostných Skupín"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "Pole identifikátorov pre každú bezpečnostnú skupinu v sieti VPC na použitie."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "ID podsietí"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWltcG9ydC1qb2I.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -4572,7 +4572,7 @@
           "message": "Konfigurácia virtuálnej súkromnej siete (VPC) pre dáta v pracovnom zákaze inferencia. Viac informácií nájdete v článku [Protect batch inference jobs using a VPC](https://docs.aws.amazon.com/bedrock/latest/userguide/batch-vpc)."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID Bezpečnostných Skupín"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -4584,7 +4584,7 @@
           "message": "Pole identifikátorov pre každú bezpečnostnú skupinu v sieti VPC na použitie."
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "ID podsietí"
         },
         "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLW1vZGVsLWludm9jYXRpb24tam9i.option.dnBjQ29uZmln.field.c3VibmV0SWRz.short_desc": {
@@ -9076,7 +9076,7 @@
           "message": "Identifikátor pracovného toku kompilácie. Pracovný tok kompilácie musí mať stav `COMPLETED` pred začatím testovacích úloh."
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.display_name": {
-          "source": "Test case ids",
+          "source": "Test case IDs",
           "message": "Meno skupiny log"
         },
         "app.QVdTQmVkcm9jaw.action.c3RhcnQtYXV0b21hdGVkLXJlYXNvbmluZy1wb2xpY3ktdGVzdC13b3JrZmxvdw.option.dGVzdENhc2VJZHM.short_desc": {
@@ -14112,7 +14112,7 @@
           "message": "ID modelu embeddingu Bedrock. Príklady: `amazon.titan-embed-text-v2:0` (Titan), `cohere.embed-english-v3`, `cohere.embed-multilingual-v3`"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Vstupný text"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRUZXh0.short_desc": {
@@ -14136,7 +14136,7 @@
           "message": "Texty na vytvorenie embeddingov pri použití modelu Cohere `embed-*` (dávkovo); akcia automaticky zvolí správny formát tela podľa rodiny modelov"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Cohere Input Type",
+          "source": "Cohere input type",
           "message": "Typ vstupu pre Cohere"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -14148,11 +14148,11 @@
           "message": "Nápoveda k typu vstupu embeddingu pre Cohere"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document",
+          "source": "Search document",
           "message": "Vyhľadávací dokument"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhľadávací dopyt"
         },
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -15336,7 +15336,7 @@
           "message": "Konfigurácia VPC pre ukončenie."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID Bezpečnostných Skupín"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -15348,7 +15348,7 @@
           "message": "Pole identifikátorov pre každú bezpečnostnú skupinu v sieti VPC na použitie."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "ID podsietí"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {
@@ -16172,7 +16172,7 @@
           "message": "Zpětná vazba o výkone pravidla, vrátane návrhov na zlepšenie alebo opravy."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "ID pravidiel"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16196,7 +16196,7 @@
           "message": "Zpětná vazba o výkonu scénárov, včetně identifikovaných problémů nebo možností zlepšení."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "ID pravidiel"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhWMGIyMWhkR1ZrTFhKbFlYTnZibWx1Wnkxd2IyeHBZM2t0WW5WcGJHUXRkMjl5YTJac2IzYzpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16580,7 +16580,7 @@
           "message": "Zpětná vazba o výkone pravidla, vrátane návrhov na zlepšenie alebo opravy."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "ID pravidiel"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tUnVsZUZlZWRiYWNrQW5ub3RhdGlvbiM0ZjJkNTRjNzNlMzVkNjBjZTA3YmVlODg4OWJiNTBiOWIzMmNhMmY2MWVkNGJhOTQ3NmE2OGNiMGE3YmEzNTM2.field.cnVsZUlkcw.short_desc": {
@@ -16604,7 +16604,7 @@
           "message": "Zpětná vazba o výkonu scénárov, včetně identifikovaných problémů nebo možností zlepšení."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.display_name": {
-          "source": "Rule ids",
+          "source": "Rule IDs",
           "message": "ID pravidiel"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdGMWRHOXRZWFJsWkMxeVpXRnpiMjVwYm1jdGNHOXNhV041TFdGdWJtOTBZWFJwYjI1ejpBdXRvbWF0ZWRSZWFzb25pbmdQb2xpY3lVcGRhdGVGcm9tU2NlbmFyaW9GZWVkYmFja0Fubm90YXRpb24jZDgyM2I5ZTRiNDQwZTBlZWYzMWQ3NTU4OGQ2YmM5OTcyNDE5NTcxNWUwYjA0NGUzYmE1MzA2MmZjOTU0M2UwNg.field.cnVsZUlkcw.short_desc": {
@@ -16740,7 +16740,7 @@
           "message": "Konfigurácia VPC pre ukončenie."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.display_name": {
-          "source": "Security group ids",
+          "source": "Security group IDs",
           "message": "ID Bezpečnostných Skupín"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c2VjdXJpdHlHcm91cElkcw.short_desc": {
@@ -16752,7 +16752,7 @@
           "message": "Pole identifikátorov pre každú bezpečnostnú skupinu v sieti VPC na použitie."
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.display_name": {
-          "source": "Subnet ids",
+          "source": "Subnet IDs",
           "message": "ID podsietí"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFcxaGNtdGxkSEJzWVdObExXMXZaR1ZzTFdWdVpIQnZhVzUwOipWcGNDb25maWcjZGMwMDZlMGZjYjVmNTcyMzliOTUyN2Y2MmU3ZWNiNjExMTBlOWNiYjlhYjY2M2RhZjYxZWFkYmEyOWUxM2E0ZA.field.c3VibmV0SWRz.short_desc": {

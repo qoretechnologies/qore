@@ -36,7 +36,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
         #! Constructor options for configuring generation
         const ConstructorOptions = {
             "count": <DataProviderOptionInfo>{
-                "display_name": "Record Count",
+                "display_name": "Record count",
                 "short_desc": "Number of records to generate",
                 "desc": "The total number of records to generate in the output stream; must be a non-negative "
                     "integer; defaults to 10",
@@ -45,7 +45,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
                 "default_value": 10,
             },
             "strategy": <DataProviderOptionInfo>{
-                "display_name": "Generation Strategy",
+                "display_name": "Generation strategy",
                 "short_desc": "How field values are generated",
                 "desc": "The strategy used to generate field values; `sequential` produces deterministic "
                     "values based on the record index; `random` produces pseudo-random values; "
@@ -64,7 +64,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
                 ),
             },
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Definitions",
+                "display_name": "Field definitions",
                 "short_desc": "Schema definition for generated records",
                 "desc": "A list of field definition hashes, each with keys: `name` (string, the field "
                     "name), `type` (string, one of: `string`, `int`, `float`, `bool`, `date`), and "
@@ -75,7 +75,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
                 "type": new SoftListDataType(new GeneratorFieldDefinitionDataType(), True),
             },
             "include_nulls": <DataProviderOptionInfo>{
-                "display_name": "Include Nulls",
+                "display_name": "Include nulls",
                 "short_desc": "Whether to randomly include null values",
                 "desc": "When `True` and strategy is `random`, approximately 10%% of field values will be "
                     "set to `NOTHING` (null); useful for testing null handling in data pipelines; "
@@ -84,7 +84,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
                 "default_value": False,
             },
             "seed": <DataProviderOptionInfo>{
-                "display_name": "Random Seed",
+                "display_name": "Random seed",
                 "short_desc": "Seed for reproducible random generation",
                 "desc": "An integer seed for the random number generator; when provided, the same seed will "
                     "always produce the same sequence of records, enabling reproducible test data; only "

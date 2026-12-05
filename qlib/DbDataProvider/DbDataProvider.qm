@@ -277,7 +277,7 @@ module DbDataProvider {
                 "deleted.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view",
                 },
@@ -301,7 +301,7 @@ module DbDataProvider {
                 "deleted.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view",
                 },
@@ -327,7 +327,7 @@ module DbDataProvider {
                 "On PostgreSQL, the refresh is committed unless a transaction is already in progress.",
             "path_vars": {
                 "view": <DataProviderPathVarInfo>{
-                    "display_name": "Materialized View",
+                    "display_name": "Materialized view",
                     "short_desc": "The name of the materialized view",
                     "desc": "The name of the materialized view, as the database lists it",
                 },
@@ -529,6 +529,10 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
+    - added @ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()",
+      which gives a subclass the snapshot of the code that created the connection, bound to its target, for the
+      @ref Qore::SQL::DatasourcePool "DatasourcePool" and @ref Qore::SQL::Datasource "Datasource" constructors that
+      take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" (issue #8539)
     - the safe URL of a @ref DbDataProvider::DatasourceConnection "DatasourceConnection", which user interfaces and
       logs show, and the \c url_hash of its information without passwords have no credentials: the user name is
       masked as well as the password, and the value of each option is masked unless all of the conditions of

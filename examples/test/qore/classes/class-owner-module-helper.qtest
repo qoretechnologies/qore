@@ -1,0 +1,63 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class ClassOwnerModuleHelperTest
+
+#! The owner that a binary module gives the classes that it creates (QoreClassOwnerModuleHelper, qore#7858)
+/** A class records the module in whose context it is created; a binary module that creates classes on demand for any
+    Program (the jni module) sets its own owner with the helper, so that the owner does not depend on the code that
+    used the class first.  The helper nests, restores the previous owner when it goes out of scope, also when an
+    exception unwinds it, and a copy of a class keeps the owner of the class that it copies.  The owner applies only in
+    the module context and Program in which the helper is created: a module loaded, or code of another Program run,
+    in its scope creates classes with the module of its own context.  Checked with a debug builtin
+    (dbg_class_owner_module_test()), which a release build does not have.
+*/
+class ClassOwnerModuleHelperTest inherits QUnit::Test {
+    constructor() : Test("ClassOwnerModuleHelperTest", "1.0") {
+        addTestCase("the owner of the classes created under the helper", \ownerTest());
+        set_return_value(main());
+    }
+
+    ownerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins");
+        }
+        # debug-builtin-guard: the case is skipped above without library debugging
+        hash<auto> h = call_function("dbg_class_owner_module_test");
+        # outside any module context and helper, a class has no owner
+        assertEq("(none)", h.before);
+        # the helper's owner, the innermost one when helpers nest
+        assertEq("dbg-outer", h.outer);
+        assertEq("dbg-inner", h.inner);
+        # the outer owner applies again once the inner helper is gone
+        assertEq("dbg-outer", h.after_inner);
+        # a helper with no owner gives the module of the context (none here)
+        assertEq("(none)", h.default);
+        # an exception that unwinds a helper restores the owner before it
+        assertEq("dbg-outer", h.after_exception);
+        # a method created with its class has the owner of the class
+        assertEq("dbg-outer", h.method);
+        # a module loaded in the scope of a helper creates its classes with its own name, and the helper's owner
+        # applies again after it
+        assertEq("dbg-module", h.module_load);
+        assertEq("dbg-outer", h.after_module_load);
+        # code of another Program in the scope of a helper creates its classes with the module of its own context
+        assertEq("(none)", h.other_program);
+        assertEq("dbg-outer", h.after_other_program);
+        # an empty name, or one with a newline, is ignored: the owner that applied before it applies
+        assertEq("dbg-outer", h.invalid_newline);
+        assertEq("dbg-outer", h.invalid_empty);
+        assertEq("dbg-outer", h.invalid_delimiter);
+        # a helper on a thread that Qore does not know
+        assertEq("ok", h.unregistered_thread);
+        # a copy keeps the owner of the class that it copies, not the owner of the helper it is made under
+        assertEq("dbg-outer", h.copy);
+        # no owner once every helper is gone
+        assertEq("(none)", h.after);
+    }
+}

@@ -115,7 +115,7 @@ public class UnstructuredPlatformRecordTables {
         #! Source connectors as records
         const SourcesTable = <RestSchemaRecordTableInfo>{
             "name": "sources",
-            "display_name": "Source Connectors",
+            "display_name": "Source connectors",
             "short_desc": "Unstructured source connectors as records",
             "desc": "Source connectors as records.  A source connector is where a workflow reads "
                 "documents from.",
@@ -138,7 +138,7 @@ public class UnstructuredPlatformRecordTables {
         #! Destination connectors as records
         const DestinationsTable = <RestSchemaRecordTableInfo>{
             "name": "destinations",
-            "display_name": "Destination Connectors",
+            "display_name": "Destination connectors",
             "short_desc": "Unstructured destination connectors as records",
             "desc": "Destination connectors as records.  A destination connector is where a workflow "
                 "writes its processed output, typically a vector store.",

@@ -43,7 +43,7 @@ public class EpochIntToDateOrNothingType inherits EpochIntToDateType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Epoch To Date Or Nothing";
+        return "Epoch to date or nothing";
     }
 
     #! Returns the type's short description

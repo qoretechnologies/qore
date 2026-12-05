@@ -44,7 +44,7 @@
           "message": "Stellen Sie Client-Optionen für die Google Drive-API ein, um Zugriff auf alle Inhalte des Benutzers zu erhalten; erforderlich, um Dateien zu erreichen, die die Anwendung nicht erstellt hat"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.display_name": {
-          "source": "Full Drive Access",
+          "source": "Full Drive access",
           "message": "Vollzugriff auf Drive"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Stellen Sie Client-Optionen für die Google Drive-API ein, um Zugriff nur auf Dateien zu erhalten, die diese Anwendung erstellt hat, oder die der Benutzer explizit mit ihr geöffnet hat; **verwenden Sie diesen Bereich vorzugsweise**, wenn die Integration nur zurückliest, was sie geschrieben hat"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.display_name": {
-          "source": "Application Files Only",
+          "source": "Application files only",
           "message": "Nur Anwendungsdateien"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZlLWZpbGU.short_desc": {

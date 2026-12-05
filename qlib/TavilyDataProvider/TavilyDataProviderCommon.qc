@@ -29,7 +29,7 @@ public class TavilyDataProviderCommon inherits DataProvider::AbstractDataProvide
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Tavily API Key",
+                "display_name": "Tavily API key",
                 "short_desc": "Tavily API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Tavily API key.  Get one from the "

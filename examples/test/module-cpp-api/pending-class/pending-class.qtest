@@ -1,0 +1,457 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "pendingprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires pendingprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PendingClassTest
+
+#! a user class, which a pending class cannot be bound to
+class UserTarget {
+}
+
+#! Tests the pending class types of QorePendingClass.h (qore#7703) before and after their binding
+/** The pendingprobe module uses the types of the pending class of ::PendingProbe::Target in the declarations of
+    PendingProbe::Holder, and the types of Target in the same declarations of PendingProbe::RefHolder; Target is
+    published at once, so that an object of it can be passed before the pending class is bound (by bind(), the
+    module's commit).  This script is parsed before the binding.
+*/
+class PendingClassTest inherits QUnit::Test {
+    private {
+        #! the Program parsed by unboundTest() with a method call on a value of the type, called by boundTest()
+        *Program q4;
+    }
+
+    public {
+        const Path = "::PendingProbe::Target";
+        const NotAvailable = "class '::PendingProbe::Target' is not available yet";
+        const Kinds = ("type", "or_nothing", "softlist", "union");
+    }
+
+    constructor() : QUnit::Test("pending class types", "1.0", \ARGV) {
+        addTestCase("before the pending class is bound", \unboundTest());
+        addTestCase("binding", \bindTest());
+        addTestCase("after the pending class is bound", \boundTest());
+        addTestCase("binding errors", \bindErrorTest());
+        addTestCase("a path is unique in the global scope", \duplicateTest());
+        addTestCase("a path held by more than one reference", \duplicateRefsTest());
+        addTestCase("a refused creation makes no placeholder", \duplicateNoPlaceholderTest());
+        addTestCase("binding after a class built for it was discarded", \retryTest());
+        addTestCase("concurrent creations of the same path", \concurrentDuplicateTest());
+        set_return_value(main());
+    }
+
+    #! a path is unique among the global pending classes that are not bound and that the module holds a reference
+    #! to; it is free again once the pending class is bound or released
+    duplicateTest() {
+        string path = "PendingProbeExtra::Dup";
+        int a = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+        # another path, the path spelled otherwise (another path: a class is bound with its exact spelling), and the
+        # same path in the scope of a Program
+        int b = PendingProbe::holdPending("PendingProbeExtra::Dup2", False);
+        int c = PendingProbe::holdPending("::" + path, False);
+        Program p = newProgram();
+        p.parse("int sub hold(string path) { return PendingProbe::holdPending(path, True); }", "dup");
+        int s = p.callFunction("hold", path);
+        assertTrue(PendingProbe::heldInfo(s).scoped);
+        assertFalse(PendingProbe::heldInfo(s).program);
+        # still refused
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+
+        # released by the module: the path is free
+        PendingProbe::releasePending(a);
+        int a2 = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+
+        # bound: the path is free (and the new pending class can be bound to the class too)
+        hash<auto> r = PendingProbe::retryBind(a2);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(PendingProbe::heldInfo(a2).bound);
+        int a3 = PendingProbe::holdPending(path, False);
+        assertFalse(PendingProbe::heldInfo(a3).bound);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+
+        map PendingProbe::releasePending($1), (a2, a3, b, c, s);
+        delete p;
+        # every path is free again
+        int a4 = PendingProbe::holdPending(path, False);
+        PendingProbe::releasePending(a4);
+    }
+
+    #! the path is free only once the module has released its last reference: not while it holds another one
+    duplicateRefsTest() {
+        string path = "PendingProbeExtra::DupRefs";
+        int a = PendingProbe::holdPending(path, False);
+        int a_ref = PendingProbe::refPending(a);
+        PendingProbe::releasePending(a);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+        PendingProbe::releasePending(a_ref);
+        int a2 = PendingProbe::holdPending(path, False);
+        PendingProbe::releasePending(a2);
+    }
+
+    #! a refused creation makes no placeholder class
+    duplicateNoPlaceholderTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counts of the placeholder classes are only available in debug builds");
+        }
+        string path = "PendingProbeExtra::DupCount";
+        int a = PendingProbe::holdPending(path, False);
+        on_exit PendingProbe::releasePending(a);
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        for (int i = 0; i < 10; ++i) {
+            assertThrows("PENDING-CLASS-ERROR", "not bound yet", \PendingProbe::holdPending(), (path, False));
+        }
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.placeholders, after.placeholders);
+    }
+
+    #! a pending class that was never bound is bound to a later class with its path, after a class built for it
+    #! passed checkBind() and was discarded (as when the module fails to build the class)
+    retryTest() {
+        int id = PendingProbe::holdPending("PendingProbeExtra::Retry", False);
+        hash<auto> r = PendingProbe::retryBind(id);
+        assertEq(0, r.first_check);
+        assertFalse(r.first_bound);
+        assertEq(0, r.check);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(r.equal);
+        PendingProbe::releasePending(id);
+    }
+
+    #! threads that create a pending class with the same path at once: one gets it, the others are refused
+    concurrentDuplicateTest() {
+        int threads = 8;
+        for (int round = 0; round < 20; ++round) {
+            string path = sprintf("PendingProbeExtra::Race%d", round);
+            Counter ready(threads);
+            Counter done(threads);
+            Queue results();
+            int started = 0;
+            try {
+                for (; started < threads; ++started) {
+                    background sub () {
+                        on_exit done.dec();
+                        ready.dec();
+                        ready.waitForZero();
+                        try {
+                            results.push(PendingProbe::holdPending(path, False));
+                        } catch (hash<ExceptionInfo> ex) {
+                            results.push(ex.err + ": " + ex.desc);
+                        }
+                    }();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the threads not started are counted down, so that the started ones end and are joined
+                for (int i = started; i < threads; ++i) {
+                    ready.dec();
+                    done.dec();
+                }
+                done.waitForZero();
+                rethrow;
+            }
+            done.waitForZero();
+            list<int> ids = ();
+            list<string> refusals = ();
+            for (int i = 0; i < threads; ++i) {
+                auto v = results.get();
+                if (v.typeCode() == NT_INT) {
+                    ids += v;
+                } else {
+                    refusals += v;
+                }
+            }
+            assertEq(1, ids.size(), sprintf("round %d: %y", round, refusals));
+            assertEq(threads - 1, refusals.size());
+            foreach string e in (refusals) {
+                assertRegex("^PENDING-CLASS-ERROR: .*not bound yet", e);
+            }
+            map PendingProbe::releasePending($1), ids;
+        }
+    }
+
+    unboundTest() {
+        if (PendingProbe::isBound()) {
+            testSkip("the pending class is bound already");
+        }
+        hash<auto> info = PendingProbe::info();
+        assertEq(Path, info.path);
+        assertEq("Target", info.name);
+        assertTrue(info.stable_types);
+        assertTrue(info.global);
+        assertNothing(PendingProbe::boundPath());
+
+        PendingProbe::Holder h();
+        PendingProbe::RefHolder rh();
+        PendingProbe::Target t();
+
+        # the or-nothing type accepts no value, and NULL as no value
+        assertFalse(h.takeOpt());
+        assertFalse(h.takeOpt(NULL));
+        assertNothing(h.echo());
+        assertEq("nothing", h.takeUnion());
+        assertEq("integer", h.takeUnion(1));
+        assertEq("string", h.takeUnion("x"));
+        assertEq(rh.takeList(), h.takeList());
+        assertEq(1, h.takeList((NOTHING,)));
+        # a variant with the or-nothing type matches only no value
+        assertEq("target", h.pick());
+        assertEq("int", h.pick(1));
+        h.tgt = NOTHING;
+        assertNothing(h.tgt);
+        PendingProbe::Holder::stgt = NOTHING;
+        assertNothing(PendingProbe::Holder::stgt);
+
+        # an object of the class is refused with the documented error, also when the call is resolved at parse time
+        checkNotAvailable(sub () { h.take(t); });
+        checkNotAvailable(sub () { h.takeOpt(t); });
+        checkNotAvailable(sub () { h.echo(t); });
+        checkNotAvailable(sub () { h.takeList(t); });
+        checkNotAvailable(sub () { h.takeList((t, NOTHING)); });
+        checkNotAvailable(sub () { h.takeUnion(t); });
+        checkNotAvailable(sub () { PendingProbe::Holder::stake(t); });
+        checkNotAvailable(sub () { PendingProbe::takeTarget(t); });
+        checkNotAvailable(sub () { h.tgt = t; });
+        checkNotAvailable(sub () { PendingProbe::Holder::stgt = t; });
+        # and when the variant is matched at run time
+        checkNotAvailable(sub () { call_object_method(h, "take", t); });
+        checkNotAvailable(sub () { call_object_method(h, "takeUnion", t); });
+        checkNotAvailable(sub () { call_object_method(h, "pick", t); });
+        # the types of the class accept it
+        assertEq("object Target", rh.take(t));
+        assertEq("object Target", rh.takeUnion(t));
+        assertEq("target", rh.pick(t));
+
+        # the names and paths of the types are those of the types of the class, but the types are not equal yet
+        hash<auto> tc = PendingProbe::typeChecks();
+        foreach string k in (Kinds) {
+            assertEq(tc{k + "_target_name"}, tc{k + "_name"}, k + " name");
+            assertEq(tc{k + "_target_path"}, tc{k + "_path"}, k + " path");
+            assertFalse(tc{k + "_equal"}, k + " equal");
+        }
+        assertEq("pending", tc.or_nothing_of_type);
+        assertFalse(tc.return_class_is_target);
+        assertEq(Path, tc.return_class_path);
+        # and so are the signatures
+        hash<auto> sigs = PendingProbe::signatures();
+        assertEq(sigs.ref_holder, sigs.holder);
+        assertEq(("object<::PendingProbe::Target> t",), sigs.holder.take);
+
+        # code parsed against the signatures takes the class as an unresolved class: it is parsed and checked at run
+        # time
+        Program p = newProgram();
+        p.parse("string sub take(PendingProbe::Target t) { PendingProbe::Holder h(); PendingProbe::Target r = "
+            "h.echo(t); return h.take(r); } bool sub opt() { PendingProbe::Holder h(); *PendingProbe::Target r = "
+            "h.echo(); return h.takeOpt(r); }", "unbound");
+        assertFalse(p.callFunction("opt"));
+        checkNotAvailable(sub () { p.callFunction("take", t); });
+
+        # a method called on a value of the type is resolved at run time: a warning only, also with %strict-types
+        # and %require-types (qore#7703); the code is called once the class is bound (boundTest())
+        q4 = new Program(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        q4.loadModule("pendingprobe");
+        *hash<ExceptionInfo> wh = q4.parse("%strict-types\n%require-types\nstring sub q(PendingProbe::Target t) { "
+            "PendingProbe::Holder h(); return h.pass(t).name(); }", "unbound-method", WARN_ALL);
+        list<string> warnings = ();
+        while (wh) {
+            warnings += wh.err;
+            wh = wh.next;
+        }
+        assertEq(("NON-EXISTENT-METHOD-CALL",), warnings);
+
+        # the class can be bound
+        assertEq(0, PendingProbe::checkBind());
+        assertFalse(PendingProbe::isBound());
+    }
+
+    bindTest() {
+        assertEq(0, PendingProbe::bind());
+        assertTrue(PendingProbe::isBound());
+        assertEq(Path, PendingProbe::boundPath());
+        # binding to the same class again has no effect
+        assertEq(0, PendingProbe::bind());
+        assertEq(0, PendingProbe::checkBind());
+        assertEq(Path, PendingProbe::boundPath());
+    }
+
+    boundTest() {
+        PendingProbe::bind();
+        PendingProbe::Target t();
+        PendingProbe::Holder h();
+        PendingProbe::RefHolder rh();
+        # the declarations with the types of the pending class behave as the declarations with the types of the class
+        foreach object o in ((h, rh)) {
+            string cls = o.className();
+            assertEq("object Target", o.take(t), cls);
+            assertTrue(o.takeOpt(t), cls);
+            assertFalse(o.takeOpt(), cls);
+            auto r = o.echo(t);
+            assertTrue(r == t, cls);
+            assertTrue(r instanceof PendingProbe::Target, cls);
+            assertEq(1, o.takeList(t), cls);
+            assertEq(2, o.takeList((t, NOTHING)), cls);
+            assertEq("object Target", o.takeUnion(t), cls);
+            assertEq("integer", o.takeUnion(1), cls);
+            assertEq("target", o.pick(t), cls);
+            assertEq("target", o.pick(), cls);
+            assertEq("int", o.pick(1), cls);
+            o.tgt = t;
+            assertTrue(o.tgt == t, cls);
+            assertEq("object Target", call_object_method(o, "take", t), cls);
+            assertEq("target", call_object_method(o, "pick", t), cls);
+        }
+        PendingProbe::Target r = h.echo(t);
+        assertTrue(r == t);
+        # the method call parsed (and compiled) while the class was not bound
+        if (q4) {
+            assertEq("target", q4.callFunction("q", t));
+        }
+        PendingProbe::Holder::stgt = t;
+        assertTrue(PendingProbe::Holder::stgt == t);
+        PendingProbe::Holder::stgt = NOTHING;
+        assertEq("object Target", PendingProbe::Holder::stake(t));
+        assertEq("object Target", PendingProbe::takeTarget(t));
+
+        # another class is refused as by the type of the class, without the note of an unbound pending class
+        PendingProbe::Other other();
+        list<string> errs = ();
+        foreach object o in ((h, rh)) {
+            *hash<ExceptionInfo> err;
+            try {
+                o.take(other);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            # outside the try block, so that the assertion is not caught
+            assertTrue(exists err, "an object of another class was accepted");
+            assertTrue(err.err == "RUNTIME-TYPE-ERROR" || err.err == "RUNTIME-OVERLOAD-ERROR", err.err);
+            assertFalse(err.desc =~ /not available/, err.desc);
+            errs += err.err;
+        }
+        assertEq(2, errs.size());
+        assertEq(errs[1], errs[0]);
+
+        # the types are equal to the types of the class
+        hash<auto> tc = PendingProbe::typeChecks();
+        foreach string k in (Kinds) {
+            assertEq(tc{k + "_target_name"}, tc{k + "_name"}, k + " name");
+            assertEq(tc{k + "_target_path"}, tc{k + "_path"}, k + " path");
+            assertTrue(tc{k + "_equal"}, k + " equal");
+            assertEq(tc{k + "_target_accepts"}, tc{k + "_accepts"}, k + " accepts");
+            assertTrue(tc{k + "_assignable"}, k + " assignable");
+            assertTrue(tc{k + "_output_compatible"}, k + " output compatible");
+        }
+        assertTrue(tc.return_class_is_target);
+        assertEq(Path, tc.return_class_path);
+        hash<auto> sigs = PendingProbe::signatures();
+        assertEq(sigs.ref_holder, sigs.holder);
+        assertTrue(PendingProbe::info().stable_types);
+
+        # the compound types made from the types after the binding are those made from the class's types
+        tc = PendingProbe::typeChecksNow();
+        foreach string k in ("softlist", "list", "hash", "union") {
+            assertEq(tc{k + "_target_name"}, tc{k + "_name"}, k + " name");
+            assertEq(tc{k + "_target_path"}, tc{k + "_path"}, k + " path");
+            assertTrue(tc{k + "_equal"}, k + " equal");
+            assertEq(tc{k + "_target_accepts"}, tc{k + "_accepts"}, k + " accepts");
+        }
+
+        # code parsed after the binding
+        Program p = newProgram();
+        p.parse("string sub take(PendingProbe::Target t) { PendingProbe::Holder h(); PendingProbe::Target r = "
+            "h.echo(t); return h.take(r); } int sub listSize(PendingProbe::Target t) { PendingProbe::Holder h(); "
+            "return h.takeList((t, NOTHING)); }", "bound");
+        assertEq("object Target", p.callFunction("take", t));
+        assertEq(2, p.callFunction("listSize", t));
+    }
+
+    bindErrorTest() {
+        # a class with another path
+        assertThrows("PENDING-CLASS-ERROR", "the path and the name of the class must be those of the pending class",
+            \PendingProbe::bindOther(), True);
+        assertThrows("PENDING-CLASS-ERROR", "the path and the name of the class must be those of the pending class",
+            \PendingProbe::bindOther(), False);
+        # a user class
+        assertThrows("PENDING-CLASS-ERROR", "which is not a builtin class", \PendingProbe::bindObjectClass(),
+            (new UserTarget(), True));
+        assertThrows("PENDING-CLASS-ERROR", "which is not a builtin class", \PendingProbe::bindObjectClass(),
+            (new UserTarget(), False));
+        # no class
+        assertThrows("PENDING-CLASS-ERROR", "no class given", \PendingProbe::bindNull());
+        # paths without a class name
+        assertThrows("PENDING-CLASS-ERROR", "a path ending with the name of the class is required",
+            \PendingProbe::createPending(), NOTHING);
+        assertThrows("PENDING-CLASS-ERROR", "a path ending with the name of the class is required",
+            \PendingProbe::createPending(), "");
+        assertThrows("PENDING-CLASS-ERROR", "a path ending with the name of the class is required",
+            \PendingProbe::createPending(), "::A::");
+        assertEq("X", PendingProbe::createPending("::A::B::X"));
+        assertEq("X", PendingProbe::createPending("X"));
+        # a path is spelled as the class's: with or without the root namespace, but the same way
+        hash<auto> sp = PendingProbe::spelling();
+        assertEq(0, sp.unrooted_rc);
+        assertEq("object<Unrooted>", sp.unrooted_name);
+        assertEq("object<PendingProbeExtra::Unrooted>", sp.unrooted_path);
+        assertTrue(sp.unrooted_equal);
+        assertEq(-1, sp.rooted_rc);
+        assertRegex("spelled the same way", sp.rooted_err);
+        # a global pending class cannot be bound to a class of a Program: checked in pending-class-scoped.qtest
+
+        # as the jni module publishes a global class: created for the calling Program, validated before its
+        # publication as it will be once published (will_be_global), published in a namespace of no Program, bound
+        hash<auto> jg = PendingProbe::jniGlobal();
+        assertEq(-1, jg.check_now);
+        assertRegex("which is a class of a Program", jg.check_now_err);
+        assertEq(0, jg.check_global);
+        assertEq(0, jg.bind);
+        assertTrue(jg.bound);
+        assertTrue(jg.equal);
+        # what will_be_global does not change
+        hash<auto> je = PendingProbe::jniGlobalErrors(new UserTarget());
+        assertRegex("which is not a builtin class", je.user_class);
+        assertRegex("spelled the same way", je.path);
+        assertRegex("which is to be published in a namespace of no Program", je.scoped);
+        # a class created for a Program passes the check of a pending class of that Program before its publication
+        assertEq(0, je.scoped_check);
+
+        # another class with the same path once the pending class is bound
+        PendingProbe::bind();
+        assertThrows("PENDING-CLASS-ERROR", "it is already bound to another class", \PendingProbe::bindSamePath(),
+            True);
+        assertThrows("PENDING-CLASS-ERROR", "it is already bound to another class", \PendingProbe::bindSamePath(),
+            False);
+        # the binding is unchanged
+        assertEq(Path, PendingProbe::boundPath());
+        PendingProbe::Target t();
+        assertEq("object Target", PendingProbe::takeTarget(t));
+    }
+
+    #! the object is refused with the documented note: a RUNTIME-TYPE-ERROR when the variant was chosen at parse time,
+    #! or a RUNTIME-OVERLOAD-ERROR when it is matched at run time and no variant matches
+    private checkNotAvailable(code c) {
+        try {
+            c();
+            assertTrue(False, "the object was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.err == "RUNTIME-TYPE-ERROR" || ex.err == "RUNTIME-OVERLOAD-ERROR", ex.err + ": " + ex.desc);
+            assertRegex(NotAvailable, ex.desc);
+        }
+    }
+
+    private static Program newProgram() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("pendingprobe");
+        return p;
+    }
+}

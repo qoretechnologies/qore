@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_program_private.h"
@@ -276,7 +277,9 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     initDeferredCode()) or, if it runs before that, by exec(), possibly in another thread, which initializes it on
     demand; recursive, as the initialization of a closure can run another one that is deferred as well.
 */
-static std::recursive_mutex deferred_closure_init_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::recursive_mutex> deferred_closure_init_lock_storage;
+static std::recursive_mutex& deferred_closure_init_lock = deferred_closure_init_lock_storage.value;
 
 int QoreClosureParseNode::parseInitDeferred() {
     // a deferred closure (of a constant expression) is initialized out of the code that it is in, which can be the

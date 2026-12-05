@@ -49,7 +49,7 @@ public class LemlistCampaignDataType inherits HashDataType {
             },
             "isPaused": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Paused",
+                "display_name": "Is paused",
                 "short_desc": "Whether the campaign is paused",
                 "desc": "`True` if the campaign is currently paused",
             },
@@ -67,13 +67,13 @@ public class LemlistCampaignDataType inherits HashDataType {
             },
             "sequenceRef": {
                 "type": StringOrNothingType,
-                "display_name": "Sequence Reference",
+                "display_name": "Sequence reference",
                 "short_desc": "Reference to the campaign sequence",
                 "desc": "The identifier of the sequence associated with this campaign",
             },
             "scheduleRef": {
                 "type": StringOrNothingType,
-                "display_name": "Schedule Reference",
+                "display_name": "Schedule reference",
                 "short_desc": "Reference to the sending schedule",
                 "desc": "The identifier of the schedule used by this campaign",
             },

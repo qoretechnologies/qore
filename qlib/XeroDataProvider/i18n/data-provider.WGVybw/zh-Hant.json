@@ -448,7 +448,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -12760,7 +12760,7 @@
           "message": "建立或更新定期發票範本。\n\n`Schedule` 用於設定重複週期（其週期、單位和下一個預定日期），而 `Status` 決定 Xero 是否傳送每次產生的發票 (`AUTHORISED`) 或保留為草稿 (`DRAFT`)。"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
+          "source": "Repeating invoices",
           "message": "定期發票"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
@@ -17288,7 +17288,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -29188,7 +29188,7 @@
           "message": "付款的可選描述，例如直接扣款"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "貸項通知單"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
@@ -29236,7 +29236,7 @@
           "message": "聯絡人"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "貸項通知單"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -32412,7 +32412,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -32436,7 +32436,7 @@
           "message": "將貸項通知單套用至一張或多張發票。\n\n即使只有一筆分配，`Allocations` 也必須是**陣列**，且每一筆都會指定其套用的 `Invoice` 與套用的 `Amount`。貸項通知單必須有足夠的剩餘額度，且發票狀態必須為 `AUTHORISED`。"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
+          "source": "Credit note",
           "message": "貸項通知單"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
@@ -43500,7 +43500,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -43524,7 +43524,7 @@
           "message": "建立或更新銀行交易。\n\n即使只有一筆，`BankTransactions` 也是一個**陣列**。每筆都需要 `Type` (`SPEND` 或 `RECEIVE`)、`Contact`、`BankAccount` 和 `LineItems`。\n\n銀行帳戶必須是類型為 `BANK` 的帳戶，這也是其下拉式選單所提供的項目；明細項目需要 `AccountCode` 或 `AccountID` 來指明過帳到哪個帳戶。"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
+          "source": "Bank transactions",
           "message": "銀行交易"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
@@ -43532,11 +43532,11 @@
           "message": "要建立或更新的交易；即使只有一筆也是陣列"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "銀行帳戶"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
+          "source": "Bank account",
           "message": "銀行帳戶"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
@@ -48900,7 +48900,7 @@
           "message": "例如 unitdp=4 – (單位小數位數) 您可以選擇在單位金額中使用四位小數"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49216,7 +49216,7 @@
           "message": "依任何元素排序"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49368,7 +49368,7 @@
           "message": "每頁傳回的記錄數量。Xero 的預設值為 100，最大值為 1000。"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
+          "source": "Modified since",
           "message": "修改時間自"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
@@ -49588,7 +49588,7 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
+          "source": "Task IDs",
           "message": "任務 ID"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {

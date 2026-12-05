@@ -52,7 +52,7 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "3.13";
+    version = "3.14";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -112,7 +112,7 @@ module DataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 {
                     "where_cond": <DataProviderOptionInfo>{
-                        "display_name": "Filter Expression",
+                        "display_name": "Filter expression",
                         "short_desc": "A boolean filter expression",
                         "desc": "A boolean expression to filter records; matching records pass "
                             "through, non-matching records are dropped",
@@ -120,7 +120,7 @@ module DataProvider {
                         "server_expression_handling": True,
                     },
                     "dpql_where": <DataProviderOptionInfo>{
-                        "display_name": "DPQL Filter",
+                        "display_name": "DPQL filter",
                         "short_desc": "A filter condition written in DPQL",
                         "desc": "A DPQL string expression to filter records; use this option when writing the "
                             "predicate directly as text instead of using the expression builder",
@@ -1870,7 +1870,25 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_14 DataProvider v3.14
+    - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
+      denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
+      \c APP-SANDBOX-ACCESS-DENIED) with their original code and description during app-action provider resolution
+      and child-provider traversal, while ordinary failures still raise \c CONTEXT-ERROR; added
+      @ref DataProvider::DpqlPreservesSandboxDenials "DataProvider::DpqlPreservesSandboxDenials" and
+      @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
+      detect and inspect this contract
+      (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
+    - fixed a bug where resolving the connection of an app action with a connection scheme
+      (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
+      with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module
+      is now loaded for the lookup, and a sandbox denial of the load is raised unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/8620">issue 8620</a>)
+
     @section dataprovider_v3_13 DataProvider v3.13
+    - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
+      request and actual outcome of one invocation with sensitive fields redacted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8526">issue 8526</a>)
     - code that a trusted (governed) sandbox governs registers factories, types, apps, actions, file APIs, listeners
       and callbacks in the process-wide catalog and registries when the values record no sandbox provenance (created
       in Qore::SandboxManager::callDetached()); restricted code is still refused

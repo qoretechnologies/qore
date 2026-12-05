@@ -352,7 +352,7 @@
           "message": "폴더 내의 파일과 폴더를 나열합니다.\n\n결과는 페이지로 구분됩니다. `has_more`이(가) 반환되면 다음 페이지를 검색하기 위해 반환된 `cursor`을(를) `cursor`에 다시 전달하세요. 커서에는 이미 폴더 및 재귀 플래그가 포함되어 있으므로 커서가 제공되면 다른 옵션은 무시됩니다."
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "폴더 경로"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "파일 이름 및 지원되는 파일 형식의 경우 내용에서 검색할 텍스트"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "폴더 경로"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "이 폴더 및 해당 하위 폴더 내에서만 검색합니다. 빈 문자열은 전체 계정을 검색합니다"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "최대 결과 수"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -472,7 +472,7 @@
           "message": "가장 관련성이 높은 항목 우선"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "최종 수정일"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "다음 페이지를 검색하는 데 사용되는, 이전 검색에서 반환된 `cursor` 값입니다.\n\n커서에는 이미 쿼리와 생성 시 지정된 모든 옵션이 포함되어 있으므로, 커서가 설정되면 다른 옵션은 무시됩니다"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
+          "source": "File name only",
           "message": "파일 이름만"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "파일 내용 내부까지 검색하지 않고 파일 이름으로만 일치시킵니다"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "파일 확장자"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -628,7 +628,7 @@
           "message": "이름 및 내용을 포함하여 업로드할 파일"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "파일 이름"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "대상 경로"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "파일 이름을 포함하여 파일을 저장할 전체 경로입니다. 설정하지 않으면 파일 자체의 이름이 사용되고 파일이 계정 루트에 저장됩니다"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "쓰기 모드"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "해당 경로의 기존 파일을 모두 대체합니다. **이전 내용은 파일의 수정 기록을 통해서만 복구할 수 있습니다.**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "대상 위치에 파일이 이미 있는 경우 실패하는 대신 충돌하지 않는 이름을 선택합니다"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "알림 끄기"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "파일 없이 텍스트 내용으로부터 직접 파일을 생성합니다.\n\n생성된 보고서, 매니페스트 및 메모를 작성하는 데 유용합니다."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "대상 경로"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "새 파일의 텍스트 내용"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "쓰기 모드"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "해당 경로의 기존 파일을 모두 대체합니다. **이전 내용은 파일의 수정 기록을 통해서만 복구할 수 있습니다.**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "대상 위치에 파일이 이미 있는 경우 실패하는 대신 충돌하지 않는 이름을 선택합니다"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "알림 끄기"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
@@ -952,7 +952,7 @@
           "message": "폴더를 생성하며, 아직 없는 상위 폴더도 함께 생성합니다."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "폴더 경로"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "생성할 폴더의 전체 경로입니다. 상위 폴더는 필요에 따라 생성됩니다."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "파일이나 폴더를 새 경로로 복사합니다. 폴더를 복사하면 내부의 모든 항목이 복사됩니다."
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "원본 경로"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "복사할 파일 또는 폴더의 경로"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "대상 경로"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "새 이름을 포함하여 복사할 대상 전체 경로"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "새 파일 콘텐츠를 업로드하지 않고 기존 Dropbox 파일 또는 폴더를 원본 경로에서 대상 경로로 이동합니다. 동일한 폴더 내에서 다른 이름을 대상으로 지정하면 기존 항목의 이름이 변경됩니다."
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "원본 경로"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "이동할 파일 또는 폴더의 경로"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "대상 경로"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "새 이름을 포함하여 이동할 전체 경로입니다. 같은 폴더 내에서 다른 이름으로 이동하면 파일 이름이 변경됩니다."
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "파일 식별 방식: 현재 경로에 있는 항목 기준 또는 파일 자체 기준"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
+          "source": "By path",
           "message": "경로 기준"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "현재 해당 경로에 있는 파일의 리비전을 반환합니다. 파일이 삭제되고 동일한 이름으로 다른 파일이 생성된 경우 새 파일의 리비전이 반환됩니다"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
+          "source": "By file ID",
           "message": "파일 ID 기준"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "로그인 없이 링크를 가진 사람 누구나 파일을 볼 수 있습니다. **이 설정은 파일을 공개적으로 접근 가능하게 만듭니다.**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
+          "source": "Team only",
           "message": "팀 전용"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "동일한 Dropbox 팀의 멤버만 파일을 볼 수 있습니다. Dropbox Business 계정이 필요합니다."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
+          "source": "Password protected",
           "message": "비밀번호로 보호됨"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "링크와 비밀번호를 가진 사람 누구나 파일을 볼 수 있습니다. 유료 Dropbox 계정이 필요하며 비밀번호는 `link_password`에 설정되어야 합니다."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
+          "source": "Link password",
           "message": "링크 비밀번호"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "이 파일 또는 폴더에 대한 링크만 나열합니다. 설정하지 않으면 계정의 모든 링크가 나열됩니다."
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
+          "source": "Direct links only",
           "message": "직접 링크만"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "`save-url`에 의해 URL에서 가져오는 중인 파일"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
+          "source": "Batch delete",
           "message": "일괄 삭제"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "`delete-batch`에 의해 시작된 일괄 삭제"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
+          "source": "Batch move",
           "message": "일괄 이동"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "`move-batch`에 의해 시작된 일괄 이동"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
+          "source": "Batch copy",
           "message": "일괄 복사"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "수행할 작업 목록으로, 각각 `from_path` 및 `to_path`을(를) 포함하는 해시 목록입니다.\n\n**예시**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "수행할 작업 목록으로, 각각 `from_path` 및 `to_path`을(를) 포함하는 해시 목록입니다.\n\n**예시**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "자동 이름 변경"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "공유할 파일(Dropbox 파일 ID(`id:...`) 또는 경로)"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "이메일 주소"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "액세스 권한을 부여할 사용자의 이메일 주소"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "액세스 수준"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "삭제되었지만 여전히 복구 가능한 파일만"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
+          "source": "Filename only",
           "message": "파일 이름만"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "가장 관련성이 높은 항목 우선"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "최종 수정일"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "최근 수정된 항목 우선"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "파일 확장자"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "폴더 자체뿐만 아니라 하위 폴더의 콘텐츠도 모니터링합니다.\n\n이렇게 하면 보고되는 항목과 새 파일과 수정된 파일을 구분하기 위해 모니터링에서 유지하는 인덱스가 모두 확장되므로 폴더 하나만 중요한 경우에는 선택을 해제하세요."
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "최대 추적 항목 수"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "폴더 자체뿐만 아니라 하위 폴더의 콘텐츠도 모니터링합니다.\n\n이렇게 하면 보고되는 항목과 새 파일과 수정된 파일을 구분하기 위해 모니터링에서 유지하는 인덱스가 모두 확장되므로 폴더 하나만 중요한 경우에는 선택을 해제하세요."
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "최대 추적 항목 수"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "폴더 자체뿐만 아니라 하위 폴더의 콘텐츠도 모니터링합니다.\n\n이렇게 하면 보고되는 항목과 새 파일과 수정된 파일을 구분하기 위해 모니터링에서 유지하는 인덱스가 모두 확장되므로 폴더 하나만 중요한 경우에는 선택을 해제하세요."
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "최대 추적 항목 수"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {

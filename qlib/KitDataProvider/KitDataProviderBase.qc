@@ -39,14 +39,14 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Kit data providers
         const BaseConstructorOptions = {
             "kitrestclient": <DataProviderOptionInfo>{
-                "display_name": "Kit REST Client",
+                "display_name": "Kit REST client",
                 "short_desc": "The KitRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("KitRestClient::KitRestClientIo")),
                 "desc": "The `KitRestClientIo` object to use for API calls",
             },
             "kitrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Kit REST Client Options",
+                "display_name": "Kit REST client options",
                 "short_desc": "Options for creating a KitRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `KitRestClientIo` object if one is not provided "

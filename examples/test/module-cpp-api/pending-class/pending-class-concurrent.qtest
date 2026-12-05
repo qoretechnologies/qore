@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - acquire/release publication of a pending class binding to concurrent readers (arm64)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "pendingprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires pendingprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PendingClassConcurrentTest
+
+#! Tests the binding of a pending class type while other threads check values against its types (qore#7703)
+/** The readers call builtins whose parameters have the type of the pending class of ::PendingProbe::ConcTarget, a
+    soft list of its or-nothing type and an or-nothing union with its or-nothing type, with an object of ConcTarget,
+    until the binding: before it, the object is refused with the documented error; every check that starts after the
+    binding, and every check after one that accepted the object, accepts it (the binding is published with release
+    semantics and read with acquire semantics).  Run under ThreadSanitizer to check the publication.
+*/
+class PendingClassConcurrentTest inherits QUnit::Test {
+    public {
+        #! the number of reader threads
+        const Readers = 8;
+        #! the checks that a reader makes after it sees the object accepted
+        const ChecksAfter = 200;
+    }
+
+    constructor() : QUnit::Test("pending class types bound with concurrent readers", "1.0", \ARGV) {
+        addTestCase("concurrent readers", \concurrentTest());
+        set_return_value(main());
+    }
+
+    concurrentTest() {
+        if (PendingProbe::concBound()) {
+            testSkip("the pending class is bound already");
+        }
+        PendingProbe::ConcTarget t();
+        Counter started(Readers);
+        Counter done(Readers);
+        Queue results();
+        # counted down if this thread leaves before the readers are done (ex: the binding failed), so that they stop
+        Counter stop(1);
+        on_exit {
+            stop.dec();
+            done.waitForZero();
+        }
+        for (int i = 0; i < Readers; ++i) {
+            background reader(t, started, done, results, stop);
+        }
+        # every reader has started checking before the binding
+        started.waitForZero();
+        assertEq(0, PendingProbe::bindConc());
+        assertTrue(PendingProbe::concBound());
+        done.waitForZero();
+        for (int i = 0; i < Readers; ++i) {
+            assertEq("ok", results.get());
+        }
+    }
+
+    private static reader(PendingProbe::ConcTarget t, Counter started, Counter done, Queue results, Counter stop) {
+        on_exit done.dec();
+        string rv = "ok";
+        bool accepted = False;
+        int after = 0;
+        bool first = True;
+        while (after < ChecksAfter) {
+            if (!stop.getCount()) {
+                rv = "stopped";
+                break;
+            }
+            # bound before the checks: they must accept the object, so that the loop ends
+            bool bound_before = PendingProbe::concBound();
+            try {
+                if (!PendingProbe::ConcHolder::take(t)) {
+                    rv = "take returned False";
+                    break;
+                }
+                if (PendingProbe::ConcHolder::takeList((t, NOTHING)) != 2) {
+                    rv = "takeList returned the wrong size";
+                    break;
+                }
+                if (!PendingProbe::ConcHolder::takeUnion(t)) {
+                    rv = "takeUnion returned False";
+                    break;
+                }
+                accepted = True;
+                ++after;
+            } catch (hash<ExceptionInfo> ex) {
+                if (accepted) {
+                    rv = sprintf("refused after it was accepted: %s: %s", ex.err, ex.desc);
+                    break;
+                }
+                if (bound_before) {
+                    rv = sprintf("refused after the binding: %s: %s", ex.err, ex.desc);
+                    break;
+                }
+                # the description has the note of the unbound pending class, unless the binding completed between
+                # the check that refused the object and the description of the error
+                if ((ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR")
+                        || (ex.desc !~ /class '::PendingProbe::ConcTarget' is not available yet/
+                            && !PendingProbe::concBound())) {
+                    rv = sprintf("unexpected error: %s: %s", ex.err, ex.desc);
+                    break;
+                }
+            }
+            if (first) {
+                first = False;
+                started.dec();
+            }
+        }
+        if (first) {
+            started.dec();
+        }
+        results.push(rv);
+    }
+}

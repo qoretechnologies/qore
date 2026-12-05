@@ -49,7 +49,7 @@ public class FirecrawlActionsResultDataType inherits HashDataType {
                 "type": SoftListOrNothingType,
             },
             "javascriptReturns": {
-                "display_name": "JavaScript Returns",
+                "display_name": "JavaScript returns",
                 "short_desc": "JavaScript execution results",
                 "desc": "List of return values from `executeJavascript` actions",
                 "type": SoftListOrNothingType,

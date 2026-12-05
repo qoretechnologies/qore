@@ -352,7 +352,7 @@
           "message": "Squarespace에서 새 주문 생성"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y2hhbm5lbE5hbWU.display_name": {
-          "source": "Channel Name",
+          "source": "Channel name",
           "message": "채널 이름"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y2hhbm5lbE5hbWU.short_desc": {
@@ -376,7 +376,7 @@
           "message": "타사 주문 참조(최대 200자)"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZE9u.display_name": {
-          "source": "Created On",
+          "source": "Created on",
           "message": "생성 날짜"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZE9u.short_desc": {
@@ -388,7 +388,7 @@
           "message": "주문이 접수된 시간"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.cHJpY2VUYXhJbnRlcnByZXRhdGlvbg.display_name": {
-          "source": "Price Tax Interpretation",
+          "source": "Price tax interpretation",
           "message": "가격 세금 해석"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.cHJpY2VUYXhJbnRlcnByZXRhdGlvbg.short_desc": {
@@ -408,7 +408,7 @@
           "message": "가격에 세금 포함"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Z3JhbmRUb3RhbA.display_name": {
-          "source": "Grand Total",
+          "source": "Grand total",
           "message": "총계"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Z3JhbmRUb3RhbA.short_desc": {
@@ -480,7 +480,7 @@
           "message": "이 라인 항목의 수량"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
-          "source": "Unit Price Paid",
+          "source": "Unit price paid",
           "message": "지불된 단위 가격"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
@@ -768,7 +768,7 @@
           "message": "주 또는 성"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.display_name": {
-          "source": "Fulfillment Status",
+          "source": "Fulfillment status",
           "message": "주문 처리 상태"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.short_desc": {
@@ -788,7 +788,7 @@
           "message": "주문이 처리되었습니다"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.display_name": {
-          "source": "Inventory Behavior",
+          "source": "Inventory behavior",
           "message": "재고 동작 방식"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.short_desc": {
@@ -976,7 +976,7 @@
           "message": "이행할 주문 ID"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hvdWxkU2VuZE5vdGlmaWNhdGlvbg.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "알림 보내기"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hvdWxkU2VuZE5vdGlmaWNhdGlvbg.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "고객 ID별 필터링"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1vcmRlcnM.option.ZnVsZmlsbG1lbnRfc3RhdHVz.display_name": {
-          "source": "Fulfillment Status",
+          "source": "Fulfillment status",
           "message": "주문 처리 상태"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1vcmRlcnM.option.ZnVsZmlsbG1lbnRfc3RhdHVz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "기프트 카드"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvcmVQYWdlSWQ.display_name": {
-          "source": "Store Page ID",
+          "source": "Store page ID",
           "message": "스토어 페이지 ID"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvcmVQYWdlSWQ.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "HTML 형식의 제품 설명 (최대 102,400자)"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.display_name": {
-          "source": "URL Slug",
+          "source": "URL slug",
           "message": "URL 슬러그"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "제품 태그 목록 (최대 100개 태그, 각각 최대 100자)"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "표시 여부"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "스토어에 제품이 표시되는지 여부(생략 시 기본값: 숨김)"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.display_name": {
-          "source": "Variant Attributes",
+          "source": "Variant attributes",
           "message": "옵션 속성"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "변형 가격 (기본가격, 할인가, 할인가격)"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "기본 가격"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.YmFzZVByaWNl.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "문자열로 표현된 금액(예: \"9.99\")"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "할인 중"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.b25TYWxl.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "변형의 판매 가격 (통화 + 값); `onSale`가 `true`인 경우 필수"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "배송 치수"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "제품 설명 (HTML)"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.display_name": {
-          "source": "URL Slug",
+          "source": "URL slug",
           "message": "URL 슬러그"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "제품 태그 목록"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "표시 여부"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "스토어에 제품이 표시되는지 여부"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvT3B0aW9ucw.display_name": {
-          "source": "SEO Options",
+          "source": "SEO options",
           "message": "SEO 옵션"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvT3B0aW9ucw.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "제품의 SEO 제목"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.display_name": {
-          "source": "Variant Attributes",
+          "source": "Variant attributes",
           "message": "옵션 속성"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "`basePrice`, `salePrice`, `onSale`을(를) 포함한 옵션 가격"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "기본 가격"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "문자열로 표현된 금액(예: \"9.99\")"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "할인 중"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.short_desc": {
@@ -1956,7 +1956,7 @@
           "message": "옵션 속성 (자유 형식 키-값 쌍)"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "배송 치수"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "`basePrice`, `salePrice`, `onSale`을(를) 포함한 옵션 가격"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "기본 가격"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "문자열로 표현된 금액(예: \"9.99\")"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "할인 중"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.short_desc": {
@@ -2248,7 +2248,7 @@
           "message": "옵션 속성 (자유 형식 키-값 쌍)"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "배송 치수"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {

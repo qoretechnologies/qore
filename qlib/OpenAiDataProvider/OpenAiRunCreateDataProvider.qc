@@ -128,7 +128,7 @@ public class OpenAiTruncationStrategyDataType inherits HashDataType {
                 "default_value": "auto",
             },
             "last_messages": {
-                "display_name": "Last Messages",
+                "display_name": "Last messages",
                 "short_desc": "The number of most recent messages from the thread when constructing the context for "
                     "the run",
                 "desc": "The number of most recent messages from the thread when constructing the context for the "
@@ -179,14 +179,14 @@ public class OpenAiRunCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "additional_instructions": {
-                "display_name": "Additional Instructions",
+                "display_name": "Additional instructions",
                 "short_desc": "Appends additional instructions at the end of the instructions for the run",
                 "desc": "Appends additional instructions at the end of the instructions for the run. This is useful "
                     "for modifying the behavior on a per-run basis without overriding other instructions",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "additional_messages": {
-                "display_name": "Additional Messages",
+                "display_name": "Additional messages",
                 "short_desc": "Adds additional messages to the thread before creating the run",
                 "desc": "Adds additional messages to the thread before creating the run",
                 "type": new ListDataType("*Messages", OpenAiMessageDataType, True),
@@ -199,7 +199,7 @@ public class OpenAiRunCreateRequestType inherits HashDataType {
             "metadata": OpenAiAssistantCreateRequestType::Fields.metadata,
         } + OpenAiChatCompletionRequestType::Fields{"temperature", "top_p", "stream"} + {
             "max_prompt_tokens": {
-                "display_name": "Max Prompt Tokens",
+                "display_name": "Max prompt tokens",
                 "short_desc": "The maximum number of prompt tokens that may be used over the course of the run",
                 "desc": "The maximum number of prompt tokens that may be used over the course of the run. The run "
                     "will make a best effort to use only the number of prompt tokens specified, across multiple "
@@ -208,7 +208,7 @@ public class OpenAiRunCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_completion_tokens": {
-                "display_name": "Max Completion Tokens",
+                "display_name": "Max completion tokens",
                 "short_desc": "The maximum number of completion tokens that may be used over the course of the run",
                 "desc": "The maximum number of completion tokens that may be used over the course of the run. The "
                     "run will make a best effort to use only the number of completion tokens specified, across "
@@ -217,7 +217,7 @@ public class OpenAiRunCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "truncation_strategy": {
-                "display_name": "Truncation Strategy",
+                "display_name": "Truncation strategy",
                 "short_desc": "Controls for how a thread will be truncated prior to the run",
                 "desc": "Controls for how a thread will be truncated prior to the run. Use this to control the "
                     "initial context window of the run",
@@ -307,7 +307,7 @@ public class OpenAiSubmitToolOutputsDataType inherits HashDataType {
         #! fields
         const Fields = {
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "A list of the relevant tool calls",
                 "desc": "A list of the relevant tool calls",
                 "type": new ListDataType("ToolCalls", OpenAiRunToolCallDataType),
@@ -337,7 +337,7 @@ public class OpenAiRequiredActionDataType inherits HashDataType {
                 "example_value": "submit_tool_outputs",
             },
             "submit_tool_outputs": {
-                "display_name": "Submit Tool Outputs",
+                "display_name": "Submit tool outputs",
                 "short_desc": "Details on the tool outputs needed for this run to continue",
                 "desc": "Details on the tool outputs needed for this run to continue",
                 "type": OpenAiSubmitToolOutputsDataType,
@@ -367,7 +367,7 @@ public class OpenAiRunErrorDataType inherits HashDataType {
                 "example_value": "server_error",
             },
             "message": {
-                "display_name": "Error Message",
+                "display_name": "Error message",
                 "short_desc": "A human-readable description of the error",
                 "desc": "A human-readable description of the error",
                 "type": AbstractDataProviderTypeMap."string",
@@ -426,7 +426,7 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the run was created",
                 "desc": "The date and time the run was created",
                 "type": AbstractDataProviderTypeMap."date",
@@ -440,13 +440,13 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "required_action": {
-                "display_name": "Required Action",
+                "display_name": "Required action",
                 "short_desc": "Details on the action required to continue the run",
                 "desc": "Details on the action required to continue the run. Will be `null` if no action is required",
                 "type": OpenAiRequiredActionDataType.getOrNothingType(),
             },
             "last_error": {
-                "display_name": "Last Error",
+                "display_name": "Last error",
                 "short_desc": "The last error associated with this run",
                 "desc": "The last error associated with this run. Will be `null` if there are no errors",
                 "type": OpenAiRunErrorDataType.getOrNothingType(),
@@ -464,7 +464,7 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "canceled_at": {
-                "display_name": "Canceled At",
+                "display_name": "Canceled at",
                 "short_desc": "When the run was canceled",
                 "desc": "When the run was canceled",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -482,7 +482,7 @@ public class OpenAiRunDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "incomplete_details": {
-                "display_name": "Incomplete Details",
+                "display_name": "Incomplete details",
                 "short_desc": "Details on why the run is incomplete",
                 "desc": "Details on why the run is incomplete. Will be `null` if the run is not incomplete",
                 "type": OpenAiIncompleteDetails.getOrNothingType(),

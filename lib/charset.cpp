@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <qore/intern/qore_encoding_private.h>
 #include <qore/intern/qore_string_private.h>
@@ -94,13 +95,18 @@ static unsigned UTF32LE_getUnicode(const char* p);
 static unsigned UCS2BE_getUnicode(const char* p);
 static unsigned UCS2LE_getUnicode(const char* p);
 
-encoding_map_t QoreEncodingManager::emap;
-const_encoding_map_t QoreEncodingManager::amap;
-QoreThreadLock QoreEncodingManager::mutex;
+// never destroyed: code run at exit can use them (qore#8518)
+static QoreNeverDestroyed<encoding_map_t> QoreEncodingManager_emap_storage;
+encoding_map_t& QoreEncodingManager::emap = QoreEncodingManager_emap_storage.value;
+static QoreNeverDestroyed<const_encoding_map_t> QoreEncodingManager_amap_storage;
+const_encoding_map_t& QoreEncodingManager::amap = QoreEncodingManager_amap_storage.value;
+static QoreNeverDestroyed<QoreThreadLock> QoreEncodingManager_mutex_storage;
+QoreThreadLock& QoreEncodingManager::mutex = QoreEncodingManager_mutex_storage.value;
 QoreEncodingManager QEM;
 
 // the encoding maps can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock qem_fork_handler(QoreEncodingManager::getLockForFork(), QFLR_LEAF, "encodings");
+static QoreNeverDestroyed<QoreForkThreadLock> qem_fork_handler(QoreEncodingManager::getLockForFork(), QFLR_LEAF,
+    "encodings");
 
 QoreEncoding::QoreEncoding(const char* code, const char* desc, unsigned char minwidth, unsigned char maxwidth,
         mbcs_length_t l, mbcs_end_t e, mbcs_pos_t p, mbcs_charlen_t c, mbcs_get_unicode_t gu, bool ascii_compat)
@@ -607,12 +613,10 @@ QoreEncodingManager::QoreEncodingManager() {
 };
 
 QoreEncodingManager::~QoreEncodingManager() {
-    encoding_map_t::iterator i;
-    while ((i = emap.begin()) != emap.end()) {
-        class QoreEncoding* qe = i->second;
-        emap.erase(i);
-        delete qe;
-    }
+    // Intentionally empty: emap, amap, and mutex live in QoreNeverDestroyed storage and must remain
+    // populated for code running at exit() after static destructors (qore#8518). Deleting encodings
+    // or clearing emap/amap here would leave QCS_* pointers dangling and cause QEM.findCreate("UTF-8")
+    // at exit to create a broken 1-byte fallback encoding.
 }
 
 void QoreEncodingManager::showEncodings() {
@@ -1602,15 +1606,20 @@ private:
 // U+10FFFF or a surrogate in UTF-32 (glibc's "UCS-4" converts values up to 0x7fffffff), an unpaired surrogate in
 // UTF-16, or a surrogate in UCS-2; also if the conversion cannot be opened, so that the text is validated then
 static bool iconv_accepts_invalid_form(const char* source, UnicodeForm form, bool utf32, bool non_bmp) {
-    static const std::vector<unsigned> utf32_samples[] = {{0x110000}, {0xd800}, {0xdc00}};
-    static const std::vector<unsigned> utf16_samples[] = {{0xdc00, 0x41}, {0xd800, 0x41}};
-    static const std::vector<unsigned> ucs2_samples[] = {{0xd800}, {0xdc00}};
-    const std::vector<unsigned>* samples = utf32 ? utf32_samples : (non_bmp ? utf16_samples : ucs2_samples);
+    // the code unit sequences, of one or two units; 0 ends one of one unit (constant data, which code run at exit
+    // can still use: qore#8450)
+    static constexpr unsigned utf32_samples[][2] = {{0x110000, 0}, {0xd800, 0}, {0xdc00, 0}};
+    static constexpr unsigned utf16_samples[][2] = {{0xdc00, 0x41}, {0xd800, 0x41}};
+    static constexpr unsigned ucs2_samples[][2] = {{0xd800, 0}, {0xdc00, 0}};
+    const unsigned (*samples)[2] = utf32 ? utf32_samples : (non_bmp ? utf16_samples : ucs2_samples);
     size_t num = utf32 ? 3 : 2;
     for (size_t i = 0; i < num; ++i) {
         // the byte order mark gives the byte order to an encoding that takes it from the text
         std::string in = encode_unicode(form, 0xfeff) + encode_unicode(form, 0x61);
         for (unsigned unit : samples[i]) {
+            if (!unit) {
+                break;
+            }
             in += encode_unicode(form, unit);
         }
         in += encode_unicode(form, 0x62);

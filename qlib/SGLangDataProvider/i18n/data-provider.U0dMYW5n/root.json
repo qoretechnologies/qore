@@ -416,8 +416,8 @@
           "message": "Tool - tool invocation result"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
-          "message": "Tool Call ID"
+          "source": "Tool call ID",
+          "message": "Tool call ID"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
           "source": "ID of the tool call this message responds to",
@@ -428,8 +428,8 @@
           "message": "Required when `role` is `tool` — identifies which of the preceding assistant message's `tool_calls` this message is returning the result for."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
-          "message": "Tool Calls"
+          "source": "Tool calls",
+          "message": "Tool calls"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
           "source": "Tool invocations emitted by the assistant",
@@ -440,8 +440,8 @@
           "message": "List of tool calls emitted by the assistant.  Present only on assistant messages that chose to invoke a tool."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
-          "message": "Function Call"
+          "source": "Function call",
+          "message": "Function call"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
           "source": "Function name and JSON-encoded arguments",
@@ -452,8 +452,8 @@
           "message": "Hash with `name` (string) and `arguments` (JSON-encoded string) describing the function the model wants to invoke."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
-          "message": "Tool Call ID"
+          "source": "Tool call ID",
+          "message": "Tool call ID"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
           "source": "Unique identifier for the tool call",
@@ -536,8 +536,8 @@
           "message": "Restrict sampling to the K most likely next tokens.  SGLang-specific extension to the OpenAI chat API; useful for reducing low-probability token noise.  Set to `-1` or omit to disable."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
-          "message": "Frequency Penalty"
+          "source": "Frequency penalty",
+          "message": "Frequency penalty"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
           "source": "Penalize repeated tokens proportional to their frequency",
@@ -548,8 +548,8 @@
           "message": "Penalizes tokens based on how often they have already appeared in the output. Range `-2.0` to `2.0`.  Positive values reduce verbatim repetition."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
-          "message": "Presence Penalty"
+          "source": "Presence penalty",
+          "message": "Presence penalty"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
           "source": "Penalize any token that has already appeared",
@@ -560,8 +560,8 @@
           "message": "Penalizes tokens that have already appeared in the output, regardless of frequency.  Range `-2.0` to `2.0`.  Positive values encourage topic diversity."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
-          "message": "Stop Sequences"
+          "source": "Stop sequences",
+          "message": "Stop sequences"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
           "source": "String or list of strings; generation halts when emitted",
@@ -596,8 +596,8 @@
           "message": "List of tool definitions the model may invoke.  Each entry is a hash with a `type` field (`function`) and a `function` hash containing `name`, `description`, and a JSON-schema `parameters` object.\n\n**Example**:\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
-          "message": "Tool Choice"
+          "source": "Tool choice",
+          "message": "Tool choice"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
           "source": "Whether and which tool the model must invoke",
@@ -668,8 +668,8 @@
           "message": "Converts text inputs into embedding vectors using the local SGLang model via the OpenAI-compatible `/v1/embeddings` endpoint.\n\nThe SGLang server must be configured with an embedding model (e.g. `bge-m3`).\n\n**Example use cases**:\n- RAG vector index population using local inference\n- On-prem semantic search without cloud dependency"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
-          "message": "Input Text"
+          "source": "Input text",
+          "message": "Input text"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
           "source": "The text or list of texts to convert into embeddings",
@@ -736,8 +736,8 @@
           "message": "Uses SGLang's native `/generate` endpoint with constrained decoding — the model is guaranteed to emit output matching a JSON schema, regex pattern, or EBNF grammar.\n\nThis eliminates the retry loops common to OpenAI-style schema enforcement because constraints are applied at the token-sampling step, not post-hoc.\n\n**Example use cases**:\n- Typed field extraction (invoices, receipts, contracts) with guaranteed schema conformance\n- Classification tasks where the output must be exactly one of N labels\n- Tool-call argument generation where the arguments must match a precise shape\n\nSupply exactly one of `json_schema`, `regex`, or `ebnf` to constrain the output."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
-          "message": "Prompt Text"
+          "source": "Prompt text",
+          "message": "Prompt text"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
           "source": "Raw prompt text (or list of prompts) to complete",
@@ -748,8 +748,8 @@
           "message": "The raw prompt(s) to send to the model.  Can be a single string or a list of strings for batch completion.\n\nUnlike the chat endpoint, `/generate` does not apply a chat template — the text is tokenized and fed directly to the model.  Include any role markers or formatting the model expects yourself.\n\n**Example**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
-          "message": "JSON Schema Constraint"
+          "source": "JSON Schema constraint",
+          "message": "JSON Schema constraint"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
           "source": "JSON schema (as a string) the output must conform to",
@@ -760,8 +760,8 @@
           "message": "Convenience field merged into `sampling_params.json_schema`.\n\nA JSON schema, serialized as a string, that the output is guaranteed to match. SGLang enforces the schema at the token-sampling level, so the output is **always** valid JSON conforming to the schema — no parse errors, no retries.\n\n**Example** (extract an invoice total):\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\nMutually exclusive with `regex`, `ebnf`, and `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
-          "message": "Regex Constraint"
+          "source": "Regex constraint",
+          "message": "Regex constraint"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
           "source": "Regular expression the output must match",
@@ -772,8 +772,8 @@
           "message": "Convenience field merged into `sampling_params.regex`.\n\nA regular expression that the generated output is guaranteed to match.  Useful for tight single-value extraction (dates, identifiers, classifications).\n\n**Example** (classify as exactly one of three labels):\n`\"^(positive|negative|neutral)$\"`\n\nMutually exclusive with `json_schema`, `ebnf`, and `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
-          "message": "EBNF Grammar Constraint"
+          "source": "EBNF grammar constraint",
+          "message": "EBNF grammar constraint"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
           "source": "EBNF grammar the output must conform to",
@@ -796,8 +796,8 @@
           "message": "Convenience field merged into `sampling_params.temperature`.\n\n- `0.0` — deterministic (greedy decoding; recommended for extraction tasks)\n- `0.7` — balanced\n- `1.0`+ — more varied output"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
-          "message": "Max New Tokens"
+          "source": "Max new tokens",
+          "message": "Max new tokens"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
           "source": "Maximum tokens to emit (merged into sampling_params)",
@@ -808,8 +808,8 @@
           "message": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum number of tokens to generate.  Increase for long-form output; decrease to cap cost."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
-          "message": "Input Token IDs"
+          "source": "Input token IDs",
+          "message": "Input token IDs"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
           "source": "Pre-tokenized input as a list of integer token IDs",
@@ -820,8 +820,8 @@
           "message": "Alternative to `text` — pass a pre-tokenized list of integer token IDs directly.  Useful when you've already run the tokenizer yourself and want to skip re-tokenization.  Provide exactly one of `text` or `input_ids`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
-          "message": "Sampling Parameters"
+          "source": "Sampling parameters",
+          "message": "Sampling parameters"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
           "source": "Sampling configuration (temperature, max_new_tokens, constraints)",
@@ -844,8 +844,8 @@
           "message": "When `True`, the server streams partial output as Server-Sent Events instead of returning a single response.  Most action flows expect non-streaming; enable only when wiring into a streaming consumer."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
-          "message": "Return Log Probabilities"
+          "source": "Return log probabilities",
+          "message": "Return log probabilities"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
           "source": "Include per-token log probabilities in the response",
@@ -856,8 +856,8 @@
           "message": "When `True`, the response's `meta_info` includes per-token log probabilities.  Useful for calibration and confidence estimation; adds response size."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
-          "message": "Log Probability Start Length"
+          "source": "Log probability start length",
+          "message": "Log probability start length"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
           "source": "Token offset at which log-probability reporting begins",
@@ -868,8 +868,8 @@
           "message": "Token offset at which log-probability reporting begins.  Use `-1` to report from the first generated token onward (typical).  Has no effect unless `return_logprob` is `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
-          "message": "Top Log Probabilities Count"
+          "source": "Top log probabilities count",
+          "message": "Top log probabilities count"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
           "source": "Number of alternative tokens to include in each logprob entry",
@@ -880,8 +880,8 @@
           "message": "For each generated token, include the top N alternative tokens and their log probabilities.  Has no effect unless `return_logprob` is `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
-          "message": "Return Text in Log Probabilities"
+          "source": "Return text in log probabilities",
+          "message": "Return text in log probabilities"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {
           "source": "Include decoded token text alongside each logprob",

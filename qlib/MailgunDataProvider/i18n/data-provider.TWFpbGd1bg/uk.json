@@ -388,7 +388,7 @@
           "message": "Тема електронного листа"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
+          "source": "Text body",
           "message": "Текстове тіло"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Звичайна текстова версія тіла листа"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
+          "source": "HTML body",
           "message": "HTML-тіло"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Теги для категоризації та відстеження повідомлень"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
+          "source": "Enable tracking",
           "message": "Увімкнути відстеження"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Увімкнути відстеження для цього повідомлення"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
+          "source": "Track clicks",
           "message": "Відстежувати кліки"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Увімкнути відстеження кліків для цього повідомлення"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
+          "source": "Track opens",
           "message": "Відстежувати відкриття"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Перевірити адресу електронної пошти за допомогою API валідації Mailgun. Повертає інформацію про доставність, оцінку ризику та пропозиції виправлень."
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Адреса електронної пошти"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Додати нового учасника до списку розсилки Mailgun. Підтримує користувацькі змінні та режим upsert."
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Список розсилки"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Виберіть список розсилки, до якого потрібно додати учасника"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Електронна пошта учасника"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Отримати конкретного учасника зі списку розсилки Mailgun за його адресою електронної пошти."
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Список розсилки"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Виберіть список розсилки, з якого потрібно отримати учасника"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Електронна пошта учасника"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Видалити учасника зі списку розсилки Mailgun за його адресою електронної пошти."
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Список розсилки"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Виберіть список розсилки, з якого потрібно видалити учасника"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Електронна пошта учасника"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Отримати список усіх учасників списку розсилки Mailgun із необов'язковою фільтрацією за статусом підписки."
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Список розсилки"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {

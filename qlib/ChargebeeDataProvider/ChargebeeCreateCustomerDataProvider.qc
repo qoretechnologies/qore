@@ -61,7 +61,7 @@ public class ChargebeeCreateCustomerRequestDataType inherits HashDataType {
             },
             "auto_collection": {
                 "type": StringOrNothingType,
-                "display_name": "Auto Collection",
+                "display_name": "Auto collection",
                 "short_desc": "Auto-collect payments",
                 "desc": "Whether to automatically collect charges. When set to `on`, charges will be "
                     "automatically collected; when `off`, invoices will be created as pending",
@@ -72,7 +72,7 @@ public class ChargebeeCreateCustomerRequestDataType inherits HashDataType {
             },
             "net_term_days": {
                 "type": IntOrNothingType,
-                "display_name": "Net Term Days",
+                "display_name": "Net term days",
                 "short_desc": "Payment due period in days",
                 "desc": "The number of days within which the customer has to make payment for invoices",
             },

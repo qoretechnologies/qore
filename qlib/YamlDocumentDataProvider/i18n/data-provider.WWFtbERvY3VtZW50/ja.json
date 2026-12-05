@@ -52,7 +52,7 @@
           "message": "YAML データの読み取りに使用する文字エンコーディング。デフォルト: `UTF-8`。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "文字エンコーディング"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -64,7 +64,7 @@
           "message": "ストリームから読み取るドキュメントの最大数。無制限にするには `0` (デフォルト) を使用します。サンプリングやメモリ使用量の制限に役立ちます。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "最大ドキュメント数"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -76,7 +76,7 @@
           "message": "`True` (デフォルト) の場合、`NOTHING` にパースされるドキュメントはスキップされます。反復処理に空のドキュメントを含めるには `False` に設定します。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "空のドキュメントをスキップ"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -112,7 +112,7 @@
           "message": "文字列として直接提供される YAML データ。埋め込みデータやテストシナリオに役立ちます。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
+          "source": "YAML data",
           "message": "YAML データ"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -160,7 +160,7 @@
           "message": "YAML データの読み取りに使用する文字エンコーディング。デフォルト: `UTF-8`。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "文字エンコーディング"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
@@ -172,7 +172,7 @@
           "message": "ストリームから読み取るドキュメントの最大数。無制限にするには `0` (デフォルト) を使用します。サンプリングやメモリ使用量の制限に役立ちます。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
+          "source": "Max documents",
           "message": "最大ドキュメント数"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
@@ -184,7 +184,7 @@
           "message": "`True` (デフォルト) の場合、`NOTHING` にパースされるドキュメントはスキップされます。反復処理に空のドキュメントを含めるには `False` に設定します。"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
+          "source": "Skip empty documents",
           "message": "空のドキュメントをスキップ"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
@@ -244,7 +244,7 @@
           "message": "YAML データの書き込みに使用する文字エンコーディング。デフォルト: `UTF-8`。"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "文字エンコーディング"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -256,7 +256,7 @@
           "message": "フロースタイル: コンパクトなインライン形式 (例: {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "フロースタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -268,7 +268,7 @@
           "message": "ブロックスタイル: インデント形式 (デフォルト)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "ブロックスタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -280,7 +280,7 @@
           "message": "`True` の場合、YAML をフロー (コンパクトなインライン) スタイルで出力します。`False` (デフォルト) の場合、ブロック (インデント) スタイルで出力します。"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "フロースタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
@@ -352,7 +352,7 @@
           "message": "YAML データの書き込みに使用する文字エンコーディング。デフォルト: `UTF-8`。"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "文字エンコーディング"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -364,7 +364,7 @@
           "message": "フロースタイル: コンパクトなインライン形式 (例: {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "フロースタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "ブロックスタイル: インデント形式 (デフォルト)"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
+          "source": "Block style",
           "message": "ブロックスタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "`True` の場合、YAML をフロー (コンパクトなインライン) スタイルで出力します。`False` (デフォルト) の場合、ブロック (インデント) スタイルで出力します。"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
+          "source": "Flow style",
           "message": "フロースタイル"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {

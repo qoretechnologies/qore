@@ -36,8 +36,8 @@ public class BflJobDataProvider inherits BflDataProviderCommon {
             type.addQoreFields(BflJobRequestDataType::Fields + BflJobRequestDataType::Controls + {
                 "asset": {"display_name": "Asset", "type": AbstractDataProviderTypeMap."*string", "default_value": "sample",
                     "desc": "Download the media sample or save the encrypted draft bundle for later enhancement.",
-                    "allowed_values": (<AllowedValueInfo>{"value": "sample", "display_name": "Media Sample"},
-                        <AllowedValueInfo>{"value": "draft_cache", "display_name": "Draft Cache"})},
+                    "allowed_values": (<AllowedValueInfo>{"value": "sample", "display_name": "Media sample"},
+                        <AllowedValueInfo>{"value": "draft_cache", "display_name": "Draft cache"})},
             });
             return type;
         }

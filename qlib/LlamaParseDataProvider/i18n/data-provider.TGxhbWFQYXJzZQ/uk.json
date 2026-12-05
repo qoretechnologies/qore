@@ -392,7 +392,7 @@
           "message": "Fast"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmNvc3RfZWZmZWN0aXZl.display_name": {
-          "source": "Cost Effective",
+          "source": "Cost effective",
           "message": "Економний"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dGllcg.allowed-value.c3RyaW5nOmFnZW50aWM.display_name": {
@@ -404,7 +404,7 @@
           "message": "Agentic Plus"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.display_name": {
-          "source": "Tier Version",
+          "source": "Tier version",
           "message": "Версія рівня"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.dmVyc2lvbg.short_desc": {
@@ -416,7 +416,7 @@
           "message": "Яку датовану версію обраного рівня запустити. `latest` стежить за найновішою; датована версія фіксує поведінку. **Перелічити версії розбору** повідомляє версії, які кожен рівень наразі приймає, і тут можна вказати будь-яку з них — пропоновані значення це ті, які називає зафіксований опис API."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Довільні мітки ключ/значення, що додаються до цього завдання. Повертаються під час отримання завдання. Пошук за ними неможливий. Діють обмеження на кількість записів і довжину ключів та значень; завеликі метадані відхиляються."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Збережені конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Список конкретних сторінок для обробки, вказаних через 1-базову нумерацію, розділених комами. Підтримує окремі сторінки та діапазони. Наприклад: '1,3,5' (сторінки 1, 3, 5), '1-5' (сторінки 1–5 включно), '1,3,5-8,10' (сторінки 1, 3, 5–8 та 10). Сторінки сортуються та видаляються дублікати автоматично. Дублювання сторінок призводить до помилки"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.display_name": {
-          "source": "Bypass Cache",
+          "source": "Bypass cache",
           "message": "Обійти кеш"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.ZGlzYWJsZV9jYWNoZQ.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Додатковий таймаут на сторінку у секундах (макс. 300 = 5 хв). Загальний таймаут = базовий + (цей значення × кількість сторінок)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Проксі HTTP"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.aHR0cF9wcm94eQ.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Створені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Включати елементи, створені в цей момент часу або пізніше (включно)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Створені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Повертає завдання розбору. Саме собою це лише стан завдання; розібраний вміст повертається тоді, коли його запитує `expand`.\n\nЗапитайте `markdown` або `text` для документа в цілому, `items` — для посторінкового вигляду, а значення `..._content_metadata` — щоб отримати адресу URL для завантаження замість самого вмісту; саме так слід робити, коли результат завеликий, щоб уміститися у відповідь."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Завдання розбору"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Формати виводу, які слід включити до відповіді. Без цього завдання повертається зі своїм станом і без розібраного вмісту."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Звичайний текст"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2384,7 +2384,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1z.display_name": {
-          "source": "Structured Items",
+          "source": "Structured items",
           "message": "Структуровані елементи"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRh.display_name": {
@@ -2396,7 +2396,7 @@
           "message": "Форми"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmpvYl9tZXRhZGF0YQ.display_name": {
-          "source": "Job Metadata",
+          "source": "Job metadata",
           "message": "Метадані завдання"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnVzYWdl.display_name": {
@@ -2404,43 +2404,43 @@
           "message": "Використання"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnRleHRfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Plain Text Download URL",
+          "source": "Plain text download URL",
           "message": "Адреса URL для завантаження звичайного тексту"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1hcmtkb3duX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Markdown Download URL",
+          "source": "Markdown download URL",
           "message": "Адреса URL для завантаження markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOml0ZW1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Structured Items Download URL",
+          "source": "Structured items download URL",
           "message": "Адреса URL для завантаження структурованих елементів"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm1ldGFkYXRhX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Metadata Download URL",
+          "source": "Metadata download URL",
           "message": "Адреса URL для завантаження метаданих"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmZvcm1zX2NvbnRlbnRfbWV0YWRhdGE.display_name": {
-          "source": "Forms Download URL",
+          "source": "Forms download URL",
           "message": "Адреса URL для завантаження форм"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJhd193b3Jkc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Raw Words Download URL",
+          "source": "Raw words download URL",
           "message": "Адреса URL для завантаження необроблених слів"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOnhsc3hfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Spreadsheet Download URL",
+          "source": "Spreadsheet download URL",
           "message": "Адреса URL для завантаження електронної таблиці"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOm91dHB1dF9wZGZfY29udGVudF9tZXRhZGF0YQ.display_name": {
-          "source": "Output PDF Download URL",
+          "source": "Output PDF download URL",
           "message": "Адреса URL для завантаження вихідного PDF"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.ZXhwYW5k.allowed-value.c3RyaW5nOmltYWdlc19jb250ZW50X21ldGFkYXRh.display_name": {
-          "source": "Images Download URL",
+          "source": "Images download URL",
           "message": "Адреса URL для завантаження зображень"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.display_name": {
-          "source": "Image Filenames",
+          "source": "Image filenames",
           "message": "Імена файлів зображень"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXBhcnNlLWpvYg.option.aW1hZ2VfZmlsZW5hbWVz.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Скасовує завдання розбору, яке очікує або виконується. Завдання, яке вже завершилося, зазнало невдачі або було скасоване, скасувати повторно не можна."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.display_name": {
-          "source": "Parse Job",
+          "source": "Parse job",
           "message": "Завдання розбору"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXBhcnNlLWpvYg.option.am9iX2lk.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "Ідентифікатор (за зростанням)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXQ.display_name": {
-          "source": "Newest First",
+          "source": "Newest first",
           "message": "Найновіші першими"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXhwYW5k.display_name": {
@@ -2792,7 +2792,7 @@
           "message": "Файл, який слід завантажити"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.display_name": {
-          "source": "Expires In",
+          "source": "Expires in",
           "message": "Спливає через"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWZpbGUtY29udGVudC11cmw.option.ZXhwaXJlc19hdF9zZWNvbmRz.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "Файл або завершене завдання розбору, з якого відбувається витягування. Ідентифікатор файлу починається з `dfl-`, ідентифікатор завдання розбору — з `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Використовуйте 'latest' для останньої версії вибраного рівня або рядок дати (формат YYYY-MM-DD) для фіксації на найближчій версії на або до цієї дати. Відповіді завдань завжди повідомляють конкретну розкриту версію, на якій виконується завдання, фіксовану на момент створення завдання; збережені конфігурації зберігають значення, як надано."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Збережені конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -3500,11 +3500,11 @@
           "message": "Додаткові поля, які слід включити: configuration, extract_metadata"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmNvbmZpZ3VyYXRpb24.display_name": {
-          "source": "Configuration Used",
+          "source": "Configuration used",
           "message": "Використана конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.ZXhwYW5k.allowed-value.c3RyaW5nOmV4dHJhY3RfbWV0YWRhdGE.display_name": {
-          "source": "Per-Field Metadata",
+          "source": "Per-field metadata",
           "message": "Метадані окремих полів"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cHJvamVjdF9pZA.display_name": {
@@ -3532,7 +3532,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "Фільтрувати за ідентифікатором конфігурації"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Створені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Включати елементи, створені в цей момент часу або пізніше (включно)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Створені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Повертає завдання витягування разом зі структурованими даними, які воно створило після завершення."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Завдання витягування"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Скасовує завдання витягування, яке очікує або виконується. Завдання в кінцевому стані скасувати не можна."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Завдання витягування"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "Видаляє завдання витягування та дані, які воно витягнуло. Документ, над яким воно виконувалося, не видаляється."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.display_name": {
-          "source": "Extraction Job",
+          "source": "Extraction job",
           "message": "Завдання витягування"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLWV4dHJhY3Qtam9i.option.am9iX2lk.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Опис структури даних, які слід витягти, природною мовою"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.display_name": {
-          "source": "Example Document",
+          "source": "Example document",
           "message": "Зразковий документ"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2VuZXJhdGUtZXh0cmFjdC1zY2hlbWE.option.ZmlsZV9pZA.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Файл або завершене завдання розбору, який слід класифікувати. Ідентифікатор файлу починається з `dfl-`, ідентифікатор завдання розбору — з `pjb-`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Тип документа, який призначається при відповідності правила"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Збережені конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "URL для отримання сповіщень POST через вебхук"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Ключ ідемпотентності"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2xhc3NpZnktZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "Фільтрувати за ідентифікатором конфігурації"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Створені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "Включати елементи, створені в цей момент часу або пізніше (включно)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Створені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Повертає завдання класифікації разом із визначеним типом документа, оцінкою впевненості та обґрунтуванням, щойно воно завершиться."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Завдання класифікації"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "Скасовує завдання класифікації, яке очікує або виконується. Завдання в кінцевому стані скасувати не можна."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.display_name": {
-          "source": "Classification Job",
+          "source": "Classification job",
           "message": "Завдання класифікації"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLWNsYXNzaWZ5LWpvYg.option.am9iX2lk.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "Ідентифікатор файлу або ідентифікатор завдання розбору"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Saved Configuration",
+          "source": "Saved configuration",
           "message": "Збережена конфігурація"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.Y29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "Мінімальна кількість сторінок на сегмент. Коротші сегменти об’єднуються з сусіднім сегментом; значення 1 вимикає об’єднання."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.display_name": {
-          "source": "Idempotency Key",
+          "source": "Idempotency key",
           "message": "Ключ ідемпотентності"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.dHJhbnNhY3Rpb25faWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Ключ ідемпотентності в межах проєкту. Повторне використання ключа повертає початкове завдання; новий вміст запиту ігнорується."
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Збережені конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.c3BsaXQtZG9jdW1lbnQ.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -4676,7 +4676,7 @@
           "message": "Значення next_page_token з попередньої відповіді"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Створені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "Включати елементи, створені в цей момент часу або пізніше (включно)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Створені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Повертає завдання поділу разом із піддокументами, які воно розпізнало після завершення."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Завдання поділу"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "Скасовує завдання поділу, яке очікує або обробляється."
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Завдання поділу"
         },
         "app.TGxhbWFQYXJzZQ.action.Y2FuY2VsLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "Видаляє завдання поділу та частини, які воно розпізнало. Документ, над яким воно виконувалося, не видаляється."
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.display_name": {
-          "source": "Split Job",
+          "source": "Split job",
           "message": "Завдання поділу"
         },
         "app.TGxhbWFQYXJzZQ.action.ZGVsZXRlLXNwbGl0LWpvYg.option.c3BsaXRfam9iX2lk.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "Обробляє кожен файл у вихідному каталозі за однією конфігурацією й повертає запущений пакет.\n\nСаме так ціла тека проходить той самий ланцюжок обробки без окремого запиту на кожен документ. Пакет у стані `COMPLETED` означає, що кожен файл було зіставлено із завданням, а не що кожен файл успішний — результат кожного файлу дивіться в `results`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Вихідний каталог"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Тип завдання продукту, що виконується для кожного файлу у каталозі джерела."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Saved Webhook Configurations",
+          "source": "Saved webhook configurations",
           "message": "Збережені конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWJhdGNo.option.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "Значення next_page_token з попередньої відповіді"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "Створені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -5072,7 +5072,7 @@
           "message": "Повертати лише пакети, створені цього дня або пізніше"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Створені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.Y3JlYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "Скасовано"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Source Directory",
+          "source": "Source directory",
           "message": "Вихідний каталог"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.c291cmNlX2RpcmVjdG9yeV9pZA.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "Поля, які слід розгорнути. Підтримуване значення: results."
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.ZXhwYW5k.allowed-value.c3RyaW5nOnJlc3VsdHM.display_name": {
-          "source": "Per-File Results",
+          "source": "Per-file results",
           "message": "Результати кожного файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.Z2V0LWJhdGNo.option.cHJvamVjdF9pZA.display_name": {
@@ -7404,7 +7404,7 @@
           "message": "Версія для вибраного рівня. Використовуйте `latest`, або закріпіть одну з датованих версій цього рівня.\n\nПоточні версії `latest` за рівнями:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nПовний список: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Ідентифікатори конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjOGZjZjcxMWE3N2NkNjBlNjkyODVjODMxZGFhYmNlMjkxYmU4MjI3ZjlmY2QzYmVjYTAwZTcwMThmZTViMTFjMQ.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "Токен посторінкового виводу."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.display_name": {
-          "source": "Latest Version Only",
+          "source": "Latest version only",
           "message": "Лише найновіша версія"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.bGF0ZXN0X29ubHk.short_desc": {
@@ -10028,7 +10028,7 @@
           "message": "Версія для вибраного рівня. Використовуйте `latest`, або закріпіть одну з датованих версій цього рівня.\n\nПоточні версії `latest` за рівнями:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nПовний список: `GET /api/v2/parse/versions`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.display_name": {
-          "source": "Webhook configuration ids",
+          "source": "Webhook configuration IDs",
           "message": "Ідентифікатори конфігурації вебхуків"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzIwZjJiOTEzOGQ5MTljMzE1ZWRlNDQ5NjY3MDMyZjc5YWFlYjM4NWNiMzdiN2VkNGYxMmUxZmI5ODQ3YzY1MTA.field.d2ViaG9va19jb25maWd1cmF0aW9uX2lkcw.short_desc": {
@@ -10872,7 +10872,7 @@
           "message": "Повертати лише файли, що показуються під цим іменем"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.display_name": {
-          "source": "Name Contains",
+          "source": "Name contains",
           "message": "Ім'я містить"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1lX2NvbnRhaW5z.short_desc": {
@@ -10916,7 +10916,7 @@
           "message": "Значення next_page_token з попередньої відповіді"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.display_name": {
-          "source": "Updated Since",
+          "source": "Updated since",
           "message": "Змінені від"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9hZnRlcg.short_desc": {
@@ -10928,7 +10928,7 @@
           "message": "Включати елементи, оновлені в цей момент часу або пізніше (включно)"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Змінені до"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.dXBkYXRlZF9hdF9vbl9vcl9iZWZvcmU.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "Оновлене відображуване ім'я."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.display_name": {
-          "source": "Move to Directory",
+          "source": "Move to directory",
           "message": "Перемістити до каталогу"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.dGFyZ2V0X2RpcmVjdG9yeV9pZA.short_desc": {
@@ -11336,7 +11336,7 @@
           "message": "Завантажує документ до LlamaParse і повертає збережений файл.\n\nВарто завантажувати окремо, а не передавати адресу URL кожному завданню: документ зберігається один раз і далі згадується за ідентифікатором, тож розбір, витягування та класифікація того самого документа коштують одного передавання замість трьох. Це також спосіб надіслати документ, недоступний за жодною публічною адресою URL.\n\nВкажіть документ безпосередньо в `file_data` або через `file_path`."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Contents",
+          "source": "File contents",
           "message": "Вміст файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -11404,11 +11404,11 @@
           "message": "Електронна таблиця"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmFnZW50X2FwcA.display_name": {
-          "source": "Agent Application",
+          "source": "Agent application",
           "message": "Застосунок агента"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOnVzZXJfZGF0YQ.display_name": {
-          "source": "User Data",
+          "source": "User data",
           "message": "Дані користувача"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -11488,7 +11488,7 @@
           "message": "Markdown"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Простий текст"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.allowed-value.c3RyaW5nOmpzb24.display_name": {
@@ -11496,7 +11496,7 @@
           "message": "JSON"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.display_name": {
-          "source": "Parsing Instruction",
+          "source": "Parsing instruction",
           "message": "Інструкція для розбору"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cGFyc2luZ19pbnN0cnVjdGlvbg.short_desc": {
@@ -11520,7 +11520,7 @@
           "message": "Підказка щодо мови документа."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.display_name": {
-          "source": "Poll Interval (ms)",
+          "source": "Poll interval (ms)",
           "message": "Інтервал опитування (мс)"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cG9sbF9pbnRlcnZhbF9tcw.short_desc": {
@@ -11532,7 +11532,7 @@
           "message": "Інтервал опитування в мілісекундах під час очікування завершення завдання вилучення."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.display_name": {
-          "source": "Job Timeout",
+          "source": "Job timeout",
           "message": "Таймаут завдання"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.am9iX3RpbWVvdXQ.short_desc": {

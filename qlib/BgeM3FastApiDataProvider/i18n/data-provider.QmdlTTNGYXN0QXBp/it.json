@@ -364,7 +364,7 @@
           "message": "Elenco di testi da convertire in vettori di embedding.\n\n**Esempio**: `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
+          "source": "Return dense vectors",
           "message": "Restituisci vettori densi"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Se `True` (valore predefinito), la risposta include un array `dense` con un vettore float per ciascun testo di input. Imposta su `False` solo se desideri esclusivamente vettori sparsi."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
+          "source": "Return sparse vectors",
           "message": "Restituisci vettori sparsi"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {

@@ -64,7 +64,7 @@
           "message": "Тема електронного листа"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "Тіло повідомлення"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Content-ID для вбудованих вкладень (без кутових дужок). Використовуйте це для зображень, вбудованих у HTML-листи, які посилаються як `cid:content-id` у тілі HTML. Коли встановлено, вкладення буде позначено як вбудоване, а не як звичайне вкладення."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "Дані вкладення"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Дані для вкладення"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "Кодування вкладення"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Додаткові заголовки, які відправляються разом із вкладенням"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.display_name": {
-          "source": "Mime Type",
+          "source": "MIME type",
           "message": "Тип MIME"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Одна або кілька адрес `Bcc:` для електронного листа"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "Альтернатива звичайним текстом"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Якщо тіло є непорожнім рядком text/html, цей непорожній звичайний текст надсилається першим у повідомленні multipart/alternative. Пропустіть його, щоб надіслати лише тіло."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "Кодування тіла"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -228,7 +228,7 @@
           "message": "Кодування Base64"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "MIME-тип тіла"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.short_desc": {

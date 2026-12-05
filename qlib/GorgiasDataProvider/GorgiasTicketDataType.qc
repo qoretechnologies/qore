@@ -69,7 +69,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "from_agent": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "From Agent",
+                "display_name": "From agent",
                 "short_desc": "Whether created by agent",
                 "desc": "Whether the ticket was created by an agent (`True`) or a customer "
                     "(`False`)",
@@ -106,13 +106,13 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "assignee_user": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee User",
+                "display_name": "Assignee user",
                 "short_desc": "Assigned agent",
                 "desc": "The agent assigned to this ticket",
             },
             "assignee_team": {
                 "type": new GorgiasAssigneeRefDataType(AutoHashOrNothingType),
-                "display_name": "Assignee Team",
+                "display_name": "Assignee team",
                 "short_desc": "Assigned team",
                 "desc": "The team assigned to this ticket",
             },
@@ -144,7 +144,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "is_unread": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Unread",
+                "display_name": "Is unread",
                 "short_desc": "Whether unread",
                 "desc": "Whether the ticket has unread messages",
             },
@@ -156,49 +156,49 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "opened_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Opened At",
+                "display_name": "Opened at",
                 "short_desc": "Opened timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was opened",
             },
             "updated_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was last updated",
             },
             "closed_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Closed At",
+                "display_name": "Closed at",
                 "short_desc": "Closed timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was closed",
             },
             "last_message_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Last Message At",
+                "display_name": "Last message at",
                 "short_desc": "Last message timestamp",
                 "desc": "The ISO 8601 timestamp of the last message in the ticket",
             },
             "last_received_message_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Last Received Message At",
+                "display_name": "Last received message at",
                 "short_desc": "Last received message timestamp",
                 "desc": "The ISO 8601 timestamp of the last message received from the customer",
             },
             "snooze_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Snooze Until",
+                "display_name": "Snooze until",
                 "short_desc": "Snooze datetime",
                 "desc": "The ISO 8601 timestamp until which the ticket is snoozed",
             },
             "trashed_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Trashed At",
+                "display_name": "Trashed at",
                 "short_desc": "Trashed timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was trashed",
             },
             "satisfaction_survey": {
                 "type": new GorgiasSatisfactionSurveyDataType(AutoHashOrNothingType),
-                "display_name": "Satisfaction Survey",
+                "display_name": "Satisfaction survey",
                 "short_desc": "CSAT survey data",
                 "desc": "Customer satisfaction survey data for this ticket, including "
                     "score, customer comment, and timestamps",

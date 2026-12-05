@@ -40,8 +40,8 @@
           "message": "The filesystem path to the YAML file containing one or more documents. Documents are separated by `---` markers."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
-          "message": "Skip Empty Documents"
+          "source": "Skip empty documents",
+          "message": "Skip empty documents"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
           "source": "Skip empty documents",
@@ -52,8 +52,8 @@
           "message": "When `True` (default), documents that parse to `NOTHING` are skipped. Set to `False` to include empty documents in iteration."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
-          "message": "Max Documents"
+          "source": "Max documents",
+          "message": "Max documents"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.bWF4X2RvY3VtZW50cw.short_desc": {
           "source": "Maximum documents to read",
@@ -64,8 +64,8 @@
           "message": "Maximum number of documents to read from the stream. Use `0` (default) for unlimited. Useful for sampling or limiting memory usage."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Input encoding",
@@ -124,8 +124,8 @@
           "message": "Read YAML inline data provided directly as a string.\n\nThe YAML data may contain one or more documents separated by `---` markers. Each document is iterated as a separate record.\n\n**Key Options**\n- `data`: the YAML string to parse (required)\n- `encoding`: character encoding (default: `UTF-8`)\n- `skip_empty_documents`: skip empty documents (default: `True`)\n- `max_documents`: maximum number of documents to read (`0` = unlimited)\n"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "YAML Data",
-          "message": "YAML Data"
+          "source": "YAML data",
+          "message": "YAML data"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
           "source": "YAML data as string",
@@ -136,8 +136,8 @@
           "message": "YAML data provided directly as a string, useful for embedded data or testing scenarios."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.display_name": {
-          "source": "Skip Empty Documents",
-          "message": "Skip Empty Documents"
+          "source": "Skip empty documents",
+          "message": "Skip empty documents"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.c2tpcF9lbXB0eV9kb2N1bWVudHM.short_desc": {
           "source": "Skip empty documents",
@@ -148,8 +148,8 @@
           "message": "When `True` (default), documents that parse to `NOTHING` are skipped. Set to `False` to include empty documents in iteration."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.display_name": {
-          "source": "Max Documents",
-          "message": "Max Documents"
+          "source": "Max documents",
+          "message": "Max documents"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.bWF4X2RvY3VtZW50cw.short_desc": {
           "source": "Maximum documents to read",
@@ -160,8 +160,8 @@
           "message": "Maximum number of documents to read from the stream. Use `0` (default) for unlimited. Useful for sampling or limiting memory usage."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Input encoding",
@@ -232,8 +232,8 @@
           "message": "The filesystem path to write the YAML document stream to. Documents are separated by `---` markers."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Output encoding",
@@ -280,8 +280,8 @@
           "message": "Latin-1 encoding"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
-          "message": "Flow Style"
+          "source": "Flow style",
+          "message": "Flow style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.short_desc": {
           "source": "Use compact inline YAML output",
@@ -292,8 +292,8 @@
           "message": "When `True`, outputs YAML in flow (compact inline) style. When `False` (default), outputs in block (indented) style."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
-          "message": "Flow Style"
+          "source": "Flow style",
+          "message": "Flow style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
           "source": "Compact inline format",
@@ -304,8 +304,8 @@
           "message": "Flow style: compact inline format (e.g. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
-          "message": "Block Style"
+          "source": "Block style",
+          "message": "Block style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
           "source": "Indented format (default)",
@@ -328,8 +328,8 @@
           "message": "Generate a YAML multi-document stream from records and return it as data, for example to attach it to an email or upload it with another action.\n\nEach record becomes one YAML document, separated by `---` markers; the action returns the generated data in `data` and the number of documents in `record_count`.\n\n**Key Options**\n- `flow_style`: use compact inline YAML output (default: `False`)\n- `encoding`: character encoding (default: `UTF-8`)\n"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Output encoding",
@@ -376,8 +376,8 @@
           "message": "Latin-1 encoding"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.display_name": {
-          "source": "Flow Style",
-          "message": "Flow Style"
+          "source": "Flow style",
+          "message": "Flow style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.short_desc": {
           "source": "Use compact inline YAML output",
@@ -388,8 +388,8 @@
           "message": "When `True`, outputs YAML in flow (compact inline) style. When `False` (default), outputs in block (indented) style."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
-          "source": "Flow Style",
-          "message": "Flow Style"
+          "source": "Flow style",
+          "message": "Flow style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDp0cnVl.short_desc": {
           "source": "Compact inline format",
@@ -400,8 +400,8 @@
           "message": "Flow style: compact inline format (e.g. {key: value})"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Block Style",
-          "message": "Block Style"
+          "source": "Block style",
+          "message": "Block style"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGUtZGF0YQ.option.Zmxvd19zdHlsZQ.allowed-value.Ym9vbDpmYWxzZQ.short_desc": {
           "source": "Indented format (default)",

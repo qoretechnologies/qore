@@ -64,8 +64,8 @@
           "message": "The subject for the email"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.display_name": {
-          "source": "Message Body",
-          "message": "Message Body"
+          "source": "Message body",
+          "message": "Message body"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keQ.short_desc": {
           "source": "The message body",
@@ -100,8 +100,8 @@
           "message": "Content-ID for inline attachments (without angle brackets). Use this for images embedded in HTML emails that are referenced as `cid:content-id` in the HTML body. When set, the attachment will be marked as inline rather than a regular attachment."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
-          "message": "Attachment Data"
+          "source": "Attachment data",
+          "message": "Attachment data"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
           "source": "The data for the attachment",
@@ -112,8 +112,8 @@
           "message": "The data for the attachment"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
-          "message": "Attachment Encoding"
+          "source": "Attachment encoding",
+          "message": "Attachment encoding"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
           "source": "The encoding to use for the attachment",
@@ -152,8 +152,8 @@
           "message": "Optional headers to send with the attachment"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.display_name": {
-          "source": "Mime Type",
-          "message": "Mime Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.YXR0YWNobWVudHM.field.bWltZS10eXBl.short_desc": {
           "source": "The MIME type of the attachment",
@@ -188,8 +188,8 @@
           "message": "One or more `Bcc:` addresses for the email"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
-          "message": "Plain-Text Alternative"
+          "source": "Plain-text alternative",
+          "message": "Plain-text alternative"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.cGxhaW4tYm9keQ.short_desc": {
           "source": "Plain-text representation of the HTML body",
@@ -200,8 +200,8 @@
           "message": "With a nonempty text/html string body, send this nonempty plain text first in a multipart/alternative message. Omit it to send the body by itself."
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
-          "message": "Body Encoding"
+          "source": "Body encoding",
+          "message": "Body encoding"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1lbmNvZGluZw.short_desc": {
           "source": "The encoding to use for the body",
@@ -228,8 +228,8 @@
           "message": "Base64 encoding"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
-          "message": "Body Mime Type"
+          "source": "Body MIME type",
+          "message": "Body MIME type"
         },
         "app.U01UUA.action.c2VuZC1lbWFpbA.option.Ym9keS1taW1lLXR5cGU.short_desc": {
           "source": "The MIME type of the message body",

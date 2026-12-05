@@ -76,7 +76,7 @@ public class ShippoValidationResultsDataType inherits HashDataType {
         const Fields = {
             "is_valid": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Valid",
+                "display_name": "Is valid",
                 "short_desc": "Address is valid",
                 "desc": "Indicates whether the address is valid and deliverable",
             },

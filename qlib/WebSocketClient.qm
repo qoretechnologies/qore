@@ -7239,7 +7239,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         #! Constructor options
         const ConstructorOptions = {
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "Connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Connection timeout to use in milliseconds for each attempt to connect (default: 30 "
@@ -7249,7 +7249,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                     "answer is not retried; to let a connect fail over to a new attempt, set it below `timeout / 4`.",
             },
             "data": <DataProviderOptionInfo>{
-                "display_name": "Data Serialization",
+                "display_name": "Data serialization",
                 "short_desc": "Data serialization for string messages",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "data serialization to use:\n"
@@ -7318,7 +7318,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "desc": "Any logger to use for information about data provider operations",
             },
             "max_redirects": <DataProviderOptionInfo>{
-                "display_name": "Max HTTP Redirects",
+                "display_name": "Max HTTP redirects",
                 "short_desc": "Maximum HTTP redirects to support",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum HTTP redirects to support",
@@ -7332,7 +7332,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "sensitive": True,
             },
             "proxy": <DataProviderOptionInfo>{
-                "display_name": "HTTP Proxy",
+                "display_name": "HTTP proxy",
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
@@ -7345,14 +7345,14 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "default_value": False,
             },
             "timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "Maximum time a single I/O operation can take in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum time a single I/O operation can take in milliseconds; it also bounds a connect, "
                     "including the retries of its connection (see `connect_timeout`)",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Set an authorization token to be included in requests",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any bearer token to use for the connection; will be passed as "
@@ -7362,7 +7362,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "sensitive": True,
             },
             "token_type": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token Type",
+                "display_name": "Authorization token type",
                 "short_desc": "The type of authorization token",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -7383,7 +7383,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "type": AbstractDataProviderTypeMap."string",
             },
             "wsclient": <DataProviderOptionInfo>{
-                "display_name": "WebSocket Client",
+                "display_name": "WebSocket client",
                 "short_desc": "The WebSocketClientWithSerialization object",
                 "type": AbstractDataProviderType::get(new Type("WebSocketClientWithSerialization")),
                 "desc": "A `WebSocketClientWithSerialization` for the connection; either this or the `url` option must "

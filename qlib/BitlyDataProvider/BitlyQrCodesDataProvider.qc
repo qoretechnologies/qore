@@ -48,7 +48,7 @@ public class BitlyQrCodesDataProvider inherits BitlyDataProviderBase {
         #! Search options
         const SearchOptions = {
             "qrcode_id": <DataProviderOptionInfo>{
-                "display_name": "QR Code ID",
+                "display_name": "QR code ID",
                 "short_desc": "Get a specific QR code by ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The QR code ID to retrieve. When provided, returns a single QR code",

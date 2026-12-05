@@ -352,8 +352,8 @@
           "message": "Generates text-to-speech audio from the input text. This operation uses the Azure v1 preview API and requires an enabled deployment for generation."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.short_desc": {
           "source": "The model to use for this text-to-speech request",
@@ -1476,8 +1476,8 @@
           "message": "Tool call that this message is responding to."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.short_desc": {
           "source": "Model ID used to generate the response, like 'gpt-4o' or 'o3'",
@@ -2316,8 +2316,8 @@
           "message": "Create Completion."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.short_desc": {
           "source": "ID of the model to use",
@@ -2632,8 +2632,8 @@
           "message": "Name of the container to create."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.short_desc": {
           "source": "IDs of files to copy to the container",
@@ -3156,8 +3156,8 @@
           "message": "The File object (not file name) to be uploaded."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -5868,8 +5868,8 @@
           "message": "The code interpreter container. Can be a container ID or an object that\n  specifies uploaded file IDs to make available to your code, along with an\n  optional `memory_limit` setting."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -6320,8 +6320,8 @@
           "message": "file_search"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
-          "message": "Vector store ids"
+          "source": "Vector store IDs",
+          "message": "Vector store IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
           "source": "The IDs of the vector stores to search",
@@ -7004,8 +7004,8 @@
           "message": "container_reference"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -11944,8 +11944,8 @@
           "message": "The code interpreter container. Can be a container ID or an object that\n  specifies uploaded file IDs to make available to your code, along with an\n  optional `memory_limit` setting."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -12396,8 +12396,8 @@
           "message": "file_search"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
-          "message": "Vector store ids"
+          "source": "Vector store IDs",
+          "message": "Vector store IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
           "source": "The IDs of the vector stores to search",
@@ -13080,8 +13080,8 @@
           "message": "container_reference"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -15572,8 +15572,8 @@
           "message": "Input text to embed, encoded as a string or array of tokens. To embed multiple inputs in a single request, pass an array of strings or array of token arrays. The input must not exceed the max input tokens for the model (8192 tokens for all embedding models), cannot be an empty string, and any array must be 2048 dimensions or less. [Example Python code](https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken) for counting tokens. In addition to the per-input token limit, all embedding  models enforce a maximum of 300,000 tokens summed across all inputs in a  single request."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.short_desc": {
           "source": "ID of the model to use",
@@ -18088,8 +18088,8 @@
           "message": "The code interpreter container. Can be a container ID or an object that\n  specifies uploaded file IDs to make available to your code, along with an\n  optional `memory_limit` setting."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -18540,8 +18540,8 @@
           "message": "file_search"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
-          "message": "Vector store ids"
+          "source": "Vector store IDs",
+          "message": "Vector store IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
           "source": "The IDs of the vector stores to search",
@@ -19224,8 +19224,8 @@
           "message": "container_reference"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -20228,8 +20228,8 @@
           "message": "The File object (not file name) to be uploaded."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -22828,8 +22828,8 @@
           "message": "The ID of the fine-tuned model checkpoint to create a permission for."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.display_name": {
-          "source": "Project ids",
-          "message": "Project ids"
+          "source": "Project IDs",
+          "message": "Project IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.short_desc": {
           "source": "The project identifiers to grant access to",
@@ -24304,8 +24304,8 @@
           "message": "preview"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
-          "message": "Checkpoint Copy API"
+          "source": "Checkpoint copy API",
+          "message": "Checkpoint copy API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
           "source": "Enables access to checkpoint copy operations for models, an AOAI preview feature",
@@ -24360,8 +24360,8 @@
           "message": "preview"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
-          "message": "Checkpoint Copy API"
+          "source": "Checkpoint copy API",
+          "message": "Checkpoint copy API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
           "source": "Enables access to checkpoint copy operations for models, an AOAI preview feature",
@@ -24544,8 +24544,8 @@
           "message": "Create Image Edit. This operation uses the Azure v1 preview API and requires an enabled deployment for generation."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.display_name": {
-          "source": "Images to Edit",
-          "message": "Images to Edit"
+          "source": "Images to edit",
+          "message": "Images to edit"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.short_desc": {
           "source": "The image(s) to edit",
@@ -24556,8 +24556,8 @@
           "message": "A named image file or a list of named image files. Use PNG, JPEG, or WebP images supported by your deployment."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -24676,8 +24676,8 @@
           "message": "The filename"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -24820,8 +24820,8 @@
           "message": "An additional image whose fully transparent areas (e.g. where alpha is zero) indicate where `image` should be edited. If there are multiple images provided, the mask will be applied on the first image. Must be a valid PNG file, less than 4MB, and have the same dimensions as `image`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -24964,8 +24964,8 @@
           "message": "auto"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.short_desc": {
           "source": "The model to use for image generation",
@@ -24988,8 +24988,8 @@
           "message": "The number of images to generate. Must be between 1 and 10."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
-          "message": "Image Size"
+          "source": "Image size",
+          "message": "Image size"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.short_desc": {
           "source": "The size of the generated images",
@@ -25172,8 +25172,8 @@
           "message": "A text description of the desired image(s). The maximum length is 32000 characters for the GPT image models, 1000 characters for `dall-e-2` and 4000 characters for `dall-e-3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.short_desc": {
           "source": "The model to use for image generation",
@@ -25288,8 +25288,8 @@
           "message": "The compression level (0-100%) for the generated images. This parameter is only supported for the GPT image models with the `webp` or `jpeg` output formats, and defaults to 100."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
-          "message": "Image Size"
+          "source": "Image size",
+          "message": "Image size"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.short_desc": {
           "source": "The size of the generated images",
@@ -25456,8 +25456,8 @@
           "message": "Retrieve model information by its catalog ID. This does not retrieve a deployment configuration."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
-          "message": "Catalog Model"
+          "source": "Catalog model",
+          "message": "Catalog model"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.short_desc": {
           "source": "The ID of the model to use for this request",
@@ -25500,8 +25500,8 @@
           "message": "Deletes a model instance."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
-          "message": "Catalog Model"
+          "source": "Catalog model",
+          "message": "Catalog model"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.short_desc": {
           "source": "The ID of the model to delete",
@@ -26440,8 +26440,8 @@
           "message": "The set of modalities the model can respond with. It defaults to `[\"audio\"]`, indicating\n  that the model will respond with audio plus a transcript. `[\"text\"]` can be used to make\n  the model respond with text only. It is not possible to request both `text` and `audio` at the same time."
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.short_desc": {
           "source": "The Realtime model used for this session",
@@ -28640,8 +28640,8 @@
           "message": "Version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.short_desc": {
           "source": "Name of the Azure realtime model deployment",
@@ -28972,8 +28972,8 @@
           "message": "Previous response ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.short_desc": {
           "source": "Model ID used to generate the response, like 'gpt-4o' or 'o3'",
@@ -29232,8 +29232,8 @@
           "message": "The code interpreter container. Can be a container ID or an object that\n  specifies uploaded file IDs to make available to your code, along with an\n  optional `memory_limit` setting."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -29684,8 +29684,8 @@
           "message": "file_search"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
-          "message": "Vector store ids"
+          "source": "Vector store IDs",
+          "message": "Vector store IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
           "source": "The IDs of the vector stores to search",
@@ -30368,8 +30368,8 @@
           "message": "container_reference"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
           "source": "An optional list of uploaded files to make available to your code",
@@ -33816,8 +33816,8 @@
           "message": "file_search"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
-          "message": "Vector store ids"
+          "source": "Vector store IDs",
+          "message": "Vector store IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
           "source": "The IDs of the vector stores to search",
@@ -36724,8 +36724,8 @@
           "message": "Create a searchable collection of uploaded files. An expiration policy can limit how long unused data remains stored."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.short_desc": {
           "source": "A list of [File](/docs/api-reference/files) IDs that the vector store should use",
@@ -37124,8 +37124,8 @@
           "message": "The ID of the vector store for which to create a file batch."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
-          "message": "File ids"
+          "source": "File IDs",
+          "message": "File IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.short_desc": {
           "source": "A list of [File](/docs/api-reference/files) IDs that the vector store should use",
@@ -38368,8 +38368,8 @@
           "message": "Create Video. This operation uses the Azure v1 preview API and requires an enabled deployment for generation."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.short_desc": {
           "source": "The name of the deployment to use for this request",
@@ -38428,8 +38428,8 @@
           "message": "Optional image reference that guides generation."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -38804,8 +38804,8 @@
           "message": "Convert a recording into searchable text in its original language. Use a Whisper deployment for subtitles or word and segment timestamps. GPT transcription deployments support `json` output. Choose `verbose_json` when requesting timestamps."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.short_desc": {
           "source": "Azure model deployment to use",
@@ -38816,8 +38816,8 @@
           "message": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
-          "message": "Audio File"
+          "source": "Audio file",
+          "message": "Audio file"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.short_desc": {
           "source": "Named audio file to transcribe or translate",
@@ -38828,8 +38828,8 @@
           "message": "Audio to transcribe or translate. Supply a named file, keeping an extension such as `.wav` or `.mp3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -39016,8 +39016,8 @@
           "message": "The language of the input audio. Supplying the input language in ISO-639-1 format will improve accuracy and latency."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
-          "message": "Timestamp Granularities"
+          "source": "Timestamp granularities",
+          "message": "Timestamp granularities"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
           "source": "The timestamp granularities to populate for this transcription",
@@ -39052,8 +39052,8 @@
           "message": "Translate a spoken recording into English text or subtitles. Select a Whisper deployment and keep the filename extension when uploading the audio. Use `json` for text in an object, `text` for plain text, or `srt` and `vtt` for subtitles."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
-          "message": "Model Deployment"
+          "source": "Model deployment",
+          "message": "Model deployment"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.short_desc": {
           "source": "Azure model deployment to use",
@@ -39064,8 +39064,8 @@
           "message": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
-          "message": "Audio File"
+          "source": "Audio file",
+          "message": "Audio file"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.short_desc": {
           "source": "Named audio file to transcribe or translate",
@@ -39076,8 +39076,8 @@
           "message": "Audio to transcribe or translate. Supply a named file, keeping an extension such as `.wav` or `.mp3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",

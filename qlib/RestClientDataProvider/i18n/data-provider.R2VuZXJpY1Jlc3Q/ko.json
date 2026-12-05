@@ -148,7 +148,7 @@
           "message": "URI 경로"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "쿼리 인수"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -956,7 +956,7 @@
           "message": "OAuth2 플로우용 토큰 URL입니다. `token` 옵션이 설정되어 있으면 로그인 시 무시됩니다"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
+          "source": "OAuth2 token use basic auth?",
           "message": "OAuth2 토큰에 기본 인증을 사용하시겠습니까?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "`Authorization` 헤더에 사용할 `token` 유형입니다. `token` 옵션이 설정되어 있지 않으면 무시됩니다."
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenApi 3 schema",
           "message": "OpenApi 3 스키마"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.short_desc": {

@@ -43,7 +43,10 @@ target_include_directories(cppapiuser PRIVATE
     ${CMAKE_BINARY_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/include)
+    ${CMAKE_SOURCE_DIR}/include
+    # ql_cppapiuser.qpp includes <qore/QoreSocketObject.h>, which includes OpenSSL's headers (not in a default
+    # include path on macOS)
+    ${OPENSSL_INCLUDE_DIR})
 target_compile_definitions(cppapiuser PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H
@@ -457,6 +460,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(ancestryprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that uses pending class types in the declarations of its classes -------------------
+# (see pending-class/pendingprobe-module.cpp and pending-class/*.qtest; qore#7703)
+
+add_library(pendingprobe MODULE pending-class/pendingprobe-module.cpp)
+add_dependencies(pendingprobe libqore)
+target_include_directories(pendingprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(pendingprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(pendingprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/pendingprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(pendingprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the modules initialized with the legacy AOT module entry point -------------------------------
 # (see aot-v1-init/aotv1init-module.cpp and qore/misc/module-loader/module-load-failure-cleanup.qtest): one source
 # built twice, with an initialization that fails (aotv1fail) and one that succeeds (aotv1ok)
@@ -574,6 +599,15 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
             POSITION_INDEPENDENT_CODE OFF
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
     endforeach()
+    # the hosts are built with the stack protector, as distributions build programs: with glibc on aarch64, its guard
+    # is a global variable of the dynamic linker, of which a position-dependent executable has a copy (qore#8558)
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-fstack-protector-strong QORE_ISOHOST_STACK_PROTECTOR)
+    if (QORE_ISOHOST_STACK_PROTECTOR)
+        foreach(_isohost isohost isohost-copy-nopie isohost-std isohost-nopie isohost-libfn)
+            target_compile_options(${_isohost} PRIVATE -fstack-protector-strong)
+        endforeach()
+    endif()
     foreach(_isohost isohost isohost-std)
         target_compile_options(${_isohost} PRIVATE -fPIE)
         target_link_options(${_isohost} PRIVATE -pie)
@@ -592,11 +626,30 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
 endif()
 
+# qore#8518: host + probe library testing class static data members from an atexit() handler
+# registered BEFORE dlopen() loads libqore
+if (UNIX)
+    add_library(teardownclassstaticsprobe SHARED teardown-class-statics/teardown-class-statics-probe.cpp)
+    target_include_directories(teardownclassstaticsprobe PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(teardownclassstaticsprobe PRIVATE HAVE_UNIX_CONFIG_H)
+    target_link_libraries(teardownclassstaticsprobe PRIVATE libqore)
+    set_target_properties(teardownclassstaticsprobe PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
+
+    add_executable(teardown-class-statics-host teardown-class-statics/teardown-class-statics-host.cpp)
+    target_link_libraries(teardown-class-statics-host PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(teardown-class-statics-host PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/teardownclassstatics")
+endif()
+
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce
         uncontrolledaddmethod dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe pendingprobe moddepbase moddepuser ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

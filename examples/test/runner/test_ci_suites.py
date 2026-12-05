@@ -43,7 +43,7 @@ SUITE_SCRIPTS = {
         "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
         "test_loaded_libqore.LoadedLibqoreTest", "./run_tests.sh",
     ],
-    DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner"],
+    DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner", "test_call_allocations.py"],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",

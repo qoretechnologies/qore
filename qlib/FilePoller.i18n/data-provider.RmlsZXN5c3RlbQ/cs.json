@@ -28,7 +28,7 @@
           "message": "Obsluha události musí soubor přesunout, přejmenovat nebo odstranit, jinak bude při příští kontrole doručen znovu. Přesuňte jej mimo sledovaný adresář nebo jej přejmenujte tak, aby již neodpovídal masce souborů."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "Maska pro dotazování"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Interval v sekundách mezi kontrolovaným sledováním souborů"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Shoda regulárního výrazu"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Pokud je `true`, je `mask` považován za regulární výraz namísto vzoru glob"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Možnosti regulárního výrazu"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Bitové pole možností regulárního výrazu (`1` = ignorovat velikost písmen, `2` = považovat EOL za běžný znak); ignoruje se, pokud `regex` není `true`"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Minimální stáří pro sledování"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Celé číslo určující minimální stáří souboru v sekundách před jeho sledováním; slouží k obcházení neatomických operací přenosu souborů.\n\nPokud je tato možnost nutná, nastavte ji na hodnotu vyšší než nejdelší předpokládaná doba přenosu souboru"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Řadit sestupně"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

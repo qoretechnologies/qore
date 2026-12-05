@@ -36,6 +36,7 @@
 #include "qore/intern/ParseWarnOptions.h"
 #include "qore/intern/QoreNativeParseInfo.h"
 #include "qore/intern/AbstractStatement.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include <qore/safe_dslist>
 
 #include <atomic>
@@ -54,6 +55,7 @@ class BCAList;
 class QoreIRFunction;
 struct QoreAOTContext;
 class BCList;
+struct ThreadLocalProgramData;
 
 //! The innermost pending return snapshot of the current thread (StatementBlock.cpp), or nullptr if none is active
 /** A snapshot is active only while the exit handlers of a block, or the body of a loop, run with a pending return
@@ -209,16 +211,15 @@ public:
 class LVListInstantiator {
     const LVList* l;
     ExceptionSink* xsink;
-    QoreParseOptions parse_options;
     //! the variables instantiated, which the destructor uninstantiates
     unsigned count;
 
 public:
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l,
-            const QoreParseOptions& parse_options) : LVListInstantiator(l) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l)
+            : LVListInstantiator(l) {
         // the object is constructed: the destructor runs if an instantiation fails
         if (l) {
-            instantiate(xs, parse_options);
+            instantiate(xs);
         }
     }
 
@@ -236,11 +237,11 @@ private:
     /** @throw std::bad_alloc if a variable cannot be instantiated: it is not on the stack then
         (LocalVar::instantiate()), and the destructor uninstantiates the variables before it (qore#8447)
     */
-    DLLLOCAL void instantiate(ExceptionSink* xs, const QoreParseOptions& parse_options) {
+    DLLLOCAL void instantiate(ExceptionSink* xs) {
         assert(l->size());
         xsink = xs;
         for (count = 0; count < l->size(); ++count) {
-            l->lv[count]->instantiate(parse_options);
+            l->lv[count]->instantiateBlockLocal();
         }
     }
 
@@ -409,6 +410,15 @@ protected:
     DLLLOCAL int execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& return_value, ExceptionSink* xsink);
     //! A loop body that runs with a pending return: its snapshot restores that return when a break or a continue
     //! abandons another one (#7022)
+    //! runs the statements of the block while a debugger is attached (qore#5566)
+    DLLLOCAL __attribute__((noinline)) int execInternDebug(RuntimeConfig& rc, QoreValue& return_value,
+            ExceptionSink* xsink, bool obe);
+    //! runs the function body while a debugger is attached (qore#5566)
+    DLLLOCAL __attribute__((noinline)) void execDebugFrame(RuntimeConfig& rc, QoreValue& return_value,
+            ExceptionSink* xsink, ThreadLocalProgramData* tlpd);
+    //! returns the statement of the block that the debugger requested a jump to, or nullptr (qore#5566)
+    DLLLOCAL __attribute__((noinline, cold)) const AbstractStatement* dbgJumpTarget(ThreadLocalProgramData* tlpd,
+            int stmt_rc);
     DLLLOCAL int execLoopBodyPending(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink,
             bool takes_continue);
     //! Releases the value of a return that a break or a continue abandons in a loop with no pending return (#7022)
@@ -418,6 +428,22 @@ protected:
 
     DLLLOCAL StatementBlock(qore_program_private_base* p);
 };
+
+//! Executes the AST body of a call (qore#8470)
+/** The block of the body instantiates its locals before its first statement: memory that it cannot allocate for them
+    raises MEMORY-ALLOCATION-ERROR in the call's frame, as a statement raises it (AbstractStatement::exec()), so that
+    the call releases what it holds (its gate, parameters, argv, self, its runtime options and location) as on any
+    exception of the body; used by every path that runs a body in the AST interpreter: UserVariantBase::evalTiered()
+    and the fast calls, deoptimization retries and AST branches of JIT and AOT code (JITRuntime.cpp)
+*/
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_exec_call_body(StatementBlock* statements, ExceptionSink* xsink) {
+    try {
+        return statements->exec(xsink);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the call of a function");
+        return QoreValue();
+    }
+}
 
 class TopLevelStatementBlock : public StatementBlock {
 public:
@@ -701,6 +727,25 @@ protected:
     ParseWarnOptions decl_opts;
     //! true if decl_opts is set (a variable declared in a Program's code)
     bool has_decl_opts = false;
+};
+
+//! Owns an exception that a catch block caught (taken from its sink) until it goes out of scope, where it is deleted
+/** The hash of the exception for the catch block is made after the exception was taken from the sink: when it cannot
+    be allocated (std::bad_alloc), the exception and its values are released here (qore#8467)
+*/
+class CaughtExceptionHolder {
+public:
+    DLLLOCAL CaughtExceptionHolder(QoreException* e, ExceptionSink* xsink) : e(e), xsink(xsink) {
+    }
+
+    DLLLOCAL ~CaughtExceptionHolder();
+
+    DLLLOCAL CaughtExceptionHolder(const CaughtExceptionHolder&) = delete;
+    DLLLOCAL CaughtExceptionHolder& operator=(const CaughtExceptionHolder&) = delete;
+
+private:
+    QoreException* e;
+    ExceptionSink* xsink;
 };
 
 class CatchExceptionHelper {

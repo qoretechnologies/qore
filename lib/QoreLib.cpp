@@ -60,6 +60,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <atomic>
@@ -69,8 +70,10 @@
 #include <charconv>
 #include <climits>
 #include <clocale>
+#include <cmath>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <locale>
 #include <map>
 #include <memory>
@@ -134,58 +137,81 @@ DLLLOCAL QoreListNode* QORE_ARGV = nullptr;
 // default location for Qore builtin C++ code
 const QoreProgramLocation loc_builtin("<builtin>", -1, -1);
 
-QoreString random_salt;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> random_salt_storage;
+QoreString& random_salt = random_salt_storage.value;
 
 DLLLOCAL bool q_disable_gc = false;
 
 // issue #3045: module options
-DLLLOCAL QoreThreadLock mod_opt_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> mod_opt_lock_storage;
+DLLLOCAL QoreThreadLock& mod_opt_lock = mod_opt_lock_storage.value;
 typedef std::map<std::string, QoreValue> mod_opt_val_map_t;
 typedef std::map<std::string, mod_opt_val_map_t> mod_opt_map_t;
-DLLLOCAL mod_opt_map_t mod_opt_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<mod_opt_map_t> mod_opt_map_storage;
+DLLLOCAL mod_opt_map_t& mod_opt_map = mod_opt_map_storage.value;
 
 // application registry: write requires QDOM_PROCESS, read is unrestricted
-DLLLOCAL QoreThreadLock app_reg_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> app_reg_lock_storage;
+DLLLOCAL QoreThreadLock& app_reg_lock = app_reg_lock_storage.value;
 typedef std::map<std::string, QoreValue> app_reg_map_t;
-DLLLOCAL app_reg_map_t app_reg_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<app_reg_map_t> app_reg_map_storage;
+DLLLOCAL app_reg_map_t& app_reg_map = app_reg_map_storage.value;
 
 // sets a module option with mod_opt_lock held; the replaced value is returned in old
 static void qore_set_module_option_intern(std::string mod, std::string opt, QoreValue val, QoreValue& old);
 
 // the module options and the application registry can be used in a child process created with fork() (see
 // QoreForkHandlers.h)
-static QoreForkThreadLock mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
-static QoreForkThreadLock app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
+static QoreNeverDestroyed<QoreForkThreadLock> mod_opt_fork_handler(mod_opt_lock, QFLR_LEAF, "module_options");
+static QoreNeverDestroyed<QoreForkThreadLock> app_reg_fork_handler(app_reg_lock, QFLR_LEAF, "app_registry");
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL QoreThreadLock lck_localtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_localtime_storage;
+DLLLOCAL QoreThreadLock& lck_localtime = lck_localtime_storage.value;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL QoreThreadLock lck_gmtime;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_gmtime_storage;
+DLLLOCAL QoreThreadLock& lck_gmtime = lck_gmtime_storage.value;
 #endif
 
 #if defined(HAVE_GETPWUID_R) || defined(HAVE_GETPWNAM_R)
 static long pwsize = 0;
 #else
 // for the getpwuid() and getpwnam() functions
-static QoreThreadLock lck_passwd;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_passwd_storage;
+static QoreThreadLock& lck_passwd = lck_passwd_storage.value;
 #endif
 
 #if defined(HAVE_GETGRGID_R) || defined(HAVE_GETGRNAM_R)
 static long grsize = 0;
 #else
 // for the getgrgid() and getgrnam() functions
-static QoreThreadLock lck_group;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> lck_group_storage;
+static QoreThreadLock& lck_group = lck_group_storage.value;
 #endif
 
 // time zone information source
-QoreTimeZoneManager QTZM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreTimeZoneManager> QTZM_storage;
+QoreTimeZoneManager& QTZM = QTZM_storage.value;
 
 // the time zone maps can be used in a child process created with fork() (see QoreForkHandlers.h); a zone is loaded
 // with the zone map locked, which can check for cancellation (the thread list)
-static QoreForkRWLock qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
-static QoreForkRWLock qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF, "utc_offset_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_fork_handler(QTZM.getZoneLockForFork(), QFLR_TIME_ZONES, "time_zones");
+// never destroyed, like the locks that it handles (qore#8458)
+static QoreNeverDestroyed<QoreForkRWLock> qtzm_offset_fork_handler(QTZM.getOffsetLockForFork(), QFLR_LEAF,
+    "utc_offset_zones");
 
 // parse location for objects parsed on the command-line
 QoreCommandLineLocation qoreCommandLineLocation;
@@ -2936,9 +2962,10 @@ void q_strerror(QoreString &str, int err) {
 
 #else
    // global static lock for strerror() access
-   static QoreThreadLock strerror_m;
+   // never destroyed: code run at exit can still format errors (qore#8450)
+   static QoreNeverDestroyed<QoreThreadLock> strerror_m;
 
-   AutoLocker al(strerror_m);
+   AutoLocker al(strerror_m.value);
    str.concat(strerror(err));
 #endif
 }
@@ -4293,6 +4320,29 @@ double q_strtod(const char* str) {
     // strtod() converts the longest valid prefix and returns 0.0 when there is none, which also
     // covers empty and whitespace-only input.
     return strtod(str, nullptr);
+}
+
+// documented in QoreLibIntern.h
+double q_parse_float_g(const char* str) noexcept {
+    if (!str) {
+        return 0.0;
+    }
+    const char* p = str;
+    double sign = 1.0;
+    if (*p == '-') {
+        sign = -1.0;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+    // the C library is not asked for the non-finite values: musl's strtod() drops the sign of "-nan"
+    if (!strcmp(p, "nan")) {
+        return std::copysign(std::numeric_limits<double>::quiet_NaN(), sign);
+    }
+    if (!strcmp(p, "inf")) {
+        return std::copysign(std::numeric_limits<double>::infinity(), sign);
+    }
+    return q_strtod(str);
 }
 
 #ifdef _Q_WINDOWS

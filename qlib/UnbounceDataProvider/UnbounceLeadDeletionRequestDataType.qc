@@ -60,7 +60,7 @@ public class UnbounceLeadDeletionRequestDataType inherits HashDataType {
                 "type": SoftDateOrNothingType,
             },
             "total_leads_deleted": {
-                "display_name": "Total Leads Deleted",
+                "display_name": "Total leads deleted",
                 "short_desc": "Number of leads deleted",
                 "desc": "The total number of leads deleted by this request",
                 "type": SoftIntOrNothingType,

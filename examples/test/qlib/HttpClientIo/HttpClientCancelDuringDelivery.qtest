@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A cancel or a failure of the connection that ends a request while the I/O thread of an HTTP/1.1 or HTTP/2 client
+# poll operation is delivering a part of the request's response (its header or a part of its body) is delivered by the
+# I/O thread after that part: the request's consumer gets the part and then the error, and nothing reaches the
+# request's action after the error (qoretechnologies/qore#8552).  Before, the cancel delivered its error at once, which
+# closed the request's channel, and the part that the I/O thread delivered after it was discarded.  The I/O thread is
+# held with the "h1-io-dispatch" and "h2-io-dispatch" hold points after it took the request's action, not with timing.
+# test-platform: macos - HTTP/1.1 and HTTP/2 client streams over TLS, the I/O thread's delivery and a cancel or abort on another thread
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientCancelDuringDeliveryTest
+
+#! answers every request with a short body
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! a streamed response that sends its header at once and each part of its body when the test gives it
+class GatedStreamRequest inherits HttpServer::AbstractStreamRequest {
+    private {
+        #! the parts of the body; NOTHING ends the response
+        Queue parts;
+    }
+
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, auto body, Queue parts)
+            : HttpServer::AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        self.parts = parts;
+    }
+
+    private hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        # a chunked response: the header is sent at once, and the body as sendImpl() gives it
+        return <HttpServer::HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/octet-stream", "Transfer-Encoding": "chunked"},
+        };
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private auto sendImpl() {
+        # a bound that only guards against a test that does not end the response
+        return parts.get(HttpClientCancelDuringDeliveryTest::HangGuard);
+    }
+}
+
+class GatedStreamHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! the parts of the body of the next response; set by the test for each request
+        Queue parts();
+    }
+
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private HttpServer::AbstractStreamRequest getStreamRequestImpl(HttpServer::HttpListenerInterface listener,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        return new GatedStreamRequest(listener, self, s, cx, hdr, body, parts);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(500, "unexpected non-streaming dispatch");
+    }
+}
+
+#! the connection manager, connection and poll operation of a case, and the parts of its streamed response
+class Context {
+    public {
+        HttpClientConnectionManager mgr;
+        auto conn;
+        #! the connection's poll operation (an Http1ClientPollOperation or Http2ClientPollOperation)
+        object op;
+        Queue parts();
+        string protocol;
+        string url;
+    }
+
+    constructor(HttpClientCancelDuringDeliveryTest test, string protocol) {
+        self.protocol = protocol;
+        url = test.getUrl();
+        test.setParts(parts);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "max_streams_per_connection": 1,
+            "connect_timeout": 15s,
+            "request_timeout": 30s,
+        });
+        # the connection is made and ready before the hold point is armed for its operation
+        HttpClientStreamHandle s = mgr.acquireStream(url);
+        if (s.request("GET", "/ok").status_code != 200) {
+            throw "TEST-ERROR", protocol + ": the connection does not answer";
+        }
+        conn = s.getConnection();
+        op = conn.getPollOperation();
+    }
+
+    #! submits the streamed request; returns its stream ID
+    int submit(Channel ch) {
+        if (protocol == "h1") {
+            # HTTP/1.1 delivers the response incrementally when the request is streamed
+            return conn.submitRequestStreaming("GET", "/stream", NOTHING, NOTHING, ch, True);
+        }
+        return conn.submitRequestStreaming("GET", "/stream", NOTHING, NOTHING, ch);
+    }
+
+    #! ends the server's response and closes the connections
+    close() {
+        parts.push(NOTHING);
+        mgr.closeAll();
+    }
+}
+
+#! how the request is ended while the I/O thread is held in its delivery
+enum EndKind {
+    #! the request is cancelled
+    Cancel = 0,
+    #! the connection's poll operation is aborted, which fails every request of the connection
+    Abort = 1,
+}
+
+class HttpClientCancelDuringDeliveryTest inherits QUnit::Test {
+    public {
+        #! a bound that only guards against a hang
+        const HangGuard = 20s;
+    }
+
+    private {
+        HttpServer server;
+        GatedStreamHandler stream_handler();
+        string url;
+
+        #! the protocols tested
+        const Protocols = ("h1", "h2");
+
+        #! the error of a cancelled request by protocol
+        const CancelErr = {
+            "h1": "HTTP1-CANCELLED",
+            "h2": "HTTP2-CANCELLED",
+        };
+
+        #! the error of the requests of an aborted connection by protocol
+        const AbortErr = {
+            "h1": "HTTP1-ABORT",
+            "h2": "HTTP2-ABORT",
+        };
+    }
+
+    constructor() : QUnit::Test("HttpClientCancelDuringDelivery", "1.0") {
+        addTestCase("a cancel during the delivery of the response header is delivered after it",
+            \headerCancelTest());
+        addTestCase("an abort during the delivery of the response header is delivered after it",
+            \headerAbortTest());
+        addTestCase("a cancel during the delivery of a part of the body is delivered after it", \bodyCancelTest());
+        addTestCase("an abort during the delivery of a part of the body is delivered after it", \bodyAbortTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("ok", "/ok", NOTHING, new OkHandler());
+        server.setHandler("stream", "/stream", NOTHING, stream_handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem)}).port;
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    headerCancelTest() {
+        foreach string protocol in (Protocols) {
+            endDuringHeader(protocol, EndKind::Cancel);
+        }
+    }
+
+    headerAbortTest() {
+        foreach string protocol in (Protocols) {
+            endDuringHeader(protocol, EndKind::Abort);
+        }
+    }
+
+    bodyCancelTest() {
+        foreach string protocol in (Protocols) {
+            endDuringBody(protocol, EndKind::Cancel);
+        }
+    }
+
+    bodyAbortTest() {
+        foreach string protocol in (Protocols) {
+            endDuringBody(protocol, EndKind::Abort);
+        }
+    }
+
+    #! the request is ended while the I/O thread delivers a part of its response body
+    private endDuringBody(string protocol, EndKind kind) {
+        skipWithoutHooks();
+        {
+            Context c(self, protocol);
+            on_exit c.close();
+
+            Channel ch(-1);
+            int sid = c.submit(ch);
+            # the header arrives with no hold point armed
+            hash<auto> hdr = recv(ch, protocol);
+            assertEq(200, hdr.status_code, protocol + ": the response header is delivered");
+
+            Counter reached(1);
+            Counter release(1);
+            on_exit call_function("dbg_http_hold_clear");
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_at", protocol + "-io-dispatch", reached, release, c.op);
+            c.parts.push(binary("part one"));
+            assertEq(0, reached.waitForZero(HangGuard), protocol + ": the I/O thread holds the part of the body");
+
+            string err = endRequest(c, sid, kind, protocol);
+            assertTrue(ch.empty(), protocol + ": nothing is delivered before the held part of the body");
+            release.dec();
+
+            auto v = recv(ch, protocol);
+            assertEq(binary("part one"), binary(v.body), protocol + ": the part of the body comes before the error");
+            v = recv(ch, protocol);
+            assertEq(err, v.err, protocol + ": the error follows the part");
+            assertClosedEmpty(ch, protocol);
+        }
+    }
+
+    #! the request is ended while the I/O thread delivers its response header
+    private endDuringHeader(string protocol, EndKind kind) {
+        skipWithoutHooks();
+        Context c(self, protocol);
+        on_exit c.close();
+
+        Counter reached(1);
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        call_function("dbg_http_hold_at", protocol + "-io-dispatch", reached, release, c.op);
+
+        Channel ch(-1);
+        int sid = c.submit(ch);
+        assertEq(0, reached.waitForZero(HangGuard), protocol + ": the I/O thread holds the response header");
+
+        string err = endRequest(c, sid, kind, protocol);
+        # nothing is delivered while the I/O thread delivers the header: the end is delivered after it
+        assertTrue(ch.empty(), protocol + ": nothing is delivered before the held header");
+        assertFalse(ch.isClosed(), protocol + ": the channel is open while the header is delivered");
+        release.dec();
+
+        hash<auto> v = recv(ch, protocol);
+        assertEq(200, v.status_code, protocol + ": the response header comes first");
+        v = recv(ch, protocol);
+        assertEq(err, v.err, protocol + ": the error follows the header");
+        assertClosedEmpty(ch, protocol);
+    }
+
+    #! ends the request on another thread, which must not wait for the held I/O thread
+    /** @return the error that the request's consumer gets
+    */
+    private string endRequest(Context c, int sid, EndKind kind, string protocol) {
+        Counter done(1);
+        *hash<ExceptionInfo> ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                if (kind == EndKind::Cancel) {
+                    # the operation's cancel, which the connection's cancelRequest() calls; for HTTP/2,
+                    # cancelRequest() then resets the stream with the socket's lock, which the I/O thread holds
+                    # while it reads, as it holds it for any other use of the socket in that time
+                    if (!c.op.cancelStream(sid)) {
+                        throw "TEST-ERROR", sprintf("%s: stream %d was not cancelled", protocol, sid);
+                    }
+                } else {
+                    c.op.abort();
+                }
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        }();
+        assertEq(0, done.waitForZero(HangGuard), protocol + ": the end of the request does not wait for the I/O "
+            "thread's delivery");
+        if (ex) {
+            throw ex.err, ex.desc;
+        }
+        return kind == EndKind::Cancel ? CancelErr{protocol} : AbortErr{protocol};
+    }
+
+    #! receives the next value of the channel of a request
+    private hash<auto> recv(Channel ch, string protocol) {
+        auto v = ch.recv(HangGuard);
+        if (v.typeCode() != NT_HASH) {
+            throw "TEST-ERROR", sprintf("%s: expected a hash from the channel, got %y", protocol, v);
+        }
+        return v;
+    }
+
+    #! the request's channel is closed after its error, and nothing follows it
+    private assertClosedEmpty(Channel ch, string protocol) {
+        assertTrue(ch.isClosed(), protocol + ": the error closed the channel");
+        assertTrue(ch.empty(), protocol + ": nothing follows the error");
+    }
+
+    #! skips the test case unless the hold points are available
+    private skipWithoutHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+    }
+
+    string getUrl() {
+        return url;
+    }
+
+    setParts(Queue parts) {
+        stream_handler.parts = parts;
+    }
+}

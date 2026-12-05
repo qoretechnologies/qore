@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../../TestInterpreter.qm
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class GetExecModeEnumTest
+
+#! Tests the value that Program::getExecMode() returns (qore#8529)
+/** It is a member of the ExecMode enum that the method declares, not the member's integer value, which an
+    \c ExecMode or \c enum<ExecMode> variable did not accept.  The checks are in get-exec-mode-enum-worker.qr, which
+    is run in each execution mode, on the IR tier and compiled with qcc; every run must give the results below, but
+    for the mode of its own process.
+*/
+class GetExecModeEnumTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("GetExecModeEnumTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("IR tier", \testIrTier());
+        addTestCase("compiled program", \testCompiledProgram());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, getWorker()));
+            checkWorkerOutput(mode, mode, out);
+        }
+    }
+
+    #! the worker's code runs on the IR tier, which the tiered run of ExecModes hardly runs
+    testIrTier() {
+        checkWorkerOutput("ir-tier", "tiered", ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b "
+            "--enable-debug --exec-mode=tiered %s", libqore_dir, qore_bin, getWorker())));
+    }
+
+    #! the worker compiled with qcc: its calls are native code
+    testCompiledProgram() {
+        TmpDir tmp("qore-get-exec-mode-enum-");
+        string exe = tmp.path + DirSep + "get-exec-mode-enum";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s --strip-source -o %s %s 2>&1", libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, getWorker()));
+        assertTrue(is_file(exe), "compiled program: " + compile_out);
+        # the output on stdout followed by the output on stderr, apart from the module loader's warnings and the
+        # native compilation trace, which are not output of the program
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+        assertEq(0, res.rc, sprintf("aot: exit status (output: %y)", res.out));
+        # a compiled %modern program runs in the default mode of %modern code
+        checkWorkerOutput("aot", "tiered", res.out);
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "get-exec-mode-enum-worker.qr";
+    }
+
+    #! checks the "name=result" lines printed by the worker; any other output fails
+    private checkWorkerOutput(string label, string own, string out) {
+        string types = "enum<ExecMode> enum<ExecMode> enum<ExecMode> enum<ExecMode> enum<ExecMode> True True True";
+        string expected = sprintf("own=%s\nown=%s %s\n", own, own, types);
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            expected += sprintf("%s=%s %s\n", mode, mode, types);
+        }
+        expected += "hot={enum<ExecMode>:ir: 2000}\n";
+        assertEq(expected, out, label);
+    }
+}

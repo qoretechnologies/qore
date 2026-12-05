@@ -40,7 +40,7 @@
           "message": "要搜尋的信箱；信箱會在搜尋執行前被選取"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "搜尋條件的選用字元集；僅在條件包含非 ASCII 文字時需要"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "唯讀？"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "要擷取的郵件 UID (由搜尋傳回)"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "標記為已讀？"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "包含該部分的郵件 UID"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "MIME 部分"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "參考名稱；通常保留為空"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "僅限已訂閱？"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "將郵件移動或複製到另一個信箱。\n\n將已處理的郵件移入封存信箱可保持工作信箱精簡，並清楚識別已處理的內容。不支援 `MOVE` 功能的伺服器會使用等效的複製並刪除順序來處理"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "來源信箱"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "要移動的郵件 UID"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "目標信箱"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "要將郵件移動至的信箱；該信箱必須已存在"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "僅複製？"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "要監視新郵件的信箱"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "檢查新郵件的頻率（以秒為單位）。\n\n在支援 `IDLE` 的伺服器上，這僅限制連線在再次檢查前的等待時間上限；新郵件仍會在伺服器推送時立即報告"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "標記為已讀？"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "在每封回報的郵件上設定 `\\Seen` 旗標。\n\n搭配 `UNSEEN` 條件使用很有用，使郵件在處理後不會被再次列入考量"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "刪除郵件？"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "要監視新郵件的信箱"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "檢查新郵件的頻率（以秒為單位）。\n\n在支援 `IDLE` 的伺服器上，這僅限制連線在再次檢查前的等待時間上限；新郵件仍會在伺服器推送時立即報告"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "標記為已讀？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "在每封回報的郵件上設定 `\\Seen` 旗標。\n\n搭配 `UNSEEN` 條件使用很有用，使郵件在處理後不會被再次列入考量"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "刪除郵件？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "為每封回報的郵件加上 `\\Deleted` 旗標，並在觸發其事件後將其清除。\n\n**這將永久從伺服器中刪除郵件**；除非信箱是用於清空處理的佇列，否則建議使用 `mark_seen` 或移動至另一個信箱。\n\n郵件會在事件被**觸發**後立即清除，這與取用端已**處理**不同。觸發事件時擲出例外狀況會保留郵件以待下次掃描，但如果取用端收到事件後失敗、逾時或在處理途中重新啟動，則唯一的複本已經遺失。對於絕不能遺失來源郵件的工作負載，請不要設定此選項，並在取用端處理成功後再行處理：每個事件都包含其 `uid`，而 `set-flags` 與 `move-messages` 動作均可接收此資訊"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "附件檔案模式"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "用於比對附件的選用檔案名稱模式 (glob)。\n\n未設定時會報告所有附件；設定時僅報告檔案名稱符合的附件，因此可將包含混合內容的信箱縮小至感興趣的檔案（例如：`*.csv`）"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "忽略模式大小寫？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "不區分大小寫比對檔案名稱模式；未設定 `attachment_glob` 時忽略"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "擷取附件資料？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

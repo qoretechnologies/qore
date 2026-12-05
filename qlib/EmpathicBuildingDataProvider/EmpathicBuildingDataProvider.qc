@@ -71,7 +71,7 @@ public class EmpathicBuildingDataProvider inherits EmpathicBuildingDataProviderB
                     "call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Authorization Token",
+                "display_name": "Authorization token",
                 "short_desc": "Sets a gateway authorization token to be included in requests",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Sets a gateway authorization token to be included in requests",

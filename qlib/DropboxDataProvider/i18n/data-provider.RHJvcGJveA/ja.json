@@ -352,7 +352,7 @@
           "message": "フォルダー内のファイルとフォルダーを一覧表示します。\n\n結果はページネーションされます。`has_more` が返された場合は、返された `cursor` を `cursor` に渡して次のページを取得します。カーソルにはフォルダーと再帰フラグがすでに含まれているため、カーソルを指定すると他のオプションは無視されます。"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "フォルダパス"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "ファイル名、およびサポートされているファイルタイプの場合はコンテンツ内で検索するテキスト"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "フォルダパス"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "このフォルダーおよびそのサブフォルダー内のみを検索します。空の文字列を指定するとアカウント全体を検索します"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "最大件数"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -472,7 +472,7 @@
           "message": "関連度が高い順"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "最終更新日時"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "前回の検索で返された `cursor` の値。次のページを取得するために使用します。\n\nカーソルにはクエリと作成時のすべてのオプションがすでに含まれているため、設定すると他のオプションは無視されます"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
+          "source": "File name only",
           "message": "ファイル名のみ"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "ファイルコンテンツ内も検索するのではなく、ファイル名のみで照合します"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "ファイル拡張子"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -628,7 +628,7 @@
           "message": "名前とコンテンツを含む、アップロードするファイル"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "ファイル名"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "宛先パス"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "ファイル名を含む、ファイルを保存する完全パス。設定されていない場合はファイル自体の名前が使用され、ファイルはアカウントのルートに保存されます"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "書き込みモード"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "パスに既存のファイルがある場合は上書きします。**以前のコンテンツはファイルのバージョン履歴からのみ復元可能です**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "コピー先にファイルが既に存在する場合に失敗するのではなく、競合しない名前を選択します"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "通知をミュート"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "ファイルを用意することなく、テキストコンテンツから直接ファイルを作成します。\n\n生成されたレポート、マニフェスト、メモの書き込みに便利です。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "宛先パス"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "新しいファイルのテキストコンテンツ"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "書き込みモード"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "パスに既存のファイルがある場合は上書きします。**以前のコンテンツはファイルのバージョン履歴からのみ復元可能です**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "コピー先にファイルが既に存在する場合に失敗するのではなく、競合しない名前を選択します"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "通知をミュート"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
@@ -952,7 +952,7 @@
           "message": "フォルダを作成します。存在しない親フォルダも作成されます。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "フォルダパス"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "作成するフォルダのフルパス。親フォルダは必要に応じて作成されます"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "ファイルまたはフォルダーを新しいパスにコピーします。フォルダーをコピーするとその中のすべてのアイテムもコピーされます。"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "ソースパス"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "コピーするファイルまたはフォルダーのパス"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "宛先パス"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "新しい名前を含む、コピー先の完全なパス"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "新しいファイルコンテンツをアップロードすることなく、既存のDropboxファイルまたはフォルダーを元のパスから宛先パスへ移動します。同じフォルダー内で異なる名前の宛先を指定すると、既存のアイテムの名前が変更されます。"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "ソースパス"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "移動するファイルまたはフォルダーのパス"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "宛先パス"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "新しい名前を含む移動先のフルパス。同じフォルダー内で別の名前に移動するとファイル名が変更されます"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "ファイルの識別方法: 現在そのパスにあるもの、またはファイル自体"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
+          "source": "By path",
           "message": "パス指定"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "現在そのパスにあるファイルのリビジョンを返します。ファイルが削除され同じ名前で別のファイルが作成された場合、新しいファイルのリビジョンが返されます"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
+          "source": "By file ID",
           "message": "ファイルID指定"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "リンクを知っている全員がサインインせずにファイルを閲覧できます。**これによりファイルは一般公開されます**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
+          "source": "Team only",
           "message": "チームのみ"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "同じ Dropbox チームのメンバーのみがファイルを閲覧できます。Dropbox Business アカウントが必要です"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
+          "source": "Password protected",
           "message": "パスワード保護"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "リンクとパスワードを知っている全員がファイルを閲覧できます。Dropbox 有料アカウントが必要であり、パスワードを `link_password` で設定する必要があります"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
+          "source": "Link password",
           "message": "リンクのパスワード"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "このファイルまたはフォルダーへのリンクのみを一覧表示します。設定しない場合、アカウントのすべてのリンクが一覧表示されます"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
+          "source": "Direct links only",
           "message": "直接リンクのみ"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "`save-url` によって URL から取得中のファイル"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
+          "source": "Batch delete",
           "message": "一括削除"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "`delete-batch` によって開始された一括削除"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
+          "source": "Batch move",
           "message": "一括移動"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "`move-batch` によって開始された一括移動"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
+          "source": "Batch copy",
           "message": "一括コピー"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "実行する操作のリスト。それぞれ`from_path`と`to_path`を含むハッシュのリストです。\n\n**例**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "実行する操作のリスト。それぞれ`from_path`と`to_path`を含むハッシュのリストです。\n\n**例**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動名前変更"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "共有するファイル（DropboxファイルID（`id:...`）またはパス）"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "メールアドレス"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "アクセス権を付与するユーザーのメールアドレス"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "アクセスレベル"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "削除され、まだ復元可能なファイルのみ"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
+          "source": "Filename only",
           "message": "ファイル名のみ"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "関連度が高い順"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "最終更新日時"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "最終更新日時が新しい順"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "ファイル拡張子"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "フォルダー自体だけでなくサブフォルダーの内容も監視します。\n\nこれにより、報告される対象と、新規ファイルと変更されたファイルを区別するために監視が保持するインデックスの両方が拡大するため、1つのフォルダーのみが重要な場合は無効のままにしてください"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追跡エントリの最大数"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "フォルダー自体だけでなくサブフォルダーの内容も監視します。\n\nこれにより、報告される対象と、新規ファイルと変更されたファイルを区別するために監視が保持するインデックスの両方が拡大するため、1つのフォルダーのみが重要な場合は無効のままにしてください"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追跡エントリの最大数"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "フォルダー自体だけでなくサブフォルダーの内容も監視します。\n\nこれにより、報告される対象と、新規ファイルと変更されたファイルを区別するために監視が保持するインデックスの両方が拡大するため、1つのフォルダーのみが重要な場合は無効のままにしてください"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追跡エントリの最大数"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {

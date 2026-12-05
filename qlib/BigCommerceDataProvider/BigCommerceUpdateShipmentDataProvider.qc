@@ -51,19 +51,19 @@ public class BigCommerceUpdateShipmentRequestDataType inherits HashDataType {
                 "desc": "Tracking number for the shipment",
             },
             "shipping_method": {
-                "display_name": "Shipping Method",
+                "display_name": "Shipping method",
                 "short_desc": "Shipping method",
                 "type": StringOrNothingType,
                 "desc": "Name of the shipping method",
             },
             "shipping_provider": {
-                "display_name": "Shipping Provider",
+                "display_name": "Shipping provider",
                 "short_desc": "Shipping provider",
                 "type": StringOrNothingType,
                 "desc": "Name of the shipping provider",
             },
             "tracking_carrier": {
-                "display_name": "Tracking Carrier",
+                "display_name": "Tracking carrier",
                 "short_desc": "Tracking carrier",
                 "type": StringOrNothingType,
                 "desc": "Carrier name for tracking",

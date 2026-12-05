@@ -40,14 +40,14 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Keap data providers
         const BaseConstructorOptions = {
             "keaprestclient": <DataProviderOptionInfo>{
-                "display_name": "Keap REST Client",
+                "display_name": "Keap REST client",
                 "short_desc": "The KeapRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("KeapRestClient::KeapRestClientIo")),
                 "desc": "The `KeapRestClientIo` object to use for API calls",
             },
             "keaprestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Keap REST Client Options",
+                "display_name": "Keap REST client options",
                 "short_desc": "Options for creating a KeapRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `KeapRestClientIo` object if one is not provided "

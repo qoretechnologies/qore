@@ -35,7 +35,7 @@ public class TallyWebhookEventPayloadFieldOptionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "text": {
-                "display_name": "Option Text",
+                "display_name": "Option text",
                 "short_desc": "Choice option label",
                 "desc": "The display text of the choice option",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -166,7 +166,7 @@ public class TallyWebhookEventPayloadDataType inherits HashDataType {
                 "desc": "The webhook event type; the only valid value is `FORM_RESPONSE`",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form Response"},
+                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form response"},
                 ),
             },
             "createdAt": {

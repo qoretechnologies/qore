@@ -40,7 +40,7 @@
           "message": "1つのHL7 v2メッセージを含むファイルへのパス。"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "エンコーディングエラー"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -52,7 +52,7 @@
           "message": "文字エンコーディングとして有効でない入力テキストの扱い。`raise`（デフォルト）は `INVALID-ENCODING` エラーを発生させ、`latin1` は無効なテキスト（行単位で読み取るデータでは行全体）を `ISO-8859-1` として読み取り、`keep` はチェックせずに入力エンコーディングのまま保持します"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "エラーを発生させる"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -68,7 +68,7 @@
           "message": "有効でないテキスト（行単位で読み取るデータでは行全体）をそのバイトのまま `ISO-8859-1` として読み取ります"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "チェックせずに保持"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -88,7 +88,7 @@
           "message": "インライン文字列からHL7 v2メッセージデータを読み取り、セグメントごとに1つの型付きレコードを返します。"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
+          "source": "HL7 v2 data",
           "message": "HL7 v2データ"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Qore値アーティファクトから生成されたHL7 v2スキーマメタデータを読み込みます。特定のアーティファクトには`path`を使用し、スキーマがバージョンごとに保存されている場合は`version`を`schema_dir`とともに使用します。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "スキーマの場所"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Qore値形式の生成済みHL7 v2スキーマアーティファクトのパスまたはFileLocationHandler互換の場所。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "スキーマバージョン"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
@@ -160,7 +160,7 @@
           "message": "`schema_dir`から読み込むHL7 v2バージョン。スキーマが`<schema_dir>/<version>/schema.qv`として保存されている場合に、`schema_dir`とともに使用します。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "スキーマディレクトリ"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
@@ -172,7 +172,7 @@
           "message": "バージョンごとに整理された生成済みHL7 v2スキーマを含むルートディレクトリ。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "サマリーのみ"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -208,7 +208,7 @@
           "message": "生成されたHL7 v2スキーマメタデータ、カウント、セグメントタグのみを読み込みます。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "スキーマの場所"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Qore値形式の生成済みHL7 v2スキーマアーティファクトのパスまたはFileLocationHandler互換の場所。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "スキーマバージョン"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
@@ -232,7 +232,7 @@
           "message": "`schema_dir`から読み込むHL7 v2バージョン。スキーマが`<schema_dir>/<version>/schema.qv`として保存されている場合に、`schema_dir`とともに使用します。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "スキーマディレクトリ"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {

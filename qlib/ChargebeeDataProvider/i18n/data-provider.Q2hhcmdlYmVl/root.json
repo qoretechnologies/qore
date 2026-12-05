@@ -864,8 +864,8 @@
           "message": "The invoice to refund"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.display_name": {
-          "source": "Refund Amount",
-          "message": "Refund Amount"
+          "source": "Refund amount",
+          "message": "Refund amount"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.short_desc": {
           "source": "Refund amount in cents",
@@ -1028,8 +1028,8 @@
           "message": "Offer Quantity"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.display_name": {
-          "source": "Duration Type",
-          "message": "Duration Type"
+          "source": "Duration type",
+          "message": "Duration type"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.short_desc": {
           "source": "How long the discount lasts",
@@ -1148,8 +1148,8 @@
           "message": "Retrieve detailed information about a specific Chargebee promotional credit."
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.display_name": {
-          "source": "Promotional Credit ID",
-          "message": "Promotional Credit ID"
+          "source": "Promotional credit ID",
+          "message": "Promotional credit ID"
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.short_desc": {
           "source": "The promotional credit ID",

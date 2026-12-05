@@ -40,7 +40,7 @@
           "message": "Pfad zu einer Datei, die eine HL7-v2-Nachricht enthält."
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Kodierungsfehler"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Was Eingabetext ergibt, der in seiner Zeichenkodierung nicht gültig ist: `raise` (der Standard) löst einen `INVALID-ENCODING`-Fehler aus, `latin1` liest den ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) als `ISO-8859-1`, und `keep` behält ihn ohne Prüfung in der Eingabekodierung"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Fehler auslösen"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -68,7 +68,7 @@
           "message": "Ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) mit seinen Bytes als `ISO-8859-1` lesen"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ohne Prüfung behalten"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -88,7 +88,7 @@
           "message": "HL7-v2-Nachrichtendaten aus einer Inline-Zeichenkette lesen und einen typisierten Datensatz pro Segment zurückgeben."
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
+          "source": "HL7 v2 data",
           "message": "HL7-v2-Daten"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Generierte HL7-v2-Schema-Metadaten aus einem Qore-Value-Artefakt laden. Verwenden Sie `path` für ein bestimmtes Artefakt oder `version` mit `schema_dir`, wenn Schemas nach Version gespeichert werden."
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Schemaspeicherort"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Pfad oder FileLocationHandler-kompatibler Speicherort für ein generiertes HL7-v2-Schema-Artefakt im Qore-Value-Format."
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Schemaversion"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
@@ -160,7 +160,7 @@
           "message": "HL7-v2-Version, die aus `schema_dir` geladen werden soll. Verwenden Sie dies mit `schema_dir`, wenn Schemas als `<schema_dir>/<version>/schema.qv` gespeichert sind."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Schemaverzeichnis"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Stammverzeichnis, das generierte, nach Version organisierte HL7-v2-Schemas enthält."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Nur Zusammenfassung"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Nur generierte HL7-v2-Schema-Metadaten, Anzahlen und Segment-Tags laden."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Schemaspeicherort"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Pfad oder FileLocationHandler-kompatibler Speicherort für ein generiertes HL7-v2-Schema-Artefakt im Qore-Value-Format."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Schemaversion"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
@@ -232,7 +232,7 @@
           "message": "HL7-v2-Version, die aus `schema_dir` geladen werden soll. Verwenden Sie dies mit `schema_dir`, wenn Schemas als `<schema_dir>/<version>/schema.qv` gespeichert sind."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Schemaverzeichnis"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {

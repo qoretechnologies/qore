@@ -1017,6 +1017,16 @@ authenticate();
       @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
       with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
       deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+    - a host that creates objects of its own subclass of @ref Qore::SQL::Datasource "Datasource" or
+      @ref Qore::SQL::DatasourcePool "DatasourcePool" (with an event queue, for example) from a configuration that it
+      chose, and wants the sandbox of the code that it serves to govern their destinations, passes a snapshot made with
+      its proof (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") to the
+      base constructor that takes a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" (qore#8539):
+      the host is the code that chose the target, while the sandbox of the running code governs the destinations, as
+      with \c newPool() of the proof, which creates only a @ref Qore::SQL::DatasourcePool "DatasourcePool".  For a
+      \c db:// connection, the snapshot of the code that created the connection
+      (@ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()")
+      keeps that code's choice instead; the pool limits are given to the constructor
     - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
       open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
       datasources and pools that its code created
@@ -1286,7 +1296,17 @@ authenticate();
     @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" call made by code that
     no sandbox governs, but not one that host code makes while it serves sandboxed code.  An object that trusted code
     creates while it serves sandboxed code, such as a shared object that it creates lazily for its first caller, is governed
-    by that code's sandbox but owned by no sandbox.  Trusted code that creates an object for the sandboxed code that
+    by that code's sandbox but owned by no sandbox.  Trusted code may change such an object, as it may change any
+    object: an owner check of an object
+    (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()",
+    @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()", and in C++
+    \c qore_caller_owns_object() and \c qore_check_caller_owns_object()) does not count the object's own provenance,
+    which the calls of its methods apply and which governs only what its code does, nor the provenance of the receiver
+    of the builtin method that makes the check, whose code acts for its caller (not for %Qore code that the builtin
+    method calls back).  Sandboxed code that calls a method of the object, a closure or thread of sandboxed code, a
+    closure or thread that trusted code made for it and the method of another object of its provenance (also a copy of
+    the object, which has the object's provenance) are code that is sandboxed or acts for sandboxed code, and do not
+    own such an object.  Trusted code that creates an object for the sandboxed code that
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
@@ -1367,6 +1387,26 @@ authenticate();
     The standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and @ref Qore::stderr "stderr"),
     which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
     to or from them (see @ref sandbox_manager_classes).
+
+    @anchor sandbox_standard_descriptors
+    A descriptor numbered 0, 1 or 2 is a standard stream of the process whatever holds it, and a process that has one of
+    them closed gives its number to the next descriptor that it creates.  So when a sandbox manager is given to a
+    %Program (@ref Qore::Program::setSandboxManager() "Program::setSandboxManager()", or
+    \c QoreProgram::setSandboxManager() in the C++ API), each standard descriptor that the process has closed is
+    reopened on the null device first, and no descriptor that sandboxed code creates afterwards (a socket, a pipe, a
+    file, or a descriptor of a module) takes the number of a standard stream; the reopened descriptors are inherited by
+    the programs that the process starts, as standard descriptors are.  From then on, no socket that %Qore creates and
+    no pipe or file that restricted code opens takes such a number in any case, also when the number became free after
+    the activation (for example, when another thread of the process held a descriptor on it at that moment and closed it
+    afterwards).  If one cannot be reopened, the %Program gets no manager (\c SANDBOX-STANDARD-DESCRIPTOR-ERROR; the C++
+    API variant without an \c ExceptionSink sets the manager together with one that denies every policy access instead).
+    This applies on POSIX systems only; on Windows the standard descriptors are reserved only at startup.  The host
+    keeps its descriptor table this way while sandboxed code runs: native code of the host (an embedding application or
+    a binary module) that no longer needs a standard descriptor makes it refer to the null device (for example with
+    \c dup2()) instead of closing it.  Should it close one all the same, the sockets that %Qore creates and the pipes
+    and files that restricted code opens (see @ref Qore::File "File") still never take the number, but the descriptors
+    that binary modules create themselves can (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue
+    8347</a>, <a href="https://github.com/qoretechnologies/qore/issues/8533">issue 8533</a>).
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
@@ -1908,6 +1948,19 @@ authenticate();
     \c DATABASE domain runs the module code with that restriction, so it cannot open a connection through them
     either: \c INVALID-FUNCTION-ACCESS).  A module that creates connection objects when they are first looked up
     must therefore create them in the host's context, or before restricted code can look them up.
+
+    The \c ConnectionProvider module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM,
+    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and
+    \c THREAD_CLASS), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
+    \c REFLECTION; see @ref util_3_0), and checks the caller where its code would use one of them for it: the
+    clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
+    are given only to code that may use their domain itself, or that the host lent the connection, in whose methods
+    the domain is lent (a connection of a connection provider module that resolves names for the calling code is
+    lent too).  Any other connection that such code reaches, such as one that module code created in its
+    initialization, a copy that it made of a lent connection, or one that library code holds, gives it none; library
+    code acting for such code lends nothing, even with a connection that the host lent it (\c PERMISSION-DENIED, see
+    @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains()
+    "AbstractConnection::checkCallerClientDomains()").
 
     Library code that reads or writes a local path or file location that its caller gives checks the caller in the
     same way, before it uses the path or makes any other call for it: a path given in a request (the field of a data

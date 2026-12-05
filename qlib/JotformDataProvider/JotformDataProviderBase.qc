@@ -31,13 +31,13 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options for JotForm data providers
         const BaseConstructorOptions = {
             "jotformrestclient": <DataProviderOptionInfo>{
-                "display_name": "JotForm REST Client",
+                "display_name": "JotForm REST client",
                 "short_desc": "The JotformRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("JotformRestClient::JotformRestClientIo")),
                 "desc": "The `JotformRestClientIo` object to use for API calls",
             },
             "jotformrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "JotForm REST Client Options",
+                "display_name": "JotForm REST client options",
                 "short_desc": "Options for creating a JotformRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `JotformRestClientIo` object if one is not provided directly",
@@ -51,7 +51,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
                 "required": True,
             },
             "api_domain": <DataProviderOptionInfo>{
-                "display_name": "API Domain",
+                "display_name": "API domain",
                 "short_desc": "JotForm API domain",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The JotForm API domain (api.jotform.com, eu-api.jotform.com, or hipaa-api.jotform.com)",

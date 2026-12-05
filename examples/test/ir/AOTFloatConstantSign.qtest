@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - the C library's formatting and parsing of the float constants of an AOT image
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTFloatConstantSignTest
+
+#! The float constants of an AOT image keep the sign of a NaN, an infinity and a zero (qore#8408)
+/** A float constant in an expression slot of an AOT image (an inline float, or a float that a value holds in a node:
+    a negative NaN such as a folded \c -@nan@, or a finite negative float whose bits are those of a tag of a value) is
+    written as text and read back when the image is loaded.  The text is written without the C library (the C library
+    of macOS wrote a negative NaN as \c "nan", qore#8421), but it was read with \c strtod(), and musl's returns a
+    positive NaN for \c "-nan", so the image had a positive NaN where every other execution mode has a negative one
+    (on Alpine: the negative NaN of a constant list and of a constant hash).
+
+    The probe (AOTFloatConstantSign.qr) prints the constants in every place a float constant can be written; the test
+    checks the output of the interpreter against the values expected and then requires the same output in every
+    execution mode and from the probe compiled with qcc at -O0 and -O3.
+*/
+class AOTFloatConstantSignTest inherits QUnit::Test {
+    public {
+        #! the output of the probe
+        const Expected = "inline-neg-nan=float:-nan.0
+inline-nan=float:nan.0
+inline-neg-inf=float:-inf.0
+inline-inf=float:inf.0
+inline-neg-zero=float:-0.0
+inline-neg-big=float:-5e+307
+inline-id-neg-nan=float:-nan.0
+inline-id-neg-inf=float:-inf.0
+inline-id-neg-zero=float:-0.0
+local-neg-nan=float:-nan.0
+local-neg-inf=float:-inf.0
+local-neg-zero=float:-0.0
+auto-local-neg-nan=float:-nan.0
+const-neg-nan=float:-nan.0
+const-nan=float:nan.0
+const-neg-inf=float:-inf.0
+const-inf=float:inf.0
+const-neg-zero=float:-0.0
+const-neg-big=float:-5e+307
+const-list=float:-nan.0,float:nan.0,float:-inf.0,float:inf.0,float:-0.0,float:-5e+307
+const-hash=float:-nan.0,float:nan.0,float:-inf.0,float:inf.0,float:-0.0,float:-5e+307
+class-const-neg-nan=float:-nan.0
+class-const-neg-zero=float:-0.0
+default-neg-nan=float:-nan.0
+default-nan=float:nan.0
+default-neg-inf=float:-inf.0
+default-inf=float:inf.0
+default-neg-zero=float:-0.0
+default-neg-big=float:-5e+307
+default-auto-neg-nan=float:-nan.0
+default-auto-neg-inf=float:-inf.0
+default-auto-neg-zero=float:-0.0
+member-neg-nan=float:-nan.0
+member-neg-inf=float:-inf.0
+member-neg-zero=float:-0.0
+member-auto-neg-nan=float:-nan.0
+member-auto-neg-inf=float:-inf.0
+member-auto-neg-zero=float:-0.0
+find-neg-nan=float:-nan.0
+find-nan=float:nan.0
+find-neg-inf=float:-inf.0
+find-inf=float:inf.0
+find-neg-zero=float:-0.0
+find-neg-big=float:-5e+307
+find-list=float:-nan.0,float:-inf.0,float:-0.0,float:nan.0,float:inf.0
+find-cond-neg-inf=integer:1,integer:2
+find-cond-neg-zero=integer:1,integer:2
+find-cond-neg-nan=integer:1,integer:2
+switch-neg-big=float:-nan.0
+switch-neg-inf=float:-0.0
+";
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/AOTFloatConstantSign.qr";
+    }
+
+    constructor() : QUnit::Test("AOT float constant sign", "1.0", \ARGV) {
+        addTestCase("the expected output in the interpreter", \testInterpreter());
+        addTestCase("the same output in every execution mode", \testExecModes());
+        addTestCase("the same output from AOT executables", \testAot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "));
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    #! runs a command and checks that it succeeds; returns its output on stdout and stderr
+    private string run(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + (map quote($1), args).join(" "));
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! checks that each value of a line whose name has "neg" is negative, apart from the conditions of find
+    private checkSigns(string output, string label) {
+        list<string> lines = select output.split("\n"), $1 =~ /^[a-z-]+neg[a-z-]*=/ && $1 !~ /^find-cond-/;
+        assertTrue(lines.size() > 30, label + ": " + output);
+        foreach string line in (lines) {
+            string values = line.split("=")[1];
+            foreach string value in (values.split(",")) {
+                assertRegex("^float:-", value, label + ": " + line);
+            }
+        }
+        # the lists and hashes start with a negative NaN (the constants that musl's strtod() made positive)
+        foreach string name in (("const-list", "const-hash", "find-list")) {
+            *list<string> l = select output.split("\n"), $1.equalPartial(name + "=");
+            assertEq(1, l.size(), label + ": " + name);
+            assertTrue(l[0].equalPartial(name + "=float:-nan.0,"), label + ": " + l[0]);
+        }
+    }
+
+    testInterpreter() {
+        string ast = runProgram((qore, "-b", "--exec-mode=ast", source));
+        assertEq(Expected, ast);
+        checkSigns(ast, "ast");
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string output = runProgram((qore, "-b", "--exec-mode=" + mode, source),
+                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ");
+            assertEq(Expected, output, mode);
+            checkSigns(output, mode);
+        }
+    }
+
+    testAot() {
+        TmpDir dir("qore-aot-float-constant-sign-");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string level in (("-O0", "-O3")) {
+            string executable = dir.path + "/probe" + level;
+            run((qcc, level, "-o", executable, source));
+            assertTrue(is_file(executable), level);
+            string output = runProgram((executable,));
+            assertEq(Expected, output, level);
+            checkSigns(output, level);
+        }
+    }
+}

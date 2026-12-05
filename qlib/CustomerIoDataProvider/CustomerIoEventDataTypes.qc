@@ -118,13 +118,13 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
             },
             "href": {
                 "type": StringOrNothingType,
-                "display_name": "Link Href",
+                "display_name": "Link href",
                 "short_desc": "Link href",
                 "desc": "The original href of the clicked link",
             },
             "bounce_type": {
                 "type": StringOrNothingType,
-                "display_name": "Bounce Type",
+                "display_name": "Bounce type",
                 "short_desc": "Type of bounce",
                 "desc": "The type of bounce (for bounce events, e.g., `hard`, `soft`)",
             },

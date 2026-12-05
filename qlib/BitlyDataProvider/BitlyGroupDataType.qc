@@ -74,7 +74,7 @@ public class BitlyGroupDataType inherits HashDataType {
             },
             "bsds": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Branded Short Domains",
+                "display_name": "Branded short domains",
                 "short_desc": "BSDs for this group",
                 "desc": "A list of branded short domains available in this group",
             },

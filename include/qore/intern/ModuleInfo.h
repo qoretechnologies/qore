@@ -1814,7 +1814,7 @@ protected:
     QoreModuleParseOptionMask po_mask;
 };
 
-DLLLOCAL extern QoreModuleManager QMM;
+DLLLOCAL extern QoreModuleManager& QMM;
 
 class QoreBuiltinModule : public QoreAbstractModule {
 public:

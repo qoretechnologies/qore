@@ -650,6 +650,13 @@ private:
     //! Completed raw streaming actions kept briefly for post-header parser install
     std::unordered_map<std::string, ChannelAction*> completed_channel_actions;
 
+    //! The deliveries of the I/O thread that do not end their request's response, by stream ID (qore#8552)
+    /** handleReading() delivers a part of a response outside stream_lock; while it does, the request's entry is here,
+        and a cancel or a failure of the connection that ends the request hands its end to the entry instead of
+        delivering it, for the I/O thread to deliver after the part (see endIoDispatch())
+    */
+    std::unordered_map<std::string, QoreHandedOffEnd> io_dispatch;
+
     int active_stream_count = 0;
 
     //! Error info (ref'd or nullptr)
@@ -910,6 +917,18 @@ private:
         (issue #7699)
     */
     DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink);
+    //! Marks the streams with listeners that failed for an onStreamData() notification (issue #6965, issue #7695)
+    DLLLOCAL void wakeFailedStreamListeners(const std::vector<int32_t>& failed_streams);
+    //! Hands the end of a request to the I/O thread if it is delivering a part of the request's response
+    /** The caller holds stream_lock and removes the action from stream_actions after this call when it returns true.
+
+        @return true if the end was handed off: the I/O thread delivers it, and the caller must not
+    */
+    DLLLOCAL bool handOffEndLocked(const std::string& sid, AbstractAsyncAction* action, const char* err,
+            const char* desc);
+    //! Ends a delivery of the I/O thread that did not end its request's response, and delivers the end of the request
+    //! that was handed to it during the delivery, if any (the I/O thread; qore#8552)
+    DLLLOCAL void endIoDispatch(const std::string& sid, int32_t stream_id, ExceptionSink* xsink);
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 
     //! Returns a referenced snapshot of the current inner operation

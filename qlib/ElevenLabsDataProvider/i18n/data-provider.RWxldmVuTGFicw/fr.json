@@ -420,7 +420,7 @@
           "message": "Modèle exclusivement en anglais optimisé pour le contenu en anglais"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.display_name": {
-          "source": "Voice Settings",
+          "source": "Voice settings",
           "message": "Paramètres vocaux"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Paramètres vocaux remplaçant les paramètres enregistrés pour la voix donnée. Ils sont appliqués uniquement à la requête donnée"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.field.c2ltaWxhcml0eV9ib29zdA.display_name": {
-          "source": "Similarity Boost",
+          "source": "Similarity boost",
           "message": "Amplification de similarité"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.field.c2ltaWxhcml0eV9ib29zdA.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Exagération émotionnelle de la voix. Des valeurs plus élevées augmentent l'expressivité mais peuvent réduire la stabilité. Plage : `0.0` à `1.0`. Disponible uniquement dans `eleven_multilingual_v2`"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.field.dXNlX3NwZWFrZXJfYm9vc3Q.display_name": {
-          "source": "Speaker Boost",
+          "source": "Speaker boost",
           "message": "Amplification du locuteur"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.dm9pY2Vfc2V0dGluZ3M.field.dXNlX3NwZWFrZXJfYm9vc3Q.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Audio u-law à un taux d'échantillonnage de 8 kHz"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Language Code",
+          "source": "Language code",
           "message": "Code de langue"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.bGFuZ3VhZ2VfY29kZQ.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Contrôle la vitesse de la parole générée. Plage : `0.25` à `4.0`. Valeur par défaut : `1.0`"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.cHJldmlvdXNfdGV4dA.display_name": {
-          "source": "Previous Text",
+          "source": "Previous text",
           "message": "Texte précédent"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.cHJldmlvdXNfdGV4dA.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Texte précédant le texte actuel dans une génération en plusieurs parties. Améliore la prosodie et la continuité lors de la division d'un texte long sur plusieurs requêtes"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.bmV4dF90ZXh0.display_name": {
-          "source": "Next Text",
+          "source": "Next text",
           "message": "Texte suivant"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.bmV4dF90ZXh0.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Texte suivant le texte actuel dans une génération en plusieurs parties. Améliore la continuité lors de la concaténation de fichiers audio provenant de plusieurs requêtes"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.YXBwbHlfdGV4dF9ub3JtYWxpemF0aW9u.display_name": {
-          "source": "Text Normalization",
+          "source": "Text normalization",
           "message": "Normalisation du texte"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.YXBwbHlfdGV4dF9ub3JtYWxpemF0aW9u.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Désactiver la normalisation du texte"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.cHJvbnVuY2lhdGlvbl9kaWN0aW9uYXJ5X2xvY2F0b3Jz.display_name": {
-          "source": "Pronunciation Dictionaries",
+          "source": "Pronunciation dictionaries",
           "message": "Dictionnaires de prononciation"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zcGVlY2g.option.cHJvbnVuY2lhdGlvbl9kaWN0aW9uYXJ5X2xvY2F0b3Jz.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Modèle Speech to Speech multilingue pour la conversion vocale"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.display_name": {
-          "source": "Voice Settings",
+          "source": "Voice settings",
           "message": "Paramètres vocaux"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Paramètres vocaux remplaçant les paramètres enregistrés pour la voix donnée. Ils sont appliqués uniquement à la requête donnée"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.field.c2ltaWxhcml0eV9ib29zdA.display_name": {
-          "source": "Similarity Boost",
+          "source": "Similarity boost",
           "message": "Amplification de similarité"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.field.c2ltaWxhcml0eV9ib29zdA.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Exagération émotionnelle de la voix. Des valeurs plus élevées augmentent l'expressivité mais peuvent réduire la stabilité. Plage : `0.0` à `1.0`. Disponible uniquement dans `eleven_multilingual_v2`"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.field.dXNlX3NwZWFrZXJfYm9vc3Q.display_name": {
-          "source": "Speaker Boost",
+          "source": "Speaker boost",
           "message": "Amplification du locuteur"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.dm9pY2Vfc2V0dGluZ3M.field.dXNlX3NwZWFrZXJfYm9vc3Q.short_desc": {
@@ -944,7 +944,7 @@
           "message": "Audio u-law à un taux d'échantillonnage de 8 kHz"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.cmVtb3ZlX2JhY2tncm91bmRfbm9pc2U.display_name": {
-          "source": "Remove Background Noise",
+          "source": "Remove background noise",
           "message": "Supprimer le bruit de fond"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.cmVtb3ZlX2JhY2tncm91bmRfbm9pc2U.short_desc": {
@@ -980,7 +980,7 @@
           "message": "Le format du fichier audio d'entrée. `pcm_s16le_16` nécessite du PCM 16 bits, 16 kHz mono, little-endian et offre une latence plus faible"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.allowed-value.c3RyaW5nOm90aGVy.display_name": {
-          "source": "Other (Auto-detect)",
+          "source": "Other (auto-detect)",
           "message": "Autre (détection automatique)"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXNwZWVjaA.option.ZmlsZV9mb3JtYXQ.allowed-value.c3RyaW5nOm90aGVy.desc": {
@@ -1020,7 +1020,7 @@
           "message": "Une description textuelle de l'effet sonore à générer (ex. : `dog barking in a park`)"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zb3VuZC1lZmZlY3Rz.option.ZHVyYXRpb25fc2Vjb25kcw.display_name": {
-          "source": "Duration (Seconds)",
+          "source": "Duration (seconds)",
           "message": "Durée (secondes)"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zb3VuZC1lZmZlY3Rz.option.ZHVyYXRpb25fc2Vjb25kcw.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "La durée de l'effet sonore généré en secondes. Plage : `0.5` à `22.0`"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zb3VuZC1lZmZlY3Rz.option.cHJvbXB0X2luZmx1ZW5jZQ.display_name": {
-          "source": "Prompt Influence",
+          "source": "Prompt influence",
           "message": "Influence de l'invite"
         },
         "app.RWxldmVuTGFicw.action.dGV4dC10by1zb3VuZC1lZmZlY3Rz.option.cHJvbXB0X2luZmx1ZW5jZQ.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Les données audio à transcrire en texte"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Language Code",
+          "source": "Language code",
           "message": "Code de langue"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.bGFuZ3VhZ2VfY29kZQ.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Modèle speech-to-text prenant en charge plus de 90 langues avec horodatage au niveau des mots et diarisation des locuteurs"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.dGFnX2F1ZGlvX2V2ZW50cw.display_name": {
-          "source": "Tag Audio Events",
+          "source": "Tag audio events",
           "message": "Balisage des événements audio"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.dGFnX2F1ZGlvX2V2ZW50cw.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Si `True`, les événements sonores tels que la musique, les rires et les applaudissements seront balisés dans la transcription"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.dGltZXN0YW1wc19ncmFudWxhcml0eQ.display_name": {
-          "source": "Timestamps Granularity",
+          "source": "Timestamps granularity",
           "message": "Granularité des horodatages"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.dGltZXN0YW1wc19ncmFudWxhcml0eQ.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "Horodatages au niveau des caractères"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.bnVtX3NwZWFrZXJz.display_name": {
-          "source": "Number of Speakers",
+          "source": "Number of speakers",
           "message": "Nombre d'intervenants"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.bnVtX3NwZWFrZXJz.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "Le format du fichier audio d'entrée. `pcm_s16le_16` nécessite du PCM 16 bits, 16 kHz mono, little-endian et offre une latence plus faible"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.allowed-value.c3RyaW5nOm90aGVy.display_name": {
-          "source": "Other (Auto-detect)",
+          "source": "Other (auto-detect)",
           "message": "Autre (détection automatique)"
         },
         "app.RWxldmVuTGFicw.action.c3BlZWNoLXRvLXRleHQ.option.ZmlsZV9mb3JtYXQ.allowed-value.c3RyaW5nOm90aGVy.desc": {
@@ -1248,7 +1248,7 @@
           "message": "Concevoir une nouvelle voix à partir d'une description textuelle des caractéristiques vocales souhaitées"
         },
         "app.RWxldmVuTGFicw.action.dm9pY2UtZGVzaWdu.option.dm9pY2VfZGVzY3JpcHRpb24.display_name": {
-          "source": "Voice Description",
+          "source": "Voice description",
           "message": "Description de la voix"
         },
         "app.RWxldmVuTGFicw.action.dm9pY2UtZGVzaWdu.option.dm9pY2VfZGVzY3JpcHRpb24.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Un terme de recherche pour filtrer les voix par nom"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.dm9pY2VfdHlwZQ.display_name": {
-          "source": "Voice Type",
+          "source": "Voice type",
           "message": "Type de voix"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.dm9pY2VfdHlwZQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Le champ selon lequel trier les résultats"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydA.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXRfdW5peA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Créé le"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC12b2ljZXM.option.c29ydA.allowed-value.c3RyaW5nOmNyZWF0ZWRfYXRfdW5peA.desc": {
@@ -1512,7 +1512,7 @@
           "message": "Une description de la voix"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLXZvaWNl.option.ZmlsZXM.display_name": {
-          "source": "Audio Files",
+          "source": "Audio files",
           "message": "Fichiers audio"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLXZvaWNl.option.ZmlsZXM.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "Le nombre d'éléments d'historique à retourner par page"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.c3RhcnRfYWZ0ZXJfaGlzdG9yeV9pdGVtX2lk.display_name": {
-          "source": "Start After History Item ID",
+          "source": "Start after history item ID",
           "message": "Commencer après l'ID d'élément d'historique"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1oaXN0b3J5.option.c3RhcnRfYWZ0ZXJfaGlzdG9yeV9pdGVtX2lk.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Obtenir les détails d'un élément spécifique de l'historique de génération audio"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWhpc3RvcnktaXRlbQ.option.aGlzdG9yeV9pdGVtX2lk.display_name": {
-          "source": "History Item ID",
+          "source": "History item ID",
           "message": "ID de l'élément d'historique"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWhpc3RvcnktaXRlbQ.option.aGlzdG9yeV9pdGVtX2lk.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "Supprimer un élément spécifique de l'historique de génération audio"
         },
         "app.RWxldmVuTGFicw.action.ZGVsZXRlLWhpc3RvcnktaXRlbQ.option.aGlzdG9yeV9pdGVtX2lk.display_name": {
-          "source": "History Item ID",
+          "source": "History item ID",
           "message": "ID de l'élément d'historique"
         },
         "app.RWxldmVuTGFicw.action.ZGVsZXRlLWhpc3RvcnktaXRlbQ.option.aGlzdG9yeV9pdGVtX2lk.short_desc": {
@@ -1728,7 +1728,7 @@
           "message": "Obtenir le fichier audio à partir d'un élément d'historique spécifique"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWhpc3RvcnktYXVkaW8.option.aGlzdG9yeV9pdGVtX2lk.display_name": {
-          "source": "History Item ID",
+          "source": "History item ID",
           "message": "ID de l'élément d'historique"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWhpc3RvcnktYXVkaW8.option.aGlzdG9yeV9pdGVtX2lk.short_desc": {
@@ -1764,7 +1764,7 @@
           "message": "Le nom du nouveau projet de doublage"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c291cmNlX2xhbmc.display_name": {
-          "source": "Source Language",
+          "source": "Source language",
           "message": "Langue source"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.c291cmNlX2xhbmc.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "Le code de langue du contenu source (par ex. `en`)"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.dGFyZ2V0X2xhbmc.display_name": {
-          "source": "Target Language",
+          "source": "Target language",
           "message": "Langue cible"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.dGFyZ2V0X2xhbmc.short_desc": {
@@ -1800,7 +1800,7 @@
           "message": "L'URL du contenu audio ou vidéo source à doubler"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZmlsZQ.display_name": {
-          "source": "Source File",
+          "source": "Source file",
           "message": "Fichier source"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZmlsZQ.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Le fichier audio ou vidéo source à doubler. Fournissez soit `file`, soit `source_url`, mais pas les deux"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.bnVtX3NwZWFrZXJz.display_name": {
-          "source": "Number of Speakers",
+          "source": "Number of speakers",
           "message": "Nombre d'intervenants"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.bnVtX3NwZWFrZXJz.short_desc": {
@@ -1836,7 +1836,7 @@
           "message": "Si `True`, ajoute un filigrane au contenu doublé"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.aGlnaGVzdF9yZXNvbHV0aW9u.display_name": {
-          "source": "Highest Resolution",
+          "source": "Highest resolution",
           "message": "Résolution la plus élevée"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.aGlnaGVzdF9yZXNvbHV0aW9u.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Si `True`, utilise la résolution la plus élevée disponible pour le contenu doublé"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZHJvcF9iYWNrZ3JvdW5kX2F1ZGlv.display_name": {
-          "source": "Drop Background Audio",
+          "source": "Drop background audio",
           "message": "Supprimer l'audio d'arrière-plan"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.ZHJvcF9iYWNrZ3JvdW5kX2F1ZGlv.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "La position de fin en secondes pour découper le contenu source avant le doublage"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.dXNlX3Byb2Zhbml0eV9maWx0ZXI.display_name": {
-          "source": "Profanity Filter",
+          "source": "Profanity filter",
           "message": "Filtre de vulgarités"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLWR1YmJpbmc.option.dXNlX3Byb2Zhbml0eV9maWx0ZXI.short_desc": {
@@ -1944,7 +1944,7 @@
           "message": "L'identifiant unique du projet de doublage pour lequel obtenir l'audio"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWR1YmJpbmctYXVkaW8.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Language Code",
+          "source": "Language code",
           "message": "Code de langue"
         },
         "app.RWxldmVuTGFicw.action.Z2V0LWR1YmJpbmctYXVkaW8.option.bGFuZ3VhZ2VfY29kZQ.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Lister les projets de doublage avec filtrage facultatif par statut et créateur"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.ZHViYmluZ19zdGF0dXM.display_name": {
-          "source": "Dubbing Status",
+          "source": "Dubbing status",
           "message": "Statut du doublage"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.ZHViYmluZ19zdGF0dXM.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "Curseur pour récupérer la page de résultats suivante"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.ZmlsdGVyX2J5X2NyZWF0b3I.display_name": {
-          "source": "Filter by Creator",
+          "source": "Filter by creator",
           "message": "Filtrer par créateur"
         },
         "app.RWxldmVuTGFicw.action.bGlzdC1kdWJiaW5n.option.ZmlsdGVyX2J5X2NyZWF0b3I.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "Une description du dictionnaire de prononciation"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLXByb251bmNpYXRpb24tZGljdGlvbmFyeQ.option.d29ya3NwYWNlX2FjY2Vzcw.display_name": {
-          "source": "Workspace Access",
+          "source": "Workspace access",
           "message": "Accès à l'espace de travail"
         },
         "app.RWxldmVuTGFicw.action.Y3JlYXRlLXByb251bmNpYXRpb24tZGljdGlvbmFyeQ.option.d29ya3NwYWNlX2FjY2Vzcw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "La représentation des phonèmes pour la prononciation. Requis lorsque `type` est `phoneme`"
         },
         "app.RWxldmVuTGFicw.action.YWRkLXByb251bmNpYXRpb24tcnVsZXM.option.cnVsZXM.field.c3RyaW5nX3RvX3JlcGxhY2U.display_name": {
-          "source": "String to Replace",
+          "source": "String to replace",
           "message": "Chaîne à remplacer"
         },
         "app.RWxldmVuTGFicw.action.YWRkLXByb251bmNpYXRpb24tcnVsZXM.option.cnVsZXM.field.c3RyaW5nX3RvX3JlcGxhY2U.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "La chaîne de texte à rechercher pour le remplacement de prononciation"
         },
         "app.RWxldmVuTGFicw.action.YWRkLXByb251bmNpYXRpb24tcnVsZXM.option.cnVsZXM.field.dHlwZQ.display_name": {
-          "source": "Rule Type",
+          "source": "Rule type",
           "message": "Type de règle"
         },
         "app.RWxldmVuTGFicw.action.YWRkLXByb251bmNpYXRpb24tcnVsZXM.option.cnVsZXM.field.dHlwZQ.short_desc": {

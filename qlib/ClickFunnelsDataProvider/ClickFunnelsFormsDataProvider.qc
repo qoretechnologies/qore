@@ -36,8 +36,8 @@ public class ClickFunnelsFormsDataProvider inherits ClickFunnelsDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
             "form_id": <DataProviderOptionInfo>{ "display_name": "Form ID", "short_desc": "Get a specific form by ID", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Filter by form ID for single record lookup" },
-            "after": <DataProviderOptionInfo>{ "display_name": "After Cursor", "short_desc": "Pagination cursor", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "The cursor value for fetching the next page of results" },
-            "sort_order": <DataProviderOptionInfo>{ "display_name": "Sort Order", "short_desc": "Sort order for results", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Sort order for results", "allowed_values": (<AllowedValueInfo>{"value": "asc", "display_name": "Ascending"}, <AllowedValueInfo>{"value": "desc", "display_name": "Descending"}) },
+            "after": <DataProviderOptionInfo>{ "display_name": "After cursor", "short_desc": "Pagination cursor", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "The cursor value for fetching the next page of results" },
+            "sort_order": <DataProviderOptionInfo>{ "display_name": "Sort order", "short_desc": "Sort order for results", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Sort order for results", "allowed_values": (<AllowedValueInfo>{"value": "asc", "display_name": "Ascending"}, <AllowedValueInfo>{"value": "desc", "display_name": "Descending"}) },
             "limit": <DataProviderOptionInfo>{ "display_name": "Limit", "short_desc": "Maximum number of results", "type": AbstractDataProviderType::get(SoftIntOrNothingType), "desc": "Maximum number of results to return" },
         };
         const ChildMap = {

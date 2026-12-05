@@ -72,7 +72,7 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
                 "preselected": True,
             },
             "criteria": <DataProviderOptionInfo>{
-                "display_name": "Search Criteria",
+                "display_name": "Search criteria",
                 "short_desc": "The IMAP search criteria for matching messages",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The IMAP search criteria that decide which new messages are reported.\n\n"
@@ -93,7 +93,7 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
                 "default_value": 60,
             },
             "mark_seen": <DataProviderOptionInfo>{
-                "display_name": "Mark as Seen?",
+                "display_name": "Mark as seen?",
                 "short_desc": "Set the \\Seen flag on reported messages?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Set the `\\Seen` flag on each reported message.\n\n"
@@ -102,7 +102,7 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
                 "default_value": False,
             },
             "delete_messages": <DataProviderOptionInfo>{
-                "display_name": "Delete Messages?",
+                "display_name": "Delete messages?",
                 "short_desc": "Delete reported messages once their event has been raised?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Flag each reported message `\\Deleted` and expunge it once its event has been "
@@ -566,7 +566,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
         #! Constructor options
         const AttachmentWatchOptions = ImapWatchDataProviderBase::WatchOptions + {
             "attachment_glob": <DataProviderOptionInfo>{
-                "display_name": "Attachment File Pattern",
+                "display_name": "Attachment file pattern",
                 "short_desc": "An optional filename pattern for matching attachments",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "An optional filename pattern (glob) for matching attachments.\n\n"
@@ -577,7 +577,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
                 "preselected": True,
             },
             "ignore_case": <DataProviderOptionInfo>{
-                "display_name": "Ignore Pattern Case?",
+                "display_name": "Ignore pattern case?",
                 "short_desc": "Match the filename pattern case-insensitively?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Match the filename pattern case-insensitively; ignored when "
@@ -585,7 +585,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
                 "default_value": True,
             },
             "retrieve_attachments": <DataProviderOptionInfo>{
-                "display_name": "Retrieve Attachment Data?",
+                "display_name": "Retrieve attachment data?",
                 "short_desc": "Include the attachment content in the event?",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Include the decoded attachment content in the event.\n\n"

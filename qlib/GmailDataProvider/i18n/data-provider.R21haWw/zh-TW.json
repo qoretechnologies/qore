@@ -352,7 +352,7 @@
           "message": "在帳戶中搜尋郵件"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.R21haWw.action.bGlzdA.option.cQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "用於擷取郵件的 Gmail 搜尋條件；例如：`in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.R21haWw.action.bGlzdA.option.bWF4UmVzdWx0cw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "要傳回的結果數量上限"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "包含垃圾郵件和垃圾桶？"
         },
         "app.R21haWw.action.bGlzdA.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "對新電子郵件做出反應；當有新郵件送達時，包括郵件本文在內的所有郵件資訊都會作為輸出資料傳回"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.R21haWw.action.d2F0Y2g.option.cQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "用於比對郵件的 Gmail 搜尋準則；例如：`in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "刪除郵件？"
         },
         "app.R21haWw.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "檢查相符電子郵件的頻率（秒）；下限為 30；較小的數值將設定為最小輪詢週期"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachments?",
+          "source": "Retrieve attachments?",
           "message": "擷取附件？"
         },
         "app.R21haWw.action.d2F0Y2g.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
@@ -544,7 +544,7 @@
           "message": "設定比對郵件的開始日期與時間"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "僅限最新郵件？"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "將積壓郵件摺疊為最新郵件，而非逐一重新播放。\n\n部分動態是快照而非日誌：每封郵件皆重新陳述當前狀態，因此中斷發生後只有最後一封值得處理。設定此選項後，每個輪詢週期會針對每個群組（請參閱 `snapshot_key`）觸發一個事件並攜帶最新的相符郵件，並在事件的 `superseded_count` 和 `superseded_ids` 欄位中回報已摺疊略過的郵件。已摺疊的郵件永遠不會完整擷取，因此龐大的積壓量只需擷取一封郵件，而非每封都擷取。\n\n若動態中的每封郵件都必須處理，請不要設定此選項"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "快照分組"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -568,7 +568,7 @@
           "message": "在選取各組最新郵件前相符郵件的分組方式；除非設定了 `snapshot_mode`，否則將予忽略。\n\n- `all`：單一全域群組，因此每個週期會觸發單一事件並攜帶最新的相符郵件\n- `thread`：依 Gmail 討論串分組，因此每個週期會針對每個討論串觸發一個事件並攜帶該討論串的最新郵件"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "全部最新"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -576,7 +576,7 @@
           "message": "僅保留最新的一封相符郵件"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "每個討論串最新"
         },
         "app.R21haWw.action.d2F0Y2g.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -584,7 +584,7 @@
           "message": "保留每個 Gmail 討論串中的最新郵件"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "已被取代郵件的處理動作"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -604,7 +604,7 @@
           "message": "將已被取代的郵件保留在信箱中"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "移至垃圾桶"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -612,7 +612,7 @@
           "message": "將已被取代的郵件移至 Gmail 垃圾桶"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "永久刪除"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -620,7 +620,7 @@
           "message": "永久刪除已被取代的郵件"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "每個週期的郵件數量上限"
         },
         "app.R21haWw.action.d2F0Y2g.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "對新電子郵件附件做出反應"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "用於比對郵件的 Gmail 搜尋準則；例如：`in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "附件檔案模式"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -668,7 +668,7 @@
           "message": "用於比對附件的選填檔案名稱模式 (glob)；若未設定，則會回報所有附件；若已設定，則僅回報符合該模式的附件；預設情況下，glob 模式不區分大小寫；若要區分大小寫，請將 `ignore_case` 選項設定為 `false`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "刪除郵件？"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -680,7 +680,7 @@
           "message": "在觸發事件後永久刪除每封相符的郵件？每封相符的郵件都會被刪除，即使其所有附件皆不符合附件條件因而完全未觸發任何事件也是如此。\n\n**郵件在觸發事件後會立即被刪除，無論事件取用者後續如何處理。**如果取用者在處理過程中失敗、逾時或重新啟動，將會遺失該附件唯一的複本，且 Gmail 的刪除操作無法復原。\n\n對於任何絕不能遺失來源郵件的工作負載，請不要設定此選項，而是在取用者處理成功後，使用每個附件事件所攜帶的 `message_id` 執行 `delete-message` 或 `trash-message` 動作"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Glob Case?",
+          "source": "Ignore glob case?",
           "message": "忽略 Glob 大小寫？"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -716,7 +716,7 @@
           "message": "設定比對郵件的開始日期與時間"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.display_name": {
-          "source": "Latest Message Only?",
+          "source": "Latest message only?",
           "message": "僅限最新郵件？"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3RfbW9kZQ.short_desc": {
@@ -728,7 +728,7 @@
           "message": "將積壓郵件摺疊為最新郵件，而非逐一重新播放。\n\n部分動態是快照而非日誌：每封郵件皆重新陳述當前狀態，因此中斷發生後只有最後一封值得處理。設定此選項後，每個輪詢週期會針對每個群組（請參閱 `snapshot_key`）觸發一個事件並攜帶最新的相符郵件，並在事件的 `superseded_count` 和 `superseded_ids` 欄位中回報已摺疊略過的郵件。已摺疊的郵件永遠不會完整擷取，因此龐大的積壓量只需擷取一封郵件，而非每封都擷取。\n\n若動態中的每封郵件都必須處理，請不要設定此選項"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.display_name": {
-          "source": "Snapshot Grouping",
+          "source": "Snapshot grouping",
           "message": "快照分組"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.short_desc": {
@@ -740,7 +740,7 @@
           "message": "在選取各組最新郵件前相符郵件的分組方式；除非設定了 `snapshot_mode`，否則將予忽略。\n\n- `all`：單一全域群組，因此每個週期會觸發單一事件並攜帶最新的相符郵件\n- `thread`：依 Gmail 討論串分組，因此每個週期會針對每個討論串觸發一個事件並攜帶該討論串的最新郵件"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.display_name": {
-          "source": "Latest Overall",
+          "source": "Latest overall",
           "message": "全部最新"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOmFsbA.desc": {
@@ -748,7 +748,7 @@
           "message": "僅保留最新的一封相符郵件"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.display_name": {
-          "source": "Latest Per Thread",
+          "source": "Latest per thread",
           "message": "每個討論串最新"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c25hcHNob3Rfa2V5.allowed-value.c3RyaW5nOnRocmVhZA.desc": {
@@ -756,7 +756,7 @@
           "message": "保留每個 Gmail 討論串中的最新郵件"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.display_name": {
-          "source": "Superseded Message Action",
+          "source": "Superseded message action",
           "message": "已被取代郵件的處理動作"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "將已被取代的郵件保留在信箱中"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.display_name": {
-          "source": "Move to Trash",
+          "source": "Move to trash",
           "message": "移至垃圾桶"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOnRyYXNo.desc": {
@@ -784,7 +784,7 @@
           "message": "將已被取代的郵件移至 Gmail 垃圾桶"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.display_name": {
-          "source": "Delete Permanently",
+          "source": "Delete permanently",
           "message": "永久刪除"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3VwZXJzZWRlZF9hY3Rpb24.allowed-value.c3RyaW5nOmRlbGV0ZQ.desc": {
@@ -792,7 +792,7 @@
           "message": "永久刪除已被取代的郵件"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.display_name": {
-          "source": "Maximum Messages Per Cycle",
+          "source": "Maximum messages per cycle",
           "message": "每個週期的郵件數量上限"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.bWF4X21lc3NhZ2VzX3Blcl9jeWNsZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "電子郵件主旨"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "訊息內文"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keQ.short_desc": {
@@ -936,7 +936,7 @@
           "message": "郵件的任何附件"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "附件資料"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -948,7 +948,7 @@
           "message": "附件的資料、檔名與 MIME 類型"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R21haWw.type.YWN0aW9uOmMyVnVaQzF0WlhOellXZGw6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "檔案名"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "附件編碼"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "無內容編碼（不建議）"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "傳送附件時可選的標頭"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "純文字替代內容"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "當內文為非空的 text/html 字串時，會先在 multipart/alternative 郵件中傳送此非空的純文字。省略此項則只傳送內文本身。"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "本文編碼"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "無內容編碼（不建議）"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "適合二進位資料"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "本文 MIME 類型"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "要將郵件加入的 Gmail 對話群組 ID；設定此值即可在現有的對話中回覆。只有當 `subject` 與對話群組的主旨相符，且 `in_reply_to`（或 `references`）指向該對話群組中的郵件時，Gmail 才會採用此值。監視事件會將此值作為 `threadId` 傳遞"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "回覆對象"
         },
         "app.R21haWw.action.c2VuZC1tZXNzYWdl.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "搜尋帳戶中的郵件，並將每封相符的郵件連同其中繼資料一併傳回，而非只傳回 `list` 所傳回的郵件 ID 與對話群組 ID。每個相符項目會以要求的 `format` 個別擷取，因此一頁 `maxResults` 封郵件需要 `maxResults` + 1 次 API 要求；請將 `maxResults` 保持較小的值，並使用 `pageToken` 逐頁瀏覽後續頁面"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cQ.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "用於擷取郵件的 Gmail 搜尋條件；例如：`in:inbox to:me@gmail.com subject:hello is:unread`"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWF4UmVzdWx0cw.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "要傳回的結果數量上限；每傳回一封郵件就需要額外一次 API 要求"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "包含垃圾郵件和垃圾桶？"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "用於擷取清單中特定結果頁面的頁面權杖"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "郵件格式"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.Zm9ybWF0.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "包含所有標頭與 MIME 內文部分的完整郵件；不含附件資料，附件資料必須以 `get-attachment` 擷取"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.display_name": {
-          "source": "Metadata Headers",
+          "source": "Metadata headers",
           "message": "中繼資料標頭"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.bWV0YWRhdGFfaGVhZGVycw.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "要變更標籤的郵件 ID；監視事件會將此值作為 `message_id` 傳遞"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.display_name": {
-          "source": "Labels to Add",
+          "source": "Labels to add",
           "message": "要新增的標籤"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.YWRkTGFiZWxJZHM.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "要新增至郵件的標籤 ID；標籤以其 ID（例如 `INBOX`、`STARRED`、`Label_12`）識別，而非名稱"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.display_name": {
-          "source": "Labels to Remove",
+          "source": "Labels to remove",
           "message": "要移除的標籤"
         },
         "app.R21haWw.action.bW9kaWZ5LW1lc3NhZ2UtbGFiZWxz.option.cmVtb3ZlTGFiZWxJZHM.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "在帳戶中建立新的使用者標籤，並連同 `modify-message-labels` 所使用的 ID 一併傳回"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.display_name": {
-          "source": "Label Name",
+          "source": "Label name",
           "message": "標籤名稱"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bmFtZQ.short_desc": {
@@ -1524,7 +1524,7 @@
           "message": "標籤的顯示名稱；使用 `/` 可將標籤巢狀置於另一個標籤之下，例如 `Projects/Alpha`"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.display_name": {
-          "source": "Label List Visibility",
+          "source": "Label list visibility",
           "message": "標籤清單可見性"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "在標籤清單中顯示標籤"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.display_name": {
-          "source": "Show If Unread",
+          "source": "Show if unread",
           "message": "有未讀時顯示"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bGFiZWxMaXN0VmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOmxhYmVsU2hvd0lmVW5yZWFk.desc": {
@@ -1560,7 +1560,7 @@
           "message": "不在標籤清單中顯示標籤"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.display_name": {
-          "source": "Message List Visibility",
+          "source": "Message list visibility",
           "message": "郵件清單可見性"
         },
         "app.R21haWw.action.Y3JlYXRlLWxhYmVs.option.bWVzc2FnZUxpc3RWaXNpYmlsaXR5.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "電子郵件主旨"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.display_name": {
-          "source": "Message Body",
+          "source": "Message body",
           "message": "訊息內文"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "郵件的任何附件"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.display_name": {
-          "source": "Attachment Data",
+          "source": "Attachment data",
           "message": "附件資料"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZGF0YQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "附件的資料、檔名與 MIME 類型"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.R21haWw.type.YWN0aW9uOlkzSmxZWFJsTFdSeVlXWjA6RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "檔案名"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.display_name": {
-          "source": "Attachment Encoding",
+          "source": "Attachment encoding",
           "message": "附件編碼"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "無內容編碼（不建議）"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.YXR0YWNobWVudHM.field.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "傳送附件時可選的標頭"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.display_name": {
-          "source": "Plain-Text Alternative",
+          "source": "Plain-text alternative",
           "message": "純文字替代內容"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.cGxhaW4tYm9keQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "當內文為非空的 text/html 字串時，會先在 multipart/alternative 郵件中傳送此非空的純文字。省略此項則只傳送內文本身。"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.display_name": {
-          "source": "Body Encoding",
+          "source": "Body encoding",
           "message": "本文編碼"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "無內容編碼（不建議）"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.display_name": {
-          "source": "Quoted Printable",
+          "source": "Quoted printable",
           "message": "Quoted Printable"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1lbmNvZGluZw.allowed-value.c3RyaW5nOnF1b3RlZC1wcmludGFibGU.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "適合二進位資料"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.display_name": {
-          "source": "Body Mime Type",
+          "source": "Body MIME type",
           "message": "本文 MIME 類型"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.Ym9keS1taW1lLXR5cGU.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "要將郵件加入的 Gmail 對話群組 ID；設定此值即可在現有的對話中回覆。只有當 `subject` 與對話群組的主旨相符，且 `in_reply_to`（或 `references`）指向該對話群組中的郵件時，Gmail 才會採用此值。監視事件會將此值作為 `threadId` 傳遞"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.display_name": {
-          "source": "In Reply To",
+          "source": "In reply to",
           "message": "回覆對象"
         },
         "app.R21haWw.action.Y3JlYXRlLWRyYWZ0.option.aW5fcmVwbHlfdG8.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "搜尋帳戶中的草稿；每份草稿會連同其 ID，以及其所含郵件的 ID 與對話群組 ID 一併傳回。使用 `get-draft` 擷取草稿的內容"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "搜尋條件"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "用於擷取草稿的 Gmail 搜尋準則；例如 `to:me@gmail.com subject:hello`；若未設定，則傳回所有草稿"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "最大結果數"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "要傳回的結果數量上限"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.display_name": {
-          "source": "Include Spam and Trash?",
+          "source": "Include spam and trash?",
           "message": "包含垃圾郵件和垃圾桶？"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.aW5jbHVkZVNwYW1UcmFzaA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "要擷取的草稿 ID；`list-drafts` 與 `create-draft` 會將此值作為 `id` 傳回"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.display_name": {
-          "source": "Message Format",
+          "source": "Message format",
           "message": "郵件格式"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.short_desc": {

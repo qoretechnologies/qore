@@ -496,7 +496,7 @@
           "message": "연락처에 적용할 연락처 태그 ID 목록입니다. 유효한 배열을 입력하면 기존 값을 덮어씁니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "사용자 지정 속성"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -676,7 +676,7 @@
           "message": "연락처에 적용할 연락처 태그 ID 목록입니다. 유효한 배열을 입력하면 기존 값을 덮어씁니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "사용자 지정 속성"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -880,7 +880,7 @@
           "message": "연락처에 적용할 연락처 태그 ID 목록입니다. 유효한 배열을 입력하면 기존 값을 덮어씁니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Custom Attributes",
+          "source": "Custom attributes",
           "message": "사용자 지정 속성"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBzZXJ0LWNvbnRhY3Q.option.Y3VzdG9tX2F0dHJpYnV0ZXM.short_desc": {
@@ -928,7 +928,7 @@
           "message": "이메일로 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0cw.option.YWZ0ZXI.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "이름으로 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb250YWN0LXRhZ3M.option.YWZ0ZXI.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "적용된 태그를 제거할 연락처를 선택하세요"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag",
+          "source": "Applied tag",
           "message": "적용된 태그"
         },
         "app.Q2xpY2tGdW5uZWxz.action.cmVtb3ZlLXRhZw.option.YXBwbGllZF90YWdfaWQ.short_desc": {
@@ -1368,15 +1368,15 @@
           "message": "생성할 주문 유형"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOm9uZS10aW1lLW9yZGVy.display_name": {
-          "source": "One-Time Order",
+          "source": "One-time order",
           "message": "일회성 주문"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbi1vcmRlcg.display_name": {
-          "source": "Subscription Order",
+          "source": "Subscription order",
           "message": "구독 주문"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.display_name": {
-          "source": "Live Mode",
+          "source": "Live mode",
           "message": "라이브 모드"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGl2ZV9tb2Rl.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "주문의 품목 목록입니다. 각 항목에는 `variant_id`, `products_price_id`, `quantity`이(가) 필요합니다.\n\n**참고**: 일회성 주문의 경우 품목이 일회성 제품을 참조해야 합니다. 구독 주문의 경우 품목에 일회성 제품과 구독 제품이 모두 포함될 수 있습니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.display_name": {
-          "source": "Products Price ID",
+          "source": "Products price ID",
           "message": "제품 가격 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtc19hdHRyaWJ1dGVz.field.cHJvZHVjdHNfcHJpY2VfaWQ.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "주문의 통화 코드(예: `USD`)"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.display_name": {
-          "source": "Origination Channel ID",
+          "source": "Origination channel ID",
           "message": "발생 채널 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF9pZA.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "발생 채널의 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.display_name": {
-          "source": "Origination Channel Type",
+          "source": "Origination channel type",
           "message": "발생 채널 유형"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLW9yZGVy.option.b3JpZ2luYXRpb25fY2hhbm5lbF90eXBl.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "연락처별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1vcmRlcnM.option.YWZ0ZXI.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "제품의 URL 경로"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
+          "source": "Visible in store",
           "message": "스토어에 표시"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "제품이 스토어에 표시되는지 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
+          "source": "Visible in customer center",
           "message": "고객 센터에 표시"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "제품이 고객 센터에 표시되는지 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
+          "source": "SEO title",
           "message": "SEO 제목"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "제품의 새 URL 경로"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.display_name": {
-          "source": "Visible in Store",
+          "source": "Visible in store",
           "message": "스토어에 표시"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9zdG9yZQ.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "제품이 스토어에 표시되는지 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.display_name": {
-          "source": "Visible in Customer Center",
+          "source": "Visible in customer center",
           "message": "고객 센터에 표시"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.dmlzaWJsZV9pbl9jdXN0b21lcl9jZW50ZXI.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "제품이 고객 센터에 표시되는지 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.display_name": {
-          "source": "SEO Title",
+          "source": "SEO title",
           "message": "SEO 제목"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvX3RpdGxl.short_desc": {
@@ -1908,7 +1908,7 @@
           "message": "상품 ID로 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1wcm9kdWN0cw.option.YWZ0ZXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "퍼널 ID별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdW5uZWxz.option.YWZ0ZXI.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "강좌 ID별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1jb3Vyc2Vz.option.YWZ0ZXI.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "등록 일시 중단 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.display_name": {
-          "source": "Suspension Reason",
+          "source": "Suspension reason",
           "message": "일시 중단 사유"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWVucm9sbG1lbnQ.option.c3VzcGVuc2lvbl9yZWFzb24.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "강좌별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1lbnJvbGxtZW50cw.option.YWZ0ZXI.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "품목이 배송되는 이행 위치의 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.display_name": {
-          "source": "Line Items to Fulfill",
+          "source": "Line items to fulfill",
           "message": "이행할 품목"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "이행할 인보이스 품목 목록입니다. 각 항목에는 `invoices_line_item_id` 및 `quantity`(이)가 필요합니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.display_name": {
-          "source": "Invoice Line Item ID",
+          "source": "Invoice line item ID",
           "message": "청구서 라인 항목 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aW5jbHVkZWRfb3JkZXJzX2ludm9pY2VzX2xpbmVfaXRlbXNfYXR0cmlidXRlcw.field.aW52b2ljZXNfbGluZV9pdGVtX2lk.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "배송 추적 URL"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "배송업체"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "이행에 대한 이메일 알림을 고객에게 보낼지 여부"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Ignore Out of Stock",
+          "source": "Ignore out of stock",
           "message": "재고 부족 무시"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Y3JlYXRlLWZ1bGZpbGxtZW50.option.aWdub3JlX291dF9vZl9zdG9jaw.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "새 추적 URL"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "배송업체"
         },
         "app.Q2xpY2tGdW5uZWxz.action.dXBkYXRlLWZ1bGZpbGxtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2756,7 +2756,7 @@
           "message": "연락처별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mdWxmaWxsbWVudHM.option.YWZ0ZXI.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "양식 ID별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3Jtcw.option.YWZ0ZXI.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "양식별 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1mb3JtLXN1Ym1pc3Npb25z.option.YWZ0ZXI.short_desc": {
@@ -3164,7 +3164,7 @@
           "message": "ClickFunnels 워크스페이스 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.display_name": {
-          "source": "Applied Tag ID",
+          "source": "Applied tag ID",
           "message": "적용된 태그 ID"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YXBwbGllZF90YWdfaWQ.short_desc": {
@@ -3188,7 +3188,7 @@
           "message": "태그로 필터링"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.display_name": {
-          "source": "After Cursor",
+          "source": "After cursor",
           "message": "After 커서"
         },
         "app.Q2xpY2tGdW5uZWxz.action.bGlzdC1hcHBsaWVkLXRhZ3M.option.YWZ0ZXI.short_desc": {

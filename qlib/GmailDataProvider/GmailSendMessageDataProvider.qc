@@ -172,7 +172,7 @@ const BodyEncodingList = (
         "value": "none",
     },
     <AllowedValueInfo>{
-        "display_name": "Quoted Printable",
+        "display_name": "Quoted printable",
         "short_desc": "Ideal for string data",
         "desc": "Ideal for string data",
         "value": "quoted-printable",
@@ -206,14 +206,14 @@ public class GmailSendMessageAttachmentDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "data": {
-                "display_name": "Attachment Data",
+                "display_name": "Attachment data",
                 "type": FileDataType,
                 "short_desc": "The data, file name, and MIME type for the attachment",
                 "desc": "The data, file name, and MIME type for the attachment",
                 "required": True,
             },
             "encoding": {
-                "display_name": "Attachment Encoding",
+                "display_name": "Attachment encoding",
                 "type": StringType,
                 "short_desc": "The encoding to use for the attachment",
                 "desc": "The encoding to use for the attachment:\n"
@@ -276,7 +276,7 @@ public class GmailSendMessageRequestDataType inherits HashDataType {
             },
             "body": {
                 "metadata": {"message_role": "text"},
-                "display_name": "Message Body",
+                "display_name": "Message body",
                 "type": StringType,
                 "short_desc": "The message body",
                 "desc": "The message body",
@@ -290,14 +290,14 @@ public class GmailSendMessageRequestDataType inherits HashDataType {
             },
             "plain-body": {
                 "metadata": {"message_role": "text"},
-                "display_name": "Plain-Text Alternative",
+                "display_name": "Plain-text alternative",
                 "type": StringOrNothingType,
                 "short_desc": "Plain-text representation of the HTML body",
                 "desc": "With a nonempty text/html string body, send this nonempty plain text first in a "
                     "multipart/alternative message. Omit it to send the body by itself.",
             },
             "body-encoding": {
-                "display_name": "Body Encoding",
+                "display_name": "Body encoding",
                 "type": StringType,
                 "short_desc": "The encoding to use for the attachment",
                 "desc": "The encoding to use for the attachment:\n"
@@ -310,7 +310,7 @@ public class GmailSendMessageRequestDataType inherits HashDataType {
             },
             "body-mime-type": {
                 "metadata": {"message_role": "selector"},
-                "display_name": "Body Mime Type",
+                "display_name": "Body MIME type",
                 "type": StringOrNothingType,
                 "short_desc": "The MIME type of the message body",
                 "desc": "The MIME type of the message body",
@@ -334,7 +334,7 @@ public class GmailSendMessageRequestDataType inherits HashDataType {
                 "example_value": "18c6b13f059fc0bd",
             },
             "in_reply_to": {
-                "display_name": "In Reply To",
+                "display_name": "In reply to",
                 "type": StringOrNothingType,
                 "short_desc": "The Message-ID header value of the message being answered",
                 "desc": "The `Message-ID` header value of the message being answered, including the angle "

@@ -40,7 +40,7 @@
           "message": "検索するメールボックス。検索が実行される前にメールボックスが選択されます"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "検索条件"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "検索条件のオプションの文字セット。条件に非ASCIIテキストが含まれている場合にのみ必要です"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "読み取り専用？"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "検索によって返された、取得するメッセージのUID"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "既読としてマークしますか？"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "パートを保持するメッセージのUID"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "MIMEパート"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "参照名。通常は空のままにします"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "購読中のみ？"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "メッセージを別のメールボックスに移動またはコピーします。\n\n処理済みのメールをアーカイブメールボックスに移動することで、作業用メールボックスを小さく保ち、処理済みのものを明確にできます。`MOVE`機能を持たないサーバーは、同等のコピー＆削除シーケンスで処理されます"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "ソースメールボックス"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "移動するメッセージのUID"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "ターゲットメールボックス"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "メッセージの移動先メールボックス（すでに存在している必要があります）"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "コピーのみ？"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "新着メッセージを監視するメールボックス"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "検索条件"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "新着メッセージを確認する頻度（秒単位）。\n\n`IDLE` をサポートするサーバーでは、これは再確認するまでの接続待機時間を制限するだけであり、新着メールはサーバーからプッシュされるとすぐに通知されます"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "既読としてマークしますか？"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "通知された各メッセージに `\\Seen` フラグを設定します。\n\nメッセージが処理された後に再度処理対象にならないようにするため、`UNSEEN` 条件と併用すると便利です"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "メッセージを削除しますか？"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "新着メッセージを監視するメールボックス"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "検索条件"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "新着メッセージを確認する頻度（秒単位）。\n\n`IDLE` をサポートするサーバーでは、これは再確認するまでの接続待機時間を制限するだけであり、新着メールはサーバーからプッシュされるとすぐに通知されます"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "既読としてマークしますか？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "通知された各メッセージに `\\Seen` フラグを設定します。\n\nメッセージが処理された後に再度処理対象にならないようにするため、`UNSEEN` 条件と併用すると便利です"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "メッセージを削除しますか？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "通知された各メッセージに `\\Deleted` フラグを設定し、イベントが発生した時点で完全に削除 (expunge) します。\n\n**これによりサーバーからメールが完全に削除されます**。メールボックスが空にすることを目的としたキューでない限り、`mark_seen` または別のメールボックスへの移動を優先してください。\n\nメッセージはイベントが**発生**した時点ですぐに完全削除されます。これはコンシューマーがそれを**処理**したこととは異なります。イベント発生時に例外がスローされた場合は次のスイープまでメッセージが保持されますが、イベントを受信した後にコンシューマーが失敗したり、タイムアウトしたり、処理の途中で再起動されたりした場合、唯一のコピーはすでに失われています。ソースメッセージを失ってはならないワークロードの場合は、このオプションを未設定のままにし、処理が成功した後にコンシューマーから操作を行ってください。すべてのイベントには `uid` が含まれており、`set-flags` および `move-messages` アクションでそれを受け取ることができます"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "添付ファイルパターン"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "添付ファイルを照合するためのオプションのファイル名パターン (glob)。\n\n未設定の場合はすべての添付ファイルが通知されます。設定した場合はファイル名が一致する添付ファイルのみが通知されるため、様々なコンテンツが含まれるメールボックスから対象のファイルのみに絞り込むことができます (例: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "パターンの大文字と小文字を無視しますか？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "大文字と小文字を区別せずにファイル名パターンを照合します。`attachment_glob` が設定されていない場合は無視されます"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "添付ファイルデータを取得しますか？"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

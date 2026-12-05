@@ -40,7 +40,7 @@
           "message": "Cesta k súboru obsahujúcemu jednu správu HL7 v2."
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Chyby kódovania"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Čo dáva vstupný text, ktorý nie je platný vo svojom kódovaní znakov: `raise` (predvolené) vyvolá chybu `INVALID-ENCODING`, `latin1` prečíta neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` a `keep` ho ponechá vo vstupnom kódovaní bez kontroly"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Vyvolať chybu"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -68,7 +68,7 @@
           "message": "Čítať neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` s jeho bajtmi"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ponechať bez kontroly"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -88,7 +88,7 @@
           "message": "Čítať údaje správy HL7 v2 z inline reťazca a vrátiť jeden typovaný záznam na segment."
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
+          "source": "HL7 v2 data",
           "message": "Údaje HL7 v2"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Načítať vygenerované metadáta schémy HL7 v2 z artefaktu hodnoty Qore. Použite `path` pre konkrétny artefakt alebo `version` s `schema_dir`, keď sú schémy uložené podľa verzie."
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Umiestnenie schémy"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Cesta alebo umiestnenie kompatibilné s FileLocationHandler pre vygenerovaný artefakt schémy HL7 v2 vo formáte hodnoty Qore."
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Verzia schémy"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Verzia HL7 v2, ktorá sa má načítať z `schema_dir`. Použite ju s `schema_dir`, keď sú schémy uložené ako `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Adresár schém"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Koreňový adresár obsahujúci vygenerované schémy HL7 v2 organizované podľa verzie."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Iba súhrn"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Načítať iba vygenerované metadáta schémy HL7 v2, počty a značky segmentov."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Umiestnenie schémy"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Cesta alebo umiestnenie kompatibilné s FileLocationHandler pre vygenerovaný artefakt schémy HL7 v2 vo formáte hodnoty Qore."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Verzia schémy"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Verzia HL7 v2, ktorá sa má načítať z `schema_dir`. Použite ju s `schema_dir`, keď sú schémy uložené ako `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Adresár schém"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {

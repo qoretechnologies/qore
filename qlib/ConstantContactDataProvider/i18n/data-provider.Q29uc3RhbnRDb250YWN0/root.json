@@ -352,8 +352,8 @@
           "message": "Create a new contact in Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "Email address object",
@@ -388,8 +388,8 @@
           "message": "The timestamp when the email address was added (ISO-8601 format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
-          "message": "Opt-In Date"
+          "source": "Opt-in date",
+          "message": "Opt-in date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
           "source": "When the contact opted in",
@@ -400,8 +400,8 @@
           "message": "The date the contact opted in (ISO-8601 format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
-          "message": "Opt-In Source"
+          "source": "Opt-in source",
+          "message": "Opt-in source"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
           "source": "The source of the opt-in",
@@ -412,8 +412,8 @@
           "message": "The source that generated the opt-in for the email address"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
-          "message": "Permission to Send"
+          "source": "Permission to send",
+          "message": "Permission to send"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
           "source": "Email sending permission status",
@@ -440,24 +440,24 @@
           "message": "Explicitly granted permission"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
-          "message": "Not Set"
+          "source": "Not set",
+          "message": "Not set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
           "source": "Permission not yet set",
           "message": "Permission not yet set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
-          "message": "Pending Confirmation"
+          "source": "Pending confirmation",
+          "message": "Pending confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
           "source": "Awaiting confirmation",
           "message": "Awaiting confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
-          "message": "Temporary Hold"
+          "source": "Temporary hold",
+          "message": "Temporary hold"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
           "source": "Temporarily on hold",
@@ -532,8 +532,8 @@
           "message": "Company name of the contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.display_name": {
-          "source": "Create Source",
-          "message": "Create Source"
+          "source": "Create source",
+          "message": "Create source"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.short_desc": {
           "source": "Source of the contact creation",
@@ -560,8 +560,8 @@
           "message": "Created by the contact themselves"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
-          "message": "List Memberships"
+          "source": "List memberships",
+          "message": "List memberships"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
           "source": "Contact list IDs to add the contact to",
@@ -584,8 +584,8 @@
           "message": "List of tag IDs to apply to the contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
-          "message": "Birthday Month"
+          "source": "Birthday month",
+          "message": "Birthday month"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
           "source": "Birthday month (1-12)",
@@ -596,8 +596,8 @@
           "message": "The birthday month of the contact (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
-          "message": "Birthday Day"
+          "source": "Birthday day",
+          "message": "Birthday day"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
           "source": "Birthday day (1-31)",
@@ -688,8 +688,8 @@
           "message": "The phone number string"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
-          "message": "Street Addresses"
+          "source": "Street addresses",
+          "message": "Street addresses"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
           "source": "Contact street addresses",
@@ -796,8 +796,8 @@
           "message": "The street address line"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
@@ -852,8 +852,8 @@
           "message": "The contact to update"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "Email address object",
@@ -888,8 +888,8 @@
           "message": "The timestamp when the email address was added (ISO-8601 format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
-          "message": "Opt-In Date"
+          "source": "Opt-in date",
+          "message": "Opt-in date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
           "source": "When the contact opted in",
@@ -900,8 +900,8 @@
           "message": "The date the contact opted in (ISO-8601 format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
-          "message": "Opt-In Source"
+          "source": "Opt-in source",
+          "message": "Opt-in source"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
           "source": "The source of the opt-in",
@@ -912,8 +912,8 @@
           "message": "The source that generated the opt-in for the email address"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
-          "message": "Permission to Send"
+          "source": "Permission to send",
+          "message": "Permission to send"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
           "source": "Email sending permission status",
@@ -940,24 +940,24 @@
           "message": "Explicitly granted permission"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
-          "message": "Not Set"
+          "source": "Not set",
+          "message": "Not set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
           "source": "Permission not yet set",
           "message": "Permission not yet set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
-          "message": "Pending Confirmation"
+          "source": "Pending confirmation",
+          "message": "Pending confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
           "source": "Awaiting confirmation",
           "message": "Awaiting confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
-          "message": "Temporary Hold"
+          "source": "Temporary hold",
+          "message": "Temporary hold"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
           "source": "Temporarily on hold",
@@ -1016,8 +1016,8 @@
           "message": "Contact company name"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.display_name": {
-          "source": "Update Source",
-          "message": "Update Source"
+          "source": "Update source",
+          "message": "Update source"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.short_desc": {
           "source": "Source of the contact update",
@@ -1044,8 +1044,8 @@
           "message": "Updated by the contact themselves"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
-          "message": "List Memberships"
+          "source": "List memberships",
+          "message": "List memberships"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
           "source": "Contact list IDs",
@@ -1068,8 +1068,8 @@
           "message": "List of tag IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
-          "message": "Birthday Month"
+          "source": "Birthday month",
+          "message": "Birthday month"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
           "source": "Birthday month (1-12)",
@@ -1080,8 +1080,8 @@
           "message": "The birthday month of the contact (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
-          "message": "Birthday Day"
+          "source": "Birthday day",
+          "message": "Birthday day"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
           "source": "Birthday day (1-31)",
@@ -1172,8 +1172,8 @@
           "message": "The phone number string"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
-          "message": "Street Addresses"
+          "source": "Street addresses",
+          "message": "Street addresses"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
           "source": "Contact street addresses",
@@ -1280,8 +1280,8 @@
           "message": "The street address line"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
@@ -1404,24 +1404,24 @@
           "message": "Deleted contacts"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
-          "message": "Not Set"
+          "source": "Not set",
+          "message": "Not set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
           "source": "Contacts with no status set",
           "message": "Contacts with no status set"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
-          "message": "Pending Confirmation"
+          "source": "Pending confirmation",
+          "message": "Pending confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
           "source": "Contacts pending confirmation",
           "message": "Contacts pending confirmation"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
-          "message": "Temporary Hold"
+          "source": "Temporary hold",
+          "message": "Temporary hold"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
           "source": "Contacts on temporary hold",
@@ -1448,8 +1448,8 @@
           "message": "Filter contacts by contact list membership"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
-          "message": "Updated After"
+          "source": "Updated after",
+          "message": "Updated after"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
           "source": "Filter by update date",
@@ -1692,8 +1692,8 @@
           "message": "The name of the tag"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.display_name": {
-          "source": "Tag Source",
-          "message": "Tag Source"
+          "source": "Tag source",
+          "message": "Tag source"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.short_desc": {
           "source": "Source of the tag",
@@ -1888,8 +1888,8 @@
           "message": "Update an existing custom field in Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "The custom field to update",
@@ -1920,8 +1920,8 @@
           "message": "Delete a custom field from Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "The custom field to delete",
@@ -1940,8 +1940,8 @@
           "message": "List custom fields in Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "Filter by custom field ID",
@@ -1972,8 +1972,8 @@
           "message": "Retrieve a single custom field by ID from Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "The custom field ID",
@@ -2004,8 +2004,8 @@
           "message": "The name of the segment"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
-          "message": "Segment Criteria"
+          "source": "Segment criteria",
+          "message": "Segment criteria"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
           "source": "Segment criteria expression",
@@ -2048,8 +2048,8 @@
           "message": "The new name of the segment"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
-          "message": "Segment Criteria"
+          "source": "Segment criteria",
+          "message": "Segment criteria"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
           "source": "Segment criteria expression",
@@ -2128,16 +2128,16 @@
           "message": "Sort by date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.display_name": {
-          "source": "Modified Date",
-          "message": "Modified Date"
+          "source": "Modified date",
+          "message": "Modified date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.desc": {
           "source": "Sort by modified date",
           "message": "Sort by modified date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.display_name": {
-          "source": "Created Date",
-          "message": "Created Date"
+          "source": "Created date",
+          "message": "Created date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.desc": {
           "source": "Sort by created date",
@@ -2200,8 +2200,8 @@
           "message": "The name of the email campaign"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.display_name": {
-          "source": "Campaign Activities",
-          "message": "Campaign Activities"
+          "source": "Campaign activities",
+          "message": "Campaign activities"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.short_desc": {
           "source": "List of campaign activity configurations",
@@ -2212,8 +2212,8 @@
           "message": "List of campaign activity configurations including sender, subject, HTML content, and target lists"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.display_name": {
-          "source": "Contact List IDs",
-          "message": "Contact List IDs"
+          "source": "Contact list IDs",
+          "message": "Contact list IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.short_desc": {
           "source": "Target contact list IDs",
@@ -2240,20 +2240,20 @@
           "message": "Newsletter"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjI.display_name": {
-          "source": "Product Update",
-          "message": "Product Update"
+          "source": "Product update",
+          "message": "Product update"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjM.display_name": {
           "source": "Announcement",
           "message": "Announcement"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjQ.display_name": {
-          "source": "Birthday/Anniversary",
-          "message": "Birthday/Anniversary"
+          "source": "Birthday/anniversary",
+          "message": "Birthday/anniversary"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjU.display_name": {
-          "source": "Custom Code Email",
-          "message": "Custom Code Email"
+          "source": "Custom code email",
+          "message": "Custom code email"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.ZnJvbV9lbWFpbA.display_name": {
           "source": "From email",
@@ -2280,8 +2280,8 @@
           "message": "The display name of the sender"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.display_name": {
-          "source": "HTML Content",
-          "message": "HTML Content"
+          "source": "HTML content",
+          "message": "HTML content"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.short_desc": {
           "source": "The email HTML body content",
@@ -2292,8 +2292,8 @@
           "message": "The HTML content of the email body (format types `1` and `5` only)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.display_name": {
-          "source": "Physical Address in Footer",
-          "message": "Physical Address in Footer"
+          "source": "Physical address in footer",
+          "message": "Physical address in footer"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.short_desc": {
           "source": "Address override for email footer",
@@ -2328,8 +2328,8 @@
           "message": "The secondary address line"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.display_name": {
-          "source": "Address Line 3",
-          "message": "Address Line 3"
+          "source": "Address line 3",
+          "message": "Address line 3"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.short_desc": {
           "source": "Third address line",
@@ -2340,8 +2340,8 @@
           "message": "The third address line"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.display_name": {
-          "source": "Address Optional",
-          "message": "Address Optional"
+          "source": "Address optional",
+          "message": "Address optional"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.short_desc": {
           "source": "Additional address details",
@@ -2448,8 +2448,8 @@
           "message": "The preview text displayed after the subject line in email clients (format types `3`, `4`, and `5` only)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.display_name": {
-          "source": "Reply-To Email",
-          "message": "Reply-To Email"
+          "source": "Reply-To email",
+          "message": "Reply-To email"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.short_desc": {
           "source": "The reply-to email address",
@@ -2536,16 +2536,16 @@
           "message": "Schedule an email campaign activity for sending in Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.display_name": {
-          "source": "Campaign Activity ID",
-          "message": "Campaign Activity ID"
+          "source": "Campaign activity ID",
+          "message": "Campaign activity ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.short_desc": {
           "source": "The campaign activity to schedule",
           "message": "The campaign activity to schedule"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.display_name": {
-          "source": "Scheduled Date",
-          "message": "Scheduled Date"
+          "source": "Scheduled date",
+          "message": "Scheduled date"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.short_desc": {
           "source": "ISO-8601 date",
@@ -2680,8 +2680,8 @@
           "message": "Import contacts in bulk into Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.display_name": {
-          "source": "Import Data",
-          "message": "Import Data"
+          "source": "Import data",
+          "message": "Import data"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.short_desc": {
           "source": "List of contact data to import",
@@ -2776,8 +2776,8 @@
           "message": "Source of contacts to add to the lists. Use one of the mutually exclusive fields: `contact_ids`, `list_ids`, `tag_ids`, `segment_id`, `all_active_contacts`, `new_subscriber`, or `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
-          "message": "All Active Contacts"
+          "source": "All active contacts",
+          "message": "All active contacts"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
           "source": "Include all active contacts",
@@ -2800,8 +2800,8 @@
           "message": "A list of contact IDs to include in the activity (max 500). Mutually exclusive with other source fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
-          "message": "Engagement Level"
+          "source": "Engagement level",
+          "message": "Engagement level"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
           "source": "Filter by engagement level",
@@ -2856,8 +2856,8 @@
           "message": "An optional exclude object to filter out specific contacts when using `all_active_contacts` or `list_ids`"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
-          "message": "Exclude Contact IDs"
+          "source": "Exclude contact IDs",
+          "message": "Exclude contact IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.short_desc": {
           "source": "Contact IDs to exclude",
@@ -2868,8 +2868,8 @@
           "message": "A list of contact IDs to exclude from the activity"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
-          "message": "Source List IDs"
+          "source": "Source list IDs",
+          "message": "Source list IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
           "source": "List of source contact list IDs",
@@ -2880,8 +2880,8 @@
           "message": "A list of contact list IDs whose members will be included in the activity. Mutually exclusive with other source fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
-          "message": "New Subscribers"
+          "source": "New subscribers",
+          "message": "New subscribers"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
           "source": "Include contacts from last 30 days",
@@ -2952,8 +2952,8 @@
           "message": "Source of contacts to remove from the lists. Use one of the mutually exclusive fields: `contact_ids`, `list_ids`, `tag_ids`, `all_active_contacts`, or `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
-          "message": "All Active Contacts"
+          "source": "All active contacts",
+          "message": "All active contacts"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
           "source": "Include all active contacts",
@@ -2976,8 +2976,8 @@
           "message": "A list of contact IDs to include in the activity (max 500). Mutually exclusive with other source fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
-          "message": "Engagement Level"
+          "source": "Engagement level",
+          "message": "Engagement level"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
           "source": "Filter by engagement level",
@@ -3032,8 +3032,8 @@
           "message": "An optional exclude object to filter out specific contacts when using `all_active_contacts` or `list_ids`"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
-          "message": "Exclude Contact IDs"
+          "source": "Exclude contact IDs",
+          "message": "Exclude contact IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.short_desc": {
           "source": "Contact IDs to exclude",
@@ -3044,8 +3044,8 @@
           "message": "A list of contact IDs to exclude from the activity"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
-          "message": "Source List IDs"
+          "source": "Source list IDs",
+          "message": "Source list IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
           "source": "List of source contact list IDs",
@@ -3056,8 +3056,8 @@
           "message": "A list of contact list IDs whose members will be included in the activity. Mutually exclusive with other source fields"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
-          "message": "New Subscribers"
+          "source": "New subscribers",
+          "message": "New subscribers"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
           "source": "Include contacts from last 30 days",
@@ -3152,8 +3152,8 @@
           "message": "Update the Constant Contact account information.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
-          "message": "Organization Name"
+          "source": "Organization name",
+          "message": "Organization name"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {
           "source": "Organization name",

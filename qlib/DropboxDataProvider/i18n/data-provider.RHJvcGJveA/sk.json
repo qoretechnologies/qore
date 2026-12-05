@@ -352,7 +352,7 @@
           "message": "Vypíše súbory a priečinky v priečinku.\n\nVýsledky sú stránkované; ak sa vráti `has_more`, odovzdajte vrátenú hodnotu `cursor` späť v `cursor` na načítanie nasledujúcej stránky. Kurzor už obsahuje informáciu o priečinku aj príznak rekurzie, takže pri jeho zadaní sa ostatné možnosti ignorujú."
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Cesta k priečinku"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Text na vyhľadanie v názvoch súborov a pri podporovaných typoch súborov aj v obsahu"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Cesta k priečinku"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Hľadať iba v tomto priečinku a jeho podpriečinkoch; prázdny reťazec prehľadáva celý účet"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Maximálny počet výsledkov"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Najlepšie zhody ako prvé"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Naposledy upravené"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Hodnota `cursor` vrátená predchádzajúcim vyhľadávaním, použitá na získanie nasledujúcej stránky.\n\nKurzor už nesie dotaz a každú možnosť, s ktorou bol vytvorený, takže keď je nastavený, ostatné možnosti sa ignorujú"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
+          "source": "File name only",
           "message": "Iba názov súboru"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Vyhľadávať iba v názve súboru namiesto vyhľadávania aj v obsahu súboru"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "Prípony súborov"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Súbor na nahranie vrátane jeho názvu a obsahu"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Názov súboru"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Cieľová cesta"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Úplná cesta na uloženie súboru vrátane názvu súboru; ak nie je nastavená, použije sa vlastný názov súboru a súbor sa uloží do koreňového adresára účtu"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "Režim zápisu"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Nahradiť existujúci súbor v danej ceste; **predchádzajúci obsah je možné obnoviť iba prostredníctvom histórie revízií súboru**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Vybrať názov, ktorý nekoliduje, namiesto zlyhania, ak už súbor v cieľovom umiestnení existuje"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "Stlmiť oznámenie"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Vytvorí súbor priamo z textového obsahu bez nutnosti existujúceho súboru.\n\nUžitočné na zápis generovaných správ, manifestov a poznámok."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Cieľová cesta"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Textový obsah pre nový súbor"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "Režim zápisu"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Nahradiť existujúci súbor v danej ceste; **predchádzajúci obsah je možné obnoviť iba prostredníctvom histórie revízií súboru**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Vybrať názov, ktorý nekoliduje, namiesto zlyhania, ak už súbor v cieľovom umiestnení existuje"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "Stlmiť oznámenie"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Vytvorí priečinok a zároveň vytvorí všetky nadradené priečinky, ktoré ešte neexistujú."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Cesta k priečinku"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Celá cesta k priečinku, ktorý sa má vytvoriť; nadradené priečinky sa vytvoria podľa potreby"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Skopíruje súbor alebo priečinok do novej cesty; skopírovaním priečinka sa skopíruje všetko v ňom."
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "Zdrojová cesta"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Cesta k súboru alebo priečinku, ktorý sa má skopírovať"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Cieľová cesta"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Celá cieľová cesta na kopírovanie vrátane nového názvu"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Premiestni existujúci súbor alebo priečinok Dropbox zo zdrojovej cesty do cieľovej cesty bez nahrávania nového obsahu súboru. Cieľ s iným názvom v rovnakom priečinku premenuje existujúcu položku."
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "Zdrojová cesta"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Cesta k súboru alebo priečinku na presun"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Cieľová cesta"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "Úplná cieľová cesta vrátane nového názvu; presun na iný názov v rovnakom priečinku súbor premenuje"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Spôsob identifikácie súboru: podľa toho, čo sa aktuálne nachádza na ceste, alebo podľa samotného súboru"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
+          "source": "By path",
           "message": "Podľa cesty"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Vrátiť revízie súboru, ktorý sa aktuálne nachádza na danej ceste; ak bol súbor vymazaný a vytvoril sa iný s rovnakým názvom, vrátia sa revízie nového súboru"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
+          "source": "By file ID",
           "message": "Podľa ID súboru"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Ktokoľvek s odkazom si môže súbor zobraziť bez prihlásenia; **týmto sa súbor stane verejne dostupným**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
+          "source": "Team only",
           "message": "Iba tím"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Súbor si môžu zobraziť iba členovia rovnakého tímu Dropbox; vyžaduje účet Dropbox Business"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
+          "source": "Password protected",
           "message": "Chránené heslom"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Ktokoľvek s odkazom a heslom si môže súbor zobraziť; vyžaduje platený účet Dropbox a heslo musí byť nastavené v `link_password`"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
+          "source": "Link password",
           "message": "Heslo odkazu"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Zobraziť iba odkazy na tento súbor alebo priečinok; ak nie je nastavené, zobrazia sa všetky odkazy účtu"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
+          "source": "Direct links only",
           "message": "Iba priame odkazy"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Súbor sťahovaný z adresy URL operáciou `save-url`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
+          "source": "Batch delete",
           "message": "Dávkové vymazanie"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Dávkové vymazanie spustené operáciou `delete-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
+          "source": "Batch move",
           "message": "Dávkový presun"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Dávkový presun spustený operáciou `move-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
+          "source": "Batch copy",
           "message": "Dávkové kopírovanie"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Operácie, ktoré sa majú vykonať, ako zoznam hashov, z ktorých každý obsahuje `from_path` a `to_path`.\n\n**Príklad**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Operácie, ktoré sa majú vykonať, ako zoznam hashov, z ktorých každý obsahuje `from_path` a `to_path`.\n\n**Príklad**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Automaticky premenovať"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Súbor na zdieľanie ako ID súboru Dropbox (`id:...`) alebo cesta"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "E-mailové adresy"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "E-mailové adresy ľudí, ktorým sa má udeliť prístup"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Úroveň prístupu"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Iba súbory, ktoré boli odstránené a sú stále obnoviteľné"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
+          "source": "Filename only",
           "message": "Iba názov súboru"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Najlepšie zhody ako prvé"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Naposledy upravené"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Najnovšie upravené ako prvé"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "Prípony súborov"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Sledovať obsah podpriečinkov, ako aj samotného priečinka.\n\nToto rozširuje tak hlásené položky, ako aj index, ktorý si sledovanie udržiava na rozlíšenie nového súboru od upraveného, takže ak záleží len na jednom priečinku, nechajte túto možnosť vypnutú"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Maximálny počet sledovaných položiek"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Sledovať obsah podpriečinkov, ako aj samotného priečinka.\n\nToto rozširuje tak hlásené položky, ako aj index, ktorý si sledovanie udržiava na rozlíšenie nového súboru od upraveného, takže ak záleží len na jednom priečinku, nechajte túto možnosť vypnutú"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Maximálny počet sledovaných položiek"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Sledovať obsah podpriečinkov, ako aj samotného priečinka.\n\nToto rozširuje tak hlásené položky, ako aj index, ktorý si sledovanie udržiava na rozlíšenie nového súboru od upraveného, takže ak záleží len na jednom priečinku, nechajte túto možnosť vypnutú"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Maximálny počet sledovaných položiek"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {

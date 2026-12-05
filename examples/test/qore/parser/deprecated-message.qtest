@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The deprecated modifier with a message, deprecated("message"), adds the message to the DEPRECATED warning of a call
+# to the deprecated function, method, static method or constructor (qore#96); plain deprecated, "deprecated" as a name
+# and a call to a function named "deprecated" parse as before
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class DeprecatedMessageTest
+
+class DeprecatedMessageTest inherits QUnit::Test {
+    private {
+        const Suffix = "; to disable this warning, use '%disable-warning deprecated' in your code";
+    }
+
+    constructor() : QUnit::Test("deprecated message", "1.0") {
+        addTestCase("message on a function", \functionMessage());
+        addTestCase("message on methods", \methodMessages());
+        addTestCase("no message", \noMessage());
+        addTestCase("disable-warning", \disableWarning());
+        addTestCase("escapes and concatenation", \escapesAndConcatenation());
+        addTestCase("variants with different messages", \variantMessages());
+        addTestCase("modifiers with a message", \otherModifiers());
+        addTestCase("illegal targets", \illegalTargets());
+        addTestCase("class declarations", \classDeclarations());
+        addTestCase("deprecated as a name", \deprecatedAsName());
+        addTestCase("call to a function named deprecated", \bareCall());
+        addTestCase("parse errors", \parseErrors());
+        addTestCase("reflection", \reflection());
+        set_return_value(main());
+    }
+
+    #! returns the descriptions of the warnings that parsing the code gives
+    private static list<string> warnings(string code, int po = PO_NEW_STYLE) {
+        Program p(po);
+        *hash<ExceptionInfo> wh = p.parse(code, "test", WARN_ALL);
+        list<string> rv = ();
+        while (wh) {
+            rv += wh.err + ": " + wh.desc;
+            wh = wh.next;
+        }
+        return rv;
+    }
+
+    #! returns the DEPRECATED warning for a call with an optional message
+    private static string warning(string what, *string msg) {
+        return "DEPRECATED: call to deprecated " + what + "()" + (msg ? ": " + msg : "") + Suffix;
+    }
+
+    #! returns the exception that parsing the code raises
+    private static hash<ExceptionInfo> parseError(string code) {
+        try {
+            Program p(PO_NEW_STYLE);
+            p.parse(code, "test");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", sprintf("no parse error for: %s", code);
+    }
+
+    functionMessage() {
+        assertEq((warning("function foo", "use bar() instead"),),
+            warnings("deprecated(\"use bar() instead\") sub foo() {} foo();"));
+        # with a return type, a nullable return type and other modifiers
+        assertEq((warning("function foo", "m1"),),
+            warnings("public deprecated(\"m1\") int sub foo() { return 1; } int x = foo();"));
+        assertEq((warning("function foo", "m2"),),
+            warnings("deprecated(\"m2\") *int sub foo() { return 1; } *int x = foo();"));
+        assertEq((warning("function foo", "m2b"),),
+            warnings("deprecated(\"m2b\") * /* c */ int sub foo() { return 1; } *int x = foo();"));
+        # a return type in the root namespace
+        assertEq((warning("function foo", "m2c"),), warnings("namespace Ns { class T {} } "
+            "deprecated(\"m2c\") ::Ns::T sub foo() { return new Ns::T(); } Ns::T t = foo();"));
+        assertEq((warning("function foo", "m2d"),), warnings("namespace Ns { class T {} } "
+            "deprecated(\"m2d\") *::Ns::T sub foo() { return new Ns::T(); } *Ns::T t = foo();"));
+        assertEq((warning("function foo", "m3"),),
+            warnings("deprecated (\"m3\") synchronized sub foo() {} foo();"));
+        # the declaration alone gives no warning
+        assertEq((), warnings("deprecated(\"m\") sub foo() {}"));
+        # the message is given at every call
+        assertEq((warning("function foo", "m"), warning("function foo", "m")),
+            warnings("deprecated(\"m\") sub foo() {} foo(); foo();"));
+        # a namespace-scoped function
+        assertEq((warning("function f", "ns"),),
+            warnings("namespace Ns { deprecated(\"ns\") sub f() {} } Ns::f();"));
+        assertEq((warning("function g", "out of line"),),
+            warnings("namespace Ns {} deprecated(\"out of line\") sub Ns::g() {} Ns::g();"));
+        # a closure can be declared deprecated with a message; a call of a closure gives no warning, as without one
+        assertEq((), warnings("code c = deprecated(\"cl\") sub () {}; c(); code d = deprecated(\"cl\") int sub () "
+            "{ return 1; }; d();"));
+    }
+
+    methodMessages() {
+        string code = "class C {
+    deprecated(\"use C(int)\") constructor() {}
+    constructor(int i) {}
+    deprecated(\"use m2()\") m() {}
+    public deprecated(\"use s2()\") static s() {}
+    deprecated(\"use t2()\") int t() { return 1; }
+}
+class C2 inherits C {
+    other() { m(); }
+}
+C c();
+c.m();
+C::s();
+int i = c.t();
+";
+        # the warnings of the top-level code come before those of the method bodies
+        assertEq((
+            warning("method C::constructor", "use C(int)"),
+            warning("method C::m", "use m2()"),
+            warning("method C::s", "use s2()"),
+            warning("method C::t", "use t2()"),
+            warning("method C::m", "use m2()"),
+        ), warnings(code));
+
+        # out-of-line method definitions
+        code = "class D { constructor() {} }
+deprecated(\"ool\") D::om() {}
+deprecated(\"ools\") static D::os() {}
+D d();
+d.om();
+D::os();
+";
+        assertEq((warning("method D::om", "ool"), warning("method D::os", "ools")), warnings(code));
+
+        # an abstract method with a message parses; its implementation is not deprecated
+        code = "class A { deprecated(\"abs\") abstract m(); } class B inherits A { m() {} } B b(); b.m();";
+        assertEq((), warnings(code));
+    }
+
+    noMessage() {
+        assertEq((warning("function foo"),), warnings("deprecated sub foo() {} foo();"));
+        assertEq((warning("method C::m"),), warnings("class C { deprecated m() {} } C c(); c.m();"));
+        # a message on another variant does not apply
+        assertEq((warning("function foo"),),
+            warnings("deprecated sub foo(int i) {} deprecated(\"x\") sub foo(string s) {} foo(1);"));
+    }
+
+    disableWarning() {
+        assertEq((), warnings("%disable-warning deprecated\ndeprecated(\"m\") sub foo() {} foo();"));
+        assertEq((), warnings("%disable-warning deprecated\nclass C { deprecated(\"m\") m() {} } C c(); c.m();"));
+        # the warning is given again after %enable-warning
+        assertEq((warning("function foo", "m"),), warnings("%disable-warning deprecated\n"
+            "deprecated(\"m\") sub foo() {} foo();\n%enable-warning deprecated\nfoo();"));
+    }
+
+    escapesAndConcatenation() {
+        # escape sequences in a double-quoted message
+        assertEq((warning("function foo", "a\tb \"q\" \\ c"),),
+            warnings("deprecated(\"a\\tb \\\"q\\\" \\\\ c\") sub foo() {} foo();"));
+        # a single-quoted message takes no escapes; '' ends one literal and starts another
+        assertEq((warning("function foo", "its \\t"),),
+            warnings("deprecated('it''s \\t') sub foo() {} foo();"));
+        # adjacent literals are concatenated, with white space, line breaks and comments between them
+        assertEq((warning("function foo", "use bar() instead"),),
+            warnings("deprecated(\"use \" 'bar()'\n # comment\n /* comment */ \" instead\") sub foo() {} foo();"));
+        assertEq((warning("function foo", "x"),),
+            warnings("deprecated( /* c */ \"x\" # c\n ) # c\n sub foo() {} foo();"));
+        # a line comment ends at a carriage return as at a line feed
+        assertEq((warning("function foo", "cr"),),
+            warnings("deprecated(\"cr\") # c\rsub foo() {}\rfoo();"));
+        # a parenthesis in the message
+        assertEq((warning("function foo", ") sub ("),),
+            warnings("deprecated(\") sub (\") sub foo() {} foo();"));
+        # a message with a line break
+        assertEq((warning("function foo", "line1\nline2"),),
+            warnings("deprecated(\"line1\nline2\") sub foo() {}\nfoo();"));
+    }
+
+    variantMessages() {
+        string code = "deprecated(\"int\") sub f(int i) {} deprecated(\"string\") sub f(string s) {} sub f() {}
+f(1); f(\"a\"); f();";
+        assertEq((warning("function f", "int"), warning("function f", "string")), warnings(code));
+        code = "class C { deprecated(\"int\") m(int i) {} deprecated(\"string\") m(string s) {} }
+C c(); c.m(1); c.m(\"a\");";
+        assertEq((warning("method C::m", "int"), warning("method C::m", "string")), warnings(code));
+    }
+
+    otherModifiers() {
+        # a message with other modifiers in any order
+        assertEq((warning("method C::m", "a"),),
+            warnings("class C { private deprecated(\"a\") synchronized final m() {} n() { m(); } }"));
+        assertEq((warning("method C::m", "b"),),
+            warnings("class C { deprecated(\"b\") private:internal m() {} n() { m(); } }"));
+        # repeated deprecated modifiers
+        hash<ExceptionInfo> ex = parseError("deprecated deprecated(\"x\") sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        assertRegex("modifier given twice", ex.desc);
+        ex = parseError("deprecated(\"x\") deprecated(\"y\") sub f() {}");
+        assertRegex("modifier given twice", ex.desc);
+    }
+
+    illegalTargets() {
+        # the same errors as with plain deprecated
+        foreach hash<auto> h in ((
+            {"code": "deprecated(\"x\") namespace N {}", "what": "namespace declaration"},
+            {"code": "deprecated(\"x\") hashdecl H { int i; }", "what": "hashdecl"},
+            {"code": "deprecated(\"x\") enum E { A = 1 }", "what": "enum declaration"},
+        )) {
+            hash<ExceptionInfo> ex = parseError(h.code);
+            string plain_code = regex_subst(h.code, "deprecated\\(\"x\"\\)", "deprecated");
+            hash<ExceptionInfo> plain = parseError(plain_code);
+            assertEq(plain.err, ex.err, h.code);
+            assertEq(plain.desc, ex.desc, h.code);
+            assertEq("illegal 'deprecated' modifier in " + h.what, ex.desc, h.code);
+        }
+    }
+
+    classDeclarations() {
+        # a class can be deprecated (qore#95), but its declaration takes no message
+        foreach string code in ("deprecated(\"x\") class C {}", "deprecated(\"x\") class C;",
+                "public deprecated(\"x\") class C { public m() {} }") {
+            hash<ExceptionInfo> ex = parseError(code);
+            assertEq("PARSE-EXCEPTION", ex.err, code);
+            assertEq("a 'deprecated(...)' modifier with a message is not supported in a class declaration; use "
+                "'deprecated' without one", ex.desc, code);
+        }
+        # without a message, the class is deprecated and its use gives the warning
+        assertEq(("DEPRECATED: reference to deprecated class 'C'" + Suffix,),
+            warnings("deprecated class C {} C c();"));
+    }
+
+    deprecatedAsName() {
+        string code = "string sub deprecated(string s) { return \"f:\" + s; }
+namespace Ns { string sub deprecated(string s) { return \"ns:\" + s; } }
+class C {
+    string deprecated(string s) { return \"m:\" + s; }
+    static string sdeprecated(string s) { return \"s:\" + s; }
+}
+string sub test() {
+    string x = \"v\";
+    C c();
+    hash<auto> h = {\"deprecated\": 1};
+    return deprecated(x) + \",\" + deprecated(\"a\" + x) + \",\" + c.deprecated(\"b\") + \",\"
+        + c . deprecated(x) + \",\"
+        + Ns::deprecated(\"c\") + \",\" + h.deprecated + \",\" + h{\"deprecated\"} + \",\" + deprecated(x + \"1\");
+}
+";
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "test");
+        assertEq("f:v,f:av,m:b,m:v,ns:c,1,1,f:v1", p.callFunction("test"));
+    }
+
+    bareCall() {
+        # a call to a function named "deprecated" with one string literal argument is still a call when a token that
+        # cannot follow a modifier follows it
+        string code = "string sub deprecated(string s) { return \"f:\" + s; }
+our list<string> l = ();
+deprecated(\"stmt\");
+l += deprecated(\"a\");
+l += deprecated(\"b\" \"c\");
+l += deprecated ('d');
+l += (deprecated(\"e\"));
+l += deprecated(\"f\") + \"!\";
+l += deprecated(\"g\").upr();
+l += deprecated(\"h\")[0];
+string s = deprecated(\"i\"); l += s;
+bool b = deprecated(\"j\") instanceof string; l += b.toString();
+hash<auto> h = {\"k\": deprecated(\"k\")}; l += h.k;
+l += (deprecated(\"l\"), deprecated(\"m\"));
+l += deprecated(\"n\") ?? \"\";
+l += deprecated(\"o\") == \"f:o\" ? \"eq\" : \"ne\";
+list<string> sub test() { return l; }
+string sub ret() { return deprecated(\"p\"); }
+";
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "test");
+        p.run();
+        assertEq(("f:a", "f:bc", "f:d", "f:e", "f:f!", "F:G", "f", "f:i", "1", "f:k", "f:l", "f:m", "f:n", "eq"),
+            p.callFunction("test"));
+        assertEq("f:p", p.callFunction("ret"));
+
+        # the "where" of the find operator after the call
+        Program pf(PO_NEW_STYLE);
+        pf.parse("hash<auto> sub deprecated(string s) { return {\"s\": (s, s + \"2\")}; }
+auto sub fnd() { return find %s in deprecated(\"q\") where (%s == \"q2\"); }", "find");
+        assertEq("q2", pf.callFunction("fnd"));
+
+        # '*' and anything but a name after the call is a multiplication
+        Program pm(PO_NEW_STYLE);
+        pm.parse("int sub deprecated(string s) { return s.size(); }
+int sub m1() { return deprecated(\"ab\") * 2; }
+int sub m2() { return deprecated(\"abc\") * (1 + 1); }
+int sub m3() { int n = 3; return (deprecated(\"ab\")) * n; }
+int sub m4() { return deprecated(\"ab\") *
+    # comment
+    2; }", "mult");
+        assertEq(4, pm.callFunction("m1"));
+        assertEq(6, pm.callFunction("m2"));
+        assertEq(6, pm.callFunction("m3"));
+        assertEq(4, pm.callFunction("m4"));
+        # '*' and a variable with the '$' prefix (without %allow-bare-refs) is a multiplication too
+        Program pv();
+        pv.parse("int sub deprecated(string $s) { return $s.size(); } int sub m5() { my int $n = 2; "
+            "return deprecated(\"abc\") * $n; }", "mult-var");
+        assertEq(6, pv.callFunction("m5"));
+
+        # '*' and a name after the call (an or-nothing type), or a name other than "instanceof", "in" and "where",
+        # makes it the modifier, as only that can follow a modifier; the error explains it
+        foreach string bad in (
+            "int sub deprecated(string s) { return s.size(); } int n = 2; int x = deprecated(\"a\") * n;",
+            "int sub deprecated(string s) { return s.size(); } deprecated(\"a\") foo;",
+            "int sub deprecated(string s) { return s.size(); } int x = deprecated(\"a\") ::n;",
+            ) {
+            hash<ExceptionInfo> ex = parseError(bad);
+            assertEq("PARSE-EXCEPTION", ex.err, bad);
+            assertRegex("'deprecated\\(\\.\\.\\.\\)' at line 1 is read as a deprecated modifier with a message.*"
+                "put the call in parentheses: '\\(deprecated\\(\\.\\.\\.\\)\\)'", ex.desc, bad);
+        }
+        # an error at the first end of the statement still gets the explanation
+        hash<ExceptionInfo> ex = parseError("int sub deprecated(string s) { return s.size(); } "
+            "int x = deprecated(\"a\") * n;");
+        assertRegex("is read as a deprecated modifier with a message", ex.desc);
+        # the explanation is only given for an error in the statement of the modifier, not for one after it or in the
+        # body of the declaration
+        foreach string bad in (
+            "deprecated(\"a\") sub f() {} sub g() { int x = ; }",
+            "deprecated(\"a\") sub f() { foo bar baz; }",
+            "deprecated(\"a\") sub f() {\n    foo bar baz;\n}",
+            "class C { deprecated(\"a\") m() { foo bar baz; } }",
+            "class C { public deprecated(\"a\") static int s() { return 1 2; } }",
+            ) {
+            ex = parseError(bad);
+            assertEq("PARSE-EXCEPTION", ex.err, bad);
+            assertFalse(ex.desc =~ /deprecated modifier with a message/, bad + ": " + ex.desc);
+        }
+
+        # a parse directive line between the message and the declaration makes it a call
+        ex = parseError("deprecated(\"d\")\n%ifdef Qore\nsub f() {}\n%endif\n");
+        assertEq("PARSE-EXCEPTION", ex.err);
+    }
+
+    parseErrors() {
+        # a message that is not a string literal: "deprecated(x)" is a call, which cannot be followed by "sub"
+        hash<ExceptionInfo> ex = parseError("string x = \"m\"; deprecated(x) sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("deprecated(1) sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("deprecated(\"a\" + \"b\") sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("class C { deprecated(M) m() {} }");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        # an empty message is an error
+        ex = parseError("deprecated(\"\") sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        assertEq("the message of a 'deprecated(...)' modifier cannot be empty; give a message or use 'deprecated' "
+            "without one", ex.desc);
+        ex = parseError("class C { deprecated('' \"\") m() {} }");
+        assertRegex("cannot be empty", ex.desc);
+        # a missing ')'
+        ex = parseError("deprecated(\"x\" sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("class C { deprecated(\"x\" m() {} }");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        # a missing message
+        ex = parseError("deprecated() sub f() {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        # an error after the modifier: the message is released in error recovery
+        ex = parseError("deprecated(\"x\") sub f( {}");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("class C { public deprecated(\"x\") static m(; }");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        ex = parseError("deprecated(\"x\") public sub;");
+        assertEq("PARSE-EXCEPTION", ex.err);
+    }
+
+    reflection() {
+        string code = "deprecated(\"fm\") sub f() {}
+deprecated sub g() {}
+sub h() {}
+class C {
+    deprecated(\"cm\") constructor() {}
+    deprecated(\"mm\") m() {}
+    deprecated(\"sm\") static s() {}
+    deprecated(\"am\") abstract a();
+    deprecated n() {}
+    o() {}
+    deprecated(\"copy\") copy() {}
+    deprecated(\"dm\") destructor() {}
+}
+";
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "test");
+        assertEq("fm", Function::forName(p, "f").getVariants()[0].getDeprecationMessage());
+        assertNothing(Function::forName(p, "g").getVariants()[0].getDeprecationMessage());
+        assertNothing(Function::forName(p, "h").getVariants()[0].getDeprecationMessage());
+        Class c = Class::forName(p, "C");
+        assertEq("cm", c.getConstructorMethod().getVariants()[0].getDeprecationMessage());
+        assertEq("mm", c.getNormalMethod("m").getVariants()[0].getDeprecationMessage());
+        assertEq("sm", c.getStaticMethod("s").getVariants()[0].getDeprecationMessage());
+        assertEq("am", c.getNormalMethod("a").getVariants()[0].getDeprecationMessage());
+        assertNothing(c.getNormalMethod("n").getVariants()[0].getDeprecationMessage());
+        assertNothing(c.getNormalMethod("o").getVariants()[0].getDeprecationMessage());
+        # copy() and destructor() methods are never flagged deprecated, so they have no message, as before
+        foreach string m in ("copy", "destructor") {
+            AbstractMethodVariant v = c.getNormalMethod(m).getVariants()[0];
+            assertEq(0, v.getCodeFlags() & CF_DEPRECATED, m);
+            assertNothing(v.getDeprecationMessage(), m);
+        }
+        assertEq(CF_DEPRECATED, Function::forName(p, "f").getVariants()[0].getCodeFlags() & CF_DEPRECATED);
+        # a builtin variant
+        assertNothing(Function::forName("existsFunction").getVariants()[0].getDeprecationMessage());
+    }
+}

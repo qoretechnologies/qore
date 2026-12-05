@@ -58,7 +58,7 @@ public class SmartSheetCreateFolderRequestDataType inherits DataProvider::HashDa
     public {
         const Fields = {
             "name": {
-                "display_name": "Folder Name",
+                "display_name": "Folder name",
                 "type": SoftStringType,
                 "short_desc": "Name for the new folder",
                 "desc": "The name for the new folder",

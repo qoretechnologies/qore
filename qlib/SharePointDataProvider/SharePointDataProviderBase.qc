@@ -49,7 +49,7 @@ public class SharePointDataProviderBase inherits OneDriveDataProvider::OneDriveD
                 "desc": "The ID of the SharePoint site to address when a request does not name one",
             },
             "drive_id": <DataProviderOptionInfo>{
-                "display_name": "Document Library ID",
+                "display_name": "Document library ID",
                 "short_desc": "The default document library",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The ID of the document library (drive) to address when a request does not name one",

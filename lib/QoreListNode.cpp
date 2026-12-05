@@ -227,7 +227,7 @@ const QoreTypeInfo* QoreTypeInfo::getOrNothingListTypeIntern(const QoreTypeInfo*
     const QoreTypeInfo* rv = runtimeTakesNothing(vti)
         ? lti
         : qore_get_complex_list_type(get_or_nothing_type_check(vti));
-    lti->or_nothing_list_cache.store(rv, std::memory_order_release);
+    qore_set_or_nothing_list_type_cache(lti, rv);
     return rv;
 }
 
@@ -606,8 +606,12 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
            return nullptr;
         }
 
-        l = new QoreListNode(autoTypeInfo);
-        l->priv->pushIntern(holder.getReferencedValue());
+        // the storage is allocated before the value is referenced: a std::bad_alloc releases the new list, and leaves
+        // no reference owned by nobody (qore#8468)
+        ReferenceHolder<QoreListNode> new_list(new QoreListNode(autoTypeInfo), xsink);
+        new_list->priv->reserve(1);
+        new_list->priv->pushIntern(holder.getReferencedValue());
+        l = new_list.release();
         holder = init = l;
     }
 
@@ -960,12 +964,17 @@ QoreListNode* QoreListNode::copy() const {
 }
 
 QoreListNode* QoreListNode::copyListFrom(size_t index) const {
-    QoreListNode* nl = priv->getCopy();
+    ReferenceHolder<QoreListNode> nl(priv->getCopy(), nullptr);
+    // the storage is allocated before the values are referenced: a std::bad_alloc releases the new list, and leaves no
+    // reference owned by nobody (qore#8468)
+    if (index < priv->length) {
+        nl->priv->reserve(priv->length - index);
+    }
     for (size_t i = index; i < priv->length; ++i) {
         nl->priv->pushIntern(priv->entry[i].refSelf());
     }
 
-    return nl;
+    return nl.release();
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset) {
@@ -1146,25 +1155,30 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
         }
         return nl.release();
     }
+    qore_list_private* nlp = nl->priv;
+    // the new list cannot have been freed under a weak reference: no other code can reach it
+    assert(nlp->valid);
     for (size_t i = 0; i < length; ++i) {
-        QoreValue v = qore_list_eval_entry(entry[i], xsink);
+        // the value is held until the list holds it
+        ValueHolder v(qore_list_eval_entry(entry[i], xsink), xsink);
         if (*xsink) {
-            // a value that came with the exception is released
-            v.discard(xsink);
+            // a value that came with the exception is released with the holder
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
-        // the list owns the value whatever the outcome: if the list cannot grow for it (std::bad_alloc), push() has
-        // released it (pushNative(); qore#7950), so the reference to it (the argument of a call, for example) is not
-        // lost (qore#8117)
-        nl->push(v, xsink);
-        assert(!*xsink);
+        // the list grows before the value leaves its holder, and a growth that fails raises MEMORY-ALLOCATION-ERROR:
+        // a push that grew the list could fail with std::bad_alloc after the value had left its holder, which then
+        // lost it (qore#8009)
+        if (nlp->checkValNative(v, xsink) || nlp->pushHeld(v, xsink)) {
+            return nullptr;
+        }
     }
     return nl.release();
 }
 
 // mergesort for controlled and interruptible sorts (stable)
-int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink) {
+int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
+        bool copy_weak) {
     //printd(5, "List::mergesort() ENTER this: %p, pgm: %p, f: %p length: %d\n", this, pgm, f, length);
 
     if (length <= 1) {
@@ -1177,13 +1191,21 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
     qore_list_private* l = left->priv;
     qore_list_private* r = right->priv;
     size_t mid = length / 2;
+    // the storage of the halves and the copies that a move stores are made before the entries are moved to them:
+    // the halves do not own the entries until the length of this list is set to 0 below, so a std::bad_alloc while
+    // they were filled released entries that this list still held, and its caller released them again (qore#8468)
+    l->reserve(mid);
+    r->reserve(length - mid);
+    if (copy_weak) {
+        copyWeakSharedEntries(0, length);
+    }
     {
         size_t i = 0;
         for (; i < mid; ++i) {
-            l->pushIntern(entry[i]);
+            l->pushInternShared(entry[i]);
         }
         for (; i < length; ++i) {
-            r->pushIntern(entry[i]);
+            r->pushInternShared(entry[i]);
         }
     }
 
@@ -1193,7 +1215,7 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
     obj_count = 0;
 
     // mergesort the two lists
-    if (l->mergesort(fr, ascending, xsink) || r->mergesort(fr, ascending, xsink)) {
+    if (l->mergesort(fr, ascending, xsink, false) || r->mergesort(fr, ascending, xsink, false)) {
         return -1;
     }
 
@@ -1219,18 +1241,18 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
         }
         if ((ascending && rc <= 0)
             || (!ascending && rc >= 0)) {
-            pushIntern(l->getAndClear(li++));
+            pushInternShared(l->getAndClear(li++));
         } else {
-            pushIntern(r->getAndClear(ri++));
+            pushInternShared(r->getAndClear(ri++));
         }
     }
 
     // only one list will have entries left...
     while (li < l->length) {
-        pushIntern(l->getAndClear(li++));
+        pushInternShared(l->getAndClear(li++));
     }
     while (ri < r->length) {
-        pushIntern(r->getAndClear(ri++));
+        pushInternShared(r->getAndClear(ri++));
     }
 
     //printd(5, "List::mergesort() EXIT this: %p, length: %d\n", this, length);
@@ -1403,9 +1425,10 @@ QoreListNode* QoreListNode::sortStable(const ResolvedCallReferenceNode* fr, Exce
 std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook{nullptr};
 #endif
 
+// documented in qore_container_free.h
+constinit thread_local unsigned qore_container_free_depth = 0;
+
 namespace {
-// the nesting depth of the lists and hashes whose entries this thread is freeing recursively
-thread_local unsigned container_free_depth = 0;
 
 // a list or hash whose entries are freed by free_nested_containers()
 struct ContainerFreeFrame {
@@ -1464,19 +1487,19 @@ qore_container_free_helper::qore_container_free_helper(AbstractQoreNode* contain
         container_free_entry = nullptr;
         container_free_stack->push_back({container, 0});
         recursive = false;
-    } else if (container_free_depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+    } else if (qore_container_free_depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
         free_nested_containers(container, xsink);
         recursive = false;
     } else {
-        ++container_free_depth;
+        ++qore_container_free_depth;
         recursive = true;
     }
 }
 
 qore_container_free_helper::~qore_container_free_helper() {
     if (recursive) {
-        assert(container_free_depth);
-        --container_free_depth;
+        assert(qore_container_free_depth);
+        --qore_container_free_depth;
     }
 }
 
@@ -1525,54 +1548,6 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
         qore_list_private::finishFree(*this);
     }
     return false;
-}
-
-// documented in qore_list_private.h
-bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink, size_t max_allocated) {
-    qore_list_private* p = list.priv;
-    // the reference count is read inline, as QoreReferenceCounter::reference_count() reads it, without the call of
-    // that exported function (qore#7917)
-    if (!p->implicit_argv || list.references.load() != 1 || p->freed || !p->valid
-            || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
-            || p->weakRefs.hasHolders() || p->eval_pos_map
-            // only storage of the size of a new list's is kept (a list that code kept and grew is freed), or of the
-            // size given (the larger spare list of a thread for calls of many arguments, see thread_take_call_args())
-            || p->allocated > max_allocated) {
-        return false;
-    }
-    // values that own nothing (ints, floats, bools, NOTHING...) need no release: a list of only such values (the element
-    // of a map over a list of ints, for example) is emptied without the depth of the container frees, which only nested
-    // containers use, and without the release of each value (qore#7917); an enum value owns a reference to its
-    // declaration without a node, and needsRef() is true for it as for a node
-    size_t first_node = 0;
-    while (first_node < p->length && !p->entry[first_node].needsRef()) {
-        ++first_node;
-    }
-    if (first_node < p->length) {
-        // a list whose values the last release would leave to the loop of free_nested_containers() is released by it,
-        // so that its values are released when they would be (see qore_container_free_helper)
-        unsigned& depth = container_free_depth;
-        if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
-            return false;
-        }
-        // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that
-        // frees them itself
-        ++depth;
-        for (size_t i = first_node; i < p->length; ++i) {
-            p->entry[i].discard(xsink);
-        }
-        assert(depth);
-        --depth;
-    }
-    p->length = 0;
-    p->obj_count = 0;
-    // as a new list (see thread_push_single_implicit_arg())
-    p->complexTypeInfo = autoListTypeInfo;
-    // the storage is charged again when the list is reused (see prepareReuse())
-    p->sb.release();
-    // code that a destructor ran while the values were released and that took a reference to the list (the thread's
-    // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
-    return list.references.load() == 1;
 }
 
 size_t QoreListNode::size() const {

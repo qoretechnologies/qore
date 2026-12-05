@@ -67,7 +67,7 @@ public class UnbounceLeadDataType inherits HashDataType {
                 "type": AutoHashOrNothingType,
             },
             "extra_data": {
-                "display_name": "Extra Data",
+                "display_name": "Extra data",
                 "short_desc": "Extra lead data",
                 "desc": "Additional data captured with the lead submission, including enrichment "
                     "data, cookies, and API metadata",

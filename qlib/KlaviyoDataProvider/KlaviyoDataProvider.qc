@@ -67,7 +67,7 @@ public class KlaviyoDataProvider inherits RestSchemaActions::RestSchemaActionSet
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "Access Token",
+                "display_name": "Access token",
                 "short_desc": "A Klaviyo access token or private API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A Klaviyo OAuth2 access token, or a private API key when `token_type` is set to "

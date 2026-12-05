@@ -38,7 +38,7 @@ public class KeapMergeContactsRequestDataType inherits HashDataType {
             },
             "duplicate_contact_id": {
                 "type": StringType,
-                "display_name": "Duplicate Contact ID",
+                "display_name": "Duplicate contact ID",
                 "short_desc": "The contact to merge and delete",
                 "desc": "The unique identifier of the contact to merge and delete",
                 "required": True,

@@ -388,7 +388,7 @@
           "message": "Lo stato dell'iscritto (ad es. `active`, `inactive`)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Campi personalizzati"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.short_desc": {
@@ -448,7 +448,7 @@
           "message": "L'indirizzo email dell'iscritto"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Campi personalizzati"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZmllbGRz.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Filtra per ID iscritto"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Filtra per tag"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9hZnRlcg.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Creato dopo il"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9hZnRlcg.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Filtra per data di creazione"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Creato prima del"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.Y3JlYXRlZF9iZWZvcmU.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Filtra per data di creazione"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Data di aggiornamento iniziale"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Filtra per data di aggiornamento"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9iZWZvcmU.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Data di aggiornamento finale"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.dXBkYXRlZF9iZWZvcmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Filtra per data di aggiornamento"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "Campo di ordinamento"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9maWVsZA.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Crea un nuovo tag in Kit"
         },
         "app.S2l0.action.Y3JlYXRlLXRhZw.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nome tag"
         },
         "app.S2l0.action.Y3JlYXRlLXRhZw.option.bmFtZQ.short_desc": {
@@ -744,7 +744,7 @@
           "message": "L'identificatore univoco del tag da aggiornare"
         },
         "app.S2l0.action.dXBkYXRlLXRhZw.option.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nome tag"
         },
         "app.S2l0.action.dXBkYXRlLXRhZw.option.bmFtZQ.short_desc": {
@@ -920,7 +920,7 @@
           "message": "Il tag per cui elencare gli iscritti"
         },
         "app.S2l0.action.bGlzdC10YWctc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "Stato iscritto"
         },
         "app.S2l0.action.bGlzdC10YWctc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Il timestamp relativo a quando il broadcast deve essere pubblicato"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.display_name": {
-          "source": "Send At",
+          "source": "Send at",
           "message": "Invia alle"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Il timestamp per l'invio del broadcast; imposta a `null` per una bozza"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.display_name": {
-          "source": "Thumbnail Alt",
+          "source": "Thumbnail alt",
           "message": "Alt anteprima"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "L'URL dell'immagine di anteprima del broadcast"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.display_name": {
-          "source": "Preview Text",
+          "source": "Preview text",
           "message": "Testo di anteprima"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Il timestamp relativo a quando il broadcast deve essere pubblicato"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.display_name": {
-          "source": "Send At",
+          "source": "Send at",
           "message": "Invia alle"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.c2VuZF9hdA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Il timestamp per l'invio del broadcast; imposta a `null` per una bozza"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.display_name": {
-          "source": "Thumbnail Alt",
+          "source": "Thumbnail alt",
           "message": "Alt anteprima"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.dGh1bWJuYWlsX2FsdA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "L'URL dell'immagine di anteprima del broadcast"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.display_name": {
-          "source": "Preview Text",
+          "source": "Preview text",
           "message": "Testo di anteprima"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHJldmlld190ZXh0.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Il modulo per cui elencare gli iscritti"
         },
         "app.S2l0.action.bGlzdC1mb3JtLXN1YnNjcmliZXJz.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "Stato iscritto"
         },
         "app.S2l0.action.bGlzdC1mb3JtLXN1YnNjcmliZXJz.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "La sequenza per cui elencare gli iscritti"
         },
         "app.S2l0.action.bGlzdC1zZXF1ZW5jZS1zdWJzY3JpYmVycw.option.c3Vic2NyaWJlcl9zdGF0ZQ.display_name": {
-          "source": "Subscriber State",
+          "source": "Subscriber state",
           "message": "Stato iscritto"
         },
         "app.S2l0.action.bGlzdC1zZXF1ZW5jZS1zdWJzY3JpYmVycw.option.c3Vic2NyaWJlcl9zdGF0ZQ.short_desc": {
@@ -1716,7 +1716,7 @@
           "message": "Identificatore articolo (deve essere univoco all'interno dell'acquisto)"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
+          "source": "Product name",
           "message": "Nome prodotto"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {

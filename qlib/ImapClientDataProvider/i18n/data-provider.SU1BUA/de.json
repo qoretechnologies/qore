@@ -40,7 +40,7 @@
           "message": "Das zu durchsuchende Postfach; das Postfach wird ausgewählt, bevor die Suche ausgeführt wird"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Ein optionaler Zeichensatz für die Suchkriterien; nur erforderlich, wenn die Kriterien Nicht-ASCII-Text enthalten"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Schreibgeschützt?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Die UID der abzurufenden Nachricht, wie von einer Suche zurückgegeben"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Als gelesen markieren?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Die UID der Nachricht, die den Teil enthält"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "MIME-Teil"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Der Referenzname; normalerweise leer gelassen"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Nur abonnierte?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Nachrichten in ein anderes Postfach verschieben oder kopieren.\n\nDas Verschieben verarbeiteter E-Mails in ein Archiv-Postfach hält das Arbeitspostfach klein und macht ersichtlich, was bereits bearbeitet wurde. Server ohne die Funktion `MOVE` werden mit der äquivalenten Kopieren-und-Löschen-Sequenz behandelt"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Quell-Postfach"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Die UIDs der zu verschiebenden Nachrichten"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Ziel-Postfach"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Das Postfach, in das die Nachrichten verschoben werden sollen; es muss bereits existieren"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Nur kopieren?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Das Postfach, das auf neue Nachrichten überwacht werden soll"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Wie oft nach neuen Nachrichten gesucht werden soll, in Sekunden.\n\nAuf Servern, die `IDLE` unterstützen, begrenzt dies lediglich, wie lange die Verbindung wartet, bevor erneut geprüft wird; neue E-Mails werden weiterhin gemeldet, sobald der Server sie per Push überträgt"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Als gelesen markieren?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Das Flag `\\Seen` für jede gemeldete Nachricht setzen.\n\nNützlich mit einem `UNSEEN`-Kriterium, damit eine Nachricht nach ihrer Bearbeitung nicht erneut berücksichtigt wird"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Nachrichten löschen?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Das Postfach, das auf neue Nachrichten überwacht werden soll"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Suchkriterien"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Wie oft nach neuen Nachrichten gesucht werden soll, in Sekunden.\n\nAuf Servern, die `IDLE` unterstützen, begrenzt dies lediglich, wie lange die Verbindung wartet, bevor erneut geprüft wird; neue E-Mails werden weiterhin gemeldet, sobald der Server sie per Push überträgt"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Als gelesen markieren?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Das Flag `\\Seen` für jede gemeldete Nachricht setzen.\n\nNützlich mit einem `UNSEEN`-Kriterium, damit eine Nachricht nach ihrer Bearbeitung nicht erneut berücksichtigt wird"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Nachrichten löschen?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Jede gemeldete Nachricht mit `\\Deleted` markieren und endgültig löschen (expunge), sobald ihr Ereignis ausgelöst wurde.\n\n**Dadurch werden E-Mails dauerhaft vom Server gelöscht**; verwenden Sie vorzugsweise `mark_seen` oder ein Verschieben in ein anderes Postfach, es sei denn, das Postfach ist eine Warteschlange, die geleert werden soll.\n\nDie Nachricht wird endgültig gelöscht, sobald ihr Ereignis **ausgelöst** wurde, was nicht dasselbe ist wie die **Verarbeitung** durch den Consumer. Wenn das Auslösen des Ereignisses eine Ausnahme auslöst, bleibt die Nachricht für den nächsten Durchlauf erhalten; ein Consumer, der das Ereignis empfängt und dann fehlschlägt, eine Zeitüberschreitung erleidet oder während der Verarbeitung neu gestartet wird, hat die einzige Kopie jedoch bereits verloren. Für Workloads, bei denen die Quellnachricht keinesfalls verloren gehen darf, lassen Sie diese Option deaktiviert und führen Sie die Aktion vom Consumer aus durch, sobald die Verarbeitung erfolgreich war: Jedes Ereignis enthält seine `uid`, und die Aktionen `set-flags` und `move-messages` nehmen diese entgegen"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Anhang-Dateimuster"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Ein optionales Dateinamenmuster (Glob) zum Abgleichen von Anhängen.\n\nWenn nicht gesetzt, wird jeder Anhang gemeldet; wenn gesetzt, werden nur Anhänge gemeldet, deren Dateiname übereinstimmt, sodass ein Postfach mit gemischten Inhalten auf die relevanten Dateien eingegrenzt werden kann (z. B.: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Groß-/Kleinschreibung des Musters ignorieren?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Dateinamenmuster unabhängig von Groß-/Kleinschreibung abgleichen; wird ignoriert, wenn `attachment_glob` nicht gesetzt ist"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Anhangdaten abrufen?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

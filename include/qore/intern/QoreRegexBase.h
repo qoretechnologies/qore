@@ -90,6 +90,38 @@ static inline bool qore_pcre2_invalid_utf_error(int rc) {
  */
 DLLLOCAL void qore_pcre2_raise_invalid_subject(int rc, pcre2_match_data* md, const char* op, ExceptionSink* xsink);
 
+//! The size of the remaining subject from which PCRE2's interpreter does not look for the code unit that a match needs
+/** PCRE2's interpreter fails a match at once if the last literal code unit that every match of the pattern contains
+    (its required code unit, @ref PCRE2_INFO_LASTCODEUNIT) is not in the subject after the start of the match, but it
+    looks for it only while the subject from the start of the match is shorter than REQ_CU_MAX * 1000 = 5,000,000 code
+    units for an unanchored pattern (pcre2_match.c); on a longer subject, it tries a match at every start offset, which
+    can take time quadratic in the size of the subject (qore#8508)
+*/
+constexpr PCRE2_SIZE qore_pcre2_req_cu_cliff = 5000000;
+
+//! The state of a sequence of matches of a pattern on a subject (a global match) for qore_pcre2_match()
+/** For a match that PCRE2's interpreter runs on a subject of @ref qore_pcre2_req_cu_cliff or more bytes after its
+    start offset, qore_pcre2_match() looks for the last occurrence of the pattern's required code unit itself: a match
+    must start before it, so there is no match if there is none, and otherwise the match stops there (with an offset
+    limit, if the pattern was compiled with @ref PCRE2_USE_OFFSET_LIMIT, see qore_pcre2_compile_options()), as PCRE2's
+    interpreter does on a shorter subject.  The occurrence is found once for a sequence of matches whose start offsets
+    do not decrease: each match of a global match would otherwise look for it again.
+
+    Only for one pattern and one subject, which must not change while it is used.
+*/
+struct QorePcre2SubjectScan {
+    //! the pattern, or nullptr if nothing has been looked for
+    const pcre2_code* code = nullptr;
+    //! the subject
+    PCRE2_SPTR8 subject = nullptr;
+    //! the size of the subject
+    PCRE2_SIZE length = 0;
+    //! the start offset from which the required code unit was looked for
+    PCRE2_SIZE from = 0;
+    //! the offset of the last occurrence of the required code unit at or after \a from, or PCRE2_UNSET if none
+    PCRE2_SIZE last = PCRE2_UNSET;
+};
+
 //! Executes a PCRE2 match with the calling thread's match context.
 /** The thread's match context carries a heap-allocated JIT stack, which both keeps the JIT's
     backtracking stack off the machine stack (PCRE2 otherwise uses a 32 KB machine-stack buffer)
@@ -102,17 +134,34 @@ DLLLOCAL void qore_pcre2_raise_invalid_subject(int rc, pcre2_match_data* md, con
     forced on under Valgrind with \c QORE_PCRE2_NO_JIT=0 (see qore_pcre2_jit_enabled()). This process setting is read
     once before the first regex operation and does not affect Qore's LLVM JIT.
 
+    A match that PCRE2's interpreter runs (QORE_PCRE2_NO_JIT=1, a pattern without JIT code, the retry above) with
+    @ref qore_pcre2_req_cu_cliff or more bytes of the subject after its start offset makes no attempt if the subject
+    has no code unit that a match needs after it, and, if the pattern was compiled with @ref PCRE2_USE_OFFSET_LIMIT
+    (see qore_pcre2_compile_options()), none after its last one, as PCRE2's interpreter does on a shorter subject
+    (qore#8508): see QorePcre2SubjectScan.  The time that one attempt takes still depends on the pattern.
+
     @param code the compiled pattern
     @param subject the subject string
     @param length the length of the subject string in bytes
     @param startoffset the byte offset in the subject where matching starts
     @param options match options (ex: @ref PCRE2_NO_UTF_CHECK)
     @param md the match data block
+    @param scan the state of a sequence of matches of \a code on \a subject (a global match), or nullptr for a single
+    match
 
     @return the pcre2_match() return code
  */
 DLLLOCAL int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length,
-        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md);
+        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan = nullptr);
+
+//! Returns the options that Qore adds to those of a pattern when it compiles it with pcre2_compile()
+/** @ref PCRE2_USE_OFFSET_LIMIT when PCRE2's interpreter runs the matches (QORE_PCRE2_NO_JIT=1, or a PCRE2 library
+    without the JIT), so that a match on a large subject can stop where no match can start any more (see
+    QorePcre2SubjectScan); with the JIT, the option would cost every match (about 5% of the instructions of short
+    matches), and the pattern does not take it.  It is not one of the options of the pattern
+    (QoreRegexBase::getOptions()) that AOT images keep.
+*/
+DLLLOCAL uint32_t qore_pcre2_compile_options();
 
 #ifdef DEBUG
 //! Returns the number of subject bytes that the matches of the current thread had PCRE2 check for valid UTF-8
@@ -216,12 +265,13 @@ public:
         Failures are ignored on purpose: PCRE2 falls back to the interpreter when a pattern has no
         JIT code attached, so an unsupported platform or pattern construct only costs performance.
 
-        The JIT is not merely an optimization here: PCRE2's interpreter switches off its
-        required-code-unit start-of-match optimization once the remaining subject reaches
-        REQ_CU_MAX * 1000 (5,000,000) code units for unanchored patterns (see the "HOWEVER" comment
-        in pcre2_match.c). Past that threshold an unanchored non-matching pattern is retried at
-        every offset, which is quadratic in the subject length and can wedge a thread for hours.
-        The JIT has no such cutoff.
+        PCRE2's interpreter switches off its required-code-unit start-of-match optimization once the
+        remaining subject reaches REQ_CU_MAX * 1000 (5,000,000) code units for unanchored patterns
+        (see the "HOWEVER" comment in pcre2_match.c); qore_pcre2_match() does that search itself for
+        the matches that the interpreter runs (see QorePcre2SubjectScan, qore#8508).  A pattern compiled
+        while the JIT is enabled does not take @ref PCRE2_USE_OFFSET_LIMIT, so when the interpreter
+        runs it (the JIT could not compile it, or the retry after the JIT stack limit), the search
+        only fails at once a match on a subject without the required code unit after the start offset.
      */
     DLLLOCAL void jitCompile();
 

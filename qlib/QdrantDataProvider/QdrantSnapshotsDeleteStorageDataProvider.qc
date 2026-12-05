@@ -128,7 +128,7 @@ public class QdrantSnapshotsDeleteStorageRequestDataType inherits DataProvider::
         const Fields = {
             "snapshot_name": {
                 "type": StringType,
-                "display_name": "Snapshot Name",
+                "display_name": "Snapshot name",
                 "short_desc": "Snapshot name to delete",
                 "desc": "The name of the full storage snapshot file to delete",
                 "example_value": "full-snapshot-1234567890.snapshot",

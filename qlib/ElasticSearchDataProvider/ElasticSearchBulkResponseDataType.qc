@@ -31,7 +31,7 @@ public class ElasticSearchBulkErrorDataType inherits DataProvider::HashDataType 
         const Fields = {
             "type": {
                 "type": StringType,
-                "display_name": "Error Type",
+                "display_name": "Error type",
                 "short_desc": "Type of error",
                 "desc": "The type of error that occurred",
                 "example_value": "mapper_parsing_exception",
@@ -66,7 +66,7 @@ public class ElasticSearchBulkErrorDataType inherits DataProvider::HashDataType 
             },
             "caused_by": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Caused By",
+                "display_name": "Caused by",
                 "short_desc": "Underlying cause",
                 "desc": "The underlying cause of the error, if any",
             },
@@ -86,21 +86,21 @@ public class ElasticSearchBulkItemShardsDataType inherits DataProvider::HashData
         const Fields = {
             "total": {
                 "type": IntType,
-                "display_name": "Total Shards",
+                "display_name": "Total shards",
                 "short_desc": "Total shards for operation",
                 "desc": "Total number of shards the operation was executed on",
                 "example_value": 2,
             },
             "successful": {
                 "type": IntType,
-                "display_name": "Successful Shards",
+                "display_name": "Successful shards",
                 "short_desc": "Shards that succeeded",
                 "desc": "Number of shards where the operation succeeded",
                 "example_value": 2,
             },
             "failed": {
                 "type": IntType,
-                "display_name": "Failed Shards",
+                "display_name": "Failed shards",
                 "short_desc": "Shards that failed",
                 "desc": "Number of shards where the operation failed",
                 "example_value": 0,
@@ -162,7 +162,7 @@ public class ElasticSearchBulkItemResponseDataType inherits DataProvider::HashDa
             },
             "_primary_term": {
                 "type": IntOrNothingType,
-                "display_name": "Primary Term",
+                "display_name": "Primary term",
                 "short_desc": "Operation primary term",
                 "desc": "The primary term for the operation",
                 "example_value": 1,
@@ -203,25 +203,25 @@ public class ElasticSearchBulkItemWrapperDataType inherits DataProvider::HashDat
         const Fields = {
             "index": {
                 "type": new ElasticSearchBulkItemResponseDataType(),
-                "display_name": "Index Response",
+                "display_name": "Index response",
                 "short_desc": "Index operation result",
                 "desc": "Response for an index operation",
             },
             "create": {
                 "type": new ElasticSearchBulkItemResponseDataType(),
-                "display_name": "Create Response",
+                "display_name": "Create response",
                 "short_desc": "Create operation result",
                 "desc": "Response for a create operation",
             },
             "update": {
                 "type": new ElasticSearchBulkItemResponseDataType(),
-                "display_name": "Update Response",
+                "display_name": "Update response",
                 "short_desc": "Update operation result",
                 "desc": "Response for an update operation",
             },
             "delete": {
                 "type": new ElasticSearchBulkItemResponseDataType(),
-                "display_name": "Delete Response",
+                "display_name": "Delete response",
                 "short_desc": "Delete operation result",
                 "desc": "Response for a delete operation",
             },
@@ -241,7 +241,7 @@ public class ElasticSearchBulkResponseDataType inherits DataProvider::HashDataTy
         const Fields = {
             "took": {
                 "type": IntType,
-                "display_name": "Time Taken",
+                "display_name": "Time taken",
                 "short_desc": "Processing time in ms",
                 "desc": "How long, in milliseconds, it took to process the bulk request",
                 "example_value": 30,

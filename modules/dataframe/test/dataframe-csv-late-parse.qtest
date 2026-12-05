@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvLateParseTest
+
+#! DataFrame::readCSV() widens a column's type on late mismatches after row 100 so no data is dropped (qore#8522)
+class DataFrameCsvLateParseTest inherits QUnit::Test {
+    public {
+        #! longer than the old 100-row sample window
+        const SampleSize = 100;
+    }
+
+    private {
+        #! the directory for the CSV files
+        TmpDir tmp("qore-dataframe-csv-late-parse-");
+        #! the number of the last file written
+        int n;
+    }
+
+    constructor() : QUnit::Test("DataFrame readCSV() of fields after row 100", "1.0") {
+        addTestCase("int64 column", \intTest());
+        addTestCase("float64 column", \floatTest());
+        addTestCase("date column", \dateTest());
+        addTestCase("duration column", \durationTest());
+        addTestCase("string column", \stringTest());
+        addTestCase("several columns", \multiColumnTest());
+        set_return_value(main());
+    }
+
+    #! writes the text to a new CSV file and returns its path
+    private string writeFile(string body) {
+        string path = join_paths(tmp.path, sprintf("f%d.csv", ++n));
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    #! returns a CSV file of one column \a d: \a sample_value in the first 100 rows, then the \a later fields
+    private string writeColumn(string sample_value, list<string> later) {
+        string body = "d\n";
+        for (int i = 0; i < SampleSize; ++i) {
+            body += sample_value + "\n";
+        }
+        foreach string field in (later) {
+            body += field + "\n";
+        }
+        return writeFile(body);
+    }
+
+    #! reads the column \a d of the file, checks its type, and returns the cells after row 100
+    private list<auto> readLater(string path, string type, int count) {
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq((type,), df.dtypes());
+        list<auto> l = df.getColumn("d");
+        assertEq(SampleSize + count, l.size());
+        return l[SampleSize..];
+    }
+
+    intTest() {
+        # valid int64 limits and null strings after row 100 stay int64
+        list<string> valid = ("7", "9223372036854775807", "-9223372036854775808", "NA", "0", "-42");
+        assertEq((7, 9223372036854775807, -9223372036854775807 - 1, NOTHING, 0, -42),
+            readLater(writeColumn("1", valid), "int64", valid.size()));
+
+        # float after row 100 widens int64 -> float64 when all ints are within +/-2^53
+        list<string> floats = (
+            "1.5",
+            "1e3",
+            "NA",
+            "-42",
+        );
+        list<auto> fl = readLater(writeColumn("1", floats), "float64", floats.size());
+        assertEq(1.5, fl[0]);
+        assertEq(1000.0, fl[1]);
+        assertEq(NOTHING, fl[2]);
+        assertEq(-42.0, fl[3]);
+
+        # int64-overflowing integers after row 100 widen int64 -> string instead of losing precision in float64
+        list<string> overflow_ints = (
+            "9223372036854775808",
+            "-9223372036854775809",
+            "99999999999999999999999",
+            "NA",
+            "-42",
+        );
+        assertEq(("9223372036854775808", "-9223372036854775809", "99999999999999999999999", NOTHING, "-42"),
+            readLater(writeColumn("1", overflow_ints), "string", overflow_ints.size()));
+
+        # non-numeric text after row 100 widens int64 -> string preserving all values
+        list<string> mixed = ("abc", "7", "9223372036854775808", "1.5", "2026-12-04T15:30:00Z", "NA", "0");
+        assertEq(("abc", "7", "9223372036854775808", "1.5", "2026-12-04T15:30:00Z", NOTHING, "0"),
+            readLater(writeColumn("1", mixed), "string", mixed.size()));
+    }
+
+    floatTest() {
+        # valid floats, integers, and subnormals after row 100 stay float64
+        list<string> valid = ("2.5", "3", "5e-324", "NA", "-0.25");
+        list<auto> vl = readLater(writeColumn("1.5", valid), "float64", valid.size());
+        assertEq((2.5, 3.0, 5e-324, NOTHING, -0.25), vl);
+        assertEq("float", vl[0].type());
+        assertEq("float", vl[1].type());
+
+        # non-float or out-of-range float after row 100 widens float64 -> string preserving all values
+        list<string> later = ("abc", "2.5", "1e999", "-1e999", "1.5x", "PT1S", "NA", "-0.25");
+        assertEq(("abc", "2.5", "1e999", "-1e999", "1.5x", "PT1S", NOTHING, "-0.25"),
+            readLater(writeColumn("1.5", later), "string", later.size()));
+    }
+
+    dateTest() {
+        # valid ISO-8601 timestamps after row 100 stay date
+        list<string> valid = ("2026-12-04T15:30:00Z", "NA", "1970-01-01T00:00:00.250000Z");
+        list<auto> vl = readLater(writeColumn("1970-01-01T00:00:00Z", valid), "date", valid.size());
+        assertEq((1796398200000000, NOTHING, 250000),
+            map $1.typeCode() == NT_DATE ? $1.getEpochMicroseconds() : $1, vl);
+
+        # non-timestamp after row 100 widens date -> string preserving all values
+        list<string> later = ("abc", "2026-12-04T15:30:00", "2026-12-04", "PT1S", "2026-02-30T00:00:00Z", "NA");
+        assertEq(("abc", "2026-12-04T15:30:00", "2026-12-04", "PT1S", "2026-02-30T00:00:00Z", NOTHING),
+            readLater(writeColumn("1970-01-01T00:00:00Z", later), "string", later.size()));
+    }
+
+    durationTest() {
+        # valid durations after row 100 stay duration
+        list<string> valid = ("PT90S", "NA", "-PT1.5S");
+        list<auto> vl = readLater(writeColumn("PT1S", valid), "date", valid.size());
+        assertEq((90000000, NOTHING, -1500000),
+            map $1.typeCode() == NT_DATE ? $1.durationMicroseconds() : $1, vl);
+        assertEq((True, True), map $1.relative(), vl, $1.typeCode() == NT_DATE);
+
+        # non-duration after row 100 widens duration -> string preserving all values
+        list<string> later = ("abc", "1970-01-01T00:00:00Z", "90", "PT1M", "NA");
+        assertEq(("abc", "1970-01-01T00:00:00Z", "90", "PT1M", NOTHING),
+            readLater(writeColumn("PT1S", later), "string", later.size()));
+    }
+
+    stringTest() {
+        # any text after row 100 is a string, and null strings stay null
+        list<string> later = ("1", "2.5", "2026-12-04T15:30:00Z", "abc", "NA");
+        list<auto> l = readLater(writeColumn("x", later), "string", later.size());
+        assertEq(("1", "2.5", "2026-12-04T15:30:00Z", "abc", NOTHING), l);
+    }
+
+    #! a late mismatch widens only its own column; unaffected columns keep their inferred type
+    multiColumnTest() {
+        string body = "i,f,d,t,s\n";
+        for (int i = 0; i < SampleSize; ++i) {
+            body += sprintf("%d,%d.5,1970-01-01T00:00:00Z,PT1S,s%d\n", i, i, i);
+        }
+        body += "x,1.25,2026-12-04T15:30:00Z,x,x\n";
+        body += "9223372036854775808,2.5,2026-12-05T00:00:00Z,PT2S,y\n";
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile(body));
+        assertEq(("string", "float64", "date", "string", "string"), df.dtypes());
+        assertEq(SampleSize + 2, df.numRows());
+        assertEq(("99", "x", "9223372036854775808"), df.getColumn("i")[(SampleSize - 1)..]);
+        assertEq((99.5, 1.25, 2.5), df.getColumn("f")[(SampleSize - 1)..]);
+        assertEq((1796398200000000, 1796428800000000),
+            map $1.getEpochMicroseconds(), df.getColumn("d")[SampleSize..]);
+        assertEq(("PT1S", "x", "PT2S"), df.getColumn("t")[(SampleSize - 1)..]);
+        assertEq(("x", "y"), df.getColumn("s")[SampleSize..]);
+    }
+}

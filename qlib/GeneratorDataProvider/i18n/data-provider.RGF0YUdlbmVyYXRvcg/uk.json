@@ -28,7 +28,7 @@
           "message": "Генерувати потік записів із можливістю налаштування кількості, типів полів і стратегії генерації даних для тестування конвеєрів даних"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Кількість записів"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Загальна кількість записів для генерації у вихідному потоці; має бути невід'ємним цілим числом; за замовчуванням 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Стратегія генерації"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Генерувати псевдовипадкові значення для кожного поля"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.display_name": {
-          "source": "Field Definitions",
+          "source": "Field definitions",
           "message": "Визначення полів"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Назва поля у згенерованому записі"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "Тип поля"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Значення дати/часу"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Включати значення Null"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Якщо `True` і стратегія `random`, приблизно 10%% значень полів буде встановлено в `NOTHING` (null); корисно для тестування обробки null у конвеєрах даних; за замовчуванням `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Випадкове початкове число (Seed)"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Генерувати потік записів шляхом повторення та модифікації шаблонного запису з необов'язковою рандомізацією для тестування конвеєрів даних"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.display_name": {
-          "source": "Template Record",
+          "source": "Template record",
           "message": "Шаблонний запис"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Хеш, що представляє один запис, структура та значення якого використовуватимуться як основа для всіх згенерованих записів; типи полів визначаються зі значень шаблону; кожен згенерований запис змінює значення шаблону на основі індексу запису або випадково"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.display_name": {
-          "source": "Record Count",
+          "source": "Record count",
           "message": "Кількість записів"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Загальна кількість записів для генерації за шаблоном; має бути невід'ємним цілим числом; за замовчуванням — 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
+          "source": "Generation strategy",
           "message": "Стратегія генерації"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Застосовувати випадкові варіації до значень шаблону"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
+          "source": "Include nulls",
           "message": "Включати значення Null"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Якщо `True` і стратегія `random`, приблизно 10%% значень полів буде встановлено в `NOTHING` (null); корисно для тестування обробки null у конвеєрах даних; за замовчуванням `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "Випадкове початкове число (Seed)"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.short_desc": {

@@ -998,8 +998,10 @@ int PollPipelinePriv::addCheckRegex(const char* source_key, const char* pattern,
     auto compile = [&] (uint32_t opts) -> std::shared_ptr<pcre2_code> {
         int errorcode;
         PCRE2_SIZE eo;
-        pcre2_code* code = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pattern_len, opts, &errorcode, &eo,
-            nullptr);
+        // the pattern has no JIT code: PCRE2's interpreter matches it, which the offset limit keeps linear on a large
+        // subject (see QorePcre2SubjectScan, qore#8508)
+        pcre2_code* code = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pattern_len,
+            opts | PCRE2_USE_OFFSET_LIMIT, &errorcode, &eo, nullptr);
         if (!code) {
             PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
             pcre2_get_error_message(errorcode, buffer, sizeof(buffer));

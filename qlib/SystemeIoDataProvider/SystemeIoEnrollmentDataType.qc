@@ -97,11 +97,11 @@ public class SystemeIoCreateEnrollmentRequestDataType inherits HashDataType {
                 "required": True,
                 "example_value": "full_access",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "full_access", "display_name": "Full Access"},
+                    <AllowedValueInfo>{"value": "full_access", "display_name": "Full access"},
                     <AllowedValueInfo>{"value": "partial_access",
-                        "display_name": "Partial Access"},
+                        "display_name": "Partial access"},
                     <AllowedValueInfo>{"value": "dripping_content",
-                        "display_name": "Dripping Content"},
+                        "display_name": "Dripping content"},
                 ),
             },
             "modules": {

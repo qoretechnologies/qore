@@ -171,7 +171,7 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                 "default_value": 1,
             },
             "output_compression": {
-                "display_name": "Output Compression",
+                "display_name": "Output compression",
                 "short_desc": "The compression level (0-100%) for the generated image(s)",
                 "desc": "The compression level (0-100%) for the generated image(s). This parameter is only supported "
                     "for `gpt-image-1` with the `webp` or `jpeg` output formats, and defaults to `100`",
@@ -202,7 +202,7 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                 ),
             },
             "quality": {
-                "display_name": "Image Quality",
+                "display_name": "Image quality",
                 "short_desc": "The quality of the generated image(s)",
                 "desc": "The quality of the generated image(s)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -240,7 +240,7 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                 ),
             },
             "size": {
-                "display_name": "Image Size",
+                "display_name": "Image size",
                 "short_desc": "The size of the generated image(s)",
                 "desc": "The size of the generated image(s)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -266,29 +266,29 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                         "desc": "1024x1024 pixels (all models)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "1536x1024 Landscape",
+                        "display_name": "1536x1024 landscape",
                         "value": "1536x1024",
                         "desc": "1536x1024 pixels landscape (`gpt-image-1` only)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "1024x1536 Portrait",
+                        "display_name": "1024x1536 portrait",
                         "value": "1024x1536",
                         "desc": "1024x1536 pixels portrait (`gpt-image-1` only)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "1792x1024 Landscape",
+                        "display_name": "1792x1024 landscape",
                         "value": "1792x1024",
                         "desc": "1792x1024 pixels landscape (`dall-e-3` only)",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "1024x1792 Portrait",
+                        "display_name": "1024x1792 portrait",
                         "value": "1024x1792",
                         "desc": "1024x1792 pixels portrait (`dall-e-3` only)",
                     },
                 ),
             },
             "style": {
-                "display_name": "Image Style",
+                "display_name": "Image style",
                 "short_desc": "The style of the generated image(s) for 'dall-e-3' only",
                 "desc": "The style of the generated image(s) for `dall-e-3` only",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -332,7 +332,7 @@ public class OpenAiImageDataType inherits HashDataType {
         #! fields
         const Fields = {
             "b64_json": {
-                "display_name": "Base64 Image Data",
+                "display_name": "Base64 image data",
                 "short_desc": "The base64-encoded image data",
                 "desc": "The base64-encoded JSON of the generated image. Default value for `gpt-image-1`, and only "
                     "present if `response_format` is set to `b64_json` for `dall-e-2` and `dall-e-3`",
@@ -340,7 +340,7 @@ public class OpenAiImageDataType inherits HashDataType {
                 "exclusive_with": ("url",),
             },
             "revised_prompt": {
-                "display_name": "Revised Prompt",
+                "display_name": "Revised prompt",
                 "short_desc": "The revised prompt used to generate the image ('dall-e-3' only)",
                 "desc": "The revised prompt used to generate the image (`dall-e-3` only)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -367,7 +367,7 @@ public class OpenAiCreateImageResponseType inherits HashDataType {
         #! fields
         const Fields = {
             "created": {
-                "display_name": "Created Timestamp",
+                "display_name": "Created timestamp",
                 "short_desc": "The date and time the image was created",
                 "desc": "The date and time the image was created",
                 "type": AbstractDataProviderTypeMap.epoch,

@@ -864,7 +864,7 @@
           "message": "Faktura do zwrotu"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.display_name": {
-          "source": "Refund Amount",
+          "source": "Refund amount",
           "message": "Kwota zwrotu"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Ilość w ofercie"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.display_name": {
-          "source": "Duration Type",
+          "source": "Duration type",
           "message": "Typ czasu trwania"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Pobierz szczegółowe informacje o określonym kredycie promocyjnym Chargebee."
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.display_name": {
-          "source": "Promotional Credit ID",
+          "source": "Promotional credit ID",
           "message": "ID kredytu promocyjnego"
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.short_desc": {

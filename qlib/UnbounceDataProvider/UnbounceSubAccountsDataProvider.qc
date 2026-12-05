@@ -53,7 +53,7 @@ public class UnbounceSubAccountsDataProvider inherits UnbounceDataProviderBase {
                 "ref_data": "accounts",
             },
             "sub_account_id": <DataProviderOptionInfo>{
-                "display_name": "Sub Account ID",
+                "display_name": "Sub account ID",
                 "short_desc": "Get a specific sub-account by ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by sub-account ID for single record lookup",

@@ -208,7 +208,7 @@ module SharePointDataProvider {
                         "depends_on": DriveItemCascade,
                     },
                     "search_query": {
-                        "display_name": "Search Query",
+                        "display_name": "Search query",
                         "short_desc": "Search query string",
                         "desc": "A search query string to filter items by name or content",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -461,14 +461,14 @@ module SharePointDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(SiteIdField)
                 + DataProviderActionCatalog::getActionOptionFromFields({
                     "include_system": {
-                        "display_name": "Include System Lists",
+                        "display_name": "Include system lists",
                         "short_desc": "Include SharePoint's own internal lists",
                         "desc": "Include the lists SharePoint maintains for its own bookkeeping",
                         "type": AbstractDataProviderTypeMap."*bool",
                         "default_value": False,
                     },
                     "include_document_libraries": {
-                        "display_name": "Include Document Libraries",
+                        "display_name": "Include document libraries",
                         "short_desc": "Include document libraries as well as record lists",
                         "desc": "Include lists whose template is `documentLibrary`",
                         "type": AbstractDataProviderTypeMap."*bool",
@@ -553,7 +553,7 @@ module SharePointDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(SiteIdField + ListIdField)
                 + DataProviderActionCatalog::getActionOptionFromFields({
                     "writable_only": {
-                        "display_name": "Writable Only",
+                        "display_name": "Writable only",
                         "short_desc": "Return only columns that can be written",
                         "desc": "Return only the columns that can be written; SharePoint maintains many "
                             "read-only columns that a create or update call would reject",

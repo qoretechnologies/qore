@@ -1,28 +1,93 @@
 # Function-local statics and thread-local objects of the files that test_teardown_statics.py scans that have no
 # destructor although the scan cannot tell (qore#8424).  Format: <path> | <declaration prefix> | <reason>
-lib/CallReferenceNode.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
-lib/QoreIRToLLVM.cpp | static const QoreValueLayout unknown | holds only 32-bit integers (JITRuntime.h)
-lib/QoreIRInterpreter.cpp | static thread_local QoreIROpcode tls_last_silent_fail_opcode | an enumeration
-lib/JITRuntime.cpp | thread_local InstanceOfTypeCacheEntry cache | holds pointers, an integer and a bool
-# thread-local objects with a destructor that code run at exit can still use: the thread that calls exit()
-# destroys them before the static objects (qore#8448); remove each entry when it is fixed
-lib/QoreIRInterpreter.cpp | static thread_local ClosureInlineCache closure_inline_cache | qore#8448
-lib/JITRuntime.cpp | static thread_local std::vector<CatchEntry> catch_stack | qore#8448
-lib/JITRuntime.cpp | thread_local std::unique_ptr<T[]> cache | qore#8448
-lib/JITRuntime.cpp | static thread_local NativeClosureLeafCache cache | qore#8448
-lib/JITRuntime.cpp | static thread_local std::vector<JITOnBlockExitHandler> jit_obe_handlers | qore#8448
-lib/QoreAOT.cpp | static thread_local std::vector<std::pair<std::string, std::string>> aot_file_prefix_maps | qore#8448
-lib/QoreAOT.cpp | thread_local std::string qore_last_error_storage | qore#8448
-lib/QoreAOTBinary.cpp | static thread_local std::string qore_aot_expr_serialization_error | qore#8448
-lib/QoreAOTBinary.cpp | thread_local std::string path | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_slot_resolve_error | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_expr_read_error | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_name | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_path | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_init_context_path | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local QoreAOTModuleInitError aot_module_init_error | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_init_expected_module | qore#8448
-lib/QoreAOTRuntime.cpp | static thread_local std::unordered_map<AOTPendingConstantInit* | qore#8448
-lib/QoreAOTRuntime.cpp | thread_local std::vector<QoreAOTPendingFastEntries> aot_pending_fast_entries | qore#8448
-lib/QoreTypeInfo.cpp | static thread_local QoreTypeOwnerReleaseQueue type_owner_release_queue | qore#8448
-lib/QoreTypeInfo.cpp | thread_local std::vector<const char*> bounds_in_check | qore#8448
+# Prefer static_assert(std::is_trivially_destructible_v<T>, ...) in the source, which the scan accepts and the compiler
+# checks (qore#8448), to an entry here.
+# the function-local statics of the rest of the library and the objects at namespace scope of the files above that
+# have no destructor (qore#8450); the object code of each has no call of __cxa_atexit
+lib/QoreJIT.cpp | static llvm::CodeGenOptLevel qore_jit_base_codegen_level | an enumeration
+lib/JITRuntime.cpp | static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] | names and addresses
+lib/JITRuntime.cpp | QoreValueLayout qore_rt_value_layout | holds only 32-bit integers (JITRuntime.h)
+lib/QoreIRExprRegistry.cpp | const QoreIRExprHandlerInfo QORE_IR_EXPR_REGISTRY | names and function pointers
+lib/QoreAOTBinary.cpp | static const BuiltinTypeEntry builtin_types[] | names and pointers
+lib/QoreAOTExprNodeRegistry.cpp | const QoreAOTExprNodeKindInfo AOT_EXPR_NODE_KIND_REGISTRY | names, integers, functions
+lib/QoreAOTExprRegistry.cpp | const QoreAOTExprKindInfo AOT_EXPR_KIND_REGISTRY | names, integers, functions
+lib/QoreAOTExprSlotRegistry.cpp | const QoreAOTExprSlotKindInfo AOT_EXPR_SLOT_KIND_REGISTRY | names, integers, functions
+lib/QoreAOTInstRegistry.cpp | const QoreIRInstGroupInfo AOT_INST_GROUP_REGISTRY[ | names, integers and function pointers
+include/qore/intern/qore_program_private.h | static const QoreParseOptions may_set | holds two 64-bit integers
+include/qore/intern/qore_program_private.h | static const QoreParseOptions may_disable | holds two 64-bit integers
+lib/ModuleManager.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
+lib/QC_CallContext.qpp | static const QoreParseOptions domains | holds two 64-bit integers
+lib/QC_HttpFastRoutes.qpp | static const std::pair<const char*, HttpFastOp> ops[] | names and an enumeration
+lib/QC_Program.qpp | static const std::pair<q_method_t, q_method_t> forwarding[] | function pointers
+lib/QoreLib.cpp | static locale_t classic | a pointer (a locale that is never freed)
+lib/QoreProgram.cpp | static const QoreParseOptions not_inherited | holds two 64-bit integers
+lib/QoreProgram.cpp | static const QoreModernOptionName names[] | pointers and integers
+lib/QoreProgram.cpp | static const QoreParseOptions modern_related | holds two 64-bit integers
+lib/QoreSandboxLimits.cpp | static LostBudgets lost | holds pointers; the budgets are never freed
+lib/QoreSocket.cpp | static const struct ares_socket_functions_ex funcs | a C structure of function pointers
+lib/charset.cpp | static const UnicodeForm forms[] | an enumeration
+lib/ql_debug.cpp | static pid_t parent_pid | an integer
+lib/ql_debug.cpp | static const Case cases[] | bools and names
+lib/ql_debug.cpp | static HookState state | holds a pointer and integers
+lib/ql_misc.qpp | static const std::pair<q_func_t, q_func_t> forwarding[] | function pointers
+lib/ql_object.qpp | static const std::pair<q_func_t, q_func_t> forwarding[] | function pointers
+lib/thread.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
+lib/thread.cpp | static const QoreParseOptions access_options | holds two 64-bit integers
+# the objects at namespace scope of the rest of the library (qore#8458) that have no destructor; the object code of
+# each has no call of __cxa_atexit
+lib/AbstractSmartLock.cpp | constinit qore_smart_lock_sites_mutex qore_smart_lock_sites_lock | a union that does not destroy its mutex
+lib/HttpFastRoutes.cpp | const HttpFastReason HttpFastReasons[] | codes and names
+lib/ModuleManager.cpp | static const qore_mod_api_compat_s qore_mod_api_list_l[] | integers
+lib/ModuleManager.cpp | ModuleManager MM | has no data members and no destructor
+lib/QoreAssignmentOperatorNode.cpp | static const QoreValue qore_no_operand | QoreValue has no destructor
+lib/QoreException.cpp | ExceptionStrings exception_strings | holds only pointers
+lib/QoreLib.cpp | const QoreProgramLocation loc_builtin | names and integers
+lib/QoreLib.cpp | QoreCommandLineLocation qoreCommandLineLocation | names and integers
+lib/QoreLib.cpp | const qore_option_s qore_option_list_l[] | names, integers and flags
+lib/QoreReflection.cpp | static const QoreParseOptions qore_restricting_domains | holds two 64-bit integers
+lib/QoreReflection.cpp | static const QoreParseOptions qore_positive_domains | holds two 64-bit integers
+lib/QoreSocket.cpp | QoreDbgHappyEyeballsCounters qore_dbg_he_counters | atomic integers
+lib/QoreTimeZoneManager.cpp | REG_TZI_FORMAT | the name of a type (Windows), not an object
+lib/QoreTypeSpecMatchRegistry.cpp | const QoreTypeSpecMatchHandlerInfo QORE_TYPE_SPEC_MATCH_REGISTRY | names, integers and functions
+lib/RSet.cpp | ScanAcctSlot scan_acct_slots | atomic integers
+lib/RSet.cpp | ScanSlot scan_slots | integers and atomic integers
+lib/RSet.cpp | RObjectHazardSlot hazard_slots | atomic integers
+lib/Variable.cpp | const QoreValue qore_store_no_lvalue | QoreValue has no destructor
+lib/charset.cpp | qore_untrusted_charset_labels[] | names
+lib/charset.cpp | const probe_char probe_chars[] | code points and names
+lib/charset.cpp | const multibyte_family multibyte_families[] | names, integers and functions
+lib/charset.cpp | named_multibyte_families[] | names, integers and functions
+lib/charset.cpp | const decode_only_family decode_only_families[] | names
+lib/charset.cpp | const probe_char multibyte_probe_chars[] | code points and names
+lib/ql_debug.cpp | static const DbgConditionalAccessVariant dbg_ca_ | a name and two flags
+lib/qore-main.cpp | qore_license_t qore_license | an enumeration
+lib/qore_date_private.cpp | const qore_date_unit_info qore_date_units[] | names
+lib/thread.cpp | static ThreadDataTls thread_data | has no data members
+lib/thread.cpp | alignas(16) static const QoreParseOptions qore_override_replace_options[2] | holds 64-bit integers
+lib/thread.cpp | static const ThreadData::LentProgramInfo qore_lent_program_failed_record | two pointers
+# the objects at namespace scope of the rest of the library that are destroyed at exit on purpose (qore#8458): exported
+# objects of the API, whose type modules see, objects whose destructors stop threads, and the fork handlers of these
+lib/DBI.cpp | DBIDriverList DBI | exported (DBI.h)
+lib/QoreLib.cpp | FeatureList qoreFeatureList | exported (QoreLib.h)
+lib/QoreType.cpp | QoreString NothingTypeString | exported (QoreType.h)
+lib/QoreType.cpp | QoreString NullTypeString | exported (QoreType.h)
+lib/QoreType.cpp | QoreString TrueString | exported (QoreType.h)
+lib/QoreType.cpp | QoreString FalseString | exported (QoreType.h)
+lib/QoreType.cpp | QoreString EmptyHashString | exported (QoreType.h)
+lib/QoreType.cpp | QoreString EmptyListString | exported (QoreType.h)
+lib/QoreType.cpp | QoreNothingNode Nothing | exported (QoreNothingNode.h)
+lib/QoreType.cpp | QoreNullNode Null | exported (QoreNullNode.h)
+lib/SystemEnvironment.cpp | SystemEnvironment SysEnv | exported (SystemEnvironment.h)
+lib/charset.cpp | QoreEncodingManager QEM | exported (QoreEncoding.h)
+lib/qore-main.cpp | const QoreStringMaker mpfrInfo | exported (Qore.h)
+lib/thread.cpp | QoreCounter thread_counter | exported (Qore.h)
+lib/thread.cpp | QoreCounter tp_thread_counter | exported (Qore.h)
+lib/thread.cpp | ThreadCleanupList tclist | exported (qore_thread.h)
+lib/thread.cpp | QoreThreadCountersForkHandler thread_counters_fork_handler | handles thread_counter and tp_thread_counter
+lib/QoreWatchdog.cpp | QoreWatchdog qore_watchdog | its destructor stops the watchdog thread
+lib/QoreWatchdog.cpp | QoreWatchdogForkHandler watchdog_fork_handler | handles qore_watchdog
+lib/thread.cpp | static QoreCondWaker cond_waker | its destructor stops its thread
+lib/thread.cpp | QoreCondWakerForkHandler cond_waker_fork_handler | handles cond_waker
+lib/thread.cpp | external_thread_reaper_destroyer | its destructor stops the reaper thread (qore#7239)
+lib/thread.cpp | QoreThreadReaperForkHandler thread_reaper_fork_handler | handles the reaper
+lib/thread.cpp | static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser | its destructor releases a thread that a test holds

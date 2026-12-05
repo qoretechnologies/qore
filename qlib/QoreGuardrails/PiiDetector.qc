@@ -204,7 +204,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
         return {
             "action": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
-                "display_name": "Action on Detection",
+                "display_name": "Action on detection",
                 "short_desc": "What to do when PII is detected in the text",
                 "desc": "Controls how the rule reacts when any configured PII "
                     "pattern matches.  **Redact** (default) replaces the "
@@ -249,7 +249,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
             },
             "types": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListOrNothingType),),
-                "display_name": "Enabled PII Types",
+                "display_name": "Enabled PII types",
                 "short_desc": "Which PII types to detect (default: all built-in types)",
                 "desc": "List of PII type names to enable for this rule.  When "
                     "empty, every built-in type is enabled: `email`, `phone`, "
@@ -275,7 +275,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
                     },
                     <AllowedValueInfo>{
                         "value": "ssn",
-                        "display_name": "US Social Security Numbers",
+                        "display_name": "US Social Security numbers",
                         "desc": "Nine-digit US SSNs in `xxx-xx-xxxx` format.",
                     },
                     <AllowedValueInfo>{
@@ -297,7 +297,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
                     },
                     <AllowedValueInfo>{
                         "value": "uk_nin",
-                        "display_name": "UK National Insurance Numbers",
+                        "display_name": "UK National Insurance numbers",
                         "desc": "UK NINO format with checksum letter.",
                     },
                 ),
@@ -306,7 +306,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
             },
             "custom_patterns": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListOrNothingType),),
-                "display_name": "Custom Patterns",
+                "display_name": "Custom patterns",
                 "short_desc": "Additional regex patterns to detect as PII",
                 "desc": "List of custom PII patterns to detect in addition to "
                     "(or instead of) the built-in types.  Each entry is a "

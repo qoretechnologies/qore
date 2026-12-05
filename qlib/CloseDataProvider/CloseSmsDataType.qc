@@ -56,13 +56,13 @@ public class CloseSmsDataType inherits HashDataType {
             },
             "local_phone": {
                 "type": PhoneOrNothingType,
-                "display_name": "Local Phone",
+                "display_name": "Local phone",
                 "short_desc": "Local phone number",
                 "desc": "The local phone number used for the SMS",
             },
             "remote_phone": {
                 "type": PhoneOrNothingType,
-                "display_name": "Remote Phone",
+                "display_name": "Remote phone",
                 "short_desc": "Remote phone number",
                 "desc": "The remote phone number for the SMS",
             },

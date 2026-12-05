@@ -640,7 +640,7 @@
           "message": "Wiki"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Nadradená stránka"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "ID obsahujúceho priestoru.\n\nToto momentálne **nepodporuje presunutie stránky do iného priestoru**."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Nadradená stránka"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Kurzor stránkovania: vezmite argument dotazu `cursor` z URL `_links.next` v predchádzajúcej odpovedi a odovzdajte ho sem.\n\nJe nepriehľadný a nesmie sa vytvárať manuálne."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
+          "source": "Blog posts",
           "message": "Blogové príspevky"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Získa príspevok na blogu. Rovnako ako pri stránke, telo a doplnky `include-*` sa vrátia iba na vyžiadanie."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogový príspevok"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Aktualizuje blogový príspevok.\n\nRovnako ako pri stránke ide o operáciu read-modify-write: `version.number` musí byť o jedno vyššia ako aktuálna verzia a `title`, `body` a `status` sa vyžadujú aj vtedy, keď sa nemenia."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogový príspevok"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Odstráni blogový príspevok. Podobne ako pri stránke sa presunie do koša, pokiaľ nie je nastavené `purge`."
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogový príspevok"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Kurzor stránkovania: vezmite argument dotazu `cursor` z URL `_links.next` v predchádzajúcej odpovedi a odovzdajte ho sem.\n\nJe nepriehľadný a nesmie sa vytvárať manuálne."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
+          "source": "IDs",
           "message": "ID"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {

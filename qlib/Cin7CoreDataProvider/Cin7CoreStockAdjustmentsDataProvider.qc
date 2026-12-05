@@ -77,7 +77,7 @@ public class Cin7CoreStockAdjustmentsDataProvider inherits Cin7CoreDataProviderB
                 "desc": "Filter by warehouse location",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return adjustments modified after this date/time",

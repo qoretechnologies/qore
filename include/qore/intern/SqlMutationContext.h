@@ -300,14 +300,18 @@ public:
 
         @param op_id the exact declared operation identity to abort on
         @param when the boundary; see @ref sql_mutation_debug_fault_codes
+        @param observer_statement true to abort a statement that a mutation observer callback issues in the thread
+        under the operation's declaration instead of the operation's own statement (issue #8358)
     */
-    DLLLOCAL void dbgArmFault(const char* op_id, int when);
+    DLLLOCAL void dbgArmFault(const char* op_id, int when, bool observer_statement = false);
 
     //! returns true if the arming matches \a op_id and \a when, consuming it
     /** The arming is one-shot, so a test can never see a second abort it did not ask for, and it is
         consumed only by the exact boundary it names: an operation passes several boundaries, so
         matching on the operation alone would let an earlier boundary swallow an arming meant for a
-        later one.
+        later one.  A statement that an observer callback issues in the calling thread runs under the
+        declaration of the operation but is not that operation: it takes only an arming made for an
+        observer's statement, and the operation's own statement takes only one that is not (issue #8358).
 
         @param op_id the declared operation identity at the boundary being passed
         @param when the boundary being passed; see @ref sql_mutation_debug_fault_codes
@@ -370,6 +374,8 @@ private:
     std::string dbg_fault_op_id;
     //! the armed boundary; see @ref sql_mutation_debug_fault_codes
     int dbg_fault_when = SQL_MUTATION_FAULT_NONE;
+    //! true if the armed fault applies to a statement of a mutation observer callback (issue #8358)
+    bool dbg_fault_observer = false;
     //! fast-path flag; only ever written with the lock held
     std::atomic<bool> dbg_fault_armed{false};
 #endif

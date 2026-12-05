@@ -28,7 +28,7 @@
           "message": "Le gestionnaire doit déplacer, renommer ou supprimer le fichier, sinon il sera de nouveau transmis lors de la prochaine interrogation. Déplacez-le hors du répertoire surveillé ou renommez-le pour que son nom ne corresponde plus au filtre."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "Masque d'interrogation"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "L'intervalle en secondes entre les sondages de fichiers"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Correspondance d'expression régulière"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Si `true`, alors `mask` est traité comme une expression régulière au lieu d'un motif glob"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Options d'expressions régulières"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Un champ de bits d'options d'expressions régulières (`1` = ignorer la casse, `2` = traiter la fin de ligne comme un caractère normal) ; ignoré si `regex` n'est pas `true`"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Âge minimum de sondage"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Un entier indiquant l'âge minimum du fichier en secondes avant qu'il ne soit sondé ; ceci est destiné à contourner les opérations de transfert de fichiers non atomiques.\n\nSi cette option est nécessaire, définissez-la sur une valeur supérieure au temps le plus long nécessaire pour transférer un fichier"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Trier par ordre décroissant"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

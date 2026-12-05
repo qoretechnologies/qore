@@ -136,7 +136,7 @@ public class QdrantSnapshotsDeleteCollectionRequestDataType inherits DataProvide
             },
             "snapshot_name": {
                 "type": StringType,
-                "display_name": "Snapshot Name",
+                "display_name": "Snapshot name",
                 "short_desc": "Snapshot name to delete",
                 "desc": "The name of the snapshot file to delete",
                 "example_value": "my_collection-1234567890-snapshot.snapshot",

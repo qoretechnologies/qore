@@ -70,7 +70,7 @@ public class MailgunSendEmailRequestDataType inherits HashDataType {
             "text": {
                 "metadata": {"message_role": "text"},
                 "type": StringOrNothingType,
-                "display_name": "Text Body",
+                "display_name": "Text body",
                 "short_desc": "Plain text body",
                 "desc": "Plain text version of the email body",
                 "example_value": "This is a test email.",
@@ -79,7 +79,7 @@ public class MailgunSendEmailRequestDataType inherits HashDataType {
             "html": {
                 "metadata": {"message_role": "text"},
                 "type": StringOrNothingType,
-                "display_name": "HTML Body",
+                "display_name": "HTML body",
                 "short_desc": "HTML body",
                 "desc": "HTML version of the email body",
                 "example_value": "<html><body><h1>Hello!</h1></body></html>",
@@ -93,19 +93,19 @@ public class MailgunSendEmailRequestDataType inherits HashDataType {
             },
             "o:tracking": {
                 "type": BoolOrNothingType,
-                "display_name": "Enable Tracking",
+                "display_name": "Enable tracking",
                 "short_desc": "Enable click/open tracking",
                 "desc": "Enable tracking for this message",
             },
             "o:tracking-clicks": {
                 "type": BoolOrNothingType,
-                "display_name": "Track Clicks",
+                "display_name": "Track clicks",
                 "short_desc": "Track link clicks",
                 "desc": "Enable click tracking for this message",
             },
             "o:tracking-opens": {
                 "type": BoolOrNothingType,
-                "display_name": "Track Opens",
+                "display_name": "Track opens",
                 "short_desc": "Track email opens",
                 "desc": "Enable open tracking for this message",
             },
@@ -159,7 +159,7 @@ public class MailgunValidateEmailRequestDataType inherits HashDataType {
         const Fields = {
             "address": {
                 "type": StringType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Email address to validate",
                 "desc": "The email address to validate",
                 "example_value": "test@example.com",
@@ -187,13 +187,13 @@ public class MailgunValidateEmailResponseDataType inherits HashDataType {
             },
             "is_disposable_address": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Disposable",
+                "display_name": "Is disposable",
                 "short_desc": "Whether address is disposable",
                 "desc": "Whether the email is from a known disposable email provider",
             },
             "is_role_address": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Role Address",
+                "display_name": "Is role address",
                 "short_desc": "Whether address is a role",
                 "desc": "Whether the email is a role-based address (e.g., info@, support@)",
             },

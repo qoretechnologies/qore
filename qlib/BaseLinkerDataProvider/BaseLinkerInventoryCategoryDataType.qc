@@ -19,7 +19,7 @@ public class BaseLinkerInventoryCategoryDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "parent_id": {
-                "display_name": "Parent Category ID",
+                "display_name": "Parent category ID",
                 "short_desc": "Parent category identifier (0 = top-level)",
                 "type": SoftIntOrNothingType,
                 "desc": "Identifier of the parent category. `0` indicates a top-level "

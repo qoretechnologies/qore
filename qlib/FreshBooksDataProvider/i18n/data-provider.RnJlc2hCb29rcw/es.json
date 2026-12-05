@@ -444,7 +444,7 @@
           "message": "Ciudad"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
+          "source": "Province/state",
           "message": "Provincia/Estado"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Ciudad"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.display_name": {
-          "source": "Province/State",
+          "source": "Province/state",
           "message": "Provincia/Estado"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWNsaWVudA.option.cF9wcm92aW5jZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Términos y condiciones"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Número de orden de compra"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Términos y condiciones"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Número de orden de compra"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWVzdGltYXRl.option.cG9fbnVtYmVy.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "El ID de cuenta de FreshBooks para los endpoints de la API de contabilidad"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
+          "source": "Staff member",
           "message": "Miembro del personal"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Nombre del impuesto"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
+          "source": "Tax percent",
           "message": "Porcentaje de impuesto"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "El gasto a actualizar"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.display_name": {
-          "source": "Staff Member",
+          "source": "Staff member",
           "message": "Miembro del personal"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.c3RhZmZpZA.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Nombre del impuesto"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.display_name": {
-          "source": "Tax Percent",
+          "source": "Tax percent",
           "message": "Porcentaje de impuesto"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWV4cGVuc2U.option.dGF4UGVyY2VudDE.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Fecha de la factura en formato YYYY-MM-DD"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
+          "source": "Due in days",
           "message": "Vencimiento en días"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Términos y condiciones"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Número de orden de compra"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Fecha de la factura en formato YYYY-MM-DD"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.display_name": {
-          "source": "Due in Days",
+          "source": "Due in days",
           "message": "Vencimiento en días"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.ZHVlX29mZnNldF9kYXlz.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Código de divisa"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "Número de orden de compra"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWludm9pY2U.option.cG9fbnVtYmVy.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Unidad de mantenimiento de existencias"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Costo unitario"
         },
         "app.RnJlc2hCb29rcw.action.Y3JlYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Unidad de mantenimiento de existencias"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Costo unitario"
         },
         "app.RnJlc2hCb29rcw.action.dXBkYXRlLWl0ZW0.option.dW5pdF9jb3N0.short_desc": {

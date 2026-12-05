@@ -235,7 +235,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "q": {
-                "display_name": "Search Criteria",
+                "display_name": "Search criteria",
                 "type": StringType,
                 "short_desc": "The gmail search criteria for retrieving the messages",
                 "desc": "The gmail search criteria for retrieving the messages; ex: `in:inbox to:me@gmail.com "
@@ -245,7 +245,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "maxResults": {
-                "display_name": "Max Results",
+                "display_name": "Max results",
                 "type": IntOrNothingType,
                 "short_desc": "The maximum number of results to return",
                 "desc": "The maximum number of results to return; each message returned costs one additional "
@@ -254,7 +254,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "includeSpamTrash": {
-                "display_name": "Include Spam and Trash?",
+                "display_name": "Include spam and trash?",
                 "type": BoolOrNothingType,
                 "short_desc": "Include the spam and trash folders in the search?",
                 "desc": "Include the spam and trash folders in the search?",
@@ -277,7 +277,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
                 "example_value": "07142542234962330268",
             },
             "format": {
-                "display_name": "Message Format",
+                "display_name": "Message format",
                 "type": StringType,
                 "short_desc": "How much of each matching message to retrieve",
                 "desc": "How much of each matching message to retrieve",
@@ -285,7 +285,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
                 "allowed_values": GmailListWithMetadataFormatList,
             },
             "metadata_headers": {
-                "display_name": "Metadata Headers",
+                "display_name": "Metadata headers",
                 "type": new SoftListDataType(StringType, True),
                 "short_desc": "The message headers to retrieve for each matching message",
                 "desc": "The message headers to retrieve for each matching message; ignored unless `format` is "
@@ -329,7 +329,7 @@ public class GmailListWithMetadataResponseDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "nextPageToken",
-            "display_name": "Next Page Token",
+            "display_name": "Next page token",
             "short_desc": "Token to retrieve the next page of results in the list",
             "desc": "Token to retrieve the next page of results in the list; pass it as `pageToken` to retrieve "
                 "the next page",
@@ -337,7 +337,7 @@ public class GmailListWithMetadataResponseDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "resultSizeEstimate",
-            "display_name": "Result Size Estimate",
+            "display_name": "Result size estimate",
             "short_desc": "Estimated total number of results",
             "desc": "Estimated total number of results",
             "type": AbstractDataProviderTypeMap."*int",

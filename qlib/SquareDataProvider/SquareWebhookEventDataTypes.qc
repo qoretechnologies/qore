@@ -62,7 +62,7 @@ public class SquareWebhookEventDataType inherits HashDataType {
             },
             "data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Event Data",
+                "display_name": "Event data",
                 "short_desc": "The event payload data",
                 "desc": "The event data containing the type, id, and object of the affected resource",
             },

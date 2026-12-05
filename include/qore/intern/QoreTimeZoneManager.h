@@ -305,8 +305,8 @@ public:
         return zone ? zone->getRegionName() : STATIC_UTC;
     }
 
-    static std::string localtime_path_prefix;
-    static std::string localtime_location;
+    static std::string& localtime_path_prefix;
+    static std::string& localtime_location;
 };
 
 // offsets are normally in the range of -12 to +14 UTC
@@ -981,6 +981,6 @@ public:
     DLLLOCAL static int checkRegion(const QoreString& region, bool is_path, ExceptionSink* xsink);
 };
 
-DLLLOCAL extern QoreTimeZoneManager QTZM;
+DLLLOCAL extern QoreTimeZoneManager& QTZM;
 
 #endif

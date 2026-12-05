@@ -14,7 +14,7 @@ public class BaseLinkerDeliveryAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_company": {
-                "display_name": "Delivery Company",
+                "display_name": "Delivery company",
                 "short_desc": "Recipient company name",
                 "type": SoftStringOrNothingType,
             },
@@ -24,17 +24,17 @@ public class BaseLinkerDeliveryAddressDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_city": {
-                "display_name": "Delivery City",
+                "display_name": "Delivery city",
                 "short_desc": "City",
                 "type": SoftStringOrNothingType,
             },
             "delivery_state": {
-                "display_name": "Delivery State/Province",
+                "display_name": "Delivery state/province",
                 "short_desc": "State or province",
                 "type": SoftStringOrNothingType,
             },
             "delivery_postcode": {
-                "display_name": "Delivery Postcode",
+                "display_name": "Delivery postcode",
                 "short_desc": "Postal code",
                 "type": SoftStringOrNothingType,
             },

@@ -1710,7 +1710,7 @@ qore_check_funcs(
     access alarm atoll bzero chown clock_gettime doprnt epoll_pwait2 exp2 floor fork fsync getaddrinfo getegid geteuid
     getgid getgrgid_r getgrnam_r getgroups gethostbyaddr gethostbyname gethostname getifaddrs getnameinfo getppid
     getpwnam_r getpwuid_r getrlimit getsockopt gettimeofday getuid glob gmtime_r inet_ntop inet_pton isblank kill lchown
-    localtime_r link_ntoa lstat memmem memmove memset mkfifo mkfifo nanosleep poll ppoll posix_spawn
+    localtime_r link_ntoa lstat memmem memmove memrchr memset mkfifo mkfifo nanosleep poll ppoll posix_spawn
     pthread_attr_getstack pthread_attr_getstacksize pthread_getcpuclockid
     pthread_get_name_np pthread_get_stacksize_np pthread_getname_np putenv random
     readlink realloc realpath regcomp round select setegid setegid setenv
@@ -2014,6 +2014,7 @@ set(LIBQORE_CPP_SRC
     lib/ReferenceHelper.cpp
     lib/QoreTypeInfo.cpp
     lib/QoreTypeTombstone.cpp
+    lib/QorePendingClass.cpp
     lib/QoreTypeSpecMatchRegistry.cpp
     lib/QoreIRExprRegistry.cpp
     lib/JITRuntime.cpp
@@ -2387,6 +2388,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeInfo.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeTombstone.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QorePendingClass.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchRegistry.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRExprRegistry.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreDeleteOperatorNode.cpp\"
@@ -4960,13 +4962,13 @@ add_custom_target(install-qore-bootstrap
 
 add_custom_target(qore-qlib-aot)
 if (QORE_BUILD_AOT_MODULES)
-    get_property(_qore_user_modules GLOBAL PROPERTY QORE_USER_MODULE_TARGETS)
-    get_property(_qore_external_user_modules GLOBAL PROPERTY QORE_EXTERNAL_USER_MODULE_TARGETS)
-    foreach(_qore_qlib_aot_module ${_qore_user_modules} ${_qore_external_user_modules})
-        if (TARGET ${_qore_qlib_aot_module}-qmod)
-            add_dependencies(qore-qlib-aot ${_qore_qlib_aot_module}-qmod)
-        endif()
-    endforeach()
+    # every target that builds a file that the component installs: each module's .qmod and its optional-module
+    # variants, as QORE_USER_MODULE_AOT_RULES() registers them (qore#8499); read here, so this must follow every
+    # qore_user_module() and qore_external_user_module() call
+    get_property(_qore_qlib_aot_targets GLOBAL PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS)
+    if (_qore_qlib_aot_targets)
+        add_dependencies(qore-qlib-aot ${_qore_qlib_aot_targets})
+    endif()
 endif()
 add_custom_target(install-qore-qlib-aot
     COMMAND ${CMAKE_COMMAND}

@@ -40,7 +40,7 @@
           "message": "Поштова скринька для пошуку; вибирається перед запуском пошуку"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Критерії пошуку"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Необов'язкове кодування для критеріїв пошуку; потрібне лише тоді, коли критерії містять символи за межами ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "Лише для читання?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "UID повідомлення для отримання, повернутий пошуком"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Позначити як переглянуте?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "UID повідомлення, що містить частину"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Частина MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Базова назва; зазвичай залишається порожньою"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "Лише підписані?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Перемістити або скопіювати повідомлення до іншої поштової скриньки.\n\nПереміщення обробленої пошти до архівної поштової скриньки зберігає робочу скриньку невеликою та дає чітко зрозуміти, що вже було оброблено. Сервери без підтримки `MOVE` обробляються еквівалентною послідовністю копіювання та видалення"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Вихідна поштова скринька"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "UID повідомлень, які потрібно перемістити"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Цільова поштова скринька"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Поштова скринька, до якої потрібно перемістити повідомлення; вона вже повинна існувати"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "Лише копіювати?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Поштова скринька для відстеження нових повідомлень"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Критерії пошуку"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Інтервал перевірки нових повідомлень у секундах.\n\nНа серверах із підтримкою `IDLE` це лише обмежує час очікування з'єднання перед наступною перевіркою; про нову пошту все одно повідомляється одразу, щойно сервер її надсилає"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Позначити як переглянуте?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Встановити прапорець `\\Seen` для кожного повідомлення, про яке надійшло сповіщення.\n\nКорисно з критерієм `UNSEEN`, щоб повідомлення більше не розглядалося після того, як його було оброблено"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Видаляти повідомлення?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Поштова скринька для відстеження нових повідомлень"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Критерії пошуку"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Інтервал перевірки нових повідомлень у секундах.\n\nНа серверах із підтримкою `IDLE` це лише обмежує час очікування з'єднання перед наступною перевіркою; про нову пошту все одно повідомляється одразу, щойно сервер її надсилає"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "Позначити як переглянуте?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Встановити прапорець `\\Seen` для кожного повідомлення, про яке надійшло сповіщення.\n\nКорисно з критерієм `UNSEEN`, щоб повідомлення більше не розглядалося після того, як його було оброблено"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "Видаляти повідомлення?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Позначити кожне оброблене повідомлення прапорцем `\\Deleted` та остаточно видалити його після створення події.\n\n**Це назавжди видаляє пошту з сервера**; надайте перевагу `mark_seen` або переміщенню до іншої поштової скриньки, якщо тільки ця скринька не є чергою, призначеною для повного спустошення.\n\nПовідомлення видаляється остаточно одразу після **створення** його події, що не є тотожним його **обробці** споживачем. Якщо під час створення події виникає виняток, повідомлення залишається на місці для наступної перевірки, але споживач, який отримує подію, а потім зазнає збою, перевищує час очікування чи перезапускається посеред обробки, вже втратить єдину копію. Для процесів, де неприпустима втрата вихідного повідомлення, залиште цей параметр вимкненим і виконуйте дії зі сторони споживача після успішної обробки: кожна подія містить свій `uid`, який приймається діями `set-flags` та `move-messages`"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Шаблон файлів вкладень"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Необов'язковий шаблон імені файлу (glob) для зіставлення вкладень.\n\nЯкщо не встановлено, повідомляється про кожне вкладення; якщо встановлено, повідомляється лише про вкладення, ім'я файлу яких відповідає шаблону, що дає змогу звузити змішаний вміст скриньки лише до потрібних файлів (наприклад: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "Ігнорувати регістр у шаблоні?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Зіставляти шаблон імені файлу без урахування регістру; ігнорується, якщо `attachment_glob` не встановлено"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "Отримувати дані вкладення?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

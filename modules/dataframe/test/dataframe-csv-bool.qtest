@@ -1,0 +1,244 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvBoolTest
+
+#! DataFrame::readCSV() reads the texts \c true and \c false that DataFrame::writeCSV() writes for a boolean as a bool
+#! column (qore#8506)
+class DataFrameCsvBoolTest inherits QUnit::Test {
+    public {
+        #! the number of rows that readCSV() infers the type of a column from
+        const SampleSize = 100;
+    }
+
+    private {
+        #! the directory for the CSV files
+        TmpDir tmp("qore-dataframe-csv-bool-");
+        #! the number of the last file written
+        int n;
+    }
+
+    constructor() : QUnit::Test("DataFrame readCSV() of boolean columns", "1.0") {
+        addTestCase("round trip of writeCSV()", \roundTripTest());
+        addTestCase("inference", \inferenceTest());
+        addTestCase("columns that are not boolean", \notBoolTest());
+        addTestCase("null cells", \nullTest());
+        addTestCase("fields after row 100", \lateTest());
+        addTestCase("several columns", \multiColumnTest());
+        addTestCase("options", \optionsTest());
+        set_return_value(main());
+    }
+
+    #! writes the text to a new CSV file and returns its path
+    private string writeFile(string body) {
+        string path = join_paths(tmp.path, sprintf("f%d.csv", ++n));
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    #! reads a CSV file of one column \a d with the fields and returns the data frame
+    private DataFrame::DataFrame readColumn(list<string> fields) {
+        return DataFrame::DataFrame::readCSV(writeFile("d\n" + fields.join("\n") + "\n"));
+    }
+
+    #! returns the type of the only column that readCSV() infers for the fields
+    private string typeOf(list<string> fields) {
+        return readColumn(fields).dtypes()[0];
+    }
+
+    roundTripTest() {
+        DataFrame::DataFrame df({"b": (True, False, True, True, False)});
+        assertEq(("bool",), df.dtypes());
+        string path = join_paths(tmp.path, "round.csv");
+        df.writeCSV(path);
+        assertEq("b\ntrue\nfalse\ntrue\ntrue\nfalse\n", ReadOnlyFile::readTextFile(path));
+        DataFrame::DataFrame back = DataFrame::DataFrame::readCSV(path);
+        assertEq(("bool",), back.dtypes());
+        assertEq((True, False, True, True, False), back.getColumn("b"));
+        # the data frame written again gives the same file
+        string path2 = join_paths(tmp.path, "round2.csv");
+        back.writeCSV(path2);
+        assertEq(ReadOnlyFile::readTextFile(path), ReadOnlyFile::readTextFile(path2));
+
+        # a boolean with a null
+        DataFrame::DataFrame dn({"b": (True, NOTHING, False)});
+        string path3 = join_paths(tmp.path, "round3.csv");
+        dn.writeCSV(path3);
+        DataFrame::DataFrame bn = DataFrame::DataFrame::readCSV(path3);
+        assertEq(("bool",), bn.dtypes());
+        assertEq((True, NOTHING, False), bn.getColumn("b"));
+
+        # a column that holds any value with only booleans
+        DataFrame::DataFrame da({"a": (True, False)});
+        string path4 = join_paths(tmp.path, "round4.csv");
+        da.writeCSV(path4);
+        assertEq(("bool",), DataFrame::DataFrame::readCSV(path4).dtypes());
+    }
+
+    inferenceTest() {
+        assertEq("bool", typeOf(("true", "false")));
+        assertEq("bool", typeOf(("true",)));
+        assertEq("bool", typeOf(("false",)));
+        assertEq("bool", typeOf(("false", "false", "false")));
+        # a null string and an empty cell are left out
+        assertEq("bool", typeOf(("true", "NA", "false", "null", '""')));
+        assertEq((True, NOTHING, False, NOTHING), readColumn(("true", "NA", "false", '""')).getColumn("d"));
+        # 100 rows (the old sample window)
+        list<string> l;
+        for (int i = 0; i < SampleSize; ++i) {
+            l += (i % 2) ? "true" : "false";
+        }
+        DataFrame::DataFrame df = readColumn(l);
+        assertEq(("bool",), df.dtypes());
+        assertEq(SampleSize, df.getColumn("d").size());
+        assertEq(False, df.getColumn("d")[0]);
+        assertEq(True, df.getColumn("d")[1]);
+    }
+
+    notBoolTest() {
+        # only the texts that writeCSV() writes: any other case or spelling is text
+        assertEq("string", typeOf(("True", "False")));
+        assertEq("string", typeOf(("TRUE", "FALSE")));
+        assertEq("string", typeOf(("true", "True")));
+        assertEq("string", typeOf(("yes", "no")));
+        assertEq("string", typeOf(("t", "f")));
+        assertEq("string", typeOf((" true", "false")));
+        assertEq("string", typeOf(("true ", "false")));
+        # one field of another text keeps the whole column a string column
+        assertEq("string", typeOf(("true", "false", "maybe")));
+        assertEq("string", typeOf(("true", "false", "abc")));
+        # integers are integers (0 and 1 are not booleans), booleans with a number are text
+        assertEq("int64", typeOf(("0", "1")));
+        assertEq("string", typeOf(("true", "1")));
+        assertEq("string", typeOf(("false", "0")));
+        assertEq("string", typeOf(("true", "1.5")));
+        assertEq("string", typeOf(("true", "2026-12-04T15:30:00Z")));
+        assertEq("string", typeOf(("false", "PT90S")));
+        # the text of the fields is kept
+        assertEq(("True", "False"), readColumn(("True", "False")).getColumn("d"));
+        assertEq(("true", "1"), readColumn(("true", "1")).getColumn("d"));
+        # a column of nulls is a float column, as before
+        assertEq("float64", typeOf(("NA", '""')));
+    }
+
+    nullTest() {
+        # null cells and their null mask
+        DataFrame::DataFrame df = readColumn(('""', "true", "NA", "false"));
+        assertEq(("bool",), df.dtypes());
+        assertEq((NOTHING, True, NOTHING, False), df.getColumn("d"));
+        # the null string option
+        hash<DataFrame::CsvOptions> options = <DataFrame::CsvOptions>{"null_string": "-"};
+        DataFrame::DataFrame dn = DataFrame::DataFrame::readCSV(writeFile("d\ntrue\n-\nfalse\n"), options);
+        assertEq(("bool",), dn.dtypes());
+        assertEq((True, NOTHING, False), dn.getColumn("d"));
+    }
+
+    lateTest() {
+        # a field after row 100 that is not true or false widens the column to string without dropping data (qore#8522)
+        list<string> body;
+        for (int i = 0; i < SampleSize; ++i) {
+            body += "true";
+        }
+        list<string> later = (
+            "abc",
+            "false",
+            "True",
+            "1",
+            "0",
+            "yes",
+            "TRUE",
+            " true",
+            "NA",
+            "true",
+        );
+        DataFrame::DataFrame df = readColumn(body + later);
+        assertEq(("string",), df.dtypes());
+        list<auto> l = df.getColumn("d");
+        assertEq(SampleSize + later.size(), l.size());
+        assertEq(("abc", "false", "True", "1", "0", "yes", "TRUE", " true", NOTHING, "true"),
+            l[SampleSize..]);
+        # earlier rows keep their original text
+        assertEq("true", l[0]);
+        assertEq("true", l[SampleSize - 1]);
+        # a column with only true/false/null after row 100 stays bool
+        DataFrame::DataFrame db = readColumn(body + ("false", "NA", "true"));
+        assertEq(("bool",), db.dtypes());
+        assertEq((False, NOTHING, True), db.getColumn("d")[SampleSize..]);
+    }
+
+    multiColumnTest() {
+        string path = writeFile("flag,n,s,f\ntrue,1,a,1.5\nfalse,2,b,2.5\ntrue,3,c,NA\n");
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("bool", "int64", "string", "float64"), df.dtypes());
+        assertEq((True, False, True), df.getColumn("flag"));
+        assertEq((1, 2, 3), df.getColumn("n"));
+        # a column with a late non-boolean field widens to string while sibling columns keep their inferred type
+        list<string> rows = ("a,b",);
+        for (int i = 0; i < SampleSize; ++i) {
+            rows += "true,1";
+        }
+        rows += "maybe,2";
+        DataFrame::DataFrame dm = DataFrame::DataFrame::readCSV(writeFile(rows.join("\n") + "\n"));
+        assertEq(("string", "int64"), dm.dtypes());
+        assertEq(("maybe", "true"), (dm.getColumn("a")[SampleSize], dm.getColumn("a")[0]));
+        assertEq(2, dm.getColumn("b")[SampleSize]);
+    }
+
+    optionsTest() {
+        # a quoted field is the text of the field: "true" in quotes is a boolean, as the quotes are not part of it
+        DataFrame::DataFrame dq = DataFrame::DataFrame::readCSV(writeFile("d\n\"true\"\n\"false\"\ntrue\n"));
+        assertEq(("bool",), dq.dtypes());
+        assertEq((True, False, True), dq.getColumn("d"));
+        # a quoted text with other characters is not
+        assertEq("string", typeOf(('"true,"', "false")));
+
+        # no header: the first row is data, and the columns are named by the reader
+        hash<DataFrame::CsvOptions> nh = <DataFrame::CsvOptions>{"header": False};
+        DataFrame::DataFrame dh = DataFrame::DataFrame::readCSV(writeFile("true\nfalse\ntrue\n"), nh);
+        assertEq(("bool",), dh.dtypes());
+        assertEq(3, dh.getColumn(dh.columnNames()[0]).size());
+        assertEq((True, False, True), dh.getColumn(dh.columnNames()[0]));
+        # with a header, the same file reads its first row as the name
+        DataFrame::DataFrame dw = DataFrame::DataFrame::readCSV(writeFile("true\nfalse\ntrue\n"));
+        assertEq(("true",), dw.columnNames());
+        assertEq((False, True), dw.getColumn("true"));
+
+        # a separator other than the comma, with a bool column next to others
+        hash<DataFrame::CsvOptions> tab = <DataFrame::CsvOptions>{"separator": "\t"};
+        DataFrame::DataFrame dt = DataFrame::DataFrame::readCSV(writeFile("b\tn\ts\ntrue\t1\ta,b\nfalse\t2\tc\n"), tab);
+        assertEq(("bool", "int64", "string"), dt.dtypes());
+        assertEq((True, False), dt.getColumn("b"));
+        assertEq(("a,b", "c"), dt.getColumn("s"));
+        hash<DataFrame::CsvOptions> semi = <DataFrame::CsvOptions>{"separator": ";"};
+        DataFrame::DataFrame ds = DataFrame::DataFrame::readCSV(writeFile("b;n\ntrue;1\nfalse;2\n"), semi);
+        assertEq(("bool", "int64"), ds.dtypes());
+        assertEq((True, False), ds.getColumn("b"));
+
+        # null_string "true": those fields are null, and the rest of the column decides its type
+        hash<DataFrame::CsvOptions> nt = <DataFrame::CsvOptions>{"null_string": "true"};
+        DataFrame::DataFrame dn = DataFrame::DataFrame::readCSV(writeFile("d\ntrue\nfalse\ntrue\nfalse\n"), nt);
+        assertEq(("bool",), dn.dtypes());
+        assertEq((NOTHING, False, NOTHING, False), dn.getColumn("d"));
+        # a column of the null string alone has no values, and is a float column of nulls
+        DataFrame::DataFrame da = DataFrame::DataFrame::readCSV(writeFile("d\ntrue\ntrue\n"), nt);
+        assertEq(("float64",), da.dtypes());
+        # null_string "false" with the texts true and a field after the sample
+        hash<DataFrame::CsvOptions> nf = <DataFrame::CsvOptions>{"null_string": "false"};
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(writeFile("d\ntrue\nfalse\ntrue\n"), nf);
+        assertEq(("bool",), df.dtypes());
+        assertEq((True, NOTHING, True), df.getColumn("d"));
+    }
+}

@@ -50,7 +50,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "required": True,
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "SGLang API Key",
+                "display_name": "SGLang API key",
                 "short_desc": "Optional API key for SGLang servers with authentication enabled",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "API key for SGLang deployments that enable authentication; sent as the "
@@ -84,7 +84,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
                     "object is created for a call",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "OpenAI-Compatible API Version",
+                "display_name": "OpenAI-compatible API version",
                 "short_desc": "OpenAI-compatible API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OpenAI-compatible API version segment used for `/v1/*` routing.",

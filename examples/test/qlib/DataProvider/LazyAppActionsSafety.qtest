@@ -158,6 +158,11 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
             \governedNowTest());
         addTestCase("sandboxed code cannot add a catalog change listener", \sandboxedListenerTest());
         addTestCase("a slow trusted registration does not delay another sandboxed reader", \workerPoolTest());
+        addTestCase("a failed worker start refuses the reader and leaves its registration retryable",
+            \workerStartFailureTest());
+%ifdef QoreDebug
+        addTestCase("a reader does not rely on an unconfirmed delivery worker start", \deliveryStartFailureTest());
+%endif
         addTestCase("four blocked sandboxed readers' jobs run at once, on four workers", \workerPoolGrowthTest());
         addTestCase("listeners are called on a catalog worker, never on a sandboxed reader's thread",
             \listenerThreadTest());
@@ -1091,6 +1096,107 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
         assertEq(0, slow_done.waitForZero(Deadline));
     }
 
+    workerStartFailureTest() {
+        # A fresh process has exactly one worker after the slow registration starts.
+        # Release it inside the injected failure so the old implementation also completes deterministically.
+        hash<auto> r = runChild("worker-start-failure", "
+%requires reflection
+string slow = register_lazy(\"Slow\");
+string quick = register_lazy(\"Quick\");
+Queue started();
+Queue release();
+Queue done();
+DataProviderActionCatalog::registerLazyAppActions(slow, sub () {
+    started.push(True);
+    release.get();
+});
+Program reader(PO_NEW_STYLE, True);
+reader.parse(\"%requires DataProvider\\nlist<string> sub read(string app) { return map $1.action, \"
+    \"DataProviderActionCatalog::getActions(app, False); }\\n\", \"reader\");
+reader.setSandboxManager(new SandboxManager());
+background sub () { done.push(reader.callFunction(\"read\", slow)); }();
+started.get();
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+code original = starter.getValue();
+{
+%ifdef QoreDebug
+    dbg_fail_next_system_thread_starts(1);
+    on_exit dbg_fail_next_system_thread_starts(0);
+%endif
+    starter.setValue(sub () {
+        on_exit release.push(True);
+%ifdef QoreDebug
+        original();
+%else
+        throw \"THREAD-CREATION-FAILURE\", \"injected worker start failure\";
+%endif
+    });
+    on_exit starter.setValue(original);
+    try {
+        reader.callFunction(\"read\", quick);
+        printf(\"unexpected success\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"quick: %s, thread creation failed: %y\\n\", ex.err, ex.desc =~ /THREAD-CREATION-FAILURE/);
+    }
+}
+printf(\"outstanding starts: %d\\n\", Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_workers_starting\").getValue());
+printf(\"slow: %y\\n\", done.get());
+printf(\"before retry: %y\\n\", map $1.action, DataProviderActionCatalog::getActionsNoInit(quick));
+printf(\"retry: %y\\n\", reader.callFunction(\"read\", quick));
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("quick: DATA-PROVIDER-LAZY-INIT-ERROR, thread creation failed: True", "outstanding starts: 0",
+            "slow: [\"eager-a\", \"lazy-b\"]",
+            "before retry: [\"eager-a\"]", "retry: [\"eager-a\", \"lazy-b\"]"), r.output);
+    }
+
+%ifdef QoreDebug
+    deliveryStartFailureTest() {
+        hash<auto> r = runChild("delivery-start-failure", "
+%requires reflection
+Class catalog = Class::forName(\"DataProviderActionCatalog\");
+StaticMember starter = catalog.getStaticMember(\"lazy_worker_start\");
+code original = starter.getValue();
+on_exit starter.setValue(original);
+Queue attempted();
+Queue release();
+Queue ended();
+starter.setValue(sub () {
+    attempted.push(True);
+    release.get();
+    throw \"THREAD-CREATION-FAILURE\", \"injected delivery start failure\";
+});
+background sub () {
+    on_exit ended.push(True);
+    catalog.getStaticMethod(\"queueDelivery\").call();
+}();
+attempted.get();
+string a = register_lazy(\"DeliveryRace\");
+string b = register_lazy(\"NextReader\");
+Program reader(PO_NEW_STYLE, True);
+reader.parse(\"%requires DataProvider\\nlist<string> sub read(string app) { return map $1.action, \"
+    \"DataProviderActionCatalog::getActions(app, False); }\\n\", \"reader\");
+reader.setSandboxManager(new SandboxManager());
+Queue reader_starts();
+starter.setValue(int sub () { reader_starts.push(True); return original(); });
+int submitted = DataProviderActionCatalog::getLazyInitsQueued();
+Queue result();
+background sub () { result.push(reader.callFunction(\"read\", a)); }();
+DataProviderActionCatalog::waitForLazyInitsQueued(submitted + 1, 0);
+printf(\"reader starts: %d\\n\", reader_starts.size());
+release.push(True);
+ended.get();
+starter.setValue(original);
+# This reader also drains the old implementation's stranded job, so the control ends on either version.
+printf(\"next reader: %y\\n\", reader.callFunction(\"read\", b));
+printf(\"first reader: %y\\n\", result.get());
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("reader starts: 1", "next reader: [\"eager-a\", \"lazy-b\"]",
+            "first reader: [\"eager-a\", \"lazy-b\"]"), r.output);
+    }
+%endif
+
     workerPoolGrowthTest() {
         # jobs queued at once, faster than the workers take them: each job is counted from when it is queued, so the
         # pool grows to one worker per job up to its size (four), and no job waits behind a blocked one
@@ -1684,9 +1790,10 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
             LazyAppActionsSafetyTest::writeFile(script, "%modern\n%requires DataProvider\n" + helpers + body);
         }
         string output = dir + "/output.txt";
-        string command = sprintf("QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2>&1",
-            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""), TestInterpreter::qore_interpreter(), script,
-            output);
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        string command = sprintf("QORE_MODULE_DIR='%s' '%s' --enable-debug %s '%s' > '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(), mode ? "--exec-mode=" + mode : "", script, output);
         int rc = system(command);
         return {"rc": rc, "output": ReadOnlyFile::readTextFile(output)};
     }

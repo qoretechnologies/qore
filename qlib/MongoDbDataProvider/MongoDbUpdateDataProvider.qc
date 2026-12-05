@@ -135,7 +135,7 @@ public class MongoDbUpdateRequestDataType inherits HashDataType {
                 "required": True,
             },
             "update_one": {
-                "display_name": "Update One",
+                "display_name": "Update one",
                 "short_desc": "Update only one document",
                 "type": SoftBoolType,
                 "desc": "If `True`, update only the first matching document; otherwise update all matching documents",
@@ -162,7 +162,7 @@ public class MongoDbUpdateResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "matched_count": {
-                "display_name": "Matched Count",
+                "display_name": "Matched count",
                 "short_desc": "Number of documents matched",
                 "type": IntType,
                 "desc": "The number of documents that matched the filter",

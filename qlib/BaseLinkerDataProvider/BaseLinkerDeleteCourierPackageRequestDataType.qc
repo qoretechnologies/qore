@@ -11,7 +11,7 @@ public class BaseLinkerDeleteCourierPackageRequestDataType inherits HashDataType
     public {
         const Fields = {
             "courier_code": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Courier that owns the package",
                 "type": SoftStringType,
                 "required": True,
@@ -31,7 +31,7 @@ public class BaseLinkerDeleteCourierPackageRequestDataType inherits HashDataType
                     "`package_id`.",
             },
             "force_delete": {
-                "display_name": "Force Delete",
+                "display_name": "Force delete",
                 "short_desc": "Delete locally even if the carrier call fails",
                 "type": SoftBoolOrNothingType,
                 "desc": "When `True`, removes the package from BaseLinker even if the carrier "

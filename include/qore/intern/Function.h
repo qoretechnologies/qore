@@ -147,12 +147,7 @@ public:
                 names(n_names), varargs(varargs) {
     }
 
-    DLLLOCAL virtual ~AbstractFunctionSignature() {
-        // delete all default argument expressions
-        for (arg_vec_t::iterator i = defaultArgList.begin(), e = defaultArgList.end(); i != e; ++i) {
-            (*i).discard(nullptr);
-        }
-    }
+    DLLLOCAL virtual ~AbstractFunctionSignature();
 
     // called at parse time to include optional type resolution
     DLLLOCAL const QoreTypeInfo* parseGetReturnTypeInfo() const {
@@ -347,8 +342,18 @@ protected:
 
     bool declares_type_parameters = false;
     mutable std::atomic<signed char> type_param_substitution_cache {-1};
-    //! the typed callable type of the signature; see getRuntimeCodeTypeInfo()
-    mutable std::atomic<const QoreTypeInfo*> runtime_code_type_cache {nullptr};
+    //! the typed callable type of the signature; see getRuntimeCodeTypeInfo(); the low bit is set if the slot holds
+    //! a reference to it, a mortal derived type (issue #6419); set once, released with the signature
+    mutable std::atomic<uintptr_t> runtime_code_type_cache {0};
+    //! the references to the mortal derived types of the signature: it lives with its variant, which can outlive its
+    //! Program (a closure, an imported function), and its types are read then (issue #6419)
+    QoreTypeRefSet type_refs;
+
+    //! Takes references to the mortal derived types of the return and parameter types, once they are set
+    DLLLOCAL void refSignatureTypes() {
+        type_refs.add(returnTypeInfo);
+        type_refs.add(typeList);
+    }
 
     DLLLOCAL QORE_INTERN_NOINLINE bool computeTypeParameterSubstitution() const;
 };
@@ -1698,23 +1703,35 @@ DLLLOCAL int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVa
         const QoreParseOptions& po, const QoreProgram* code_pgm);
 
 //! see qore_get_variant_denied_domains(); \a vflags is the variant's functionality, which is not QDOM_DEFAULT
+/** @param caller_code_pgm the Program of the code making the call, whose runtime parse options \a ppo are, if known:
+    the domains that its module declares are allowed to a builtin variant if the call runs in that Program
+    (\a run_pgm, qore#8523); the same as \a user_dom_code_pgm, except for a call through a call reference, whose
+    \a user_dom_code_pgm is nullptr, as the domains declared on a user variant are checked against the restrictions of
+    the creator of the reference (\a user_dom_po)
+*/
 DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
-        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm);
+        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm,
+        const QoreProgram* caller_code_pgm, const QoreProgram* run_pgm);
 
 //! Returns the functional domain bits of \a variant that are not allowed (QDOM_DEFAULT if the call is allowed)
 /** @param ppo the runtime parse options of the call
     @param user_dom_po the options that the domains declared on a user variant are checked against; if nullptr,
     \a ppo is used
-    @param user_dom_code_pgm the Program of the code making the call, if known: the domains that its module declares
-    in its module header are allowed (see qore_relieve_module_declared_domains())
+    @param code_pgm the Program of the code making the call, if known: the domains that its module declares in its
+    module header are allowed (see qore_relieve_module_declared_domains())
+    @param run_pgm the Program that the call runs in, whose runtime parse options \a ppo are, if known: the domains
+    that the module of \a code_pgm declares are also allowed to a builtin variant if the call runs in that Program
+    (qore#8523)
 
-    Code without functional domains (nearly all) costs one virtual call and a test
+    Not for a call through a call reference (see qore_get_variant_denied_domains_intern()).  Code without functional
+    domains (nearly all) costs one virtual call and a test
 */
 DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po = nullptr,
-        const QoreProgram* user_dom_code_pgm = nullptr) {
+        const QoreProgram* code_pgm = nullptr, const QoreProgram* run_pgm = nullptr) {
     int64 vflags = variant->getFunctionality();
-    return vflags ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code_pgm)
+    return vflags
+        ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, code_pgm, code_pgm, run_pgm)
         : QDOM_DEFAULT;
 }
 
@@ -1926,16 +1943,27 @@ protected:
     //! the location of the body of the AOT-compiled function, which its image holds (QoreAOTFunc::body_loc)
     const QoreProgramLocation* aot_body_loc = nullptr;
     mutable std::atomic<QoreAOTContext*> cached_aot_ctx{nullptr};
-    //! the lowering of the variant to IR, once, unless a request pending for its thread stops it (qore#8321)
+    //! the lowering of the variant to IR, once, unless it did not complete: a lowering stopped by a request pending
+    //! for its thread (qore#8321) or for lack of stack (qore#8033) is made again by a later call (see lowerIR())
     mutable QoreRetryableOnce ir_lower_once;
+    //! the stack that a lowering stopped for lack of stack needs before it is made again; 0 if none stopped
+    /** Set by the thread that ran the lowering, from the stack that it could use (q_thread_ir_lowering_stack_budget())
+        with qore_ir_lowering_retry_budget(); see lowerIR()
+    */
+    mutable std::atomic<size_t> ir_lower_retry_budget{0};
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
     /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
-        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994)
+        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994); a claim whose split copy's
+        lowering stopped for lack of stack, or that a thread with less stack than jit_split_retry_budget took, goes
+        back from 1 to 0 as well (releaseJITClaim(), qore#8033)
     */
     mutable std::atomic<int> jit_compile_state{0};
     //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
     //! QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994); set by the thread that held the claim before it released it
     mutable std::atomic<bool> jit_split_next{false};
+    //! the stack that a lowering of the split of the function that stopped for lack of stack needs before it is made
+    //! again (attemptJITCompilation(), qore#8033); 0 if none stopped
+    mutable std::atomic<size_t> jit_split_retry_budget{0};
     mutable std::atomic_bool ir_lower_failed{false};
     //! True when native JIT compilation is permanently unavailable for this variant
     mutable std::atomic<bool> jit_compile_failed{false};
@@ -1952,6 +1980,8 @@ protected:
         @param instructions the size of the IR that was compiled
     */
     DLLLOCAL bool retryJITCompilationSplit(size_t instructions) const;
+    //! Releases the claim of a JIT compilation (state 1 to 0) if this thread still holds it (qore#8033)
+    DLLLOCAL void releaseJITClaim() const;
     bool is_closure = false;  //!< true for closure variants
     //! true for a closure parsed in a member default of a generic hashdecl, which names the type parameters of the
     //! hashdecl and runs with an instantiation of it as the receiver; a call of it with such a receiver runs the IR
@@ -1959,6 +1989,9 @@ protected:
     bool generic_hashdecl_code = false;
     //! the functional domains declared in Qore source with \c [dom=...] (QDOM_* bits; QDOM_DEFAULT = none)
     int64 declared_domain = QDOM_DEFAULT;
+    //! the message of the \c deprecated("...") modifier of a deprecated variant; set only when one was given in Qore
+    //! source, and only read when a call to the variant gives the DEPRECATED warning or by reflection (qore#96)
+    QoreStringNodeHolder deprecation_message;
     //! Deopt counter: incremented on JIT guard failure, triggers recompilation
     mutable std::atomic<uint32_t> deopt_count{0};
     //! JIT recompilation state: 0=not started, 1=submitted, 2=done
@@ -1997,7 +2030,7 @@ protected:
         DLLLOCAL SpecializedIRCache(const UserVariantBase& v) : v(v) {
         }
 
-        DLLLOCAL virtual void evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
+        DLLLOCAL virtual bool evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
                 qore_generic_cache_release_list_t& release);
 
     private:
@@ -2062,16 +2095,17 @@ protected:
     template <typename Completion = QoreCallCompletion>
     DLLLOCAL QoreValue evalTiered(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
             ExceptionSink* xsink, bool caller_has_frame_boundary = false, Completion completion = {}) const;
-    //! Attempt to lower to IR; called through \a ir_lower_once
+    //! Attempt to lower to IR; called through \a ir_lower_once (see lowerIR())
     /** If @p raise_on_failure is true and lowering fails, a parseException
         is raised describing the gap.  Used for parse-time eager compilation
         under --exec-mode=ir/jit/tiered so IR gaps surface as parse errors
         rather than silently falling back to AST.
 
-        @return true if the attempt is complete (the IR was published, or the lowering failed for good), false if a
-        request pending for the thread (a Program interrupt, a sandbox limit, a thread cancellation) stopped the
-        lowering: it is not a failure of the lowering, which a later call tries again; with @p raise_on_failure, a
-        request that is still pending is raised as a parse exception (qore#8321)
+        @return true if the outcome is final (the variant was lowered, or it can never be lowered), false if the
+        lowering stopped without failing: for lack of stack, which a later call with more stack makes again (see
+        lowerIR(), qore#8033), or because a request pending for the thread (a Program interrupt, a sandbox limit, a
+        thread cancellation) stopped it, which a later call tries again; with @p raise_on_failure, a request that is
+        still pending is raised as a parse exception (qore#8321)
     */
     DLLLOCAL bool attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
@@ -2080,17 +2114,31 @@ protected:
         code do not enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
     */
     DLLLOCAL void promoteToIRTier(const char* name, bool lazy_module_code) const;
-    //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
-    //! regions of the outliner fail
-    //! @param stopped if not null, set to true when the lowering failed because a request pending for the thread
-    //! stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
-    //! (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
-    //! exception instead of IR-COMPILATION-ERROR (qore#8321)
+    //! Lowers the variant to IR
+    /** @param native_throw_terminates see the JIT split (qore#7994)
+        @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
+        regions of the outliner fail
+        @param stack_limited if not nullptr, set to true when lowering stopped for lack of stack (see
+        QoreIRLowering::stackLimitReached()); such a failure is not recorded with \a mark_failure (qore#8033)
+        @param stopped if not null, set to true when the lowering failed because a request pending for the thread
+        stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
+        (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
+        exception instead of IR-COMPILATION-ERROR (qore#8321)
+    */
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
             bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false,
-            bool enable_licm = true, bool* stopped = nullptr) const;
+            bool enable_licm = true, bool* stack_limited = nullptr, bool* stopped = nullptr) const;
+    //! Returns true if a lowering of the variant stopped for lack of stack and this thread has no more stack for it
+    DLLLOCAL bool irLoweringStackBlocked(size_t retry_budget) const;
+    //! Records a lowering of the variant that stopped for lack of stack with the given stack; returns false
+    /** @param name the name of the variant
+        @param budget the stack that the lowering could use (q_thread_ir_lowering_stack_budget())
+        @param at_start true if the lowering stopped before it started: the IR fallback that a stopped lowering
+        records (see lowerIRFunction()) is recorded
+    */
+    DLLLOCAL bool irLoweringStackStop(const char* name, size_t budget, bool at_start) const;
     //! Returns true if a lowering that failed was stopped by a request pending for the thread (qore#8321)
     /** @param found_count qore_get_cancel_found_count() when the lowering started
         @param raise_on_failure true if a request that is still pending is raised as a parse exception
@@ -2150,6 +2198,24 @@ public:
     //! Sets the functional domains declared on this variant; must be called before the variant is added to its function
     DLLLOCAL void setDeclaredDomain(int64 dom) {
         declared_domain = dom;
+    }
+
+    //! Returns the message of the \c deprecated("...") modifier of this variant, or nullptr if none was given
+    /** the message is only set on a variant flagged QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL const QoreStringNode* getDeprecationMessage() const {
+        return *deprecation_message;
+    }
+
+    //! Sets the message of the \c deprecated("...") modifier of this variant; takes ownership of \a msg
+    /** must be called at parse time, before the variant is added to its function; the variant must be flagged
+        QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL void setDeprecationMessage(QoreStringNode* msg) {
+        assert(msg);
+        assert(getAbstractFunctionVariant()->getFlags() & QCF_DEPRECATED);
+        assert(!deprecation_message);
+        deprecation_message = msg;
     }
 
     //! Marks a closure parsed in a member default of a generic hashdecl (see \a generic_hashdecl_code)
@@ -2277,6 +2343,10 @@ public:
     DLLLOCAL bool isSynchronized() const {
         return (bool)gate;
     }
+
+    //! Returns the recursion count of the gate of a synchronized variant (0 if no thread holds it), or -1 if the
+    //! variant is not synchronized; for tests only (dbg_synchronized_gate_count(), qore#8470)
+    DLLLOCAL int dbgGateCount() const;
 
     DLLLOCAL void setInit() {
         init = true;
@@ -2555,6 +2625,31 @@ public:
         return const_cast<void*>(static_cast<const void*>(&deopt_count));
     }
 
+    //! Lowers the variant to IR unless a lowering is final or one stopped for lack of stack that this call cannot make
+    /** One thread at a time lowers the variant (see \a ir_lower_once), until a lowering is final.  A lowering that
+        stopped for lack of stack (QoreIRLowering::stackLimitReached()) is not: it is made again by a call that has at
+        least ir_lower_retry_budget of stack for it (qore#8033), which is one and a half times the stack that the
+        stopped lowering had (see qore_ir_lowering_retry_budget()), so that a function called at every level of a recursion is not lowered again at every level; a call
+        with less returns at once
+    */
+    DLLLOCAL void lowerIR(const char* name, bool raise_on_failure = false, bool promote_to_ir = true) const {
+        if (ir_lower_once.isDone()) {
+            return;
+        }
+        size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+            return;
+        }
+        ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() -> bool {
+            // another thread's lowering can have stopped for lack of stack while this thread waited for it
+            size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+            if (budget && irLoweringStackBlocked(budget)) {
+                return false;
+            }
+            return attemptIRLowering(name, raise_on_failure, promote_to_ir);
+        });
+    }
+
     //! Lowers the variant to a new IR function that is not cached or published, with the passes of the variant's own
     //! lowering; for the debug hooks that observe a lowering (qore#8353)
     /** @param name the name of the function
@@ -2566,14 +2661,12 @@ public:
         return lowerIRFunction(name, unique_name, nullptr, nullptr, false, false);
     }
 
-    //! Force IR lowering (thread-safe via \a ir_lower_once).  Used by batch compilation
+    //! Force IR lowering (see lowerIR()).  Used by batch compilation
     //! to ensure callees have IR before the root function is JIT-compiled.  Set
     //! promote_to_ir=false when the IR is only an internal batch body.
     DLLLOCAL void forceIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const {
-        ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() {
-            return attemptIRLowering(name, raise_on_failure, promote_to_ir);
-        });
+        lowerIR(name, raise_on_failure, promote_to_ir);
     }
 
     //! Eagerly compile to IR and optionally JIT when --exec-mode is specified
@@ -3118,7 +3211,8 @@ public:
         all_priv(true) {
         ilist.push_back(INode(this, Public));
         //printd(5, "QoreFunction::QoreFunction() this: %p %s\n", this, name.c_str());
-        const char* mod_name = get_module_context_name();
+        // the methods of a class that a binary module creates have the owner of their class (qore#7858)
+        const char* mod_name = qore_get_new_member_owner_module();
         if (mod_name) {
             from_module = mod_name;
         }
@@ -3424,6 +3518,14 @@ public:
         return rv;
     }
 
+    //! returns the message of the deprecated("...") modifier that all variants a call can resolve to share
+    /** the variants are the candidates whose flags parseGetUniqueCallFlags() combines for \a class_ctx (qore#8201);
+        returns nullptr if any of them has no message or if their messages differ; only called for the DEPRECATED
+        warning of a call that is not resolved to one variant at parse time (qore#96)
+    */
+    DLLLOCAL const QoreStringNode* parseGetUniqueDeprecationMessage(const qore_class_private* class_ctx = nullptr)
+            const;
+
     // object takes ownership of variant or deletes it if it can't be added
     DLLLOCAL int addPendingVariant(AbstractQoreFunctionVariant* variant);
 
@@ -3574,13 +3676,31 @@ public:
             const arg_value_vec_t* args_with_value = nullptr,
             const std::vector<bool>* named_positions = nullptr, const QoreTypeInfo** union_rt = nullptr) const;
 
+    //! Returns true if a variant other than the given one could take all the arguments of a call at run time
+    /** The given variant has fewer parameters than the call has arguments and would leave an argument that can have
+        a value unused; it ranks below every variant that takes all the arguments when the argument has one at run
+        time, so it is not committed at parse time if such a variant could match the call (qore#8433)
+
+        @param union_rt if given, it gives the return type of the given variant, and is set to the return type that
+        covers it and every variant that could take all the arguments (qore_union_return_type()), or nullptr if there
+        is no such type
+    */
+    DLLLOCAL bool parseTakesAllVariantMayMatch(const AbstractQoreFunctionVariant* chosen,
+            const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, QoreParseOptions po,
+            const QoreTypeInfo** union_rt) const;
+
+    //! Finds the variant of a call at parse time
+    /** @param drop_pass true for the search made again when no variant matches a call that gives more arguments than
+        some variants have parameters: only a variant that leaves an argument that always has a value unused is a
+        candidate then; such a variant ranks below every variant that takes all the arguments (qore#8433)
+    */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariant(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
             const QoreTypeInfo* receiver_type_info = nullptr,
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
     /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected
@@ -3611,7 +3731,10 @@ public:
         call: they are substituted with the call's explicit type arguments, or else with their bounds if the bounds
         are basic types that convert no value, or else with auto, as the type arguments that the call binds at run
         time are not known; the type is the union of the return types of the variants that the call can be resolved
-        to, or nullptr if it is not known
+        to, or nullptr if it is not known; the variants that a method call can be resolved to include those of the
+        ancestor classes that no variant of a descendant overrides (the run-time search takes a variant of an ancestor
+        if none of the descendant's accepts the arguments), so that a method of a subclass is not typed from its own
+        variants only (qore#8489)
 
         @param class_ctx the class context of the call, which the variants that it can be resolved to are accessible
         in
@@ -3620,6 +3743,23 @@ public:
     */
     DLLLOCAL const QoreTypeInfo* parseRuntimeCallReturnType(const qore_class_private* class_ctx,
             const QoreTypeInfo* receiver_type_info, const type_vec_t* explicit_type_args, bool all_variants = false);
+
+    //! returns true if a method call resolved at run time can select a variant of an ancestor class that no variant of
+    //! a descendant overrides and that does not return the type "rt" (qore#8489)
+    /** The ancestor's abstract variants are not counted, as they are never selected.  A variant of an ancestor that
+        a descendant's variant with the same parameter types overrides is not counted either: the search finds the
+        descendant's first and takes it for the same arguments.
+
+        @param rt the return type of the function's own variants, if they have one in common
+    */
+    DLLLOCAL bool parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt);
+
+    //! returns true if a variant of an ancestor class is overridden by a variant of a class that comes before it in
+    //! the inheritance list (qore#8489)
+    /** @param idx the index of the ancestor's function in the inheritance list, which is 1 or more
+        @param v the variant of the ancestor
+    */
+    DLLLOCAL bool parseInheritedVariantOverridden(size_t idx, const AbstractQoreFunctionVariant* v) const;
 
     //! Returns a variant that run-time resolution could select for a named call and that does not have the parameter
     //! names of the binding at the positions of the arguments, or nullptr if there is none
@@ -3695,8 +3835,8 @@ public:
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_inst = nullptr,
             bool* content_dependent = nullptr, const QoreParseOptions* user_dom_po = nullptr,
-            const QoreProgram* user_dom_code_pgm = nullptr, const name_vec_t* arg_names = nullptr,
-            QoreListNode** named_bound_args = nullptr) const;
+            const QoreProgram* user_dom_code_pgm = nullptr, const QoreProgram* caller_code_pgm = nullptr,
+            const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr) const;
 
     //! runtimeFindVariant() for a named call resolved by parameter name, with the semantic policy of the call
     /** @param invocation_policy the semantic policy of a legacy AST call (default for any other call)
@@ -3706,25 +3846,28 @@ public:
             const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
             const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
             LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-            const QoreProgram* user_dom_code_pgm, const name_vec_t& arg_names, QoreListNode** named_bound_args)
-            const;
+            const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t& arg_names,
+            QoreListNode** named_bound_args) const;
 
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
-            const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr) const;
+            const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
+            const QoreProgram* caller_code_pgm = nullptr) const;
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
     //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
-    //! can be called now or not (see runtimeFindInaccessibleVariant())
-    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false>
+    //! can be called now or not (see runtimeFindInaccessibleVariant()); DropPass: only a variant that would leave an
+    //! argument with a value unused is a candidate, which is searched for when no other variant matches (qore#8433)
+    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false, bool DropPass = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
-            const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr) const;
+            const QoreProgram* caller_code_pgm = nullptr, const name_vec_t* arg_names = nullptr,
+            QoreListNode** named_bound_args = nullptr) const;
 
     //! returns true if a variant of the function or of an ancestor has QCF_CONDITIONAL_ACCESS (qore#8285)
     /** Called only by the run-time variant search of a call that no variant matched
@@ -3753,8 +3896,22 @@ public:
             const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-            const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args)
-            const;
+            const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
+            QoreListNode** named_bound_args) const;
+
+    //! the variant search of a call with positional arguments that no variant taking all its arguments matched,
+    //! once the variants that would leave an argument with a value unused were skipped: the search again, with only
+    //! them as candidates (qore#8433)
+    /** The best of them is selected, as before qore#8433 when no other variant matched; if none matches the call, the
+        rest of the search is made as for any call that no variant matches (see runtimeFindVariantImpl())
+    */
+    template <bool LexicalInvocation, bool AnyAccess>
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD const AbstractQoreFunctionVariant* runtimeFindDropVariant(
+            ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
+            bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+            const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,

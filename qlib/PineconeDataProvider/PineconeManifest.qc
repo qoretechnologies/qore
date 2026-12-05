@@ -211,7 +211,7 @@ public class PineconeManifest {
             },
             <AllowedValueInfo>{
                 "value": "dotproduct",
-                "display_name": "Dot Product",
+                "display_name": "Dot product",
                 "desc": "The dot product of the vectors, which takes length into account as well as "
                     "direction.  Required for hybrid (dense plus sparse) search.",
             },
@@ -416,12 +416,12 @@ public class PineconeManifest {
         const ScoringMethodValues = (
             <AllowedValueInfo>{
                 "value": "dense_vector",
-                "display_name": "Dense Vector",
+                "display_name": "Dense vector",
                 "desc": "Score by similarity to a dense vector.  Needs `values` and one field.",
             },
             <AllowedValueInfo>{
                 "value": "sparse_vector",
-                "display_name": "Sparse Vector",
+                "display_name": "Sparse vector",
                 "desc": "Score by similarity to a sparse vector.  Needs `sparse_values` and one field.",
             },
             <AllowedValueInfo>{
@@ -431,7 +431,7 @@ public class PineconeManifest {
             },
             <AllowedValueInfo>{
                 "value": "query_string",
-                "display_name": "Query String",
+                "display_name": "Query string",
                 "desc": "Score with a Lucene query string, which carries its own field qualifiers.  "
                     "Naming a field as well is rejected.",
             },
@@ -445,7 +445,7 @@ public class PineconeManifest {
 
         #! Where a listing resumes from
         const PaginationTokenOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Pagination Token",
+            "display_name": "Pagination token",
             "short_desc": "The pagination token from the previous response",
             "desc": "The `pagination.next` value from the previous response.  A response that carries no "
                 "`pagination` is the last page.",
@@ -525,7 +525,7 @@ public class PineconeManifest {
             <b>List Backup Schedules</b> is where the IDs come from.
         */
         const ScheduleIdOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Backup Schedule",
+            "display_name": "Backup schedule",
             "short_desc": "The ID of the backup schedule",
             "desc": "The ID of the backup schedule, as returned by **List Backup Schedules** for the "
                 "index it belongs to.",
@@ -553,7 +553,7 @@ public class PineconeManifest {
 
         #! A metadata filter expression
         const FilterOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Metadata Filter",
+            "display_name": "Metadata filter",
             "short_desc": "A metadata filter selecting which records apply",
             "desc": "A metadata filter selecting which records apply, written in Pinecone's own filter "
                 "language — a hash of field names to conditions:\n\n"
@@ -577,7 +577,7 @@ public class PineconeManifest {
 
         #! Whether the index may be deleted
         const DeletionProtectionOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Deletion Protection",
+            "display_name": "Deletion protection",
             "short_desc": "Whether deleting the index is refused",
             "desc": "Whether deleting the index is refused.  Turn it on for an index a flow depends on; "
                 "**Configure Index** turns it off again.",
@@ -586,7 +586,7 @@ public class PineconeManifest {
 
         #! How much read capacity an index is given
         const ReadCapacityOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Read Capacity",
+            "display_name": "Read capacity",
             "short_desc": "On-demand or dedicated read nodes",
             "desc": "How reads are served.\n\n"
                 "- `{\"mode\": \"OnDemand\"}` — the default; you are billed for what you read.\n"
@@ -596,7 +596,7 @@ public class PineconeManifest {
                 "omitting this defaults to on-demand and is rejected.",
             "fields": {
                 "mode": <RestSchemaFieldOverlayInfo>{
-                    "display_name": "Read Capacity Mode",
+                    "display_name": "Read capacity mode",
                     "short_desc": "On-demand reads or dedicated read nodes",
                     "allowed_values": ReadCapacityModeValues,
                 },
@@ -773,14 +773,14 @@ public class PineconeManifest {
                 "field_order": ("name", "schema", "deployment", "deletion_protection", "tags"),
                 "fields": VersionHeaderFields + {
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Index Name",
+                        "display_name": "Index name",
                         "short_desc": "A name for the new index",
                         "desc": "A name for the new index, unique within the project.  Lower-case "
                             "letters, digits and hyphens, at most 45 characters.",
                         "preselected": True,
                     },
                     "schema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Field Schema",
+                        "display_name": "Field schema",
                         "short_desc": "The fields the index searches over",
                         "desc": "A map of field names to configurations, as `{\"fields\": {...}}`.\n\n"
                             "```json\n"
@@ -821,7 +821,7 @@ public class PineconeManifest {
                     "tags": TagsOverlay,
                     "read_capacity": ReadCapacityOverlay,
                     "cmek_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Customer-Managed Key ID",
+                        "display_name": "Customer-managed key ID",
                         "short_desc": "The customer-managed encryption key to encrypt the index with",
                         # no endpoint in any of Pinecone's descriptions lists CMEK keys, so there is no
                         # listing to back a dropdown with; saying where the value comes from is the most
@@ -851,7 +851,7 @@ public class PineconeManifest {
                     "deletion_protection", "tags"),
                 "fields": VersionHeaderFields + {
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Index Name",
+                        "display_name": "Index name",
                         "short_desc": "A name for the new index",
                         "desc": "A name for the new index, unique within the project.",
                         "preselected": True,
@@ -881,7 +881,7 @@ public class PineconeManifest {
                                 "preselected": True,
                             },
                             "field_map": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Field Map",
+                                "display_name": "Field map",
                                 "short_desc": "Which field of your records holds the text to embed",
                                 "desc": "Which field of your records holds the text to embed, as "
                                     "`{\"text\": \"<your field name>\"}`.",
@@ -889,7 +889,7 @@ public class PineconeManifest {
                                 "example_value": {"text": "your-text-field"},
                             },
                             "metric": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Distance Metric",
+                                "display_name": "Distance metric",
                                 "short_desc": "How similarity between vectors is measured",
                                 "desc": "How similarity between vectors is measured.  Leave it empty to "
                                     "use the model's own default, which is usually the right choice.",
@@ -902,11 +902,11 @@ public class PineconeManifest {
                                 "example_value": 1024,
                             },
                             "read_parameters": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Read Parameters",
+                                "display_name": "Read parameters",
                                 "short_desc": "Model parameters applied when searching",
                             },
                             "write_parameters": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Write Parameters",
+                                "display_name": "Write parameters",
                                 "short_desc": "Model parameters applied when upserting",
                             },
                         },
@@ -915,7 +915,7 @@ public class PineconeManifest {
                     "tags": TagsOverlay,
                     "read_capacity": ReadCapacityOverlay,
                     "schema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Metadata Schema",
+                        "display_name": "Metadata schema",
                         "short_desc": "Which metadata fields are indexed for filtering",
                         "desc": "Which metadata fields are indexed for filtering, as "
                             "`{\"fields\": {\"<name>\": {\"filterable\": true}}}`.  By default every "
@@ -947,7 +947,7 @@ public class PineconeManifest {
                         "short_desc": "Changes to the deployment configuration",
                     },
                     "schema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Schema Changes",
+                        "display_name": "Schema changes",
                         "short_desc": "Fields to add to the index schema",
                         "desc": "Fields to add to the index schema.  An existing field cannot be "
                             "retyped or removed.",
@@ -1022,7 +1022,7 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "index_name": IndexNameOverlay,
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Backup Name",
+                        "display_name": "Backup name",
                         "short_desc": "A name for the backup",
                         "preselected": True,
                     },
@@ -1094,7 +1094,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "New Index Name",
+                        "display_name": "New index name",
                         "short_desc": "A name for the restored index",
                         "preselected": True,
                     },
@@ -1133,7 +1133,7 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "index_name": IndexNameOverlay,
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Schedule Name",
+                        "display_name": "Schedule name",
                         "short_desc": "A name for the schedule",
                         "preselected": True,
                     },
@@ -1147,7 +1147,7 @@ public class PineconeManifest {
                         # create to take it as free text
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Schedule Type",
+                                "display_name": "Schedule type",
                                 "short_desc": "The kind of schedule",
                                 "allowed_values": ScheduleTypeValues,
                             },
@@ -1269,7 +1269,7 @@ public class PineconeManifest {
                 "groups": (GroupBackups,),
                 "fields": VersionHeaderFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Restore Job",
+                        "display_name": "Restore job",
                         "short_desc": "The restore job to describe",
                         "ref_data": RefRestoreJob,
                         "supports_custom_values": True,
@@ -1307,12 +1307,12 @@ public class PineconeManifest {
                 "field_order": ("name", "source"),
                 "fields": VersionHeaderFields + {
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Collection Name",
+                        "display_name": "Collection name",
                         "short_desc": "A name for the new collection",
                         "preselected": True,
                     },
                     "source": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Index",
+                        "display_name": "Source index",
                         "short_desc": "The pod-based index to snapshot",
                         "ref_data": RefIndex,
                         "supports_custom_values": True,
@@ -1405,13 +1405,13 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "namespace": NamespaceOverlay,
                     "topK": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Result Count",
+                        "display_name": "Result count",
                         "short_desc": "How many results to return",
                         "desc": "How many results to return, from 1 to 10000.",
                         "preselected": True,
                     },
                     "vector": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Query Vector",
+                        "display_name": "Query vector",
                         "short_desc": "The dense vector to search with",
                         "desc": "The dense vector to search with.  It must have the same number of "
                             "dimensions as the index.\n\n"
@@ -1421,7 +1421,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "sparseVector": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Query Sparse Vector",
+                        "display_name": "Query sparse vector",
                         "short_desc": "The sparse vector to search with",
                         "desc": "The sparse vector to search with, as `{\"indices\": [...], "
                             "\"values\": [...]}`.\n\n"
@@ -1431,7 +1431,7 @@ public class PineconeManifest {
                         "required_groups": ("query",),
                     },
                     "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Query by Record ID",
+                        "display_name": "Query by record ID",
                         "short_desc": "Use an existing record's vector as the query",
                         "desc": "Use the vector of a record already in the index as the query — \"more "
                             "like this one\".\n\n"
@@ -1442,26 +1442,26 @@ public class PineconeManifest {
                     },
                     "filter": FilterOverlay + {"preselected": True},
                     "includeValues": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Vector Values",
+                        "display_name": "Include vector values",
                         "short_desc": "Return each result's vector as well as its ID",
                         "desc": "Return each result's vector as well as its ID.  Leave this off unless "
                             "you need the vectors: on an on-demand index they are read from object "
                             "storage, which is slower, especially with a large result count.",
                     },
                     "includeMetadata": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Metadata",
+                        "display_name": "Include metadata",
                         "short_desc": "Return each result's metadata as well as its ID",
                         "preselected": True,
                     },
                     "scanFactor": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Scan Factor",
+                        "display_name": "Scan factor",
                         "short_desc": "How much of the index to scan, trading accuracy for speed",
                         "desc": "How much of the index to scan, from 0.5 to 4.0 (the default).  Lower it "
                             "only if query latency is too high, and expect slightly less accurate "
                             "results.  Dedicated dense indexes only.",
                     },
                     "maxCandidates": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Maximum Candidates",
+                        "display_name": "Maximum candidates",
                         "short_desc": "How many candidates to consider before ranking",
                     },
                 },
@@ -1527,26 +1527,26 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "values": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Vector Values",
+                        "display_name": "Vector values",
                         "short_desc": "A new dense vector for the record",
                         "desc": "A new dense vector for the record, which replaces the previous one.  "
                             "Only valid when updating by **Record ID**.",
                     },
                     "sparseValues": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sparse Vector Values",
+                        "display_name": "Sparse vector values",
                         "short_desc": "A new sparse vector for the record",
                         "desc": "A new sparse vector for the record.  Only valid when updating by "
                             "**Record ID**.",
                     },
                     "setMetadata": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Set Metadata",
+                        "display_name": "Set metadata",
                         "short_desc": "Metadata fields to set, leaving the others alone",
                         "desc": "Metadata fields to set.  Only the fields named are changed; anything "
                             "else on the record is left as it was.  Field names may not begin with `$`.",
                         "preselected": True,
                     },
                     "dryRun": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dry Run",
+                        "display_name": "Dry run",
                         "short_desc": "Count what the filter matches without changing anything",
                         "desc": "Count what the filter matches and change nothing.  Worth doing before "
                             "any filtered update.",
@@ -1585,7 +1585,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "deleteAll": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Delete Everything",
+                        "display_name": "Delete everything",
                         "short_desc": "Delete every record in the namespace",
                         "desc": "Delete every record in the namespace.  Cannot be combined with "
                             "**Record IDs** or a **Metadata Filter**.",
@@ -1657,7 +1657,7 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "namespace": NamespaceOverlay,
                     "prefix": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "ID Prefix",
+                        "display_name": "ID prefix",
                         "short_desc": "Only list IDs starting with this",
                         "preselected": True,
                     },
@@ -1679,7 +1679,7 @@ public class PineconeManifest {
                 "field_order": ("index", "prefix", "limit"),
                 "fields": VersionHeaderFields + {
                     "prefix": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Name Prefix",
+                        "display_name": "Name prefix",
                         "short_desc": "Only list namespaces starting with this",
                     },
                     "limit": LimitOverlay,
@@ -1703,14 +1703,14 @@ public class PineconeManifest {
                 "field_order": ("index", "name", "schema"),
                 "fields": VersionHeaderFields + {
                     "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Namespace Name",
+                        "display_name": "Namespace name",
                         "short_desc": "A name for the new namespace",
                         "desc": "A name for the new namespace: ASCII, 1 to 512 characters.  "
                             "`__default__` is reserved.",
                         "preselected": True,
                     },
                     "schema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Metadata Schema",
+                        "display_name": "Metadata schema",
                         "short_desc": "Which metadata fields are indexed for filtering",
                         "desc": "Which metadata fields are indexed for filtering, as "
                             "`{\"fields\": {\"<name>\": {\"filterable\": true}}}`.  By default every "
@@ -1805,14 +1805,14 @@ public class PineconeManifest {
                         "lift": True,
                         "fields": {
                             "top_k": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Result Count",
+                                "display_name": "Result count",
                                 "short_desc": "How many results to return",
                                 "desc": "How many results to return, from 1 to 10000.",
                                 "example_value": 10,
                                 "preselected": True,
                             },
                             "inputs": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Query Text",
+                                "display_name": "Query text",
                                 "short_desc": "The text to search with",
                                 "desc": "The text to search with, as `{\"text\": \"...\"}`.  Requires "
                                     "an index with integrated embedding.",
@@ -1823,7 +1823,7 @@ public class PineconeManifest {
                             # own, so without this the option would be the only one in the
                             # application presented with no explanation at all
                             "vector": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Query Vector",
+                                "display_name": "Query vector",
                                 "short_desc": "A vector to search with instead of text",
                                 "desc": "A vector to search with instead of text, for an index "
                                     "without integrated embedding — or when the embedding is "
@@ -1833,7 +1833,7 @@ public class PineconeManifest {
                                 "example_value": {"values": (0.1, 0.2, 0.3)},
                             },
                             "id": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Query by Record ID",
+                                "display_name": "Query by record ID",
                                 "short_desc": "Use an existing record as the query",
                                 "example_value": "example-vector-1",
                             },
@@ -1842,11 +1842,11 @@ public class PineconeManifest {
                             "filter": cast<hash<RestSchemaFieldOverlayInfo>>(FilterOverlay
                                 + {"preselected": True}),
                             "match_terms": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Required Terms",
+                                "display_name": "Required terms",
                                 "short_desc": "Terms every result must contain",
                                 "fields": {
                                     "strategy": <RestSchemaFieldOverlayInfo>{
-                                        "display_name": "Match Strategy",
+                                        "display_name": "Match strategy",
                                         "short_desc": "How the terms are matched",
                                         "allowed_values": MatchStrategyValues,
                                     },
@@ -1855,7 +1855,7 @@ public class PineconeManifest {
                         },
                     },
                     "fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fields to Return",
+                        "display_name": "Fields to return",
                         "short_desc": "Which record fields to return on each hit",
                         "preselected": True,
                     },
@@ -1867,7 +1867,7 @@ public class PineconeManifest {
                             "**List Models** with the type `rerank` lists the models available.",
                         "fields": {
                             "model": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Reranking Model",
+                                "display_name": "Reranking model",
                                 "short_desc": "The model that re-orders the results",
                                 "ref_data": RefRerankModel,
                                 "supports_custom_values": True,
@@ -1931,12 +1931,12 @@ public class PineconeManifest {
                         # element rather than left as free text
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Scoring Method",
+                                "display_name": "Scoring method",
                                 "short_desc": "How this clause scores documents",
                                 "allowed_values": ScoringMethodValues,
                             },
                         },
-                        "display_name": "Score By",
+                        "display_name": "Score by",
                         "short_desc": "How documents are scored against the query",
                         "desc": "How documents are scored: one scoring method, or a list of them for "
                             "hybrid search.  The `type` is one of `dense_vector`, `sparse_vector`, "
@@ -1945,13 +1945,13 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "top_k": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Result Count",
+                        "display_name": "Result count",
                         "short_desc": "How many documents to return",
                         "preselected": True,
                     },
                     "filter": FilterOverlay + {"preselected": True},
                     "include_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fields to Return",
+                        "display_name": "Fields to return",
                         "short_desc": "Which document fields to return on each hit",
                         "desc": "Which document fields to return on each hit.  Empty returns every "
                             "field, as does `[\"*\"]`.",
@@ -1992,7 +1992,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "include_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fields to Return",
+                        "display_name": "Fields to return",
                         "short_desc": "Which document fields to return",
                         "desc": "Which document fields to return.  Empty returns every field, as does "
                             "`[\"*\"]`.",
@@ -2004,7 +2004,7 @@ public class PineconeManifest {
                             "in-range value, but a value outside the range is rejected either way.",
                     },
                     "pagination_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pagination Token",
+                        "display_name": "Pagination token",
                         "short_desc": "The pagination token from the previous response",
                         "desc": "The pagination token from the previous response.  Only valid together "
                             "with a **Metadata Filter**.",
@@ -2046,7 +2046,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "set_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Set Fields",
+                        "display_name": "Set fields",
                         "short_desc": "Fields to set on every matching document",
                         "desc": "Fields to set on every document the filter matches, and the values to "
                             "set them to.  Only valid with a **Metadata Filter**.",
@@ -2054,7 +2054,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "remove_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Remove Fields",
+                        "display_name": "Remove fields",
                         "short_desc": "Fields to remove from every matching document",
                         "desc": "Fields to remove from every document the filter matches.  Only valid "
                             "with a **Metadata Filter**.",
@@ -2101,7 +2101,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "delete_all": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Delete Everything",
+                        "display_name": "Delete everything",
                         "short_desc": "Delete every document in the namespace",
                         "exclusive_with": ("ids", "filter"),
                         "required_groups": ("selector",),
@@ -2124,7 +2124,7 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "namespace": NamespacePathOverlay,
                     "prefix": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "ID Prefix",
+                        "display_name": "ID prefix",
                         "short_desc": "Only list documents whose ID starts with this",
                         "preselected": True,
                     },
@@ -2174,7 +2174,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "integrationId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Storage Integration",
+                        "display_name": "Storage integration",
                         "short_desc": "The stored credentials to read the bucket with",
                         "desc": "The ID of the storage integration holding the credentials to read the "
                             "bucket with, configured in the "
@@ -2183,13 +2183,13 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "errorMode": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "On Error",
+                        "display_name": "On error",
                         "short_desc": "Whether a bad record aborts the import",
                         "desc": "What to do when a record fails, as `{\"onError\": \"continue\"}`.  "
                             "`continue` skips it and imports the rest; `abort` stops the whole import.",
                         "fields": {
                             "onError": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "On Error",
+                                "display_name": "On error",
                                 "short_desc": "Whether a bad record aborts the import",
                                 "allowed_values": ImportErrorModeValues,
                             },
@@ -2276,7 +2276,7 @@ public class PineconeManifest {
                         "example_value": ({"text": "The quick brown fox jumps over the lazy dog."},),
                     },
                     "parameters": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Parameters",
+                        "display_name": "Model parameters",
                         "short_desc": "Model-specific parameters",
                         "desc": "Model-specific parameters, such as `{\"input_type\": \"query\", "
                             "\"truncate\": \"END\"}`.  Which ones a model accepts is reported by "
@@ -2336,7 +2336,7 @@ public class PineconeManifest {
                         "example_value": ("chunk_text",),
                     },
                     "top_n": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Result Count",
+                        "display_name": "Result count",
                         "short_desc": "How many of the reranked documents to return",
                         "desc": "How many of the reranked documents to return.  Defaults to all of "
                             "them.",
@@ -2347,7 +2347,7 @@ public class PineconeManifest {
                         "short_desc": "Return each document, not just its index and score",
                     },
                     "parameters": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Parameters",
+                        "display_name": "Model parameters",
                         "short_desc": "Model-specific parameters",
                     },
                 },
@@ -2380,7 +2380,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "vector_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Vector Type",
+                        "display_name": "Vector type",
                         "short_desc": "List only dense or only sparse embedding models",
                         "desc": "List only dense or only sparse embedding models.  Applies to embedding "
                             "models alone.",

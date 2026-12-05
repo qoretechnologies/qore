@@ -36,7 +36,7 @@ class RuntimeConfig;
 
 class QoreNullCoalescingOperatorNode : public QoreBinaryOperatorNode<QoreOperatorNode> {
 protected:
-    static QoreString null_coalescing_str;
+    static QoreString& null_coalescing_str;
 
     const QoreTypeInfo* typeInfo = nullptr;
 

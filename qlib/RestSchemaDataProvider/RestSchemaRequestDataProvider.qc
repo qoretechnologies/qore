@@ -625,28 +625,28 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             "has_record": exists record_type,
             "request_options": {
                 "base_path": hash<DataProviderOptionInfo>{
-                    "display_name": "Base Path",
+                    "display_name": "Base path",
                     "short_desc": "Override the base URI path for the REST request",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": False,
                     "desc": "Override the base URI path for the REST request",
                 },
                 "hdr": hash<DataProviderOptionInfo>{
-                    "display_name": "HTTP Headers",
+                    "display_name": "HTTP headers",
                     "short_desc": "HTTP headers to send in each request",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "HTTP headers to send in each request",
                 },
                 "path_vars": hash<DataProviderOptionInfo>{
-                    "display_name": "URI Path Variables",
+                    "display_name": "URI path variables",
                     "short_desc": "URI path variables for generic paths",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "URI path variables for generic paths",
                 },
                 "rest_client": hash<DataProviderOptionInfo>{
-                    "display_name": "REST Client Override",
+                    "display_name": "REST client override",
                     "short_desc": "The REST client to send this one request with",
                     "type": AbstractDataProviderType::get(new Type("RestClient::AbstractRestClient"), NOTHING,
                         {
@@ -665,7 +665,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
                         "This is set by the caller that resolved the host, not by a user.",
                 },
                 "include_response_headers": hash<DataProviderOptionInfo>{
-                    "display_name": "Always Include Response Headers",
+                    "display_name": "Always include response headers",
                     "short_desc": "Always returns all response headers",
                     "type": AbstractDataProviderTypeMap."bool",
                     "required": False,

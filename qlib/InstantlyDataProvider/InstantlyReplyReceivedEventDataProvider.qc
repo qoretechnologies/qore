@@ -31,7 +31,7 @@ public class InstantlyReplyReceivedEventDataProvider inherits InstantlyBaseEvent
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "type": "InstantlyReplyReceivedEventDataProvider",
-            "display_name": "Reply Received",
+            "display_name": "Reply received",
             "short_desc": "Watch for email reply events",
             "desc": "Triggers when a lead replies to a campaign email",
             "constructor_options": ConstructorOptions,

@@ -84,6 +84,56 @@ class QoreEventNotifier;
 #include <string>
 #include <vector>
 
+//! The assignment of a stream to the thread that runs the steps of a poll operation (qore#8512)
+/** The creator of a poll operation that reads or writes a stream unassigns the stream from its thread; the first step
+    of the operation assigns it to the thread that runs the step (claim()), and the operation releases it for that
+    thread when it no longer uses it (release()): when it is done or fails, in the thread of its step, and when it is
+    aborted or destroyed, in the thread that aborts or releases it, which need not be the thread of the step.  That
+    is safe because an abort and a step of an operation never overlap (qore_socket_poll_op_abort(), qore#8311): the
+    stream is released by the abort only once no step runs, and is not used by the operation afterwards.
+*/
+class PollOperationStreamClaim {
+public:
+    //! Returns true once, for the first step, which then assigns the stream with claim()
+    DLLLOCAL bool startClaim() {
+        bool rv = need_claim;
+        need_claim = false;
+        return rv;
+    }
+
+    //! Assigns @p stream to the current thread; returns -1 if it could not be (an exception is raised)
+    /** Called by the first step (see startClaim()); the stream is released for this thread by release()
+    */
+    DLLLOCAL int claim(StreamBase* stream, ExceptionSink* xsink) {
+        assert(!need_claim);
+        assert(claim_tid < 0);
+        stream->reassignThread(xsink);
+        if (*xsink) {
+            return -1;
+        }
+        claim_tid = q_gettid();
+        return 0;
+    }
+
+    //! Releases @p stream for the thread that claim() assigned it to, if it did; can be called from any thread
+    DLLLOCAL void release(StreamBase* stream, ExceptionSink* xsink) {
+        if (claim_tid < 0) {
+            return;
+        }
+        int tid = claim_tid;
+        claim_tid = -1;
+        if (stream) {
+            stream->unassignThreadOf(tid, xsink);
+        }
+    }
+
+private:
+    //! the thread that the stream is assigned to by claim(), or -1
+    int claim_tid = -1;
+    //! true until startClaim()
+    bool need_claim = true;
+};
+
 //! Max single QUIC UDP datagram receive buffer (1500 typical MTU + headroom for jumbo frames)
 //! @note Assumes GSO/GRO is not used; if Generic Segmentation Offload is enabled in the future,
 //! this must be increased to handle coalesced datagrams (e.g., 64KB for GRO).
@@ -1116,8 +1166,8 @@ public:
             endRateWaitOnRelease();
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -1155,8 +1205,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -1194,7 +1244,7 @@ private:
     int64_t bytes_sent = 0;
     bool eof = false;
     bool is_pollable;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
     //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
@@ -1423,8 +1473,8 @@ public:
         if (ROdereference()) {
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -1452,8 +1502,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -1486,7 +1536,7 @@ private:
     int64 wait_deadline_ms = 0;
     int stream_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool emit_data_events = true;
     bool socket_data_sent = false;
     bool initialized = false;
@@ -1517,8 +1567,8 @@ public:
         if (ROdereference()) {
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -1546,8 +1596,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -1578,7 +1628,7 @@ private:
     int64 wait_deadline_ms = 0;
     int stream_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool send_terminal_chunk = true;
     bool socket_data_sent = false;
     bool initialized = false;
@@ -1613,8 +1663,8 @@ public:
         if (ROdereference()) {
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (output_stream && !need_reassign) {
-                output_stream->unassignThread(xsink);
+            if (output_stream) {
+                stream_claim.release(*output_stream, xsink);
             }
             if (output_stream_obj) {
                 output_stream_obj->deref(xsink);
@@ -1642,8 +1692,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
         }
         output_stream = nullptr;
         if (output_stream_obj) {
@@ -1676,7 +1726,7 @@ private:
     int64 wait_deadline_ms = 0;
     int output_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool emit_data_events = true;
     bool initialized = false;
     bool controller_deferred_init = false;
@@ -1701,8 +1751,8 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            if (output_stream && !need_reassign) {
-                output_stream->unassignThread(xsink);
+            if (output_stream) {
+                stream_claim.release(*output_stream, xsink);
             }
             if (output_stream_obj) {
                 output_stream_obj->deref(xsink);
@@ -1729,8 +1779,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
         }
         output_stream = nullptr;
         bool close_socket = data && data->size();
@@ -1760,7 +1810,7 @@ private:
     int64 wait_deadline_ms = 0;
     int output_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     Phase phase = Phase::Write;
 };
 
@@ -1784,8 +1834,8 @@ public:
         if (ROdereference()) {
             qore_socket_poll_claim::release(this);
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -1810,8 +1860,8 @@ public:
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         header_data.discard();
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -1841,7 +1891,7 @@ private:
     int64 bytes_sent = 0;
     int stream_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool chunked_encoding = false; //!< True when using HTTP chunked Transfer-Encoding
     bool sent_terminal_chunk = false; //!< True after sending "0\r\n\r\n"
     SimpleRefHolder<BinaryNode> current_chunk;
@@ -2973,8 +3023,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             if (input_stream_obj) {
                 input_stream_obj->deref(xsink);
@@ -3013,8 +3063,8 @@ public:
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         // Release InputStream thread affinity and references
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         if (input_stream_obj) {
@@ -3052,7 +3102,7 @@ private:
     int64 chunk_size;
     bool eof = false;
     bool is_pollable;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
     //! the bytes read from the InputStream

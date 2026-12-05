@@ -43,19 +43,19 @@ public class A2aEventDataType inherits HashDataType {
                 "desc": "The A2A event identifier",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Task Status Update",
+                        "display_name": "Task status update",
                         "short_desc": "Task status changed",
                         "desc": "A task's status has been updated",
                         "value": EVENT_A2A_TASK_STATUS_UPDATE,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Task Artifact Update",
+                        "display_name": "Task artifact update",
                         "short_desc": "New or modified artifact",
                         "desc": "A task artifact has been added or modified",
                         "value": EVENT_A2A_TASK_ARTIFACT_UPDATE,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Task Message Update",
+                        "display_name": "Task message update",
                         "short_desc": "New message",
                         "desc": "A new message has been added to a task",
                         "value": EVENT_A2A_TASK_MESSAGE_UPDATE,

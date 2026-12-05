@@ -60,19 +60,19 @@ public class Cin7CoreCustomersDataProvider inherits Cin7CoreDataProviderBase {
                 "preselected": True,
             },
             "ContactFilter": <DataProviderOptionInfo>{
-                "display_name": "Contact Filter",
+                "display_name": "Contact filter",
                 "short_desc": "Filter by contact info",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by contact name, email, or phone",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return customers modified after this date/time",
             },
             "IncludeDeprecated": <DataProviderOptionInfo>{
-                "display_name": "Include Deprecated",
+                "display_name": "Include deprecated",
                 "short_desc": "Include deprecated customers",
                 "type": AbstractDataProviderType::get(BoolOrNothingType),
                 "desc": "Include deprecated/inactive customers in results",

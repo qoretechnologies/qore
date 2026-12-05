@@ -39,14 +39,14 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Deel data providers
         const BaseConstructorOptions = {
             "deelrestclient": <DataProviderOptionInfo>{
-                "display_name": "Deel REST Client",
+                "display_name": "Deel REST client",
                 "short_desc": "The DeelRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("DeelRestClient::DeelRestClientIo")),
                 "desc": "The `DeelRestClientIo` object to use for API calls",
             },
             "deelrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Deel REST Client Options",
+                "display_name": "Deel REST client options",
                 "short_desc": "Options for creating a DeelRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `DeelRestClientIo` object if one is not provided "

@@ -84,6 +84,13 @@ QoreIRInterpreter::execute QoreEnvFlag::get
 # always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
 VarRefNode::evalRaw LocalVar::eval
 VarRefNode::evalRaw LocalVar::tryEval
+# the AST-visible body locals of the callee of a JIT fast call (execJITWithDeopt(), inlined into each fast-call
+# function): GCC stopped inlining it into the fast method call when the unit grew (qore#8033, jit fs row +3 Ir)
+qore_rt_call_method_fast_impl qore_rt_ast_visible_body_locals
+qore_rt_call_fast qore_rt_ast_visible_body_locals
+# the release of the argument list of a call matched at run time to the thread's spare lists (qore#7917: GCC stopped
+# inlining it when the loop's implicit-argument context gave it a third caller)
+thread_release_call_args qore_list_private::releaseForReuse
 # the test of the flags of a global variable on each write: finalized, and watched by a data breakpoint, in one load
 # (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
 # out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)
@@ -99,6 +106,9 @@ thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
 # the ast rows)
 StatementBlock::execImpl LVListInstantiator::LVListInstantiator
 StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
+# the instantiation of a block's locals (LocalVar::instantiateBlockLocal()), which GCC stopped inlining
+# LocalVarValue::set() into when the unit grew (qore#8470)
+StatementBlock::execImpl LocalVarValue::setInline
 # the source Program of the class of a method that the IR interpreter calls inline, on the path of a recursion of a
 # method or a static method: called out of line, the holder is put in the caller's frame (qore#8170: the growth of
 # the unit made GCC call QoreSourceProgramHolder::set() out of line, 16 bytes more in each of those frames, about 19
@@ -106,3 +116,9 @@ StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
 # call, so that set() stays as GCC compiles it for its other callers
 executeInterpreterInlineIRMethodTarget QoreSourceProgramHolder::setInline
 tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
+# the location of the statement, in each AST statement's run (qore#8450: the constructor was called out of line when
+# the unit grew elsewhere, +37 instructions per iteration of the fc ast row; with the constructor pinned alone, GCC
+# called swap_runtime_statement_location out of line instead, so its call is flattened: rc_swap_thread_location)
+AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
+AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
+AbstractStatement::exec swap_runtime_statement_location

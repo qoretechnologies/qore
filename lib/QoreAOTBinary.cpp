@@ -31,6 +31,7 @@
 
 #include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreIRAnalysis.h"
 
@@ -185,7 +186,13 @@
 #include "qore/intern/xxhash.h"
 #include <zstd.h>
 
-static thread_local std::string qore_aot_expr_serialization_error;
+namespace {
+struct qore_aot_expr_serialization_error_tag {};
+//! the first expression serialization error of the thread; not a thread_local object with a destructor, as code run at
+//! exit by the static objects can compile code after exit() destroyed the thread-local objects of its thread
+//! (qore#8448)
+using qore_aot_expr_serialization_error_tls = QoreTeardownSafeTls<std::string, qore_aot_expr_serialization_error_tag>;
+}
 
 extern std::string getVariantKey(const char* name, const AbstractQoreFunctionVariant* variant);
 
@@ -1079,21 +1086,25 @@ static void tracePluginQord(const std::string& msg) {
 }
 
 static void qoreAOTClearExprSerializationError() {
-    qore_aot_expr_serialization_error.clear();
+    if (std::string* err = qore_aot_expr_serialization_error_tls::getIfExists()) {
+        err->clear();
+    }
 }
 
 static void qoreAOTSetExprSerializationError(std::string msg) {
-    if (qore_aot_expr_serialization_error.empty()) {
-        qore_aot_expr_serialization_error = std::move(msg);
+    std::string& err = qore_aot_expr_serialization_error_tls::get();
+    if (err.empty()) {
+        err = std::move(msg);
     }
 }
 
 static bool qoreAOTTakeExprSerializationError(std::string& error) {
-    if (qore_aot_expr_serialization_error.empty()) {
+    std::string* err = qore_aot_expr_serialization_error_tls::getIfExists();
+    if (!err || err->empty()) {
         return false;
     }
-    error = std::move(qore_aot_expr_serialization_error);
-    qore_aot_expr_serialization_error.clear();
+    error = std::move(*err);
+    err->clear();
     return true;
 }
 
@@ -5881,7 +5892,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                     return QoreValue();
                 }
                 needs_eval |= wrap_const_ref_in_rcr && elem.needsEval();
-                qore_list_private::get(**list)->pushIntern(elem);
+                qore_list_private* lp = qore_list_private::get(**list);
+                // the storage is grown while the value is still owned here: a std::bad_alloc releases it (qore#8468)
+                try {
+                    lp->reserveForPush();
+                } catch (std::bad_alloc&) {
+                    elem.discard(nullptr);
+                    throw;
+                }
+                lp->pushIntern(elem);
             }
             QoreValue rv(list.release());
             if (!qoreAOTApplyContainerValueType(rv, kind, type_path, getProgram(), error)) {
@@ -11947,7 +11966,8 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
 
         // flags: bit 0 = pub, bit 1 = final, bit 2 = injected import,
         // bit 3 = reexported import, bit 4 = raw generic accepts,
-        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program
+        // bit 5 = raw generic construction, bit 6 = declaration belongs to the serialized Program,
+        // bit 7 = the class is deprecated (v57, qore#8172)
         uint16_t flags = 0;
         if (priv->pub) {
             flags |= 0x0001;
@@ -11971,6 +11991,9 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
         }
         if (priv->declaredBy(writer.serialization_program)) {
             flags |= QORE_AOT_CLASS_DECLARED_BY_PROGRAM;
+        }
+        if (priv->deprecated) {
+            flags |= QORE_AOT_CLASS_DEPRECATED;
         }
         writer.writeU16(flags);
 
@@ -13574,6 +13597,33 @@ void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClo
         ? const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation() : nullptr);
 }
 
+void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosureVariant* variant,
+        const UserSignature* sig) {
+    uint16_t closure_flags = 0;
+    if (variant->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS;
+    }
+    if (sig->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SIG_VARARGS;
+    }
+    if (variant->isSynchronized()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
+    }
+    int64 code_flags = variant->getFlags();
+    const QoreStringNode* dep_msg = nullptr;
+    if (code_flags & QCF_DEPRECATED) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_DEPRECATED;
+        dep_msg = variant->getDeprecationMessage();
+        if (dep_msg) {
+            closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+        }
+    }
+    writer.writeU16(closure_flags);
+    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+        writer.writeStringRef(dep_msg->c_str());
+    }
+}
+
 //! Classify and write a QoreValue expression in AOTExprKind format, without the source location of a call
 /** See classifyAndWriteExpr()
 */
@@ -15062,14 +15112,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                         }
                     }
                 }
-                uint16_t closure_flags = 0;
-                if (variant->hasVarargs()) {
-                    closure_flags |= 0x0001;
-                }
-                if (sig->hasVarargs()) {
-                    closure_flags |= 0x0004;
-                }
-                writer.writeU16(closure_flags);
+                qore_aot_write_closure_flags(writer, variant, sig);
 
                 // Lower closure before writing captures so embedded expression
                 // payloads (for example \local reference expressions) can add
@@ -16416,7 +16459,10 @@ static std::string getLocalTypePathString(const LocalVar* lv) {
 }
 
 const char* getLocalTypePath(const LocalVar* lv) {
-    thread_local std::string path;
+    // valid until the next call on the thread; not a thread_local object with a destructor, as code run at exit by
+    // the static objects can compile code after exit() destroyed the thread-local objects of its thread (qore#8448)
+    struct local_type_path_tag {};
+    std::string& path = QoreTeardownSafeTls<std::string, local_type_path_tag>::get();
     path = getLocalTypePathString(lv);
     return path.c_str();
 }
@@ -18613,6 +18659,11 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         priv->inject = (flags & 0x0004) != 0;
         if (flags & 0x0008) {
             priv->reexport = true;
+        }
+        // a reference to a deprecated class in code parsed against the image gives the DEPRECATED warning, as with
+        // the source (qore#8172)
+        if ((flags & QORE_AOT_CLASS_DEPRECATED) && reader.getHeader().version >= QORE_AOT_DEPRECATED_CLASS_VERSION) {
+            priv->deprecated = true;
         }
         if (!type_params.empty()) {
             for (const QoreGenericTypeParam& type_param : type_params) {

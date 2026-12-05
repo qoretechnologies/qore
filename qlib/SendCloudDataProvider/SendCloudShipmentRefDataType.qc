@@ -31,14 +31,14 @@ public class SendCloudShipmentRefDataType inherits HashDataType {
         const Fields = {
             "id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Shipping Method ID",
+                "display_name": "Shipping method ID",
                 "short_desc": "Numeric ID of the shipping method",
                 "desc": "Numeric ID of the shipping method used for the parcel",
                 "ref_data": "shipping_methods",
             },
             "name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipping Method Name",
+                "display_name": "Shipping method name",
                 "short_desc": "Human-readable name",
                 "desc": "Display name of the shipping method (e.g., 'Unstamped letter')",
             },
@@ -66,7 +66,7 @@ public class SendCloudParcelStatusDataType inherits HashDataType {
             },
             "message": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Status Message",
+                "display_name": "Status message",
                 "short_desc": "Human-readable status",
                 "desc": "Current status message (e.g., 'Ready to send', 'Delivered')",
             },
@@ -129,7 +129,7 @@ public class SendCloudParcelDocumentDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Document Type",
+                "display_name": "Document type",
                 "short_desc": "Document category",
                 "desc": "Type of document (e.g., label, cn22, cn23, commercial-invoice)",
             },
@@ -233,7 +233,7 @@ public class SendCloudReturnRefundTypeResponseDataType inherits HashDataType {
             },
             "require_message": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Require Message",
+                "display_name": "Require message",
                 "short_desc": "Whether a message is required",
                 "desc": "`True` if this refund type requires a customer message",
             },
@@ -251,13 +251,13 @@ public class SendCloudReturnRefundResponseDataType inherits HashDataType {
         const Fields = {
             "total_refund": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Refund",
+                "display_name": "Total refund",
                 "short_desc": "Total refund amount",
                 "desc": "Total refund amount (string-encoded decimal)",
             },
             "refunded_at": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Refunded At",
+                "display_name": "Refunded at",
                 "short_desc": "Timestamp of the refund",
                 "desc": "Timestamp when the refund was processed",
             },
@@ -269,7 +269,7 @@ public class SendCloudReturnRefundResponseDataType inherits HashDataType {
             },
             "refund_type": {
                 "type": new SendCloudReturnRefundTypeResponseDataType(),
-                "display_name": "Refund Type",
+                "display_name": "Refund type",
                 "short_desc": "Refund-type sub-object",
                 "desc": "Sub-object describing the refund-type code, label, and whether a message is required",
             },

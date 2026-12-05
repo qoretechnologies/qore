@@ -50,7 +50,7 @@ public class TableauExtractRefreshTaskDataType inherits HashDataType {
             },
             "consecutiveFailedCount": {
                 "type": IntOrNothingType,
-                "display_name": "Consecutive Failed Count",
+                "display_name": "Consecutive failed count",
                 "short_desc": "Number of consecutive failures",
                 "desc": "Number of consecutive failures",
             },

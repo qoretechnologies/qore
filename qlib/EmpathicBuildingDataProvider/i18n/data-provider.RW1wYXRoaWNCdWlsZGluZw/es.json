@@ -352,7 +352,7 @@
           "message": "Publicar mediciones en una instancia de EmpathicBuilding"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.display_name": {
-          "source": "Measurement Data",
+          "source": "Measurement data",
           "message": "Datos de medición"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.short_desc": {

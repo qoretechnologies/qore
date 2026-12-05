@@ -234,6 +234,26 @@ in the environment, for example:
 
 (with the library directory of the platform: lib64 or lib on other systems).
 
+Installing in Two Stages
+------------------------
+
+With -DQORE_BUILD_AOT_MODULES=ON, the installation has two components, which can be built and
+installed one after the other (for example, to install the external binary modules that the qlib
+modules request with %try-module before the qlib modules are compiled):
+
+    cmake --build build --target qore-bootstrap
+    cmake --install build --component qore-bootstrap
+    cmake --build build --target qore-qlib-aot
+    cmake --install build --component qore-qlib-aot
+
+qore-bootstrap holds the programs, the library, the binary modules and the sources of the qlib
+modules; qore-qlib-aot holds the AOT-compiled qlib modules (.qmod) and their optional-module
+variants (design/aot-optional-module-variants.md).  The targets install-qore-bootstrap and
+install-qore-qlib-aot build and install each component in one step.  A qlib module that requests an
+optional module with %try-module is compiled again by the next build after that module is
+installed, so the qlib modules should be compiled after the external modules that they use are
+installed.
+
 Downloaded Dependency Sources
 -----------------------------
 

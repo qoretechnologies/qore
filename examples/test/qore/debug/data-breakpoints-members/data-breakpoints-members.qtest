@@ -23,7 +23,8 @@
     variable that another debugged Program writes, with and without data breakpoints of its own, a disabled data
     breakpoint of a member whose object is deleted, two data breakpoints of a closure-bound variable, the members that
     code whose parse options restrict a functional domain and the code of a tenant whose sandbox trusts it with
-    uncontrolled APIs can watch, and values with more elements than allowed; it prints what the debugger saw, which is
+    uncontrolled APIs can watch, values with more elements than allowed, and a global variable that the bodies of
+    loops write; it prints what the debugger saw, which is
     the output of the AST interpreter in every execution mode.
 */
 class DataBreakpointMembersTest inherits QUnit::Test {
@@ -99,7 +100,13 @@ class DataBreakpointMembersTest inherits QUnit::Test {
             "member that is not declared: added\n"
             "key of a member: added\n"
             "key of a member:\n"
-            "  stop gc \"h\".\"k\": null -> 1 in main\n";
+            "  stop gc \"h\".\"k\": null -> 1 in main\n"
+            "global variable in a loop:\n"
+            "  stop gloop -: null -> 1 in main\n"
+            "  stop gloop -: 1 -> 2 in main\n"
+            "  stop gloop -: 2 -> 3 in main\n"
+            "  stop gloop -: 3 -> 4 in main\n"
+            "  stop gloop -: 4 -> 5 in main\n";
     }
 
     private {

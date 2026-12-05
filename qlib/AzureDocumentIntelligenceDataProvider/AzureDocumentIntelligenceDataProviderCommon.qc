@@ -28,7 +28,7 @@ public class AzureDocumentIntelligenceDataProviderCommon
     public {
         const ConstructorOptions = {
             "url": <DataProviderOptionInfo>{
-                "display_name": "Azure Endpoint URL",
+                "display_name": "Azure endpoint URL",
                 "short_desc": "Azure Document Intelligence resource URL",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Azure Document Intelligence resource URL — typically "
@@ -38,7 +38,7 @@ public class AzureDocumentIntelligenceDataProviderCommon
                 "example_value": "https://my-docint.cognitiveservices.azure.com",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Subscription Key",
+                "display_name": "Subscription key",
                 "short_desc": "Azure Document Intelligence subscription key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Azure Document Intelligence subscription key — sent as "
@@ -46,7 +46,7 @@ public class AzureDocumentIntelligenceDataProviderCommon
                 "sensitive": True,
             },
             "entra_token": <DataProviderOptionInfo>{
-                "display_name": "Entra Bearer Token", "short_desc": "A caller-managed Entra token",
+                "display_name": "Entra bearer token", "short_desc": "A caller-managed Entra token",
                 "type": AbstractDataProviderTypeMap."*string", "sensitive": True,
                 "desc": "Access token for `https://cognitiveservices.azure.com/.default`. "
                     "Use instead of `apikey`; the caller replaces expiring tokens.",

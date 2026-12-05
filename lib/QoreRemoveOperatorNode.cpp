@@ -29,9 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 
-QoreString QoreRemoveOperatorNode::remove_str("remove operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRemoveOperatorNode_remove_str_storage("remove operator expression");
+QoreString& QoreRemoveOperatorNode::remove_str = QoreRemoveOperatorNode_remove_str_storage.value;
 
 // if del is true, then the returned QoreString * should be removed, if false, then it must not be
 QoreString* QoreRemoveOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

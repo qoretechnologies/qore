@@ -55,7 +55,7 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
                 "ref_data": "pages",
             },
             "with_stats": <DataProviderOptionInfo>{
-                "display_name": "With Stats",
+                "display_name": "With stats",
                 "short_desc": "Include page statistics",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, include page statistics in the response",

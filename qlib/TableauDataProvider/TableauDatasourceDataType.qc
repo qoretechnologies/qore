@@ -68,13 +68,13 @@ public class TableauDatasourceDataType inherits HashDataType {
             },
             "isCertified": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Certified",
+                "display_name": "Is certified",
                 "short_desc": "Whether the datasource is certified",
                 "desc": "Whether the datasource is certified",
             },
             "certificationNote": {
                 "type": StringOrNothingType,
-                "display_name": "Certification Note",
+                "display_name": "Certification note",
                 "short_desc": "Certification note",
                 "desc": "Note about the datasource certification",
             },
@@ -86,19 +86,19 @@ public class TableauDatasourceDataType inherits HashDataType {
             },
             "encryptExtracts": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Encrypt Extracts",
+                "display_name": "Encrypt extracts",
                 "short_desc": "Whether extracts are encrypted",
                 "desc": "Whether extracts are encrypted",
             },
             "hasExtracts": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Has Extracts",
+                "display_name": "Has extracts",
                 "short_desc": "Whether the datasource has extracts",
                 "desc": "Whether the datasource has extracts",
             },
             "useRemoteQueryAgent": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Use Remote Query Agent",
+                "display_name": "Use remote query agent",
                 "short_desc": "Whether to use remote query agent",
                 "desc": "Whether to use remote query agent",
             },

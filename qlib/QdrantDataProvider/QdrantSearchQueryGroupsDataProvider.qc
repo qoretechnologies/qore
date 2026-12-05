@@ -149,7 +149,7 @@ public class QdrantSearchQueryGroupsRequestDataType inherits DataProvider::HashD
             },
             "score_threshold": {
                 "type": FloatOrNothingType,
-                "display_name": "Score Threshold",
+                "display_name": "Score threshold",
                 "short_desc": "Minimum score threshold",
                 "desc": "The minimum score threshold for results; points with a score below this value will "
                     "be excluded from the results",
@@ -186,21 +186,21 @@ public class QdrantSearchQueryGroupsRequestDataType inherits DataProvider::HashD
             },
             "with_payload": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "With Payload",
+                "display_name": "With payload",
                 "short_desc": "Return payload data",
                 "desc": "Whether to return payload data with results",
                 "example_value": True,
             },
             "with_vector": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "With Vector",
+                "display_name": "With vector",
                 "short_desc": "Return vectors",
                 "desc": "Whether to return vectors with results",
                 "example_value": False,
             },
             "with_lookup": {
                 "type": AutoHashOrNothingType,
-                "display_name": "With Lookup",
+                "display_name": "With lookup",
                 "short_desc": "Look up from another collection",
                 "desc": "Configuration to look up additional data from another collection for the grouped "
                     "results",

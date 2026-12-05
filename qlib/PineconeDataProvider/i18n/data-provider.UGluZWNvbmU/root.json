@@ -388,8 +388,8 @@
           "message": "Creates an index, defining the fields it searches over: dense vectors, sparse vectors and full-text search fields.\n\nAt least one `dense_vector`, `sparse_vector`, or `string` field with `full_text_search` is required; an empty schema is rejected.  Two reserved names make a **classic vector index**, read and written through the vectors actions rather than the documents ones: `_values` for dense and `_sparse_values` for sparse, with no other field beside them.\n\nTo have Pinecone embed your text for you, use **Create Index with Integrated Embedding** instead.\n\nCreation is **asynchronous**: the index is returned before it is usable, so poll **Describe Index** until it is ready."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.display_name": {
-          "source": "Index Name",
-          "message": "Index Name"
+          "source": "Index name",
+          "message": "Index name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.short_desc": {
           "source": "A name for the new index",
@@ -400,8 +400,8 @@
           "message": "A name for the new index, unique within the project.  Lower-case letters, digits and hyphens, at most 45 characters."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Field Schema",
-          "message": "Field Schema"
+          "source": "Field schema",
+          "message": "Field schema"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.short_desc": {
           "source": "The fields the index searches over",
@@ -592,8 +592,8 @@
           "message": "The BYOC environment where the index is hosted."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
-          "message": "Deletion Protection"
+          "source": "Deletion protection",
+          "message": "Deletion protection"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
           "source": "Whether deleting the index is refused",
@@ -632,8 +632,8 @@
           "message": "Arbitrary key/value tags to store on the index, for your own bookkeeping.  Pinecone does not interpret them."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.display_name": {
-          "source": "Customer-Managed Key ID",
-          "message": "Customer-Managed Key ID"
+          "source": "Customer-managed key ID",
+          "message": "Customer-managed key ID"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.short_desc": {
           "source": "The customer-managed encryption key to encrypt the index with",
@@ -644,8 +644,8 @@
           "message": "The ID of a customer-managed encryption key to encrypt the index with, registered for your organization in the [Pinecone console](https://app.pinecone.io/).  Requires CMEK to be enabled for the organization.\n\nAn encrypted index cannot carry `full_text_search` fields."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
-          "message": "Read Capacity"
+          "source": "Read capacity",
+          "message": "Read capacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
           "source": "On-demand or dedicated read nodes",
@@ -656,8 +656,8 @@
           "message": "How reads are served.\n\n- `{\"mode\": \"OnDemand\"}` — the default; you are billed for what you read.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — dedicated read nodes for a predictable workload.\n\nA BYOC index must set `Dedicated` explicitly: it does not support on-demand, and omitting this defaults to on-demand and is rejected."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -756,8 +756,8 @@
           "message": "The type of scaling strategy to use."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -796,8 +796,8 @@
           "message": "Creates an index tied to one of Pinecone's hosted embedding models, so you upsert and search with **text** and Pinecone produces the vectors.\n\nThis is the index type the **Upsert Text** and **Search with Text** actions need; sending text to any other index is rejected.  It is not available on BYOC.\n\nCreation is asynchronous — poll **Describe Index** until it is ready."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.display_name": {
-          "source": "Index Name",
-          "message": "Index Name"
+          "source": "Index name",
+          "message": "Index name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.short_desc": {
           "source": "A name for the new index",
@@ -932,8 +932,8 @@
           "message": "The hosted embedding model that turns your text into vectors.  The model fixes the vector dimension and the metric unless you override them."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.display_name": {
-          "source": "Field Map",
-          "message": "Field Map"
+          "source": "Field map",
+          "message": "Field map"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.short_desc": {
           "source": "Which field of your records holds the text to embed",
@@ -944,8 +944,8 @@
           "message": "Which field of your records holds the text to embed, as `{\"text\": \"<your field name>\"}`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
-          "message": "Distance Metric"
+          "source": "Distance metric",
+          "message": "Distance metric"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.short_desc": {
           "source": "How similarity between vectors is measured",
@@ -964,8 +964,8 @@
           "message": "Cosine similarity: the angle between the vectors, ignoring their length.  The usual choice for text embeddings."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.display_name": {
-          "source": "Dot Product",
-          "message": "Dot Product"
+          "source": "Dot product",
+          "message": "Dot product"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.desc": {
           "source": "The dot product of the vectors, which takes length into account as well as direction.  Required for hybrid (dense plus sparse) search.",
@@ -980,8 +980,8 @@
           "message": "Straight-line distance between the vectors; the smaller the score, the more similar."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
-          "message": "Deletion Protection"
+          "source": "Deletion protection",
+          "message": "Deletion protection"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
           "source": "Whether deleting the index is refused",
@@ -1020,8 +1020,8 @@
           "message": "Arbitrary key/value tags to store on the index, for your own bookkeeping.  Pinecone does not interpret them."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
-          "message": "Metadata Schema"
+          "source": "Metadata schema",
+          "message": "Metadata schema"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.short_desc": {
           "source": "Which metadata fields are indexed for filtering",
@@ -1044,8 +1044,8 @@
           "message": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
-          "message": "Read Capacity"
+          "source": "Read capacity",
+          "message": "Read capacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
           "source": "On-demand or dedicated read nodes",
@@ -1056,8 +1056,8 @@
           "message": "How reads are served.\n\n- `{\"mode\": \"OnDemand\"}` — the default; you are billed for what you read.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — dedicated read nodes for a predictable workload.\n\nA BYOC index must set `Dedicated` explicitly: it does not support on-demand, and omitting this defaults to on-demand and is rejected."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1156,8 +1156,8 @@
           "message": "The type of scaling strategy to use."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1196,8 +1196,8 @@
           "message": "The dimension of embedding vectors produced for the index."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.display_name": {
-          "source": "Read Parameters",
-          "message": "Read Parameters"
+          "source": "Read parameters",
+          "message": "Read parameters"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
           "source": "Model parameters applied when searching",
@@ -1208,8 +1208,8 @@
           "message": "The read parameters for the embedding model."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.display_name": {
-          "source": "Write Parameters",
-          "message": "Write Parameters"
+          "source": "Write parameters",
+          "message": "Write parameters"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
           "source": "Model parameters applied when upserting",
@@ -1244,8 +1244,8 @@
           "message": "The index this applies to, by name."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
-          "message": "Deletion Protection"
+          "source": "Deletion protection",
+          "message": "Deletion protection"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
           "source": "Whether deleting the index is refused",
@@ -1320,8 +1320,8 @@
           "message": "The number of replicas. Replicas duplicate your index. They provide higher availability and throughput. Replicas can be scaled up or down as your needs change."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Schema Changes",
-          "message": "Schema Changes"
+          "source": "Schema changes",
+          "message": "Schema changes"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.short_desc": {
           "source": "Fields to add to the index schema",
@@ -1344,8 +1344,8 @@
           "message": "A map of semantic text field names to their updated parameters. Only fields of type `semantic_text` may be specified, and only one field per request."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
-          "message": "Read Capacity"
+          "source": "Read capacity",
+          "message": "Read capacity"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
           "source": "On-demand or dedicated read nodes",
@@ -1356,8 +1356,8 @@
           "message": "How reads are served.\n\n- `{\"mode\": \"OnDemand\"}` — the default; you are billed for what you read.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — dedicated read nodes for a predictable workload.\n\nA BYOC index must set `Dedicated` explicitly: it does not support on-demand, and omitting this defaults to on-demand and is rejected."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1456,8 +1456,8 @@
           "message": "The scaling strategy. Only `Manual` is supported. Required whenever `manual` is set."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1532,8 +1532,8 @@
           "message": "The number of results to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -1592,8 +1592,8 @@
           "message": "The number of results to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -1628,8 +1628,8 @@
           "message": "The index this applies to, by name."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.display_name": {
-          "source": "Backup Name",
-          "message": "Backup Name"
+          "source": "Backup name",
+          "message": "Backup name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.short_desc": {
           "source": "A name for the backup",
@@ -1724,8 +1724,8 @@
           "message": "The ID of the backup to create an index from."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.display_name": {
-          "source": "New Index Name",
-          "message": "New Index Name"
+          "source": "New index name",
+          "message": "New index name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.short_desc": {
           "source": "A name for the restored index",
@@ -1736,8 +1736,8 @@
           "message": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
-          "message": "Deletion Protection"
+          "source": "Deletion protection",
+          "message": "Deletion protection"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
           "source": "Whether deleting the index is refused",
@@ -1776,8 +1776,8 @@
           "message": "Arbitrary key/value tags to store on the index, for your own bookkeeping.  Pinecone does not interpret them."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
-          "message": "Read Capacity"
+          "source": "Read capacity",
+          "message": "Read capacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
           "source": "On-demand or dedicated read nodes",
@@ -1788,8 +1788,8 @@
           "message": "How reads are served.\n\n- `{\"mode\": \"OnDemand\"}` — the default; you are billed for what you read.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — dedicated read nodes for a predictable workload.\n\nA BYOC index must set `Dedicated` explicitly: it does not support on-demand, and omitting this defaults to on-demand and is rejected."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1888,8 +1888,8 @@
           "message": "The type of scaling strategy to use."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
-          "message": "Read Capacity Mode"
+          "source": "Read capacity mode",
+          "message": "Read capacity mode"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
           "source": "On-demand reads or dedicated read nodes",
@@ -1952,8 +1952,8 @@
           "message": "The number of results to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -1988,8 +1988,8 @@
           "message": "The index this applies to, by name."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.display_name": {
-          "source": "Schedule Name",
-          "message": "Schedule Name"
+          "source": "Schedule name",
+          "message": "Schedule name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.short_desc": {
           "source": "A name for the schedule",
@@ -2048,8 +2048,8 @@
           "message": "Back up once a month."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.display_name": {
-          "source": "Schedule Type",
-          "message": "Schedule Type"
+          "source": "Schedule type",
+          "message": "Schedule type"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.short_desc": {
           "source": "The kind of schedule",
@@ -2104,8 +2104,8 @@
           "message": "Returns one backup schedule: its frequency, its retention, whether it is enabled and when it next runs."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
-          "message": "Backup Schedule"
+          "source": "Backup schedule",
+          "message": "Backup schedule"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.short_desc": {
           "source": "The ID of the backup schedule",
@@ -2128,8 +2128,8 @@
           "message": "Changes a backup schedule's frequency, its retention, or whether it is enabled.\n\nRe-enabling a disabled schedule **enqueues a backup immediately**, and is rejected with **409** when the index already has another enabled schedule."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
-          "message": "Backup Schedule"
+          "source": "Backup schedule",
+          "message": "Backup schedule"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
           "source": "The ID of the backup schedule",
@@ -2224,8 +2224,8 @@
           "message": "Removes a backup schedule permanently.  Backups it has already taken are kept."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
-          "message": "Backup Schedule"
+          "source": "Backup schedule",
+          "message": "Backup schedule"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
           "source": "The ID of the backup schedule",
@@ -2248,8 +2248,8 @@
           "message": "Lists the backups a schedule has taken, with the state of each — which is how you find out that an automatic backup has been failing."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
-          "message": "Backup Schedule"
+          "source": "Backup schedule",
+          "message": "Backup schedule"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.short_desc": {
           "source": "The ID of the backup schedule",
@@ -2272,8 +2272,8 @@
           "message": "The number of results to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -2308,8 +2308,8 @@
           "message": "The number of results to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -2332,8 +2332,8 @@
           "message": "Returns one restore job: its state, how far it has got, and the index it is restoring into.  This is what a flow polls after **Create Index from Backup**."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.display_name": {
-          "source": "Restore Job",
-          "message": "Restore Job"
+          "source": "Restore job",
+          "message": "Restore job"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.short_desc": {
           "source": "The restore job to describe",
@@ -2368,8 +2368,8 @@
           "message": "Creates a collection from a pod-based index — a static snapshot of its records.\n\n**Collections are legacy**: pod-based only, and pod-based indexes cannot be created at this API version.  Use **Create Backup** for a serverless index."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.display_name": {
-          "source": "Collection Name",
-          "message": "Collection Name"
+          "source": "Collection name",
+          "message": "Collection name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.short_desc": {
           "source": "A name for the new collection",
@@ -2380,8 +2380,8 @@
           "message": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
-          "source": "Source Index",
-          "message": "Source Index"
+          "source": "Source index",
+          "message": "Source index"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.short_desc": {
           "source": "The pod-based index to snapshot",
@@ -2464,8 +2464,8 @@
           "message": "The index whose data this request reads or writes.\n\nPinecone serves each index's data from **its own host**, which only the control plane knows, so this is not sent with the request: it selects where the request goes.  The host is looked up once per index and reused."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.short_desc": {
           "source": "A metadata filter selecting which records apply",
@@ -2512,8 +2512,8 @@
           "message": "The namespace to work in.  A namespace partitions an index, and a request only ever sees one of them.\n\nLeave this empty to use the default namespace, which Pinecone also calls `__default__`."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
-          "message": "Query Vector"
+          "source": "Query vector",
+          "message": "Query vector"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.short_desc": {
           "source": "The dense vector to search with",
@@ -2524,8 +2524,8 @@
           "message": "The dense vector to search with.  It must have the same number of dimensions as the index.\n\nMutually exclusive with **Query by Record ID**."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.display_name": {
-          "source": "Query by Record ID",
-          "message": "Query by Record ID"
+          "source": "Query by record ID",
+          "message": "Query by record ID"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.short_desc": {
           "source": "Use an existing record's vector as the query",
@@ -2536,8 +2536,8 @@
           "message": "Use the vector of a record already in the index as the query — \"more like this one\".\n\nMutually exclusive with both vector forms."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.short_desc": {
           "source": "How many results to return",
@@ -2548,8 +2548,8 @@
           "message": "How many results to return, from 1 to 10000."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.short_desc": {
           "source": "A metadata filter selecting which records apply",
@@ -2560,8 +2560,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
-          "message": "Include Metadata"
+          "source": "Include metadata",
+          "message": "Include metadata"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.short_desc": {
           "source": "Return each result's metadata as well as its ID",
@@ -2572,8 +2572,8 @@
           "message": "Indicates whether metadata is included in the response as well as the ids."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.display_name": {
-          "source": "Include Vector Values",
-          "message": "Include Vector Values"
+          "source": "Include vector values",
+          "message": "Include vector values"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.short_desc": {
           "source": "Return each result's vector as well as its ID",
@@ -2584,8 +2584,8 @@
           "message": "Return each result's vector as well as its ID.  Leave this off unless you need the vectors: on an on-demand index they are read from object storage, which is slower, especially with a large result count."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.display_name": {
-          "source": "Query Sparse Vector",
-          "message": "Query Sparse Vector"
+          "source": "Query sparse vector",
+          "message": "Query sparse vector"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.short_desc": {
           "source": "The sparse vector to search with",
@@ -2620,8 +2620,8 @@
           "message": "The corresponding values of the sparse data, which must be with the same length as the indices."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.display_name": {
-          "source": "Scan Factor",
-          "message": "Scan Factor"
+          "source": "Scan factor",
+          "message": "Scan factor"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.short_desc": {
           "source": "How much of the index to scan, trading accuracy for speed",
@@ -2632,8 +2632,8 @@
           "message": "How much of the index to scan, from 0.5 to 4.0 (the default).  Lower it only if query latency is too high, and expect slightly less accurate results.  Dedicated dense indexes only."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.display_name": {
-          "source": "Maximum Candidates",
-          "message": "Maximum Candidates"
+          "source": "Maximum candidates",
+          "message": "Maximum candidates"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.short_desc": {
           "source": "How many candidates to consider before ranking",
@@ -2812,8 +2812,8 @@
           "message": "The single record to update.  Mutually exclusive with **Metadata Filter**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.short_desc": {
           "source": "Update every record matching this filter",
@@ -2824,8 +2824,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.display_name": {
-          "source": "Vector Values",
-          "message": "Vector Values"
+          "source": "Vector values",
+          "message": "Vector values"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.short_desc": {
           "source": "A new dense vector for the record",
@@ -2836,8 +2836,8 @@
           "message": "A new dense vector for the record, which replaces the previous one.  Only valid when updating by **Record ID**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.display_name": {
-          "source": "Set Metadata",
-          "message": "Set Metadata"
+          "source": "Set metadata",
+          "message": "Set metadata"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.short_desc": {
           "source": "Metadata fields to set, leaving the others alone",
@@ -2848,8 +2848,8 @@
           "message": "Metadata fields to set.  Only the fields named are changed; anything else on the record is left as it was.  Field names may not begin with `$`."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.display_name": {
-          "source": "Dry Run",
-          "message": "Dry Run"
+          "source": "Dry run",
+          "message": "Dry run"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.short_desc": {
           "source": "Count what the filter matches without changing anything",
@@ -2860,8 +2860,8 @@
           "message": "Count what the filter matches and change nothing.  Worth doing before any filtered update."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.display_name": {
-          "source": "Sparse Vector Values",
-          "message": "Sparse Vector Values"
+          "source": "Sparse vector values",
+          "message": "Sparse vector values"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.short_desc": {
           "source": "A new sparse vector for the record",
@@ -2944,8 +2944,8 @@
           "message": "The records to delete, at most 1000 per call."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.short_desc": {
           "source": "Delete every record matching this filter",
@@ -2956,8 +2956,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.display_name": {
-          "source": "Delete Everything",
-          "message": "Delete Everything"
+          "source": "Delete everything",
+          "message": "Delete everything"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.short_desc": {
           "source": "Delete every record in the namespace",
@@ -3052,8 +3052,8 @@
           "message": "The namespace to work in.  A namespace partitions an index, and a request only ever sees one of them.\n\nLeave this empty to use the default namespace, which Pinecone also calls `__default__`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.short_desc": {
           "source": "A metadata filter selecting which records apply",
@@ -3076,8 +3076,8 @@
           "message": "The maximum number of records to return per page. Defaults to 100."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -3124,8 +3124,8 @@
           "message": "The namespace to work in.  A namespace partitions an index, and a request only ever sees one of them.\n\nLeave this empty to use the default namespace, which Pinecone also calls `__default__`."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
-          "message": "ID Prefix"
+          "source": "ID prefix",
+          "message": "ID prefix"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.short_desc": {
           "source": "Only list IDs starting with this",
@@ -3148,8 +3148,8 @@
           "message": "Max number of IDs to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -3184,8 +3184,8 @@
           "message": "The index whose data this request reads or writes.\n\nPinecone serves each index's data from **its own host**, which only the control plane knows, so this is not sent with the request: it selects where the request goes.  The host is looked up once per index and reused."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.display_name": {
-          "source": "Name Prefix",
-          "message": "Name Prefix"
+          "source": "Name prefix",
+          "message": "Name prefix"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.short_desc": {
           "source": "Only list namespaces starting with this",
@@ -3208,8 +3208,8 @@
           "message": "Max number of namespaces to return per page. Defaults to 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -3244,8 +3244,8 @@
           "message": "The index whose data this request reads or writes.\n\nPinecone serves each index's data from **its own host**, which only the control plane knows, so this is not sent with the request: it selects where the request goes.  The host is looked up once per index and reused."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.display_name": {
-          "source": "Namespace Name",
-          "message": "Namespace Name"
+          "source": "Namespace name",
+          "message": "Namespace name"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.short_desc": {
           "source": "A name for the new namespace",
@@ -3256,8 +3256,8 @@
           "message": "A name for the new namespace: ASCII, 1 to 512 characters.  `__default__` is reserved."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
-          "message": "Metadata Schema"
+          "source": "Metadata schema",
+          "message": "Metadata schema"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.short_desc": {
           "source": "Which metadata fields are indexed for filtering",
@@ -3448,8 +3448,8 @@
           "message": "The namespace to work in.  Use `__default__` for the namespace requests address when they name none."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.display_name": {
-          "source": "Query Text",
-          "message": "Query Text"
+          "source": "Query text",
+          "message": "Query text"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.short_desc": {
           "source": "The text to search with",
@@ -3460,8 +3460,8 @@
           "message": "The text to search with, as `{\"text\": \"...\"}`.  Requires an index with integrated embedding."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.short_desc": {
           "source": "How many results to return",
@@ -3472,8 +3472,8 @@
           "message": "How many results to return, from 1 to 10000."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.short_desc": {
           "source": "A metadata filter selecting which records apply",
@@ -3484,8 +3484,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.display_name": {
-          "source": "Fields to Return",
-          "message": "Fields to Return"
+          "source": "Fields to return",
+          "message": "Fields to return"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.short_desc": {
           "source": "Which record fields to return on each hit",
@@ -3508,8 +3508,8 @@
           "message": "Re-order the results with a reranking model, as `{\"model\": \"...\", \"rank_fields\": [\"...\"], \"top_n\": 10}`.\n\n**List Models** with the type `rerank` lists the models available."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.display_name": {
-          "source": "Reranking Model",
-          "message": "Reranking Model"
+          "source": "Reranking model",
+          "message": "Reranking model"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.short_desc": {
           "source": "The model that re-orders the results",
@@ -3568,8 +3568,8 @@
           "message": "The number of top results to return after reranking. Defaults to top_k."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
-          "message": "Query Vector"
+          "source": "Query vector",
+          "message": "Query vector"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.short_desc": {
           "source": "A vector to search with instead of text",
@@ -3616,8 +3616,8 @@
           "message": "This is the vector data included in the request."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.display_name": {
-          "source": "Query by Record ID",
-          "message": "Query by Record ID"
+          "source": "Query by record ID",
+          "message": "Query by record ID"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.short_desc": {
           "source": "Use an existing record as the query",
@@ -3628,8 +3628,8 @@
           "message": "The unique ID of the vector to be used as a query vector."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.display_name": {
-          "source": "Required Terms",
-          "message": "Required Terms"
+          "source": "Required terms",
+          "message": "Required terms"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.short_desc": {
           "source": "Terms every result must contain",
@@ -3640,8 +3640,8 @@
           "message": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed\nagainst the text field specified in the integrated index `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize\n  to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match\n  `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
-          "source": "Match Strategy",
-          "message": "Match Strategy"
+          "source": "Match strategy",
+          "message": "Match strategy"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.short_desc": {
           "source": "How the terms are matched",
@@ -3768,8 +3768,8 @@
           "message": "The namespace to work in.  Use `__default__` for the namespace requests address when they name none."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.display_name": {
-          "source": "Score By",
-          "message": "Score By"
+          "source": "Score by",
+          "message": "Score by"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.short_desc": {
           "source": "How documents are scored against the query",
@@ -3852,8 +3852,8 @@
           "message": "The corresponding values of the sparse data, which must be with the same length as the indices."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring Method",
-          "message": "Scoring Method"
+          "source": "Scoring method",
+          "message": "Scoring method"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
           "source": "How this clause scores documents",
@@ -3864,16 +3864,16 @@
           "message": "The scoring method type.\nPossible values: `dense_vector`, `sparse_vector`, `text`, or `query_string`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense Vector",
-          "message": "Dense Vector"
+          "source": "Dense vector",
+          "message": "Dense vector"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
           "source": "Score by similarity to a dense vector.  Needs `values` and one field.",
           "message": "Score by similarity to a dense vector.  Needs `values` and one field."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse Vector",
-          "message": "Sparse Vector"
+          "source": "Sparse vector",
+          "message": "Sparse vector"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
           "source": "Score by similarity to a sparse vector.  Needs `sparse_values` and one field.",
@@ -3888,8 +3888,8 @@
           "message": "Score by BM25 text similarity against one or more fields.  Needs `query`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query String",
-          "message": "Query String"
+          "source": "Query string",
+          "message": "Query string"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
           "source": "Score with a Lucene query string, which carries its own field qualifiers.  Naming a field as well is rejected.",
@@ -3908,8 +3908,8 @@
           "message": "The dense vector values to use for `dense_vector` scoring type."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.short_desc": {
           "source": "How many documents to return",
@@ -3920,8 +3920,8 @@
           "message": "The number of top-ranked documents to return."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
           "source": "A metadata filter selecting which records apply",
@@ -3932,8 +3932,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
-          "message": "Fields to Return"
+          "source": "Fields to return",
+          "message": "Fields to return"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.short_desc": {
           "source": "Which document fields to return on each hit",
@@ -3992,8 +3992,8 @@
           "message": "The documents to read, at most 1000.  Mutually exclusive with **Metadata Filter**."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.short_desc": {
           "source": "Read every document matching this filter",
@@ -4004,8 +4004,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
-          "message": "Fields to Return"
+          "source": "Fields to return",
+          "message": "Fields to return"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.short_desc": {
           "source": "Which document fields to return",
@@ -4028,8 +4028,8 @@
           "message": "How many documents to return per page, from 1 to 10000 (100 by default).  Applies to a fetch by filter; a fetch by IDs ignores an in-range value, but a value outside the range is rejected either way."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
           "source": "The pagination token from the previous response",
@@ -4112,8 +4112,8 @@
           "message": "A list of field names to delete from the document."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
           "source": "Update every document matching this filter",
@@ -4124,8 +4124,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.display_name": {
-          "source": "Set Fields",
-          "message": "Set Fields"
+          "source": "Set fields",
+          "message": "Set fields"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.short_desc": {
           "source": "Fields to set on every matching document",
@@ -4136,8 +4136,8 @@
           "message": "Fields to set on every document the filter matches, and the values to set them to.  Only valid with a **Metadata Filter**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.display_name": {
-          "source": "Remove Fields",
-          "message": "Remove Fields"
+          "source": "Remove fields",
+          "message": "Remove fields"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.short_desc": {
           "source": "Fields to remove from every matching document",
@@ -4196,8 +4196,8 @@
           "message": "The documents to delete, at most 1000 per call."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
-          "message": "Metadata Filter"
+          "source": "Metadata filter",
+          "message": "Metadata filter"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
           "source": "Delete every document matching this filter",
@@ -4208,8 +4208,8 @@
           "message": "Delete every document matching this metadata filter.  An empty filter is rejected rather than matching everything — use **Delete Everything** for that.  Text-match operators are not accepted here."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.display_name": {
-          "source": "Delete Everything",
-          "message": "Delete Everything"
+          "source": "Delete everything",
+          "message": "Delete everything"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.short_desc": {
           "source": "Delete every document in the namespace",
@@ -4256,8 +4256,8 @@
           "message": "The namespace to work in.  Use `__default__` for the namespace requests address when they name none."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
-          "message": "ID Prefix"
+          "source": "ID prefix",
+          "message": "ID prefix"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.short_desc": {
           "source": "Only list documents whose ID starts with this",
@@ -4280,8 +4280,8 @@
           "message": "The maximum number of documents to return per page. Defaults to 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
           "source": "The pagination token from the previous response",
@@ -4328,8 +4328,8 @@
           "message": "Max number of operations to return per page."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
-          "message": "Pagination Token"
+          "source": "Pagination token",
+          "message": "Pagination token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
           "source": "The pagination token from the previous response",
@@ -4376,8 +4376,8 @@
           "message": "The object-storage prefix to import from, such as `s3://my-bucket/my-prefix/`."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.display_name": {
-          "source": "Storage Integration",
-          "message": "Storage Integration"
+          "source": "Storage integration",
+          "message": "Storage integration"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.short_desc": {
           "source": "The stored credentials to read the bucket with",
@@ -4388,8 +4388,8 @@
           "message": "The ID of the storage integration holding the credentials to read the bucket with, configured in the [Pinecone console](https://app.pinecone.io/).  Not needed for a publicly readable bucket."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.display_name": {
-          "source": "On Error",
-          "message": "On Error"
+          "source": "On error",
+          "message": "On error"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.short_desc": {
           "source": "Whether a bad record aborts the import",
@@ -4400,8 +4400,8 @@
           "message": "What to do when a record fails, as `{\"onError\": \"continue\"}`.  `continue` skips it and imports the rest; `abort` stops the whole import."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.display_name": {
-          "source": "On Error",
-          "message": "On Error"
+          "source": "On error",
+          "message": "On error"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.short_desc": {
           "source": "Whether a bad record aborts the import",
@@ -4548,8 +4548,8 @@
           "message": "The text input to generate embeddings for."
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
-          "message": "Model Parameters"
+          "source": "Model parameters",
+          "message": "Model parameters"
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Model-specific parameters",
@@ -4620,8 +4620,8 @@
           "message": "Which document field the model reads.  Most models take exactly one."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Result Count",
-          "message": "Result Count"
+          "source": "Result count",
+          "message": "Result count"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.short_desc": {
           "source": "How many of the reranked documents to return",
@@ -4644,8 +4644,8 @@
           "message": "Whether to return the documents in the response."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
-          "message": "Model Parameters"
+          "source": "Model parameters",
+          "message": "Model parameters"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Model-specific parameters",
@@ -4696,8 +4696,8 @@
           "message": "Models that re-order search results by relevance to a query."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.display_name": {
-          "source": "Vector Type",
-          "message": "Vector Type"
+          "source": "Vector type",
+          "message": "Vector type"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.short_desc": {
           "source": "List only dense or only sparse embedding models",

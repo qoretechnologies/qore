@@ -44,7 +44,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "SaleOrderNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sale Order Number",
+                "display_name": "Sale order number",
                 "short_desc": "Order number",
                 "desc": "The sale order number",
             },
@@ -56,7 +56,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "CreditNoteNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Credit Note Number",
+                "display_name": "Credit note number",
                 "short_desc": "Credit note number",
                 "desc": "The credit note number if this is a refund",
             },
@@ -74,7 +74,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "DatePaid": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Paid",
+                "display_name": "Date paid",
                 "short_desc": "Payment date",
                 "desc": "The date the payment was made",
             },
@@ -133,7 +133,7 @@ public class Cin7CoreAddSalePaymentRequestDataType inherits HashDataType {
             },
             "DatePaid": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Paid",
+                "display_name": "Date paid",
                 "short_desc": "Payment date",
                 "desc": "The date the payment was made (defaults to today)",
             },

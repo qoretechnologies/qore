@@ -29,20 +29,20 @@ public class AftershipReturnMethodDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Return Method Type",
+                "display_name": "Return method type",
                 "short_desc": "Type of return shipping method",
                 "desc": "Return shipping method type",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "retailer_label", "display_name": "Retailer Label"},
-                    <AllowedValueInfo>{"value": "customer_courier", "display_name": "Customer Courier"},
+                    <AllowedValueInfo>{"value": "retailer_label", "display_name": "Retailer label"},
+                    <AllowedValueInfo>{"value": "customer_courier", "display_name": "Customer courier"},
                     <AllowedValueInfo>{"value": "happy_returns", "display_name": "Happy Returns"},
-                    <AllowedValueInfo>{"value": "in_store", "display_name": "In Store"},
-                    <AllowedValueInfo>{"value": "green_return", "display_name": "Green Return"},
-                    <AllowedValueInfo>{"value": "retail_reworks", "display_name": "Retail Reworks"},
-                    <AllowedValueInfo>{"value": "carrier_pickup", "display_name": "Carrier Pickup"},
-                    <AllowedValueInfo>{"value": "carrier_dropoff", "display_name": "Carrier Dropoff"},
+                    <AllowedValueInfo>{"value": "in_store", "display_name": "In store"},
+                    <AllowedValueInfo>{"value": "green_return", "display_name": "Green return"},
+                    <AllowedValueInfo>{"value": "retail_reworks", "display_name": "Retail reworks"},
+                    <AllowedValueInfo>{"value": "carrier_pickup", "display_name": "Carrier pickup"},
+                    <AllowedValueInfo>{"value": "carrier_dropoff", "display_name": "Carrier dropoff"},
                 ),
             },
         };
@@ -64,7 +64,7 @@ public class AftershipReturnItemDataType inherits HashDataType {
                 "example_value": "10579097059534",
             },
             "intended_return_quantity": {
-                "display_name": "Return Quantity",
+                "display_name": "Return quantity",
                 "short_desc": "Number of items to return",
                 "desc": "Number of items to return (must be >= `1`)",
                 "type": AbstractDataProviderTypeMap."int",
@@ -72,7 +72,7 @@ public class AftershipReturnItemDataType inherits HashDataType {
                 "example_value": 1,
             },
             "return_reason": {
-                "display_name": "Return Reason",
+                "display_name": "Return reason",
                 "short_desc": "Reason for the return",
                 "desc": "Reason for returning the item",
                 "type": AbstractDataProviderTypeMap."string",
@@ -90,31 +90,31 @@ public class AftershipReturnItemDataType inherits HashDataType {
                 ),
             },
             "refund_destination": {
-                "display_name": "Refund Destination",
+                "display_name": "Refund destination",
                 "short_desc": "Where to send the refund",
                 "desc": "Where to send the refund",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "original_payment", "display_name": "Original Payment"},
-                    <AllowedValueInfo>{"value": "store_credit", "display_name": "Store Credit"},
+                    <AllowedValueInfo>{"value": "original_payment", "display_name": "Original payment"},
+                    <AllowedValueInfo>{"value": "store_credit", "display_name": "Store credit"},
                 ),
             },
             "return_subreason": {
-                "display_name": "Return Sub-Reason",
+                "display_name": "Return sub-reason",
                 "short_desc": "Sub-reason for the return",
                 "desc": "Sub-reason if the reason supports it",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "Too small",
             },
             "return_reason_comment": {
-                "display_name": "Return Reason Comment",
+                "display_name": "Return reason comment",
                 "short_desc": "Additional customer comments",
                 "desc": "Additional customer comments on the return reason",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "return_method": {
-                "display_name": "Return Method",
+                "display_name": "Return method",
                 "short_desc": "Shipping method for the return",
                 "desc": "Shipping method for the return",
                 "type": new AftershipReturnMethodDataType(AutoHashOrNothingType),
@@ -140,7 +140,7 @@ public class AftershipCreateReturnRequestDataType inherits HashDataType {
                 "example_value": "4254002020558",
             },
             "return_items": {
-                "display_name": "Return Items",
+                "display_name": "Return items",
                 "short_desc": "Items to return",
                 "desc": "List of items to return with quantities, reasons, and resolutions",
                 "type": new ListDataType("AftershipReturnItemList", AftershipReturnItemDataType, True),

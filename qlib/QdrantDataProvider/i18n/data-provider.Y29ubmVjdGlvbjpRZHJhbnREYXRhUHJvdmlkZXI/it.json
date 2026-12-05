@@ -8,7 +8,7 @@
           "message": "Una connessione a un server del database vettoriale Qdrant"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Qdrant REST Connection",
+          "source": "Qdrant REST connection",
           "message": "Connessione REST di Qdrant"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

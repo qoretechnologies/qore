@@ -45,7 +45,7 @@ public class MemcachedIncrDecrRequestDataType inherits DataProvider::HashDataTyp
             },
             "initial": {
                 "type": IntOrNothingType,
-                "display_name": "Initial Value",
+                "display_name": "Initial value",
                 "short_desc": "Initial value if key missing",
                 "desc": "Initial value if the key does not exist. "
                     "If not specified and key doesn't exist, operation fails",
@@ -53,7 +53,7 @@ public class MemcachedIncrDecrRequestDataType inherits DataProvider::HashDataTyp
             },
             "exptime": {
                 "type": IntOrNothingType,
-                "display_name": "Expiration Time",
+                "display_name": "Expiration time",
                 "short_desc": "TTL for new keys",
                 "desc": "Expiration time for newly created keys (when initial is used)",
                 "example_value": 0,

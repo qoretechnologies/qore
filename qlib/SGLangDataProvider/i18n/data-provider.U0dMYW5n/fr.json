@@ -416,7 +416,7 @@
           "message": "Outil - résultat d'appel d'outil"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID d'appel d'outil"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Requis lorsque `role` est `tool` — identifie lequel des `tool_calls` précédents de ce message d'assistant ce message retourne le résultat."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Appels d'outil"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Liste des appels d'outil émis par l'assistant. Présent uniquement dans les messages de l'assistant qui ont choisi d'appeler un outil."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Appel de fonction"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Hachage avec `name` (chaîne) et `arguments` (chaîne encodée en JSON) décrivant la fonction que le modèle souhaite appeler."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID d'appel d'outil"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Restreindre l'échantillonnage aux K jetons suivants les plus probables. Extension spécifique à SGLang pour l'API de chat OpenAI ; utile pour réduire le bruit des jetons de faible probabilité. Définir sur `-1` ou omettre pour désactiver."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Pénalité de fréquence"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Pénalise les jetons en fonction de leur fréquence d'apparition préalable dans la sortie. Plage de `-2.0` à `2.0`. Les valeurs positives réduisent la répétition mot à mot."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Pénalité de présence"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Pénalise les jetons qui sont déjà apparus dans la sortie, indépendamment de leur fréquence. Plage de `-2.0` à `2.0`. Les valeurs positives favorisent la diversité des sujets."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Séquences d'arrêt"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Liste de définitions d'outils que le modèle peut appeler. Chaque entrée est un hash avec un champ `type` (`function`) et un hash `function` contenant `name`, `description` et un objet de schéma JSON `parameters`.\n\n**Exemple** :\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Choix de l'outil"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Convertit les entrées de texte en vecteurs d'incorporation (embeddings) à l'aide du modèle SGLang local via le point de terminaison `/v1/embeddings` compatible OpenAI.\n\nLe serveur SGLang doit être configuré avec un modèle d'incorporation (ex. `bge-m3`).\n\n**Exemples de cas d'utilisation** :\n- Remplissage d'index vectoriel RAG à l'aide de l'inférence locale\n- Recherche sémantique sur site sans dépendance au cloud"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "Texte d'entrée"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Utilise le point de terminaison natif `/generate` de SGLang avec décodage contraint — le modèle est garanti d'émettre une sortie correspondant à un schéma JSON, un motif regex ou une grammaire EBNF.\n\nCela élimine les boucles de nouvelle tentative courantes avec l'application de schémas de style OpenAI, car les contraintes sont appliquées à l'étape d'échantillonnage des jetons, et non a posteriori.\n\n**Exemples de cas d'utilisation** :\n- Extraction de champs typés (factures, reçus, contrats) avec conformité garantie au schéma\n- Tâches de classification où la sortie doit correspondre exactement à l'un des N libellés\n- Génération d'arguments d'appel d'outil où les arguments doivent respecter une structure précise\n\nFournissez exactement l'un des éléments parmi `json_schema`, `regex` ou `ebnf` pour contraindre la sortie."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "Texte de l'invite"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "L'invite brute ou les invites brutes à envoyer au modèle. Il peut s'agir d'une chaîne unique ou d'une liste de chaînes pour une complétion par lots.\n\nContrairement au point de terminaison de chat, `/generate` n'applique pas de modèle de chat (chat template) — le texte est tokenisé et transmis directement au modèle. Incluez vous-même les marqueurs de rôle ou le formatage attendus par le modèle.\n\n**Exemple** : `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "Contrainte de schéma JSON"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Champ de commodité fusionné dans `sampling_params.json_schema`.\n\nUn schéma JSON, sérialisé sous forme de chaîne, auquel la sortie correspondra obligatoirement. SGLang applique le schéma au niveau de l'échantillonnage des jetons, de sorte que la sortie est **toujours** un JSON valide et conforme au schéma — sans erreurs d'analyse ni nouvelles tentatives.\n\n**Exemple** (extraire le total d'une facture) :\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\nMutuellement exclusif avec `regex`, `ebnf` et `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "Contrainte Regex"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Champ de commodité fusionné dans `sampling_params.regex`.\n\nUne expression régulière à laquelle la sortie générée correspondra obligatoirement. Utile pour l'extraction stricte d'une valeur unique (dates, identifiants, classifications).\n\n**Exemple** (classifier selon exactement l'un des trois libellés) :\n`\"^(positive|negative|neutral)$\"`\n\nMutuellement exclusif avec `json_schema`, `ebnf` et `structural_tag`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "Contrainte de grammaire EBNF"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Champ de commodité fusionné dans `sampling_params.temperature`.\n\n- `0.0` — déterministe (décodage glouton ; recommandé pour les tâches d'extraction)\n- `0.7` — équilibré\n- `1.0`+ — sortie plus variée"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "Nombre max. de nouveaux jetons"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Champ de commodité fusionné dans `sampling_params.max_new_tokens`. Nombre maximal de jetons à générer. Augmentez-le pour des sorties longues ; réduisez-le pour plafonner les coûts."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "Identifiants des jetons d'entrée"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Alternative à `text` — transmettez directement une liste pré-tokenisée d'identifiants de jetons entiers. Utile lorsque vous avez déjà exécuté le tokenizer vous-même et souhaitez éviter une nouvelle tokenisation. Fournissez exactement l'un des éléments parmi `text` ou `input_ids`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "Paramètres d'échantillonnage"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Lorsque la valeur est `True`, le serveur transmet la sortie partielle sous forme de Server-Sent Events au lieu de renvoyer une seule réponse. La plupart des flux d'actions s'attendent à un mode non continu ; activez cette option uniquement lors de la connexion à un consommateur de flux."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "Retourner les log-probabilités"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Lorsque la valeur est `True`, le champ `meta_info` de la réponse inclut les log-probabilités par jeton. Utile pour l'étalonnage et l'estimation de confiance ; augmente la taille de la réponse."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "Longueur de début de log-probabilité"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Décalage de jeton à partir duquel commence le rapport des log-probabilités. Utilisez `-1` pour effectuer le rapport à partir du premier jeton généré (cas typique). N'a aucun effet sauf si `return_logprob` est défini sur `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "Nombre de meilleures log-probabilités"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Pour chaque jeton généré, inclure les N meilleurs jetons alternatifs ainsi que leurs log-probabilités. N'a aucun effet sauf si `return_logprob` est défini sur `True`."
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "Retourner le texte dans les log-probabilités"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

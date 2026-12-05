@@ -95,7 +95,7 @@ public class DeepgramTranscribeFileRequestDataType inherits HashDataType {
                 },
             },
             "audio": {
-                "display_name": "Audio File",
+                "display_name": "Audio file",
                 "short_desc": "Audio file to upload for transcription",
                 "type": new DeepgramAudioFileDataType(),
                 "desc": "The audio file to transcribe, uploaded as the request body; used "
@@ -137,7 +137,7 @@ public class DeepgramTranscribeFileRequestDataType inherits HashDataType {
                 "example_value": "en-US",
             },
             "smart_format": {
-                "display_name": "Smart Format",
+                "display_name": "Smart format",
                 "short_desc": "Apply punctuation, capitalization, and number formatting",
                 "type": AbstractDataProviderTypeMap."*softbool",
                 "desc": "When `True`, applies smart formatting (punctuation, "
@@ -168,7 +168,7 @@ public class DeepgramTranscribeFileRequestDataType inherits HashDataType {
                 ),
             },
             "detect_language": {
-                "display_name": "Detect Language",
+                "display_name": "Detect language",
                 "short_desc": "Auto-detect the spoken language",
                 "type": AbstractDataProviderTypeMap."*softbool",
                 "desc": "When `True`, ignores the `language` parameter and detects "
@@ -235,7 +235,7 @@ public class DeepgramSynthesizeSpeechRequestDataType inherits HashDataType {
                 "example_value": "Hello, world!",
             },
             "model": {
-                "display_name": "Voice Model",
+                "display_name": "Voice model",
                 "short_desc": "Deepgram TTS voice model",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The Deepgram TTS voice model — e.g. `aura-asteria-en` (female, "
@@ -247,7 +247,7 @@ public class DeepgramSynthesizeSpeechRequestDataType inherits HashDataType {
                 "example_value": "aura-asteria-en",
             },
             "encoding": {
-                "display_name": "Audio Encoding",
+                "display_name": "Audio encoding",
                 "short_desc": "Output audio encoding",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Output audio encoding.  `mp3` (default), `linear16` (16-bit "
@@ -302,7 +302,7 @@ public class DeepgramSynthesizeSpeechResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "audio": {
-                "display_name": "Audio Bytes",
+                "display_name": "Audio bytes",
                 "desc": "Raw audio bytes in the requested encoding.",
                 "type": AbstractDataProviderTypeMap."binary",
             },

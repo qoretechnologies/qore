@@ -29,7 +29,7 @@ public class AftershipCourierDataType inherits HashDataType {
     public {
         const Fields = {
             "slug": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Unique courier identifier",
                 "desc": "Unique courier identifier (e.g., `fedex`, `ups`, `dhl`)",
                 "type": AbstractDataProviderTypeMap."string",
@@ -47,7 +47,7 @@ public class AftershipCourierDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*phone",
             },
             "other_name": {
-                "display_name": "Other Name",
+                "display_name": "Other name",
                 "short_desc": "Alternative name or alias",
                 "desc": "Alternative name or alias for the courier",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -59,19 +59,19 @@ public class AftershipCourierDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "default_language": {
-                "display_name": "Default Language",
+                "display_name": "Default language",
                 "short_desc": "Primary language code",
                 "desc": "Primary language code for the courier",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "support_languages": {
-                "display_name": "Supported Languages",
+                "display_name": "Supported languages",
                 "short_desc": "Languages supported by courier",
                 "desc": "List of language codes supported by the courier",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
             },
             "service_from_country_regions": {
-                "display_name": "Service Regions",
+                "display_name": "Service regions",
                 "short_desc": "Countries/regions the courier serves",
                 "desc": "List of country/region codes where the courier provides service",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),

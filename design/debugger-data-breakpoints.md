@@ -8,7 +8,10 @@ variables and objects, the reporting of writers that cannot be stopped, and the 
 ## Principle: detect at the debugger events, not in the stores
 
 A watched value is compared with a snapshot at the debugger events of a thread:
-`ThreadLocalProgramData::dbgStep()`, `dbgFunctionExit()` and `dbgException()` (lib/QoreProgram.cpp).  These events
+`ThreadLocalProgramData::dbgStep()`, `dbgSyntheticBlockStep()` (the entry of a block in debug IR and native code, such
+as the body of a loop), `dbgFunctionExit()` and `dbgException()` (lib/QoreProgram.cpp).  Every event that can call
+the debugger compares first: the debugger's callback ends with the resynchronization of the snapshots (see "Stop
+delivery"), which would take a change that was not compared as the new snapshot without reporting it.  These events
 run in every execution mode while a debugger is attached and never without one: a call that starts while a debugger
 is attached runs in the AST interpreter or as debug IR, and native frames that were already running give step events
 through `qore_rt_dbg_step()`.  No store path of any mode (the AST lvalue operators, the IR store opcodes and slot
@@ -33,7 +36,9 @@ The stop never happens inside a store, which holds the lvalue locks.
   that `hasWriteFlags()` and `get_no_narrow_lvalue_type()` stay inline in `getLValueIntern()`.  The byte is not
   atomic, as the old flag was not: a write tests it with the variable's lock held, and `Var::setWatched()` changes it
   with the variable's write lock held; an atomic load would cost an address computation and a test more on aarch64.
-  A `thread_local` variable, whose writes take no lock, is never watched.
+  A `thread_local` variable, whose writes take no lock, never gets the flag (it could not be changed safely while
+  other threads write their values): each thread compares its value at its events (see "Which thread compares"), so
+  its writes run the instructions that they ran before data breakpoints in every execution mode, watched or not.
   `Var::removeIntern()` (`delete`/`remove` of a global variable), which tests no flag otherwise, tests the watched
   bit (one load and branch): the only exception to +0.
 - A write of a member of an object that is not watched: +0.  The watched bit (`WG_WATCHED`) is folded into
@@ -48,7 +53,10 @@ The stop never happens inside a store, which holds the lvalue locks.
   The callgrind rows and a micro benchmark of an unwatched member write check this.
 - A debugger with no watch: one relaxed load per event (`QoreDataWatchRegistry::active()`).
 - With watches: at each event of a thread that wrote a watched global variable, or that owns watches of local
-  variables, one comparison per such watch.
+  variables, one comparison per such watch; with a watch of a `thread_local` variable, at each event of every
+  thread of the Program, one comparison per such watch, under the registry's lock as for the watches of members.
+- The deletion of a thread's data in a Program (`ThreadLocalProgramData::del()`, at the end of the thread) calls
+  `dbgDropDataWatches()` out of line, which loads the count of the local watches and of the `thread_local` watches.
 
 ## Registry
 
@@ -69,8 +77,10 @@ A target is a variable and a path of hash keys (strings) and list indices (integ
 
 - **Global variable.**  Looked up by name (`runtimeFindGlobalVar()`), and resolved to the variable that holds the
   value (`Var::getStorage()`: an imported variable refers to the variable of another Program).  The watch holds a
-  reference to that `Var`.  `thread_local` variables and the process-information variables withheld from the
-  debugger are refused.
+  reference to that `Var`.  The process-information variables withheld from the debugger are refused.
+- **`thread_local` variable** (`DW_THREAD_LOCAL`, kind `"thread_local"`).  Looked up and resolved as a global
+  variable; the watch holds a reference to the `Var`, which keeps the values of the threads from being released by
+  the deletion of the variable (an imported variable keeps them the same way).  See "`thread_local` variables" below.
 - **Local variable.**  Looked up in a frame of the current thread, counted as for `get_local_vars()`
   (`ProgramThreadCountContextHelper::getContextFrame()`); the frame must be a frame of the Program.  The anchor is
   the thread's `ThreadLocalProgramData`, the position of the slot (block and index on the thread's stack of local
@@ -163,8 +173,15 @@ was destroyed.
   waits for: an lvalue's write registers it in its `AutoVLock`, whose destructor makes it after the lock is released
   (`qore_data_watch_publish_object_write()`), after the release of the replaced values; a merge does the same with its
   lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns, and
-  `setValueIntern()` after its store; a refused write and the deletion of the object note the write and make the
-  record at once.  With no memory to keep the record in the `AutoVLock`, it is made at once, before the store: a
+  `setValueIntern()` after its store.  The removal of members by an lvalue that holds the object's own lock (the object
+  is a member of itself), which releases that lock first (`LValueHelper::finishForCallback()`, which keeps the
+  lvalue's records) and then takes the members one at a time (`takeMemberForLValue()`), registers the removals in the
+  lvalue's `AutoVLock` as well, which makes one record after all of them.  A write refused by the shared-object rule
+  and the deletion of the object note the write and make the record at once; a write refused by the sandboxed write
+  rule (`checkSandboxedMemberWrite()`) is not noted there, as its check also runs before the stores of a merge (the
+  check of the members that can bind references, and a merge that the refusal of a later member ends part-way), whose
+  own note makes the record after them.  With no memory to keep the record in the `AutoVLock`, it is made at once,
+  before the store: a
   comparison that it starts can find the old value, and the change is reported with the record that the writing thread
   makes at its next event (see below), or, for a writer that cannot be stopped, only with a later write.  A
   write whose gate test ran before the watch set the bit, and that stores the value after the snapshot was taken, is
@@ -206,6 +223,8 @@ was destroyed.
   the writer 64 records later: the fields are stored with release ordering after the sequence number is taken, and the
   reader loads them with acquire ordering and then the sequence number of the ring again, so a record read while it
   was overwritten is treated as an overflow.
+- **`thread_local` variables.**  Every thread of the Program compares its own value at each of its events, with its
+  own snapshot; nothing is noted in the stores (see below).
 - **Overflow.**  A registry that missed more records than the ring keeps compares all its watches of global variables
   and members as foreign changes at that event: a change that a thread of the Program made and that it has not compared
   yet at its own next event can then be reported as a foreign change by another thread of the Program, which does not
@@ -236,6 +255,73 @@ finds it with `active` false (`DebugProgramControl` removes such watches when it
 A slot of a block-scoped variable whose block has exited (`block_cleared`) is not compared until the block is entered
 again.  The last change of a local variable before its scope ends is not seen, as no event runs between the change
 and the release of the slot; a hook at the end of each scope would cost on every block exit.
+
+## `thread_local` variables
+
+A `thread_local` variable has a value of its own in each thread (`ThreadData::tlvmap`, by the serial of the
+variable), which only that thread changes: a reference to the variable, a closure that uses it and the code of
+another Program that imports it all reach the value of the thread that runs them.
+
+**Model: every thread.**  A watch observes the value of every thread of the Program, not that of one thread selected
+in the debugger.  The events of the protocol already carry the thread (the stop is a stop of a thread, and every
+client shows its TID), so a hit needs nothing more; a watch of one thread would have to be given a thread, which
+`program/<id>/databreakpoint//create` and the API have no thread for, and which would leave unseen the threads that
+start after the watch was added.  So:
+- each thread compares its own value with its own snapshot (`Watch::tl_snaps`, by the thread's
+  `ThreadLocalProgramData`) at each of its events, and a thread whose value changed stops, with the old value of its
+  own snapshot; the threads do not see each other's values, and no lock is taken in the stores;
+- no change of a `thread_local` value is foreign: a thread's value is changed only by the thread, so a change that it
+  made in the code of another Program that imports the variable (debugged or not), with the API, or in code that is
+  not debugged, is found at its next event of the watching Program, where it stops, once the thread has a snapshot
+  (see below); a change in another thread is a change of that thread's own value, and only stops that thread;
+- the value is read with `Var::evalThreadValueIfAny()` (`find_thread_local_lvalue()`), which gives no value to a
+  thread that has none, without giving it one: a thread that has none reads no value, which is the value that it would
+  get (a new value of a thread is never assigned);
+- a thread takes its first snapshot at its first event of the Program after the watch was added or enabled (or when a
+  debugger callback that it ran returns: `dbgDataBreakpointsResync()`), without a comparison, as a local variable's
+  thread does when its watch is enabled from another thread; so a change made between the addition or enabling of the
+  watch and that event is not seen: in the same statement for a thread that runs the code of the Program, and for
+  any time for a thread that is blocked or runs other code (of another Program, also one that imports the variable,
+  or code that is not debugged) until its next event of the Program;
+- a watch added in a thread that runs the code of the Program (`findThreadVarDataIfEntered()`: a debugger callback of
+  a stopped thread, `thread/databreakpoint/create`) takes the snapshot of the value of that thread then, checks its
+  number of elements, and anchors a path through an object at the member of the object in that value, as for a global
+  variable; added in another thread (the thread of a debug server: `program/<id>/databreakpoint//create`), the
+  runtime reads no value and gives no value to that thread (but `DebugProgramControl`'s check of the target reads
+  the variable with `ProgramControl::getGlobalVariable()`, which, as any read, gives the server's thread a value of
+  its own, empty, so that check finds no path to check), the path is kept as it is, applied to the value of each
+  thread at its comparisons (where an object on it gives no value), and `elements` is 0 until a thread takes a
+  snapshot;
+- `DataBreakpointInfo::last_value`, `elements` and `tid` are those of the last snapshot taken in any thread (the
+  `removed` event of a watch that ends for its size gives the old value of the thread whose value grew), and
+  `threads` gives the number of threads with a snapshot; enabling the watch again makes every thread take a new
+  snapshot at its next event; a value with more elements than the watch allows ends the watch for all threads (a
+  thread whose first snapshot finds such a value ends it without a stop, and the last value stays that of the last
+  snapshot of another thread, as for a local variable whose thread takes its snapshot when it is enabled).
+
+**End of a thread.**  A thread's snapshots are dropped when its data in the Program is deleted
+(`ThreadLocalProgramData::del()` → `dbgDropDataWatches()` → `QoreDataWatchRegistry::dropThread()`, which erases the
+entries of the thread in all `thread_local` watches), so no watch keeps the address of freed data, which the data of a
+thread that starts later can take.  `dbgDropDataWatches()` does so when the registry has a `thread_local` watch
+(`tl_count`, which counts them from when they are added until they are removed, ended or not; it is raised under the
+registry's lock before a thread can see the watch and add an entry of its own, and the entries of a watch are freed
+with it).  The snapshots of a watch never refer to the value of the thread: they are copies.  The values of a thread
+are released before its data is deleted, by the thread (`ThreadData::releaseThreadLocalVars()`), and their
+destructors can run events; while the thread releases them (`thread_local_vars_finalizing()`, also between the tasks
+of a pool worker that clears its values: `clear_all_program_thread_local_data()`), the thread compares no
+`thread_local` watch, as the release is not a change that the code made: a thread that ends does not stop for it, and
+a pool worker's next event after the release reports the change of its value from the value of its last task (its
+snapshot stays).  The variable itself outlives the watch: the watch holds a reference to it, and the watches of a
+Program are removed when it leaves its debugger, before its teardown clears its variables
+(`qore_program_private::waitForTerminationAndClear()`), so the reference does not change when the values of the
+threads are released (`Var::clearLocal()` releases them all when no other Program imports the variable: it counts
+the importers, `Var::tl_importers`, not the references, so the reference of a watch added while the Program leaves
+its debugger, which `addDataBreakpoint()` then removes, does not keep the values of the threads past the Program).
+
+**Execution modes.**  Nothing is lowered differently: the comparison runs at the debugger events, which run in every
+mode while a debugger is attached (the AST and IR interpreters, JIT and tiered code, AOT code through
+`qore_rt_dbg_step()`), and reads the value that the stores of every mode write (`QoreLValue` of the thread, through
+`qore_rt_store_thread_local*()` in native code).  The writes of `thread_local` variables are not changed.
 
 ## Stop delivery
 
@@ -370,6 +456,3 @@ gate of debug builds (`dbg_arm_data_breakpoint_gate()`, `dbg_wait_data_breakpoin
 `dbg_release_data_breakpoint_gate()`), which stops a comparison after it has read the value, while another thread
 writes the variable.
 
-## Not implemented
-
-- `thread_local` variables (they need a snapshot per thread).

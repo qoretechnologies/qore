@@ -46,7 +46,7 @@ public class PdfCoSearchAndDeleteTextRequestDataType inherits HashDataType {
             },
             "searchStrings": {
                 "type": new ListDataType("SearchStrings", SoftStringType, False),
-                "display_name": "Search Strings",
+                "display_name": "Search strings",
                 "short_desc": "Strings to find and delete from the PDF",
                 "desc": "Array of strings to find and delete from the PDF document",
                 "required": True,
@@ -61,20 +61,20 @@ public class PdfCoSearchAndDeleteTextRequestDataType inherits HashDataType {
             },
             "caseSensitive": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Case Sensitive",
+                "display_name": "Case sensitive",
                 "short_desc": "Use case-sensitive matching",
                 "desc": "Set to `False` to disable case-sensitive matching (default: `True`)",
             },
             "replacementLimit": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Replacement Limit",
+                "display_name": "Replacement limit",
                 "short_desc": "Maximum number of deletions per search string",
                 "desc": "Maximum number of deletions to perform for each entry. `0` means "
                     "unlimited (default: `0`).",
             },
             "MakeUnsearchable": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Make Unsearchable",
+                "display_name": "Make unsearchable",
                 "short_desc": "Replace pages with images so deleted text cannot be recovered",
                 "desc": "Set to `True` to make the output PDF unsearchable by replacing all pages "
                     "with images so the deleted text cannot be recovered (default: `False`)",
@@ -100,7 +100,7 @@ public class PdfCoSearchAndDeleteTextRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

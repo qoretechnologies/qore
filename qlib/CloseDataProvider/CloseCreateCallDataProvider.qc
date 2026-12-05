@@ -66,7 +66,7 @@ public class CloseCreateCallRequestDataType inherits HashDataType {
             },
             "phone": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number",
                 "desc": "The phone number associated with this call",
             },

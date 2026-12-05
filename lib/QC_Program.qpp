@@ -72,7 +72,6 @@ static int qore_program_check_trusted_serialization(QoreProgram* p, const char* 
     }
     return 0;
 }
-extern QoreModuleManager QMM;
 
 // records the Program whose code creates an independent Program: it inherits no code or namespaces from that code,
 // but that code holds it and controls it like any Program it creates (see design/reflection-caller-privilege.md);
@@ -1883,6 +1882,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
         return;
     }
     program_set_independent_creator(*pgm, independent, restricted, restrictions);
+    // the declarations that the Program's code makes can be freed before library cleanup: types derived from them are
+    // freed with them (issue #6419)
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 
@@ -1954,6 +1956,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
         return;
     }
     program_set_independent_creator(*pgm, independent, restricted, restrictions);
+    // the declarations that the Program's code makes can be freed before library cleanup: types derived from them are
+    // freed with them (issue #6419)
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 
@@ -3868,6 +3873,12 @@ pgm.setSandboxManager(sm);
     which only adds restrictions (since %Qore 3.0)
     @throw MEMORY-ALLOCATION-ERROR the memory that the first sandboxed %Program of the process needs could not be
     allocated; nothing is changed
+    @throw SANDBOX-STANDARD-DESCRIPTOR-ERROR a standard descriptor (0, 1 or 2) that the process has closed cannot be
+    reopened on the null device; the %Program gets no manager (see @ref sandbox_standard_descriptors)
+
+    @note Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device
+    before the manager is set, so that no descriptor that sandboxed code creates takes the number of a standard
+    stream (see @ref sandbox_standard_descriptors)
 
     @since Qore 3.0
  */
@@ -3888,15 +3899,23 @@ nothing Program::setSandboxManager(SandboxManager[QoreSandboxManager] sandbox_ma
    // the Program's callers instead of governing the Program's code alone: a Program's own manager otherwise ends the
    // lookup of the sandbox, so a laxer manager given to a Program that sandboxed code holds would govern that code's
    // own calls into it (see qore_program_private::own_manager_additive)
+   // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+   // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+   // gets no manager (qore#8347); it is reopened by setOwnSandboxManager() only once the replacement is known to be
+   // allowed, so that a refused call changes nothing; see also QoreProgram::setSandboxManager() for the C++ API
    // the Program takes its own strong reference; ReferenceHolder from QPP macro handles the arg ref
    int rc;
    try {
        rc = qore_program_private::get(*p)->setOwnSandboxManager(*sandbox_manager, qore_caller_is_sandboxed(),
-           qore_calling_code_is_untrusted());
+           qore_calling_code_is_untrusted(), xsink);
    } catch (const std::bad_alloc&) {
        // the manager that denies every policy access could not be created for the first sandboxed Program of the
        // process: nothing was changed (qore#8286)
        qore_raise_allocation_failure(xsink, "Program::setSandboxManager()");
+       return QoreValue();
+   }
+   if (rc == -2) {
+       // SANDBOX-STANDARD-DESCRIPTOR-ERROR was raised
        return QoreValue();
    }
    if (rc) {
@@ -3994,7 +4013,10 @@ enum<ExecMode> Program::getExecMode() [flags=CONSTANT] {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return static_cast<int64>(p->getExecMode());
+    // the member of the enum that the method declares, not its integer value (qore#8529)
+    const QoreEnumMember* member = enumExecMode->findMemberByValue(static_cast<int64>(p->getExecMode()));
+    assert(member);
+    return QoreValue::makeEnum(member);
 }
 
 //! Sets a @ref conditional_parsing "parse define" for the current Program

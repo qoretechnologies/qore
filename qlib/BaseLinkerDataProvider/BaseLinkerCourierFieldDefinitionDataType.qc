@@ -22,13 +22,13 @@ public class BaseLinkerCourierFieldDefinitionDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "type": {
-                "display_name": "Field Type",
+                "display_name": "Field type",
                 "short_desc": "Field data type",
                 "type": SoftStringOrNothingType,
                 "desc": "Data type of the field, e.g. `text`, `select`, `checkbox`.",
             },
             "options": {
-                "display_name": "Field Options",
+                "display_name": "Field options",
                 "short_desc": "Allowed option values (for select fields)",
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "For `select` fields, a hash of allowed values keyed by option ID.",

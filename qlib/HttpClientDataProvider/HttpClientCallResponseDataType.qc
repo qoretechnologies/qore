@@ -50,7 +50,7 @@ public class HttpClientCallResponseDataType inherits HashDataType {
                     "(ex: `content-type`)",
             },
             "response-headers-raw": {
-                "display_name": "Raw Response Headers",
+                "display_name": "Raw response headers",
                 "type": HashType,
                 "desc": "The raw, unprocessed response headers with keys in the original case as received "
                     "(ex: `Content-Type`)",
@@ -61,12 +61,12 @@ public class HttpClientCallResponseDataType inherits HashDataType {
                 "desc": "The HTTP response URI (ex: `HTTP/1.l 200 OK`)",
             },
             "status-code": {
-                "display_name": "HTTP Status Code",
+                "display_name": "HTTP status code",
                 "type": IntType,
                 "desc": "The HTTP status code provided in the response",
             },
             "status-message": {
-                "display_name": "HTTP Status Message",
+                "display_name": "HTTP status message",
                 "type": StringType,
                 "desc": "The HTTP status message provided in the response",
             },

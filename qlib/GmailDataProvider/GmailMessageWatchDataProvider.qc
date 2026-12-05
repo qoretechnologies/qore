@@ -128,49 +128,49 @@ public class GmailMessageEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "To": {
-                "display_name": "To Addresses",
+                "display_name": "To addresses",
                 "short_desc": "To addreses",
                 "desc": "To addresses",
                 "type": new SoftListDataType("*StringList", AbstractDataProviderTypeMap."string", True),
             },
             "Cc": {
-                "display_name": "CC Addresses",
+                "display_name": "CC addresses",
                 "short_desc": "CC addresses",
                 "desc": "CC - Carbon Copy addresses",
                 "type": new SoftListDataType("*StringList", AbstractDataProviderTypeMap."string", True),
             },
             "Bcc": {
-                "display_name": "BCC Addresses",
+                "display_name": "BCC addresses",
                 "short_desc": "BCC addresses",
                 "desc": "BCC - Blind Carbon Copy addresses",
                 "type": new SoftListDataType("*StringList", AbstractDataProviderTypeMap."string", True),
             },
             "Return-Path": {
-                "display_name": "Email Return / Bounce Path",
+                "display_name": "Email return / bounce path",
                 "short_desc": "This is the address where email servers should send non-delivery notifications",
                 "desc": "This is the address where email servers should send non-delivery notifications",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "Date": {
-                "display_name": "Client Send Date",
+                "display_name": "Client send date",
                 "short_desc": "The date the client sets in the email that should indicate when the email was sent",
                 "desc": "The date the client sets in the email that should indicate when the email was sent",
                 "type": AbstractDataProviderTypeMap."date",
             },
             "Delivered-To": {
-                "display_name": "Delivered To",
+                "display_name": "Delivered to",
                 "short_desc": "The email address the email server delivered the email to",
                 "desc": "The email address the email server delivered the email to",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "Message-ID": {
-                "display_name": "unique Email ID",
+                "display_name": "unique email ID",
                 "short_desc": "A unique ID for this email",
                 "desc": "A unique ID for this email",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "In-Reply-To": {
-                "display_name": "In Reply To",
+                "display_name": "In reply to",
                 "short_desc": "The Message-ID of the email this email replies to",
                 "desc": "The `Message-ID` of the email this email replies to, including the angle brackets; to "
                     "answer this email in its thread, pass its own `Message-ID` as `in_reply_to` and its "
@@ -178,25 +178,25 @@ public class GmailMessageEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "References": {
-                "display_name": "Email Reference ID",
+                "display_name": "Email reference ID",
                 "short_desc": "A unique ID for any email this email is in reply to",
                 "desc": "A unique ID for any email this email is in reply to",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "Content-Type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME content type set on the content transfer encoding",
                 "desc": "The MIME content type set on the content transfer encoding",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "Content-Transfer-Encoding": {
-                "display_name": "Content Transfer Encoding",
+                "display_name": "Content transfer encoding",
                 "short_desc": "The content transfer encoding set on the message or attachment",
                 "desc": "The content transfer encoding set on the message or attachment",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "User-Agent": {
-                "display_name": "Client Email User Agent",
+                "display_name": "Client email user agent",
                 "short_desc": "Information about the client application used to send the email",
                 "desc": "Information about the client application used to send the email",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -265,7 +265,7 @@ public class GmailMessageEventDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "superseded_count",
-            "display_name": "Superseded Message Count",
+            "display_name": "Superseded message count",
             "short_desc": "How many older messages this event collapsed away",
             "desc": "How many older messages this event collapsed away.\n\n"
                 "Only present when the watch runs with `snapshot_mode` set and this event stood in for a "
@@ -274,7 +274,7 @@ public class GmailMessageEventDataType inherits HashDataType {
         }));
         addField(new QoreDataField({
             "name": "superseded_ids",
-            "display_name": "Superseded Message IDs",
+            "display_name": "Superseded message IDs",
             "short_desc": "The IDs of the older messages this event collapsed away",
             "desc": "The IDs of the older messages this event collapsed away, oldest first.\n\n"
                 "Only present when the watch runs with `snapshot_mode` set. The messages are still "

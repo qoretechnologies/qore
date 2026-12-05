@@ -264,10 +264,9 @@ public:
     DLLLOCAL void del(ExceptionSink* xsink) {
         // the records of the frames that were running when a debugger attached leave the thread's count (#6602)
         dbgDropAttachFrames(0);
-        // the watches of the thread's local variables end with its data (qore#5565)
-        if (dbg_data_watches.load(std::memory_order_relaxed)) {
-            dbgDropDataWatches();
-        }
+        // the watches of the thread's local variables end with its data, and the watches of thread_local variables
+        // drop its snapshots (qore#5565)
+        dbgDropDataWatches();
         lvstack.del(xsink);
         cvstack.del(xsink);
         delete this;
@@ -479,7 +478,8 @@ private:
     */
     DLLLOCAL void dbgDataBreakpointsResync(ExceptionSink* xsink);
 
-    //! ends the data breakpoints of the thread's local variables when its data is deleted (qore#5565)
+    //! ends the data breakpoints of the thread's local variables when its data is deleted, and drops its snapshots of
+    //! the values of the thread_local variables that the Program watches (qore#5565)
     DLLLOCAL void dbgDropDataWatches();
 
     //! tells the debugger that data breakpoints of the thread's local variables ended with the scope of their
@@ -503,6 +503,7 @@ private:
     const AbstractStatement* runToStatement = nullptr;
     // when stepover or until return we need calls function calls
     int functionCallLevel = 0;
+
 
     DLLLOCAL inline void setRunState(DebugRunStateEnum rs, const AbstractStatement* rts) {
         // the debugger does not want the thread: it is detached and not offered again (#3293)
@@ -553,6 +554,66 @@ private:
             attachFlag.compare_exchange_strong(flag, 0, std::memory_order_acq_rel);
         }
     }
+
+    // the members for the jumps that a debugger requests (qore#5566), at the end: the offsets of the members before
+    // them, which the step checks of the AST interpreter read in every block, are unchanged
+public:
+    //! a block of an AST frame of the thread that runs while a debugger is attached, and its statement that runs
+    /** The entries of the blocks that the thread runs, innermost last, which a jump that a debugger requests at a step
+        stop is checked against (qore#5566); an entry without a block starts the blocks of a function's frame
+    */
+    struct DbgBlockEntry {
+        const StatementBlock* block;
+        const AbstractStatement* current;
+    };
+    //! the blocks of the thread's AST frames that started while a debugger was attached (see DbgBlockEntry)
+    std::vector<DbgBlockEntry> dbg_blocks;
+    //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
+    //! thread waits in DebugProgram::onStep()
+    std::mutex dbg_jump_lock;
+    //! the block of the step stop that the debugger handles now, or nullptr
+    const StatementBlock* dbg_stop_block = nullptr;
+    //! the entry in dbg_blocks of the block of the step stop, if dbg_stop_ast
+    size_t dbg_stop_depth = 0;
+    //! true if the step stop is in a block of the AST interpreter that dbg_blocks has
+    bool dbg_stop_ast = false;
+    //! the statement that the thread continues at, which the debugger requested at the step stop (qore#5566)
+    const AbstractStatement* dbg_jump_target = nullptr;
+    //! true if the jump was requested at the step stop that the debugger handles now: the stop's step event then
+    //! leaves its block (a stop in an exit handler that the jump runs does not)
+    bool dbg_jump_new = false;
+    //! the entry in dbg_blocks of the start of the frame of the jump target, or SIZE_MAX for top-level code: the
+    //! jump ends with its frame (an exception that leaves the frame before the target is reached)
+    size_t dbg_jump_frame = SIZE_MAX;
+
+    //! sets the statement that the thread continues at when the step stop that the debugger handles ends
+    /** @param check_only only checks that the jump would be taken, without requesting it
+
+        @return 0 for OK, -1 if the jump is refused, with the reason in \a reason
+    */
+    DLLLOCAL int dbgSetJump(const AbstractStatement* target, std::string& reason, bool check_only = false);
+
+    //! returns the requested jump target if it is a statement of \a block, and takes the request (qore#5566)
+    DLLLOCAL const AbstractStatement* dbgTakeJump(const StatementBlock* block);
+
+    //! true while the AST interpreter's step event runs (dbgStepAst()): only its stops can take a jump (qore#5566)
+    bool dbg_ast_step = false;
+
+    //! the step event of a statement of the AST interpreter, whose stop can take a jump (qore#5566)
+    DLLLOCAL int dbgStepAst(const StatementBlock* blockStatement, const AbstractStatement* statement,
+            ExceptionSink* xsink) {
+        struct AstStepGuard {
+            bool& flag;
+            explicit AstStepGuard(bool& f) : flag(f) {
+                flag = true;
+            }
+            ~AstStepGuard() {
+                flag = false;
+            }
+        } guard(dbg_ast_step);
+        return dbgStep(blockStatement, statement, xsink);
+    }
+
 };
 
 // maps from thread handles to thread-local data
@@ -1396,7 +1457,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned OpaqueTargetShardBits = 6;
-    DLLLOCAL static OpaqueTargetShard opaque_shards[1u << OpaqueTargetShardBits];
+    DLLLOCAL static OpaqueTargetShard (&opaque_shards)[1u << OpaqueTargetShardBits];
 
     //! returns the stripe holding the entry of \a n
     DLLLOCAL static OpaqueTargetShard& getOpaqueTargetShard(const AbstractQoreNode* n) {
@@ -1434,7 +1495,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned ThreadContainerShardBits = 6;
-    DLLLOCAL static ThreadContainerShard thread_container_shards[1u << ThreadContainerShardBits];
+    DLLLOCAL static ThreadContainerShard (&thread_container_shards)[1u << ThreadContainerShardBits];
 
     //! returns the stripe lock of the records of the object at the given address; see thread_container_shards
     DLLLOCAL static std::mutex& recordLock(const void* owner) {
@@ -2895,8 +2956,18 @@ struct QoreParseCreatorSandbox {
     QoreParseCreatorSandbox& operator=(const QoreParseCreatorSandbox&) = delete;
 };
 
+class qore_pending_class_private;
+
 class qore_program_private : public qore_program_private_base {
 public:
+    //! the pending classes scoped to the Program, which it references (qore#7703); guarded by the lock of the registry
+    //! of the pending classes (lib/QorePendingClass.cpp), and released when the Program has released its declarations
+    //! and code (qore_program_release_pending_classes())
+    std::vector<qore_pending_class_private*> pending_classes;
+    //! true once the pending classes are released: no more can be created for the Program, nor bound; guarded as
+    //! pending_classes
+    bool pending_classes_closed = false;
+
     //! the del closures of the local modules that a compiled script embeds, in the order that the compiler gave them
     /** A module comes before the modules that it requires, as the closure of a module can use those (see qore#6015)
     */
@@ -2922,6 +2993,16 @@ public:
     //! a Program that module code creates is not a module's (it does not inherit PO_IN_MODULE, qore#7067)
     //! (atomic: the threads that already run a container Program's code read it while the loader sets it)
     std::atomic<bool> module_program{false};
+
+    //! set for a Program created with Program::constructor(), which can be deleted before library cleanup: the
+    //! declarations made in it are mortal bases of the types derived from them (issue #6419); not set for the main
+    //! Program of an application or a module's Program, which live until cleanup
+    std::atomic<bool> deletable_decls{false};
+
+    //! references to the mortal derived types looked up or made while the Program is parsed, which its parse tree,
+    //! local variables and code can hold: released when the Program is deleted at its last dependency release, as
+    //! surviving variants and closures read their parse trees until then (issue #6419); guarded by the type lock
+    QoreTypeRefSet parse_type_refs;
 
     //! set for the Program of a module that is library code (see QoreModuleManager::isTrustedModulePath())
     /** What such a Program has is library code's own (its parse defines, its module path directives) or was
@@ -3370,10 +3451,15 @@ public:
         @param sm the manager (borrowed), or nullptr
         @param additive true if the manager adds to the sandbox of the Program's callers (see \c own_manager_additive)
         @param no_replace true if a manager other than \a sm that the Program already has must not be replaced
+        @param refill_xsink if not nullptr and \a sm is set, the closed standard descriptors are reopened on the null
+        device (qore_refill_standard_descriptors(); qore#8347) once the replacement is known to be allowed, with the
+        lock held, so that a refused call changes nothing in the process; a failure is raised here
 
-        @return 0 for OK, -1 if the Program has another manager and \a no_replace is true (nothing is changed)
+        @return 0 for OK, -1 if the Program has another manager and \a no_replace is true (nothing is changed), -2 if
+        a standard descriptor could not be reopened (the exception is in \a refill_xsink; the manager is not set)
     */
-    DLLLOCAL int setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace);
+    DLLLOCAL int setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace,
+            ExceptionSink* refill_xsink = nullptr);
 
     //! Returns true if the Program has a sandbox manager of its own or the sandbox of the code that created it
     /** Reads the pointers without the lock, for the checks made on every entry into the Program
@@ -3388,6 +3474,15 @@ public:
         @throw std::bad_alloc the composition of the managers could not be allocated
     */
     DLLLOCAL void addCreatorSandbox(QoreSandboxManager* sm, QoreSandboxManager* policy_sm);
+
+    //! Adds the manager that denies every policy access to the sandbox of the Program's code (see
+    //! addCreatorSandbox()); for QoreProgram::setSandboxManager() when a standard descriptor cannot be reopened
+    //! (qore#8347)
+    /** The manager must exist (qore_sandbox_prepare_deny_all())
+
+        @throw std::bad_alloc the composition of the managers could not be allocated
+    */
+    DLLLOCAL void addDenyAllSandbox();
 
     //! Resolves the sandbox of the calling code for a parse in the Program and marks the Program sandboxed
     /** Called by every parse entry point that adds code before it switches to the Program: if the calling code is
@@ -7065,15 +7160,21 @@ public:
 
     DLLLOCAL int checkDefine(const QoreProgramLocation* loc, const char* str, ExceptionSink* xsink) {
         const char* p = str;
-        if (!isalpha(*p)) {
+        if (!isalpha(static_cast<unsigned char>(*p))) {
             xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal define variable '%s'; does not begin with an alphabetic character", p);
             return -1;
         }
 
         while (*(++p)) {
-            if (!isalnum(*p) && *p != '_') {
-
-                xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal character '%c' in define variable '%s'", *p, str);
+            unsigned char c = static_cast<unsigned char>(*p);
+            if (!isalnum(c) && c != '_') {
+                if (c < 0x80 && isprint(c)) {
+                    xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
+                        "illegal character '%c' in define variable '%s'", c, str);
+                } else {
+                    xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
+                        "illegal byte 0x%02x in define variable '%s'", static_cast<unsigned>(c), str);
+                }
                 return -1;
             }
         }
@@ -7084,12 +7185,14 @@ public:
     //! a define set by the Program's host, or, with \a source, defined in its source
     DLLLOCAL void parseDefine(const QoreProgramLocation* loc, const char* str, QoreValue val, bool source = false) {
         PreParseHelper pph(this);
+        ValueHolder vh(val, parseSink);
 
-        if (checkDefine(loc, str, parseSink))
+        if (checkDefine(loc, str, parseSink)) {
             return;
+        }
 
         recordSourceParseDefine(loc, str, val);
-        setDefine(str, val, parseSink);
+        setDefine(str, vh.release(), parseSink);
         // see setDefine()
         std::lock_guard<std::mutex> rl(threadContainerLock());
         if (source) {
@@ -7101,17 +7204,19 @@ public:
 
     //! a define set with Program::define(): by the Program's host unless the caller is not trusted
     DLLLOCAL void runTimeDefine(const char* str, QoreValue val, ExceptionSink* xsink) {
+        ValueHolder vh(val, xsink);
         const QoreProgramLocation* loc = get_runtime_location();
 
-        if (checkDefine(loc, str, xsink))
+        if (checkDefine(loc, str, xsink)) {
             return;
+        }
 
         // code that a trusted (governed) sandbox governs is the host (qore#7737)
         const bool untrusted = qore_caller_is_restricted_or_untrusted();
         // the value replaced is released after plock (see runTimeUnDefine())
         ValueHolder old(xsink);
         AutoLocker al(plock);
-        setDefine(str, val, xsink, &old);
+        setDefine(str, vh.release(), xsink, &old);
         // see setDefine()
         std::lock_guard<std::mutex> rl(threadContainerLock());
         if (untrusted) {
@@ -8869,6 +8974,24 @@ public:
         return -1;
     }
 
+    //! requests or checks the jump of a thread that the debugger stopped before a statement (qore#5566)
+    /** @return 0 for OK, -1 if the jump is refused, with the reason in \a reason
+    */
+    DLLLOCAL int jumpThread(int tid, const AbstractStatement* target, std::string& reason, bool check_only) {
+        std::set<int> in_program = getThreadsInProgram();
+        AutoLocker al(tlock);
+        for (auto& i : pgm_data_map) {
+            if (i.first->gettid() == tid) {
+                if (!i.second || !i.first->canRunDebugCallbacks() || !in_program.count(tid)) {
+                    break;
+                }
+                return i.second->dbgSetJump(target, reason, check_only);
+            }
+        }
+        reason = "the thread is not active in the Program or cannot run debugger callbacks";
+        return -1;
+    }
+
     DLLLOCAL bool breakProgram() {
         printd(5, "qore_program_private::breakProgram(), this: %p\n", this);
         // see breakProgramThread()
@@ -8970,6 +9093,18 @@ public:
         if (statementId == 0 || statementId > statementIds.size())
             return nullptr;
         return statementIds[statementId-1];
+    }
+
+    //! gives the IDs of the statements that start on \a line of \a file, in the order of their registration
+    DLLLOCAL void getStatementIdsAtLine(const char* file, int line, std::vector<unsigned long>& ids) const {
+        AutoLocker al(&plock);
+        for (size_t i = 0; i < statementIds.size(); ++i) {
+            const AbstractStatement* stmt = statementIds[i];
+            if (stmt && stmt->loc && stmt->loc->start_line == line && stmt->loc->getFile()
+                    && !strcmp(stmt->loc->getFile(), file)) {
+                ids.push_back(i + 1);
+            }
+        }
     }
 
     DLLLOCAL void getRegisteredStatementLocations(std::vector<const QoreProgramLocation*>& locs) const {
@@ -9408,11 +9543,11 @@ private:
     /** No reference is taken from this set: a Program without references stays in it until it is destroyed
     */
     typedef std::set<QoreProgram*> qore_program_set_t;
-    static qore_program_set_t qore_program_set;
+    static qore_program_set_t& qore_program_set;
     //! the registered Programs: those with references, by ID; see derefUnregister()
     typedef std::unordered_map<qore_program_id_t, QoreProgram*> programid_to_program_map_t;
-    static programid_to_program_map_t programid_to_program_map;
-    static QoreRWLock lck_programMap; // to protect program list manipulation
+    static programid_to_program_map_t& programid_to_program_map;
+    static QoreRWLock& lck_programMap; // to protect program list manipulation
 
 public:
     //! registers a debug program, so that it is made consistent in a child process created with fork()
@@ -9708,6 +9843,12 @@ public:
         return dpgm->priv->checkProgramIsolation(xsink);
     }
 
+    //! requests or checks the jump of a stopped thread to a statement (qore#5566)
+    DLLLOCAL static int jumpThread(QoreDebugProgram* dpgm, QoreProgram* pgm, int tid, unsigned long statement_id,
+            std::string& reason, bool check_only = false) {
+        return dpgm->priv->jumpThread(pgm, tid, statement_id, reason, check_only);
+    }
+
     DLLLOCAL int checkProgramIsolation(ExceptionSink* xsink) {
         // nothing to check outside a trusted build that a tenant entered
         if (!qore_sandbox_isolation_active()) {
@@ -9850,7 +9991,15 @@ public:
         if (checkDataBreakpointProgram(pgm, xsink)) {
             return 0;
         }
+#ifdef DEBUG
+        qore_dbg_data_watch_add_gate(1);
+#endif
         unsigned id = pgm->priv->data_watches.add(pgm, target, xsink);
+#ifdef DEBUG
+        if (id) {
+            qore_dbg_data_watch_add_gate(2);
+        }
+#endif
         // the Program can leave the debugger meanwhile, which clears its data breakpoints before or after this one
         // was added
         if (id && !isDebugTarget(pgm)) {
@@ -9936,6 +10085,30 @@ public:
         if (i->second->breakProgramThread(tid))
             return -3;
         return 0;
+    }
+
+    //! requests or checks the jump of a stopped thread to a statement (qore#5566)
+    /** @return 0 for OK, -1 if the jump is refused, with the reason in \a reason
+    */
+    DLLLOCAL int jumpThread(QoreProgram* pgm, int tid, unsigned long statement_id, std::string& reason,
+            bool check_only = false) {
+        if (pgm->priv->pwo.parse_options & PO_NO_DEBUGGING) {
+            reason = "the Program does not allow debugging";
+            return -1;
+        }
+        {
+            QoreAutoRWReadLocker al(&tlock);
+            if (qore_program_map.find(pgm) == qore_program_map.end()) {
+                reason = "the Program is not debugged by this debugger";
+                return -1;
+            }
+        }
+        const AbstractStatement* target = pgm->priv->resolveStatementId(statement_id);
+        if (!target) {
+            reason = "unknown statement ID";
+            return -1;
+        }
+        return pgm->priv->jumpThread(tid, target, reason, check_only);
     }
 
     DLLLOCAL int setProgramTerminating(QoreProgram* pgm) {

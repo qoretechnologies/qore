@@ -22,8 +22,10 @@
     from that Program, may use the builtin code of the domains it declares, if the module is library code (found under
     a process-wide module directory), but not its own code that declares a domain the calling code is restricted from:
     that is refused when it is entered, also when other code of the module calls it for that code, on a thread that the
-    module starts or through a call reference that the module created (qore#6337).  The initialization of the module is
-    not a call by the code that loads it.  A Program without the restriction calls the same code.
+    module starts or through a call reference that the module created (qore#6337).  The builtin methods of the
+    domains that the module declares are also used by its own code in calls resolved at run time, for a sandboxed
+    caller too, while the same calls that the caller's code makes are refused (qore#8523).  The initialization of the
+    module is not a call by the code that loads it.  A Program without the restriction calls the same code.
 
     A module that the restricted Program loads by its path, outside the module path, is not library code and does not
     get the domains that it declares; it has a name of its own, as restricted code cannot load a module by its path
@@ -81,6 +83,20 @@ own_thread_ref: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain:
 yield_direct: yielded
 yield_cf: yielded
 yield_ref: yielded
+builtin_static_ref: level
+builtin_dyn: parsed
+builtin_com: parsed
+caller_builtin_cf: INVALID-FUNCTION-ACCESS: builtin function 'thread_yield()'; functional domain: PROCESS_CONTROL
+caller_builtin_dyn: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
+caller_builtin_com: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
+pass_builtin_ref: INVALID-FUNCTION-ACCESS: builtin function 'thread_yield()'; functional domain: PROCESS_CONTROL
+pass_builtin_closure: INVALID-FUNCTION-ACCESS: builtin function 'thread_yield()'; functional domain: PROCESS_CONTROL
+pass_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
+pass_static_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parseExit(hash<auto> options, reference<list<string>> arguments)'; functional domain: PROCESS_CONTROL
+thread_builtin_ref: INVALID-FUNCTION-ACCESS: builtin function 'thread_yield()'; functional domain: PROCESS_CONTROL
+thread_builtin_closure: INVALID-FUNCTION-ACCESS: builtin function 'thread_yield()'; functional domain: PROCESS_CONTROL
+com_wrapper_getopt: parsed
+builtin_static_ref_thread: level
 ";
 
         #! the output of the cases of module code that calls its own code with a domain, for code that is not restricted
@@ -98,6 +114,11 @@ own_ref_obj: 3
 own_thread: 1
 own_thread_ref: 1
 yield_direct: yielded
+builtin_static_ref: level
+builtin_dyn: parsed
+builtin_com: parsed
+com_wrapper_getopt: parsed
+builtin_static_ref_thread: level
 ";
 
         #! the output of the parse-time case
@@ -351,6 +372,28 @@ public string sub my_yield() {
     return \"yielded\";
 }
 
+# not tagged: builtin methods of the declared domain called through calls resolved at run time, for any caller
+# (qore#8523): a static method through a call reference that module code creates, and a method of an object in an
+# untyped value, directly and with call_object_method()
+public string sub builtin_static_ref() {
+    code r = \\Program::getJitOptimizationLevel();
+    return r().typeCode() == NT_INT ? \"level\" : \"no level\";
+}
+
+public auto sub get_getopt() {
+    return new GetOpt({});
+}
+
+public string sub builtin_dyn() {
+    auto g = get_getopt();
+    return g.parse3((\"x\",)).typeCode() == NT_HASH ? \"parsed\" : \"not parsed\";
+}
+
+public string sub builtin_com() {
+    auto g = get_getopt();
+    return call_object_method(g, \"parse3\", (\"x\",)).typeCode() == NT_HASH ? \"parsed\" : \"not parsed\";
+}
+
 public code sub get_closure() {
     return auto sub () { return tagged(); };
 }
@@ -374,6 +417,28 @@ public int sub one() {
 # calls a reference that the caller created
 public auto sub call_it(code c) {
     return c();
+}
+
+# calls a reference that the caller created with an argument
+public auto sub call_it_arg(code c, auto a) {
+    return c(a);
+}
+
+# calls a reference to GetOpt::parseExit() that the caller created
+public auto sub call_it_parse_exit(code c) {
+    list<string> args = ();
+    return c({}, \\args);
+}
+
+# calls a method that the caller names on an object that the caller gives: a dispatcher that module code offers its
+# callers uses the domains of the module for them (see design/user-functional-domains.md)
+public auto sub com_wrapper(object o, string m, auto a) {
+    return call_object_method(o, m, a);
+}
+
+# the module's own builtin static method reference called on a thread that the module starts (qore#8523)
+public string sub builtin_static_ref_thread() {
+    return run_in_thread(\\builtin_static_ref());
 }
 
 # an override that declares a domain that the method it overrides does not
@@ -444,6 +509,30 @@ auto sub own_thread_ref() { return own_ref_in_thread(); }
 auto sub yield_direct() { return my_yield(); }
 auto sub yield_cf() { return call_function(\"DomMod::my_yield\"); }
 auto sub yield_ref() { code r = \\my_yield(); return r(); }
+auto sub builtin_static_ref() { return DomMod::builtin_static_ref(); }
+auto sub builtin_dyn() { return DomMod::builtin_dyn(); }
+auto sub builtin_com() { return DomMod::builtin_com(); }
+# the same calls that the caller makes itself are checked against its own restrictions
+auto sub caller_builtin_cf() { return call_function(\"Qore::thread_yield\"); }
+auto sub caller_builtin_dyn() { auto g = get_getopt(); return g.parse3((\"x\",)); }
+auto sub caller_builtin_com() { auto g = get_getopt(); return call_object_method(g, \"parse3\", (\"x\",)); }
+# the caller's own code given to module code that calls it is checked against the caller's restrictions (qore#8523)
+auto sub pass_builtin_ref() { return call_it(get_call_reference(\"Qore::thread_yield\")); }
+auto sub pass_builtin_closure() { return call_it(auto sub () { return call_function(\"Qore::thread_yield\"); }); }
+auto sub pass_method_ref() { auto g = get_getopt(); return call_it_arg(\\g.parse3(), (\"x\",)); }
+auto sub pass_static_ref() {
+    return call_it_parse_exit(get_call_reference(\"Qore::GetOpt::parseExit\"));
+}
+auto sub thread_builtin_ref() { return run_in_thread(get_call_reference(\"Qore::thread_yield\")); }
+auto sub thread_builtin_closure() {
+    return run_in_thread(auto sub () { return call_function(\"Qore::thread_yield\"); });
+}
+# a dispatcher of the module uses the domains of the module for its caller, as documented
+auto sub com_wrapper_getopt() {
+    auto g = get_getopt();
+    return com_wrapper(g, \"parse3\", (\"x\",)).typeCode() == NT_HASH ? \"parsed\" : \"not parsed\";
+}
+auto sub builtin_static_ref_thread() { return DomMod::builtin_static_ref_thread(); }
 ";
     }
 

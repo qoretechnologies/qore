@@ -43,7 +43,7 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
         #! Constructor arguments
         const ConstructorOptions = {
             "timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "The maximum time an individual I/O operation can take in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Transfer timeout to use in milliseconds",

@@ -30,7 +30,7 @@ public class BigCommerceDeleteBlogPostRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "blog_post_id": {
-                "display_name": "Blog Post ID",
+                "display_name": "Blog post ID",
                 "short_desc": "The blog post to delete",
                 "type": IntType,
                 "desc": "The ID of the blog post to delete",

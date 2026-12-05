@@ -36,8 +36,10 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 #include <vector>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #ifndef DLLLOCAL
 #define DLLLOCAL
@@ -119,6 +121,7 @@ private:
     };
 
     // constant-initialized: zero (nullptr and false) before any thread runs
+    static_assert(std::is_trivially_destructible_v<Registry>, "HttpFastHazards::Registry has no destructor");
     static inline Registry registry{};
 };
 
@@ -221,8 +224,9 @@ private:
 
     //! The holder of the null value, shared by all the objects of the type
     DLLLOCAL static Holder* nullHolder() noexcept {
-        static Holder null_holder;
-        return &null_holder;
+        // never destroyed: code run at exit can still read a published value (qore#8450)
+        static QoreNeverDestroyed<Holder> null_holder;
+        return &null_holder.value;
     }
 
     DLLLOCAL void publishLocked(std::unique_ptr<Holder> holder) {

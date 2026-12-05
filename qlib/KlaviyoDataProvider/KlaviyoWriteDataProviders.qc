@@ -190,7 +190,7 @@ public class KlaviyoCreateEventDataProvider inherits KlaviyoHandWrittenDataProvi
             },
             "customProperties": {
                 "name": "customProperties",
-                "display_name": "Custom Properties",
+                "display_name": "Custom properties",
                 "short_desc": "Your own properties to record with the event",
                 "desc": "Your own properties to record with the event, as name/value pairs",
                 "type": AutoHashOrNothingType,
@@ -322,7 +322,7 @@ public class KlaviyoWriteUtil {
     static hash<auto> getSmsTypeField(string desc) {
         return {
             "name": "smsSubscriptionType",
-            "display_name": "SMS Subscription Type",
+            "display_name": "SMS subscription type",
             "short_desc": "Which kinds of SMS message this covers",
             "desc": desc,
             "type": StringOrNothingType,
@@ -340,7 +340,7 @@ public class KlaviyoWriteUtil {
                     },
                     <AllowedValueInfo>{
                         "value": KlaviyoSmsBoth,
-                        "display_name": "Marketing & Transactional",
+                        "display_name": "Marketing & transactional",
                         "desc": "Both kinds of message",
                     },
                 ),

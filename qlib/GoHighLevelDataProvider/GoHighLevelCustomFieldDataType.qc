@@ -32,7 +32,7 @@ public class GoHighLevelCustomFieldDataType inherits HashDataType {
         const Fields = {
             "id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field ID",
                 "desc": "The unique identifier of the custom field",
             },

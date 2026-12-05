@@ -97,7 +97,7 @@ public const EVENT_NEW_POST = "new-post";
 public const AnalyticsDimensionValues = (
     <AllowedValueInfo>{
         "value": "JOB_FUNCTION",
-        "display_name": "Job Function",
+        "display_name": "Job function",
         "short_desc": "Break down by the member's job function",
         "desc": "Break down by the member's job function",
     },
@@ -127,7 +127,7 @@ public const AnalyticsDimensionValues = (
     },
     <AllowedValueInfo>{
         "value": "STAFF_COUNT_RANGE",
-        "display_name": "Company Size",
+        "display_name": "Company size",
         "short_desc": "Break down by the size of the member's company",
         "desc": "Break down by the size of the member's company",
     },

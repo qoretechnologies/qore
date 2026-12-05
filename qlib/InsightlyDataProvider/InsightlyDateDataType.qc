@@ -38,13 +38,13 @@ public class InsightlyDateDataType inherits HashDataType {
             },
             "OCCASION_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Occasion Name",
+                "display_name": "Occasion name",
                 "short_desc": "Name of the occasion",
                 "desc": "The name of the occasion (e.g., `Birthday`, `Anniversary`)",
             },
             "OCCASION_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Occasion Date",
+                "display_name": "Occasion date",
                 "short_desc": "The date of the occasion",
                 "desc": "The date of the occasion",
             },

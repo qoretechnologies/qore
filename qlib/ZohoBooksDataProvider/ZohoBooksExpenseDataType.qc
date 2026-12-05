@@ -97,7 +97,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "is_billable": {
-                "display_name": "Is Billable",
+                "display_name": "Is billable",
                 "short_desc": "Billable flag",
                 "desc": "Whether the expense is billable to a customer",
                 "type": SoftBoolOrNothingType,

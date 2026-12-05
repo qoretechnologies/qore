@@ -44,21 +44,21 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
         #! Constructor arguments
         const ConstructorOptions = {
             "assume_encoding": <DataProviderOptionInfo>{
-                "display_name": "Assume Character Encoding",
+                "display_name": "Assume character encoding",
                 "short_desc": "Sets the character encoding to assume if 'charset' is missing",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Assumes the given encoding if the server does not send a `charset` value; the default is "
                     "`ISO-8859-1`, the default character set of text media types in HTTP/1.1",
             },
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "The connect timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The connection timeout to use in milliseconds (default: 45 seconds)",
                 "default_value": 45000,
             },
             "error_passthru": <DataProviderOptionInfo>{
-                "display_name": "Error Passthrough",
+                "display_name": "Error passthrough",
                 "short_desc": "If errors should be returned as normal responses",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then HTTP status codes indicating errors will not cause an "
@@ -67,7 +67,7 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "default_value": False,
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "short_desc": "Sets HTTP headers to include in each request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "Sets HTTP headers to include in each outgoing request",
@@ -99,13 +99,13 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 ),
             },
             "max_redirects": <DataProviderOptionInfo>{
-                "display_name": "Max Redirects",
+                "display_name": "Max redirects",
                 "short_desc": "Sets the maximum HTTP redirects to support",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Sets the maximum HTTP redirects to support in a single request",
             },
             "pre_encoded_urls": <DataProviderOptionInfo>{
-                "display_name": "Pre-Encoded URLs",
+                "display_name": "Pre-encoded URLs",
                 "short_desc": "If true then URLs are assumed to be preencoded",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `true` then all URI paths in URLs are assumed to be already "
@@ -114,20 +114,20 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "default_value": False,
             },
             "proxy": <DataProviderOptionInfo>{
-                "display_name": "HTTP Proxy",
+                "display_name": "HTTP proxy",
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
             },
             "redirect_passthru": <DataProviderOptionInfo>{
-                "display_name": "Redirect Passthrough",
+                "display_name": "Redirect passthrough",
                 "short_desc": "If true then redirect responses are returned to the caller",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then redirect responses will be passed to the caller instead of processed",
                 "default_value": False,
             },
             "ssl_cert_der": <DataProviderOptionInfo>{
-                "display_name": "SSL Certificate DER",
+                "display_name": "SSL certificate DER",
                 "short_desc": "Indicates if X.509 certificate data is in DER format",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then the data represented by `ssl_cert_location` will be assumed to be in binary "
@@ -135,7 +135,7 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "default_value": False,
             },
             "ssl_cert_location": <DataProviderOptionInfo>{
-                "display_name": "SSL Certificate Location",
+                "display_name": "SSL certificate location",
                 "short_desc": "The location of the X.509 client certificate to use",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -144,7 +144,7 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "desc": "A path or location to an X.509 client certificate file",
             },
             "ssl_key_der": <DataProviderOptionInfo>{
-                "display_name": "SSL Key DER",
+                "display_name": "SSL key DER",
                 "short_desc": "Indicates if X.509 private key data is in DER format",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then the data represented by `ssl_key_location` will be assumed to be in binary "
@@ -152,7 +152,7 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "default_value": False,
             },
             "ssl_key_location": <DataProviderOptionInfo>{
-                "display_name": "SSL Key Location",
+                "display_name": "SSL key location",
                 "short_desc": "The location of the private key file",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromFile: True,
@@ -161,21 +161,21 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "desc": "A path or location to a private key file for the X.509 client certificate",
             },
             "ssl_key_password": <DataProviderOptionInfo>{
-                "display_name": "SSL Key Password",
+                "display_name": "SSL key password",
                 "short_desc": "The password to the private key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The password to the private key given with `ssl_key_path` (text PEM format only)",
                 "sensitive": True,
             },
             "ssl_verify_cert": <DataProviderOptionInfo>{
-                "display_name": "SSL Verify Certificate",
+                "display_name": "SSL verify certificate",
                 "short_desc": "If true then server certificates will be verified",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then the server's certificate will only be accepted if it's verified",
                 "default_value": False,
             },
             "timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "The maximum time an individual I/O operation can take in milliseconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Transfer timeout to use in milliseconds (default: 45 seconds)",

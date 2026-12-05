@@ -13,7 +13,9 @@
 # method returns self, reads self into a local, deletes its receiver, copies it.  The output must be the same in ast, ir,
 # tiered and jit.  The jit mode also prints how many fast entries each call took (Debug builds), which this test pins:
 # the shapes that must keep the checks of the runtime path (an override, a deleted receiver, arguments that need
-# binding, a copy) take none.
+# binding, a copy) take none.  A deleted object given for an object parameter takes the runtime path too, which raises
+# the parameter's error, from a call on another object and from a call of a method of the current object, as does a list
+# or hash freed under a weak reference.
 
 %modern
 %no-child-restrictions
@@ -36,6 +38,7 @@ string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 
 string code = "%modern
 %no-child-restrictions
+%allow-weak-references
 
 class K {
     public {
@@ -602,6 +605,132 @@ class KI inherits KIB {
     }
 }
 
+# a deleted object is no value for a parameter that refuses NOTHING, and NOTHING for one that takes it (qore#7760): a
+# call with one takes the runtime path, which raises the parameter's error
+class KP {
+    public {
+        *KP held;
+    }
+
+    # final: a call of it from a method of the object takes its fast entry (qore#8168)
+    final string m(object o) {
+        return \"entered\";
+    }
+
+    string mc(KP o) {
+        return \"entered\";
+    }
+
+    string mo(*object o) {
+        return typename(o);
+    }
+
+    string mpc(*KP o) {
+        return typename(o);
+    }
+
+    string ml(list<int> l) {
+        return \"entered \" + l.size();
+    }
+
+    string mh(hash<string, int> h) {
+        return \"entered \" + h.size();
+    }
+
+    nothing kill() {
+        delete self;
+    }
+
+    # a call of a method of the current object with an object that is deleted after it was assigned
+    string selfm(bool del) {
+        object a = held;
+        if (del) {
+            a.kill();
+        }
+        return m(a);
+    }
+}
+
+sub c_object_arg(string name, string meth, bool deleted) {
+    KP k();
+    object o = new KP();
+    object a = o;
+    if (deleted) {
+        delete o;
+    }
+    int b = fe();
+    try {
+        string r;
+        switch (meth) {
+            case \"m\": r = k.m(a); break;
+            case \"mc\": r = k.mc(a); break;
+            case \"mo\": r = k.mo(a); break;
+            case \"mpc\": r = k.mpc(a); break;
+        }
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+# a list or hash freed under a weak reference is no value for a parameter that refuses NOTHING (qore#7760)
+sub c_container_arg(string name, bool freed) {
+    KP k();
+    list<int> wl;
+    hash<string, int> wh;
+    list<int> l = (1, 2);
+    hash<string, int> h = {\"a\": 1};
+    if (freed) {
+        {
+            list<int> tl = (1, 2);
+            hash<string, int> th = {\"a\": 1};
+            wl := tl;
+            wh := th;
+        }
+    } else {
+        wl = l;
+        wh = h;
+    }
+    int b = fe();
+    try {
+        string r = k.ml(wl);
+        note(name + \", list\", r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name + \", list\", ex, fe() - b);
+    }
+    b = fe();
+    try {
+        string r = k.mh(wh);
+        note(name + \", hash\", r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name + \", hash\", ex, fe() - b);
+    }
+}
+
+# a call whose variant is not resolved when it is parsed takes the fast entry of the method's single variant (qore#8255)
+sub c_unresolved_object_arg(string name, list<auto> l) {
+    KP k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_self_object_arg(string name, bool deleted) {
+    KP k();
+    k.held = new KP();
+    int b = fe();
+    try {
+        string r = k.selfm(deleted);
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
 sub c_unresolved(string name, K k, list<auto> l) {
     int b = fe();
     try {
@@ -690,11 +819,37 @@ sub run_all() {
     c_inherited((1, 2, 3));
 }
 
+# the calls with deleted arguments are a batch of their own: the batch of run_all() has as many callees as one can have
+# (MAX_TRANSITIVE_BATCH_CALLEES), and those that do not fit are compiled on their own, with fewer fast entries
+sub run_deleted_args() {
+    c_object_arg(\"object parameter\", \"m\", False);
+    c_object_arg(\"object parameter, a deleted object\", \"m\", True);
+    c_object_arg(\"class parameter\", \"mc\", False);
+    c_object_arg(\"class parameter, a deleted object\", \"mc\", True);
+    c_object_arg(\"*object parameter\", \"mo\", False);
+    c_object_arg(\"*object parameter, a deleted object\", \"mo\", True);
+    c_object_arg(\"*class parameter\", \"mpc\", False);
+    c_object_arg(\"*class parameter, a deleted object\", \"mpc\", True);
+    c_container_arg(\"container parameter\", False);
+    c_container_arg(\"container parameter, freed under a weak reference\", True);
+    c_unresolved_object_arg(\"unresolved, object parameter\", (new KP(), new KP()));
+    {
+        object o = new KP();
+        list<auto> l = (new KP(), o);
+        delete o;
+        c_unresolved_object_arg(\"unresolved, object parameter, a deleted object\", l);
+    }
+    c_self_object_arg(\"self call, a live object\", False);
+    c_self_object_arg(\"self call, a deleted object\", True);
+}
+
 # the first run compiles each function after its call: the second one runs native code in the jit mode
 run_all();
+run_deleted_args();
 out = cast<list<string>>(());
 fe_out = cast<list<string>>(());
 run_all();
+run_deleted_args();
 foreach string l in (out) {
     printf(\"%s\\n\", l);
 }
@@ -780,7 +935,25 @@ string expected_entries =
     "fast entries, unresolved, a variant of a subclass: 0\n"
     "fast entries, resolved, override of another return type: 0\n"
     "fast entries, default argument: 0\n"
-    "fast entries, inherited variant: 0\n";
+    "fast entries, inherited variant: 0\n"
+    "fast entries, object parameter: 1\n"
+    "fast entries, object parameter, a deleted object: 0\n"
+    # the calls of a parameter of a class type or of an optional type, and of a call whose variant is not resolved when
+    # it is parsed with an object argument, take the runtime path for a live object too
+    "fast entries, class parameter: 0\n"
+    "fast entries, class parameter, a deleted object: 0\n"
+    "fast entries, *object parameter: 0\n"
+    "fast entries, *object parameter, a deleted object: 0\n"
+    "fast entries, *class parameter: 0\n"
+    "fast entries, *class parameter, a deleted object: 0\n"
+    "fast entries, container parameter, list: 1\n"
+    "fast entries, container parameter, hash: 1\n"
+    "fast entries, container parameter, freed under a weak reference, list: 0\n"
+    "fast entries, container parameter, freed under a weak reference, hash: 0\n"
+    "fast entries, unresolved, object parameter: 0\n"
+    "fast entries, unresolved, object parameter, a deleted object: 0\n"
+    "fast entries, self call, a live object: 2\n"
+    "fast entries, self call, a deleted object: 1\n";
 # the counter of the fast entries exists in a Debug build only
 if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "

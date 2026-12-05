@@ -28,8 +28,8 @@
           "message": "Read CSV file data from a specific file location"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
-          "message": "CSV Input Location"
+          "source": "CSV input location",
+          "message": "CSV input location"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.short_desc": {
           "source": "The location of the input file",
@@ -40,8 +40,8 @@
           "message": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
-          "message": "Automatically Detect Headers"
+          "source": "Automatically detect headers",
+          "message": "Automatically detect headers"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.short_desc": {
           "source": "If true then headers will be automatically detected from the first header row",
@@ -64,8 +64,8 @@
           "message": "The default date format for parsing `date` fields; see [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
-          "message": "Input Character Encoding"
+          "source": "Input character encoding",
+          "message": "Input character encoding"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
           "source": "The Character encoding for the input file",
@@ -92,16 +92,16 @@
           "message": "Unicode UTF-16 with a byte order mark, as written by *Unicode Text* exports"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
-          "message": "UTF-16 Little Endian"
+          "source": "UTF-16 little endian",
+          "message": "UTF-16 little endian"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
           "source": "Unicode UTF-16, little-endian, without a byte order mark",
           "message": "Unicode UTF-16, little-endian, without a byte order mark"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
-          "message": "UTF-16 Big Endian"
+          "source": "UTF-16 big endian",
+          "message": "UTF-16 big endian"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
           "source": "Unicode UTF-16, big-endian, without a byte order mark",
@@ -164,8 +164,8 @@
           "message": "7-bit ASCII"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
-          "message": "Encoding Errors"
+          "source": "Encoding errors",
+          "message": "Encoding errors"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
           "source": "What text that is not valid in its character encoding gives",
@@ -176,8 +176,8 @@
           "message": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
-          "message": "Raise an Error"
+          "source": "Raise an error",
+          "message": "Raise an error"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
           "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
@@ -192,16 +192,16 @@
           "message": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
-          "message": "Keep Without a Check"
+          "source": "Keep without a check",
+          "message": "Keep without a check"
         },
         "app.Q3N2.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
           "source": "Keep the text in the input encoding as read, without a check",
           "message": "Keep the text in the input encoding as read, without a check"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
-          "message": "End Of Line Chars"
+          "source": "End of line chars",
+          "message": "End of line chars"
         },
         "app.Q3N2.action.cmVhZA.option.ZW9s.short_desc": {
           "source": "The end of line / record character(s)",
@@ -236,8 +236,8 @@
           "message": "Carriage return, as on classic Mac OS"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
-          "message": "Field Descriptions"
+          "source": "Field descriptions",
+          "message": "Field descriptions"
         },
         "app.Q3N2.action.cmVhZA.option.ZmllbGRz.short_desc": {
           "source": "A hash describing the CSV fields on input",
@@ -248,8 +248,8 @@
           "message": "A hash describing the CSV fields on input. Keys are field names as given by the `header_names` or `headers` options (if neither is used, field names are numbers starting with `0`). Values are [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) or a hash with the following keys:\n- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`: for `date` types, a [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` types, a number format string: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] (e.g. `\".,3\"` = `.` thousands, `,` decimal, 3 decimal places)\n- `mask`: for `date`, `int`, `float`, or `number` types, a mask that the value is read with, such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file written with a mask is read with the same mask as the same values; a value that does not fit it is an error; cannot be given with `format`; see [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) for the masks\n- `timezone`: for `date` types only; passed to [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) to parse dates (overrides any default time zone; use when different columns have different time zones)\n\n**Note**: setting this value also sets `headers` if not set automatically with `header_names`. If no field type is given, the default is `*string`. Invalid field names in this option are ignored."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
-          "message": "Number of Header Lines"
+          "source": "Number of header lines",
+          "message": "Number of header lines"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX2xpbmVz.short_desc": {
           "source": "The number of headers lines in the file",
@@ -260,8 +260,8 @@
           "message": "The number of header lines skipped at the start of the input; if `header_names` is `true` and this option is not set, one header line is assumed"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
-          "message": "Enforce Header Order"
+          "source": "Enforce header order",
+          "message": "Enforce header order"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
           "source": "If true, then the input data will be reordered in the order of headers",
@@ -272,8 +272,8 @@
           "message": "If `true` (the default) then if `headers` are provided, then data fields are reordered to follow headers"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
-          "message": "Header Names"
+          "source": "Header names",
+          "message": "Header names"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVycw.short_desc": {
           "source": "List of header / column names for the data iterated",
@@ -284,8 +284,8 @@
           "message": "List of header / column names for the data iterated; if this is present, then `header_names` must be `false`"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
-          "message": "Ignore Empty Lines"
+          "source": "Ignore empty lines",
+          "message": "Ignore empty lines"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX2VtcHR5.short_desc": {
           "source": "If true, empty lines will be ignored",
@@ -296,8 +296,8 @@
           "message": "If `true` (the default), empty lines are skipped; if `false`, an empty line is returned as a record without values"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
-          "message": "Ignore Leading and Trailing Whitespace"
+          "source": "Ignore leading and trailing whitespace",
+          "message": "Ignore leading and trailing whitespace"
         },
         "app.Q3N2.action.cmVhZA.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
           "source": "If true, leading and trailing whitespace will be stripped from non-quoted fields",
@@ -320,8 +320,8 @@
           "message": "The default format for `int`, `float`, and `number` fields as a string giving the thousands separator character followed by the decimal separator character (ex: `.,` for continental-European-style numbers)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
-          "message": "Quote Char(s)"
+          "source": "Quote char(s)",
+          "message": "Quote char(s)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.short_desc": {
           "source": "The quote character(s)",
@@ -332,24 +332,24 @@
           "message": "The field quote character (default: `\"`); a quote character in a quoted field is escaped by doubling it"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
-          "message": "Double Quote"
+          "source": "Double quote",
+          "message": "Double quote"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
           "source": "Double quote (`\"`); the default",
           "message": "Double quote (`\"`); the default"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
-          "message": "Single Quote"
+          "source": "Single quote",
+          "message": "Single quote"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
           "source": "Single quote / apostrophe (`'`)",
           "message": "Single quote / apostrophe (`'`)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
-          "message": "Quote Escape Char(s)"
+          "source": "Quote escape char(s)",
+          "message": "Quote escape char(s)"
         },
         "app.Q3N2.action.cmVhZA.option.cXVvdGVfZXNjYXBl.short_desc": {
           "source": "Characters before a quote that make it part of a field, for older files",
@@ -360,8 +360,8 @@
           "message": "The escape character(s) before a `quote` character in a quoted field that make it part of the field's text, in addition to doubling it.\n\nBy default, a quote in a quoted field is only escaped by doubling it, as in RFC 4180 CSV files that spreadsheet programs and most applications write, and a backslash is an ordinary character, so `\"C:\\data\\\"` is read as `C:\\data\\`.\n\nSet to `\\` to read files that escape quotes with a backslash (`\\\"`), such as files written by Qore's CSV writer before CsvUtil 1.12 with its default `quote_escape`."
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
-          "message": "Field Separator"
+          "source": "Field separator",
+          "message": "Field separator"
         },
         "app.Q3N2.action.cmVhZA.option.c2VwYXJhdG9y.short_desc": {
           "source": "The field separator character(s)",
@@ -404,8 +404,8 @@
           "message": "Vertical bar (`|`)"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
-          "message": "Timezone Region"
+          "source": "Timezone region",
+          "message": "Timezone region"
         },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.short_desc": {
           "source": "The timezone region to use when parsing dates",
@@ -416,8 +416,8 @@
           "message": "The timezone region to use when parsing dates (ex: `Europe/Prague`); see [TZ indentifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) for valid values"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
-          "message": "Convert Headers to Lower Case"
+          "source": "Convert headers to lower case",
+          "message": "Convert headers to lower case"
         },
         "app.Q3N2.action.cmVhZA.option.dG9sd3I.short_desc": {
           "source": "Convert all header names to lower case",
@@ -428,8 +428,8 @@
           "message": "If `true` (default `false`), all header names will be converted to lower case letters"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
-          "message": "Verify Columns"
+          "source": "Verify columns",
+          "message": "Verify columns"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
           "source": "Verifies input data to ensure it has the expected structure",
@@ -452,8 +452,8 @@
           "message": "Read CSV inline data"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "Input Data",
-          "message": "Input Data"
+          "source": "Input data",
+          "message": "Input data"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
           "source": "CSV data to process",
@@ -464,8 +464,8 @@
           "message": "CSV data to process, as text or bytes; bytes are decoded with the `encoding` option; conflicts with `stream` and `path`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.display_name": {
-          "source": "Automatically Detect Headers",
-          "message": "Automatically Detect Headers"
+          "source": "Automatically detect headers",
+          "message": "Automatically detect headers"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX25hbWVz.short_desc": {
           "source": "If true then headers will be automatically detected from the first header row",
@@ -488,8 +488,8 @@
           "message": "The default date format for parsing `date` fields; see [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Input Character Encoding",
-          "message": "Input Character Encoding"
+          "source": "Input character encoding",
+          "message": "Input character encoding"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.short_desc": {
           "source": "The Character encoding for the input file",
@@ -516,16 +516,16 @@
           "message": "Unicode UTF-16 with a byte order mark, as written by *Unicode Text* exports"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.display_name": {
-          "source": "UTF-16 Little Endian",
-          "message": "UTF-16 Little Endian"
+          "source": "UTF-16 little endian",
+          "message": "UTF-16 little endian"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkxF.desc": {
           "source": "Unicode UTF-16, little-endian, without a byte order mark",
           "message": "Unicode UTF-16, little-endian, without a byte order mark"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.display_name": {
-          "source": "UTF-16 Big Endian",
-          "message": "UTF-16 Big Endian"
+          "source": "UTF-16 big endian",
+          "message": "UTF-16 big endian"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2Rpbmc.allowed-value.c3RyaW5nOlVURi0xNkJF.desc": {
           "source": "Unicode UTF-16, big-endian, without a byte order mark",
@@ -588,8 +588,8 @@
           "message": "7-bit ASCII"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
-          "message": "Encoding Errors"
+          "source": "Encoding errors",
+          "message": "Encoding errors"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
           "source": "What text that is not valid in its character encoding gives",
@@ -600,8 +600,8 @@
           "message": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
-          "message": "Raise an Error"
+          "source": "Raise an error",
+          "message": "Raise an error"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
           "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
@@ -616,16 +616,16 @@
           "message": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
-          "message": "Keep Without a Check"
+          "source": "Keep without a check",
+          "message": "Keep without a check"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
           "source": "Keep the text in the input encoding as read, without a check",
           "message": "Keep the text in the input encoding as read, without a check"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
-          "message": "End Of Line Chars"
+          "source": "End of line chars",
+          "message": "End of line chars"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZW9s.short_desc": {
           "source": "The end of line / record character(s)",
@@ -660,8 +660,8 @@
           "message": "Carriage return, as on classic Mac OS"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
-          "message": "Field Descriptions"
+          "source": "Field descriptions",
+          "message": "Field descriptions"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZmllbGRz.short_desc": {
           "source": "A hash describing the CSV fields on input",
@@ -672,8 +672,8 @@
           "message": "A hash describing the CSV fields on input. Keys are field names as given by the `header_names` or `headers` options (if neither is used, field names are numbers starting with `0`). Values are [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) or a hash with the following keys:\n- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`: for `date` types, a [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` types, a number format string: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] (e.g. `\".,3\"` = `.` thousands, `,` decimal, 3 decimal places)\n- `mask`: for `date`, `int`, `float`, or `number` types, a mask that the value is read with, such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file written with a mask is read with the same mask as the same values; a value that does not fit it is an error; cannot be given with `format`; see [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) for the masks\n- `timezone`: for `date` types only; passed to [TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) to parse dates (overrides any default time zone; use when different columns have different time zones)\n\n**Note**: setting this value also sets `headers` if not set automatically with `header_names`. If no field type is given, the default is `*string`. Invalid field names in this option are ignored."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.display_name": {
-          "source": "Number of Header Lines",
-          "message": "Number of Header Lines"
+          "source": "Number of header lines",
+          "message": "Number of header lines"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX2xpbmVz.short_desc": {
           "source": "The number of headers lines in the file",
@@ -684,8 +684,8 @@
           "message": "The number of header lines skipped at the start of the input; if `header_names` is `true` and this option is not set, one header line is assumed"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
-          "message": "Enforce Header Order"
+          "source": "Enforce header order",
+          "message": "Enforce header order"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
           "source": "If true, then the input data will be reordered in the order of headers",
@@ -696,8 +696,8 @@
           "message": "If `true` (the default) then if `headers` are provided, then data fields are reordered to follow headers"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
-          "message": "Header Names"
+          "source": "Header names",
+          "message": "Header names"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aGVhZGVycw.short_desc": {
           "source": "List of header / column names for the data iterated",
@@ -708,8 +708,8 @@
           "message": "List of header / column names for the data iterated; if this is present, then `header_names` must be `false`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.display_name": {
-          "source": "Ignore Empty Lines",
-          "message": "Ignore Empty Lines"
+          "source": "Ignore empty lines",
+          "message": "Ignore empty lines"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX2VtcHR5.short_desc": {
           "source": "If true, empty lines will be ignored",
@@ -720,8 +720,8 @@
           "message": "If `true` (the default), empty lines are skipped; if `false`, an empty line is returned as a record without values"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.display_name": {
-          "source": "Ignore Leading and Trailing Whitespace",
-          "message": "Ignore Leading and Trailing Whitespace"
+          "source": "Ignore leading and trailing whitespace",
+          "message": "Ignore leading and trailing whitespace"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.aWdub3JlX3doaXRlc3BhY2U.short_desc": {
           "source": "If true, leading and trailing whitespace will be stripped from non-quoted fields",
@@ -744,8 +744,8 @@
           "message": "The default format for `int`, `float`, and `number` fields as a string giving the thousands separator character followed by the decimal separator character (ex: `.,` for continental-European-style numbers)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
-          "message": "Quote Char(s)"
+          "source": "Quote char(s)",
+          "message": "Quote char(s)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.short_desc": {
           "source": "The quote character(s)",
@@ -756,24 +756,24 @@
           "message": "The field quote character (default: `\"`); a quote character in a quoted field is escaped by doubling it"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.display_name": {
-          "source": "Double Quote",
-          "message": "Double Quote"
+          "source": "Double quote",
+          "message": "Double quote"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOiI.desc": {
           "source": "Double quote (`\"`); the default",
           "message": "Double quote (`\"`); the default"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.display_name": {
-          "source": "Single Quote",
-          "message": "Single Quote"
+          "source": "Single quote",
+          "message": "Single quote"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGU.allowed-value.c3RyaW5nOic.desc": {
           "source": "Single quote / apostrophe (`'`)",
           "message": "Single quote / apostrophe (`'`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
-          "message": "Quote Escape Char(s)"
+          "source": "Quote escape char(s)",
+          "message": "Quote escape char(s)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.cXVvdGVfZXNjYXBl.short_desc": {
           "source": "Characters before a quote that make it part of a field, for older files",
@@ -784,8 +784,8 @@
           "message": "The escape character(s) before a `quote` character in a quoted field that make it part of the field's text, in addition to doubling it.\n\nBy default, a quote in a quoted field is only escaped by doubling it, as in RFC 4180 CSV files that spreadsheet programs and most applications write, and a backslash is an ordinary character, so `\"C:\\data\\\"` is read as `C:\\data\\`.\n\nSet to `\\` to read files that escape quotes with a backslash (`\\\"`), such as files written by Qore's CSV writer before CsvUtil 1.12 with its default `quote_escape`."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
-          "message": "Field Separator"
+          "source": "Field separator",
+          "message": "Field separator"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.short_desc": {
           "source": "The field separator character(s)",
@@ -828,8 +828,8 @@
           "message": "Vertical bar (`|`)"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
-          "source": "Timezone Region",
-          "message": "Timezone Region"
+          "source": "Timezone region",
+          "message": "Timezone region"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.short_desc": {
           "source": "The timezone region to use when parsing dates",
@@ -840,8 +840,8 @@
           "message": "The timezone region to use when parsing dates (ex: `Europe/Prague`); see [TZ indentifier](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) for valid values"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.display_name": {
-          "source": "Convert Headers to Lower Case",
-          "message": "Convert Headers to Lower Case"
+          "source": "Convert headers to lower case",
+          "message": "Convert headers to lower case"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dG9sd3I.short_desc": {
           "source": "Convert all header names to lower case",
@@ -852,8 +852,8 @@
           "message": "If `true` (default `false`), all header names will be converted to lower case letters"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
-          "message": "Verify Columns"
+          "source": "Verify columns",
+          "message": "Verify columns"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
           "source": "Verifies input data to ensure it has the expected structure",
@@ -876,8 +876,8 @@
           "message": "Detects the format of CSV data and describes how it is laid out, so it can be read correctly before an integration is built around it.\n\n**Detects:**\n- the separator, character encoding, byte order mark, and line ending\n- the header row, title rows above it, and the data region\n- totals and subtotal rows and blank-row gaps\n- each column's type with a confidence and counter-examples\n- dates and numbers stored as text in a local format, and identifiers with leading zeros\n\nSample values are redacted to their shape by default (`redact`), so a profile can be shared without the data itself."
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.display_name": {
-          "source": "CSV Data",
-          "message": "CSV Data"
+          "source": "CSV data",
+          "message": "CSV data"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.ZGF0YQ.short_desc": {
           "source": "The CSV content to profile",
@@ -888,8 +888,8 @@
           "message": "The CSV content to profile, as text or bytes; conflicts with `path`"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.display_name": {
-          "source": "CSV Input Location",
-          "message": "CSV Input Location"
+          "source": "CSV input location",
+          "message": "CSV input location"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cGF0aA.short_desc": {
           "source": "The location of the CSV file to profile",
@@ -924,8 +924,8 @@
           "message": "The character encoding; if not given, a byte order mark or valid UTF-8 is detected, and other data is read as `ISO-8859-1`"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.display_name": {
-          "source": "Quote Character",
-          "message": "Quote Character"
+          "source": "Quote character",
+          "message": "Quote character"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cXVvdGU.short_desc": {
           "source": "The field quote character, instead of the double quote",
@@ -936,8 +936,8 @@
           "message": "The field quote character (default: `\"`); fields are read with it, and separators inside quoted fields are not counted when the separator is detected"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.display_name": {
-          "source": "Header Row",
-          "message": "Header Row"
+          "source": "Header row",
+          "message": "Header row"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.aGVhZGVyX3Jvdw.short_desc": {
           "source": "The row holding the column names, or 0 for none",
@@ -948,8 +948,8 @@
           "message": "The 1-based row holding the column names, or `0` if the data has none; when not given, the header row is found from the data. Use it when the person who knows the file says where the column names are"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.display_name": {
-          "source": "Maximum Rows",
-          "message": "Maximum Rows"
+          "source": "Maximum rows",
+          "message": "Maximum rows"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.bWF4X3Jvd3M.short_desc": {
           "source": "The maximum number of rows read",
@@ -960,8 +960,8 @@
           "message": "The maximum number of rows read and profiled; the total row count is still reported, and a `partial_profile` finding notes that the file has more rows"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
-          "source": "Sample Rows",
-          "message": "Sample Rows"
+          "source": "Sample rows",
+          "message": "Sample rows"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.short_desc": {
           "source": "The number of sample rows returned",
@@ -972,8 +972,8 @@
           "message": "The number of sample data rows returned"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.display_name": {
-          "source": "Redact Samples",
-          "message": "Redact Samples"
+          "source": "Redact samples",
+          "message": "Redact samples"
         },
         "app.Q3N2.action.cHJvZmlsZQ.option.cmVkYWN0.short_desc": {
           "source": "Return sample values redacted to their shape",
@@ -996,8 +996,8 @@
           "message": "Write CSV file data to a specific file location"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "CSV Output Path",
-          "message": "CSV Output Path"
+          "source": "CSV output path",
+          "message": "CSV output path"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.short_desc": {
           "source": "Where to write the CSV output file",
@@ -1008,8 +1008,8 @@
           "message": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output Stream",
-          "message": "Output Stream"
+          "source": "Output stream",
+          "message": "Output stream"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.short_desc": {
           "source": "An output stream object for the CSV data",
@@ -1020,8 +1020,8 @@
           "message": "An output stream for CSV data; mutually exclusive with \"path\""
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.display_name": {
-          "source": "Block Size",
-          "message": "Block Size"
+          "source": "Block size",
+          "message": "Block size"
         },
         "app.Q3N2.action.d3JpdGU.option.YmxvY2s.short_desc": {
           "source": "The block size when generating bulk output",
@@ -1032,8 +1032,8 @@
           "message": "The block size when generating bulk output"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
-          "message": "Output Field Name Map"
+          "source": "Output field name map",
+          "message": "Output field name map"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0YW1hcA.short_desc": {
           "source": "Maps data key names to output field names",
@@ -1056,8 +1056,8 @@
           "message": "The default mask for date value output formatting; see [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
           "source": "The output character encoding",
@@ -1068,8 +1068,8 @@
           "message": "The output character encoding for the data"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
-          "message": "End Of Line Chars"
+          "source": "End of line chars",
+          "message": "End of line chars"
         },
         "app.Q3N2.action.d3JpdGU.option.ZW9s.short_desc": {
           "source": "The end of line / record character(s)",
@@ -1080,8 +1080,8 @@
           "message": "The end of line / record character(s); if not present, the current platform standard will be used"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
-          "message": "Field Descriptions"
+          "source": "Field descriptions",
+          "message": "Field descriptions"
         },
         "app.Q3N2.action.d3JpdGU.option.ZmllbGRz.short_desc": {
           "source": "A hash describing the CSV fields to output",
@@ -1092,8 +1092,8 @@
           "message": "A hash describing the CSV fields to output. Keys are field names, values are [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) or a hash with the following keys:\n- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`: for `date` types, a [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` types, a number format string: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] (e.g. `\".,3\"` = `.` thousands, `,` decimal, 3 decimal places)\n- `mask`: for `date`, `int`, `float`, or `number` types, a mask that the value is written with, such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file is written exactly as the mask describes and read back with the same mask as the same values; cannot be given with `format`; see [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) for the masks\n- `timezone`: for `date` types only, the time zone region whose wall-clock time the dates of the field are written in; overrides the `timezone` option\n- `header`: the header text of the field, if not the field name\n- `quote`: `true` to always quote the field, `false` to quote it only if it requires quoting; overrides `quote_types` for the field"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
-          "message": "Header Names"
+          "source": "Header names",
+          "message": "Header names"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVycw.short_desc": {
           "source": "List of field / header names for the data output",
@@ -1104,8 +1104,8 @@
           "message": "List of field / header names for the data output"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
-          "message": "Enforce Header Order"
+          "source": "Enforce header order",
+          "message": "Enforce header order"
         },
         "app.Q3N2.action.d3JpdGU.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
           "source": "If true, then the output data will be reordered in the order of headers",
@@ -1116,8 +1116,8 @@
           "message": "If `true` (the default) then if `headers` are provided, then data fields are reordered to follow headers"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
-          "message": "Output Number Format"
+          "source": "Output number format",
+          "message": "Output number format"
         },
         "app.Q3N2.action.d3JpdGU.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
           "source": "The default output format for 'int', 'float', and 'number' fields",
@@ -1128,8 +1128,8 @@
           "message": "The default output format for `int`, `float`, and `number` fields; it is a number format string with 1 to 3 fields as follows: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]; ex: `\".,3\"` (= `.` for the thousands separator, `,` for the decimal separator, and 3 digits after the decimal place)"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
-          "message": "Optimal Quotes"
+          "source": "Optimal quotes",
+          "message": "Optimal quotes"
         },
         "app.Q3N2.action.d3JpdGU.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
           "source": "Quote output fields only when necessary",
@@ -1140,8 +1140,8 @@
           "message": "Set to `false` to disable optimal quoting; when optimal quoting is disabled, all fields are quoted regardless of type or content, when it is enabled, then fields are quoted only if they require quoting: if they contain the quote character, the separator, the end of line, a carriage return or a line feed, or start or end with white space; the default is `true`"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
-          "message": "Quote Char(s)"
+          "source": "Quote char(s)",
+          "message": "Quote char(s)"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGU.short_desc": {
           "source": "The quote character(s)",
@@ -1152,8 +1152,8 @@
           "message": "The quote character to quote fields (default: `\"`)"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
-          "message": "Quote Empty Values"
+          "source": "Quote empty values",
+          "message": "Quote empty values"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfbnVsbA.short_desc": {
           "source": "Whether a field without a value is written with quotes",
@@ -1164,8 +1164,8 @@
           "message": "Sets how a field without a value (no value or `NULL`) is written: `true` writes it as an empty quoted field (`\"\"`), and `false` as an empty field without quotes, so that it can be told apart from an empty string written with quotes (see `quote_types`).\n\nIf not set, a field without a value is written without quotes, unless `optimal_quotes` is `false`."
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
-          "message": "Quoted Field Types"
+          "source": "Quoted field types",
+          "message": "Quoted field types"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfdHlwZXM.short_desc": {
           "source": "The types of the fields that are always quoted",
@@ -1176,8 +1176,8 @@
           "message": "The types of the fields that are always quoted, for example `string` to quote strings but not numbers or dates: `string`, `int`, `float`, `number`, `date`, `bool`, `binary`, `hash` or `list`.\n\nThe type of a field is the type in its field description, unless that is `string` or `*string`; then it is the type of the value.  Other fields are quoted only if they require quoting, and a field without a value is written as `quote_null` sets.  A field's `quote` attribute (`true` or `false`) overrides this option for the field.  Ignored if `optimal_quotes` is `false`."
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
-          "message": "Quote Escape Char(s)"
+          "source": "Quote escape char(s)",
+          "message": "Quote escape char(s)"
         },
         "app.Q3N2.action.d3JpdGU.option.cXVvdGVfZXNjYXBl.short_desc": {
           "source": "The escape character(s) written before a quote in a field",
@@ -1188,8 +1188,8 @@
           "message": "The escape character(s) written before a `quote` character in a quoted field.\n\nBy default (an empty value), a quote is escaped by doubling it, as in RFC 4180 CSV files, which spreadsheet programs and the CSV reader read by default.  Set to `\\` only for a consumer that expects quotes escaped with a backslash (`\\\"`); the CSV reader reads such files with its `quote_escape` option set to `\\`."
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
-          "message": "Field Separator"
+          "source": "Field separator",
+          "message": "Field separator"
         },
         "app.Q3N2.action.d3JpdGU.option.c2VwYXJhdG9y.short_desc": {
           "source": "The field separator character(s)",
@@ -1212,8 +1212,8 @@
           "message": "The time zone region (such as `Europe/Prague` or `America/New_York`) whose wall-clock time dates are written in, so that a reader that reads the file in this time zone reads the same points in time; a field's `timezone` attribute overrides it.  If not given, dates are written in their own time zone, and dates written with a `mask` in the current time zone"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
-          "message": "Verify Columns"
+          "source": "Verify columns",
+          "message": "Verify columns"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
           "source": "Verifies input data to ensure it has the expected structure",
@@ -1224,8 +1224,8 @@
           "message": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
-          "message": "Output Headers"
+          "source": "Output headers",
+          "message": "Output headers"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.short_desc": {
           "source": "Include headers as the first output record",
@@ -1248,8 +1248,8 @@
           "message": "Creates CSV data from the records given to the action and returns it as bytes with the number of records, for example to attach the data to an email, upload it with another action, or store it; no file is written.\n\nThe data is written as RFC 4180 CSV data by default, in the encoding of the `encoding` option (UTF-8 by default), with a header row from `headers` unless `write_headers` is `false`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.display_name": {
-          "source": "Header Names",
-          "message": "Header Names"
+          "source": "Header names",
+          "message": "Header names"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVycw.short_desc": {
           "source": "List of field / header names for the data output",
@@ -1260,8 +1260,8 @@
           "message": "List of field / header names for the data output"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.display_name": {
-          "source": "Block Size",
-          "message": "Block Size"
+          "source": "Block size",
+          "message": "Block size"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.YmxvY2s.short_desc": {
           "source": "The block size when generating bulk output",
@@ -1272,8 +1272,8 @@
           "message": "The block size when generating bulk output"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.display_name": {
-          "source": "Output Field Name Map",
-          "message": "Output Field Name Map"
+          "source": "Output field name map",
+          "message": "Output field name map"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0YW1hcA.short_desc": {
           "source": "Maps data key names to output field names",
@@ -1296,8 +1296,8 @@
           "message": "The default mask for date value output formatting; see [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
-          "message": "Character Encoding"
+          "source": "Character encoding",
+          "message": "Character encoding"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW5jb2Rpbmc.short_desc": {
           "source": "The output character encoding",
@@ -1308,8 +1308,8 @@
           "message": "The output character encoding for the data"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.display_name": {
-          "source": "End Of Line Chars",
-          "message": "End Of Line Chars"
+          "source": "End of line chars",
+          "message": "End of line chars"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZW9s.short_desc": {
           "source": "The end of line / record character(s)",
@@ -1320,8 +1320,8 @@
           "message": "The end of line / record character(s); if not present, the current platform standard will be used"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.display_name": {
-          "source": "Field Descriptions",
-          "message": "Field Descriptions"
+          "source": "Field descriptions",
+          "message": "Field descriptions"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZmllbGRz.short_desc": {
           "source": "A hash describing the CSV fields to output",
@@ -1332,8 +1332,8 @@
           "message": "A hash describing the CSV fields to output. Keys are field names, values are [field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) or a hash with the following keys:\n- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types)\n- `format`: for `date` types, a [date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` types, a number format string: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] (e.g. `\".,3\"` = `.` thousands, `,` decimal, 3 decimal places)\n- `mask`: for `date`, `int`, `float`, or `number` types, a mask that the value is written with, such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file is written exactly as the mask describes and read back with the same mask as the same values; cannot be given with `format`; see [ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/index.html) for the masks\n- `timezone`: for `date` types only, the time zone region whose wall-clock time the dates of the field are written in; overrides the `timezone` option\n- `header`: the header text of the field, if not the field name\n- `quote`: `true` to always quote the field, `false` to quote it only if it requires quoting; overrides `quote_types` for the field"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.display_name": {
-          "source": "Enforce Header Order",
-          "message": "Enforce Header Order"
+          "source": "Enforce header order",
+          "message": "Enforce header order"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.aGVhZGVyX3Jlb3JkZXI.short_desc": {
           "source": "If true, then the output data will be reordered in the order of headers",
@@ -1344,8 +1344,8 @@
           "message": "If `true` (the default) then if `headers` are provided, then data fields are reordered to follow headers"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Output Number Format",
-          "message": "Output Number Format"
+          "source": "Output number format",
+          "message": "Output number format"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
           "source": "The default output format for 'int', 'float', and 'number' fields",
@@ -1356,8 +1356,8 @@
           "message": "The default output format for `int`, `float`, and `number` fields; it is a number format string with 1 to 3 fields as follows: *<thousands_separator>*[*<decimal_separator>*[*<decimals>*]]; ex: `\".,3\"` (= `.` for the thousands separator, `,` for the decimal separator, and 3 digits after the decimal place)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.display_name": {
-          "source": "Optimal Quotes",
-          "message": "Optimal Quotes"
+          "source": "Optimal quotes",
+          "message": "Optimal quotes"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.b3B0aW1hbF9xdW90ZXM.short_desc": {
           "source": "Quote output fields only when necessary",
@@ -1368,8 +1368,8 @@
           "message": "Set to `false` to disable optimal quoting; when optimal quoting is disabled, all fields are quoted regardless of type or content, when it is enabled, then fields are quoted only if they require quoting: if they contain the quote character, the separator, the end of line, a carriage return or a line feed, or start or end with white space; the default is `true`"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.display_name": {
-          "source": "Quote Char(s)",
-          "message": "Quote Char(s)"
+          "source": "Quote char(s)",
+          "message": "Quote char(s)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGU.short_desc": {
           "source": "The quote character(s)",
@@ -1380,8 +1380,8 @@
           "message": "The quote character to quote fields (default: `\"`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.display_name": {
-          "source": "Quote Empty Values",
-          "message": "Quote Empty Values"
+          "source": "Quote empty values",
+          "message": "Quote empty values"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfbnVsbA.short_desc": {
           "source": "Whether a field without a value is written with quotes",
@@ -1392,8 +1392,8 @@
           "message": "Sets how a field without a value (no value or `NULL`) is written: `true` writes it as an empty quoted field (`\"\"`), and `false` as an empty field without quotes, so that it can be told apart from an empty string written with quotes (see `quote_types`).\n\nIf not set, a field without a value is written without quotes, unless `optimal_quotes` is `false`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.display_name": {
-          "source": "Quoted Field Types",
-          "message": "Quoted Field Types"
+          "source": "Quoted field types",
+          "message": "Quoted field types"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfdHlwZXM.short_desc": {
           "source": "The types of the fields that are always quoted",
@@ -1404,8 +1404,8 @@
           "message": "The types of the fields that are always quoted, for example `string` to quote strings but not numbers or dates: `string`, `int`, `float`, `number`, `date`, `bool`, `binary`, `hash` or `list`.\n\nThe type of a field is the type in its field description, unless that is `string` or `*string`; then it is the type of the value.  Other fields are quoted only if they require quoting, and a field without a value is written as `quote_null` sets.  A field's `quote` attribute (`true` or `false`) overrides this option for the field.  Ignored if `optimal_quotes` is `false`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.display_name": {
-          "source": "Quote Escape Char(s)",
-          "message": "Quote Escape Char(s)"
+          "source": "Quote escape char(s)",
+          "message": "Quote escape char(s)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.cXVvdGVfZXNjYXBl.short_desc": {
           "source": "The escape character(s) written before a quote in a field",
@@ -1416,8 +1416,8 @@
           "message": "The escape character(s) written before a `quote` character in a quoted field.\n\nBy default (an empty value), a quote is escaped by doubling it, as in RFC 4180 CSV files, which spreadsheet programs and the CSV reader read by default.  Set to `\\` only for a consumer that expects quotes escaped with a backslash (`\\\"`); the CSV reader reads such files with its `quote_escape` option set to `\\`."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.display_name": {
-          "source": "Field Separator",
-          "message": "Field Separator"
+          "source": "Field separator",
+          "message": "Field separator"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.c2VwYXJhdG9y.short_desc": {
           "source": "The field separator character(s)",
@@ -1440,8 +1440,8 @@
           "message": "The time zone region (such as `Europe/Prague` or `America/New_York`) whose wall-clock time dates are written in, so that a reader that reads the file in this time zone reads the same points in time; a field's `timezone` attribute overrides it.  If not given, dates are written in their own time zone, and dates written with a `mask` in the current time zone"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.display_name": {
-          "source": "Verify Columns",
-          "message": "Verify Columns"
+          "source": "Verify columns",
+          "message": "Verify columns"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.short_desc": {
           "source": "Verifies input data to ensure it has the expected structure",
@@ -1452,8 +1452,8 @@
           "message": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
-          "source": "Output Headers",
-          "message": "Output Headers"
+          "source": "Output headers",
+          "message": "Output headers"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.short_desc": {
           "source": "Include headers as the first output record",

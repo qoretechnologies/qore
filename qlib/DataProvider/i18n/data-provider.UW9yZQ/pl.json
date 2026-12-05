@@ -28,7 +28,7 @@
           "message": "Filtruj rekordy potoku za pomocą ustrukturyzowanego wyrażenia `where_cond` lub ciągu `dpql_where`; pasujące rekordy są przekazywane dalej, a niepasujące są odrzucane"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "Wyrażenie filtru"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Wyrażenie logiczne do filtrowania rekordów; pasujące rekordy są przekazywane dalej, a niepasujące są odrzucane"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "Filtr DPQL"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Wybierz określone pola z każdego rekordu i opcjonalnie zmień ich nazwy; na wyjściu pojawią się tylko wybrane pola.\n\nUżyj `name`, aby zachować pole bez zmian, lub `new_name=old_name`, aby zmienić jego nazwę"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "Lista pól"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Usuń jedno lub więcej pól z każdego rekordu przechodzącego przez potok; pola spoza listy usuwania są przekazywane bez zmian"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "Pola do usunięcia"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Nazwa pola rekordu, na którym ma zostać wykonana operacja znajdź i zamień; pole musi zawierać wartość tekstową; obsługuje notację z kropką dla pól zagnieżdżonych (np. `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "Wzorzec wyszukiwania"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Ciąg wyszukiwania lub wzorzec wyrażenia regularnego do znalezienia w wartości pola; gdy tryb wyrażeń regularnych jest włączony, obsługuje pełną składnię wyrażeń regularnych Qore"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "Ciąg zastępczy"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Ciąg zastępczy do wstawienia w miejsce dopasowań"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "Użyj wyrażenia regularnego"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Jeśli `True`, wzorzec wyszukiwania jest traktowany jako wyrażenie regularne; jeśli `False`, jest traktowany jako ciąg dosłowny"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "Opcje wyrażeń regularnych"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Lista nazw opcji wyrażeń regularnych do zastosowania podczas dopasowywania wyrażeń regularnych (np. `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "Kropka dopasowuje nowy wiersz?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Znak kropki `.` dopasowuje również znak nowego wiersza"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "Rozszerzone wyrażenie regularne?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Dopasowania znaków obejmują pełny zestaw znaków Unicode"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "Ignorować wielkość liter?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Ogranicz liczbę rekordów przechodzących przez potok; pierwsze N rekordów przechodzi, a wszystkie kolejne są odrzucane"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Limit rekordów"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Oblicz statystyki kroczące w oknie przesuwnym rekordów dla każdego skonfigurowanego pola numerycznego; emituje jedno zdarzenie analityczne na pole, gdy każde okno jest pełne.\n\nObliczane statystyki:\n- `count`, `sum`, `avg` (średnia)\n- `min_val`, `max_val`\n- `stddev` (odchylenie standardowe), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Oblicz prostą średnią ruchomą (`SMA`) i wykładniczą średnią ruchomą (`EMA`) dla każdego skonfigurowanego pola numerycznego; emituje jedno zdarzenie analityczne na rekord wejściowy z bieżącymi wartościami `SMA` i `EMA`"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "Współczynnik wygładzania EMA"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Oblicz analizę trendu metodą regresji liniowej (`slope`, `intercept`, `r_squared`, `direction`) w oknie rekordów dla każdego skonfigurowanego pola numerycznego; emituje jedno zdarzenie analityczne na pole, gdy każde okno jest pełne, z kierunkiem trendu (`rising`, `falling` lub `flat`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "Próg kierunku"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Wykrywaj wartości anomalne w każdym skonfigurowanym polu numerycznym przy użyciu analizy z-score względem okna przesuwnego; emituje jedno zdarzenie analityczne na rekord wejściowy wskazujące, czy wartość przekracza skonfigurowany `threshold`"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "Próg anomalii"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Analizuje rozkład wartości liczbowych w każdym oknie, obliczając percentyle (medianę, kwartyle i wartości niestandardowe), rozstęp międzykwartylowy (`iqr`), skośność (czy dane przechylają się w lewo, czy w prawo) oraz kurtozę (czy wartości skupiają się gęsto, czy są rozproszone).\n\nNa przykład w przypadku kwot transakcji może pokazać, że 50% wynosi poniżej 100 USD, 90% poniżej 500 USD, a rozstęp między 25. a 75. percentylem wynosi 200 USD."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "Wartości percentyli"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Oblicza współczynnik korelacji Pearsona pomiędzy wszystkimi parami skonfigurowanych pól numerycznych, aby zmierzyć siłę ich współzależności. Wartości mieszczą się w zakresie od `-1.0` (idealna zależność odwrotna) do `1.0` (idealna zależność wprost), przy czym `0.0` oznacza brak zależności liniowej.\n\nNa przykład może wykazać, że temperatura i sprzedaż lodów są silnie skorelowane (`0.92`), podczas gdy wilgotność i sprzedaż są słabo skorelowane (`-0.15`)."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Oblicza korelację wzajemną z przesunięciem czasowym między dwoma polami, aby wykryć, czy zmiany w jednym polu pozwalają przewidzieć zmiany w drugim po pewnym opóźnieniu.\n\nNa przykład może wykazać, że skok wydatków marketingowych koreluje ze wzrostem przychodów 3 okresy później (`lag = 3`, `correlation = 0.85`)."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "Pierwsze pole"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Pierwsze pole numeryczne do analizy korelacji wzajemnej; obsługuje notację z kropką dla pól zagnieżdżonych (np. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "Drugie pole"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Liczba rekordów do zgromadzenia przed obliczeniem korelacji wzajemnych.\n\n**Wskazówki dotyczące rozmiaru**: użyj co najmniej `50` do podstawowego wykrywania opóźnień, `200`+ dla wiarygodnych wyników; okno musi być co najmniej 4 razy większe niż maksymalne oczekiwane opóźnienie"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "Maksymalne przesunięcie (Lag)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Tworzy rozkład częstości, dzieląc zakres wartości na przedziały (koszyki) i zliczając, ile wartości wpada do każdego przedziału. Obsługuje podział `uniform` (o równej szerokości) i `quantile` (o równej liczności).\n\nNa przykład w przypadku czasów odpowiedzi może pokazać, że 80% żądań wykonuje się w 0-100 ms, 15% w 100-200 ms, a 5% trwa powyżej 200 ms."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "Liczba przedziałów"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Liczba przedziałów, na które ma zostać podzielony zakres wartości; większa liczba przedziałów pokazuje więcej szczegółów, ale wymaga więcej danych, aby zachować sens; domyślnie: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "Metoda podziału na przedziały"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Oblicza `rate_of_change` (pierwszą pochodną), `acceleration` (drugą pochodną) oraz `percent_change` dla każdego rekordu w odniesieniu do jego historii w oknie przesuwnym.\n\nNa przykład może pokazać, że przychody rosną o 1000 USD/okres i przyspieszają (tempo wzrostu samo w sobie rośnie)."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "Zastosuj wygładzanie"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Monitoruje proces za pomocą karty kontrolnej EWMA (wykładniczo ważonej średniej ruchomej), aby wykrywać, kiedy wartości wykraczają poza normalny zakres roboczy. EWMA wygładza szum, jednocześnie wykrywając trwałe przesunięcia. Każdy rekord jest klasyfikowany jako `normal`, `upper_violation` lub `lower_violation`.\n\nNa przykład może wykryć, kiedy średni czas odpowiedzi serwera stopniowo rośnie poza normalny zakres."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "Współczynnik wygładzania"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Jak szybko EWMA reaguje na zmiany; wyższe wartości (bliższe `1.0`) reagują szybciej, ale są bardziej wrażliwe na szum; niższe wartości dają gładsze trendy.\n\n**Typowe wartości**: `0.1` (wolne, gładkie — najlepsze do wykrywania małych, trwałych przesunięć), `0.2` (standardowe), `0.4` (reagujące — bliższe surowemu sygnałowi); musi mieścić się w zakresie od `0` (otwarty) do `1` (domknięty); domyślnie: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "Szerokość granicy kontrolnej"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Szerokość granic kontrolnych jako wielokrotność odchylenia standardowego; większe wartości oznaczają mniej fałszywych alarmów, ale wolniejsze wykrywanie rzeczywistych przesunięć.\n\n**Typowe wartości**: `2.0` (wrażliwe — szybko wykrywa małe przesunięcia), `3.0` (standardowe — dobry kompromis między czułością a fałszywymi alarmami); domyślnie: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "Wartość docelowa"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Wykrywa powtarzające się wzorce cykliczne w danych za pomocą analizy autokorelacji. Automatycznie identyfikuje dominujący okres bez konieczności wcześniejszego określania go przez użytkownika.\n\nNa przykład może wykryć, że dane sprzedaży wykazują wzorzec tygodniowy (`period = 7`) z korelacją `0.85` lub że czujnik temperatury wykazuje zarówno wzorce dobowe (`period = 24`), jak i roczne."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nazwy pól"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Liczba rekordów do zgromadzenia w każdym oknie analitycznym; w przypadku procesorów na poziomie okna zdarzenie jest emitowane po zapełnieniu okna; w przypadku procesorów na poziomie rekordu steruje to rozmiarem okna przesuwnego.\n\n**Wskazówki dotyczące rozmiaru**: użyj `20`–`50` dla alertów w czasie rzeczywistym, gdzie liczy się szybka reakcja, `100`–`500` dla ogólnej analizy trendów i statystyk lub `1000`+ dla danych o wysokiej częstotliwości, gdzie potrzebne są stabilne statystyki długoterminowe; okno musi być wystarczająco duże, aby uchwycić co najmniej jeden pełny cykl dowolnego wzorca, który chcesz wykryć"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "Maksymalny okres"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Maksymalny okres (w rekordach) do wyszukania; ustaw `0`, aby automatycznie użyć `window_size / 3`; rozmiar okna powinien wynosić co najmniej 3-krotność oczekiwanego maksymalnego okresu; domyślnie: `0` (auto)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "Minimalna korelacja"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Grupuj rekordy według wartości jednego lub większej liczby pól i obliczaj funkcje agregujące dla każdej grupy; emituje jeden rekord wyjściowy dla grupy podczas opróżniania z wartościami pól grupy i obliczonymi agregatami.\n\nObsługiwane funkcje agregujące: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "Wyrażenia agregujące"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Wyrażenia agregujące oddzielone przecinkami w formacie `name=op(field)` lub `op(field)`.\n\nObsługiwane operacje: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nNazwa pola wyjściowego domyślnie przyjmuje wartość `op_field` (lub `count` dla `count()`). Przykład: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "Pola grupowania"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

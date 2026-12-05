@@ -117,7 +117,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
                 "example_value": 30000,
             },
             "accept_all_certs": <DataProviderOptionInfo>{
-                "display_name": "Accept All Certs",
+                "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Accept all server TLS certificates without validation (for testing)",
@@ -139,7 +139,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
                 ),
             },
             "use_discovery": <DataProviderOptionInfo>{
-                "display_name": "Use Discovery",
+                "display_name": "Use discovery",
                 "short_desc": "Enable service discovery via reflection",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Enable automatic service discovery via the Connect reflection service "

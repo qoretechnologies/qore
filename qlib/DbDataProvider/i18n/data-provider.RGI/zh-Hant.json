@@ -244,7 +244,7 @@
           "message": "尋找具體化檢視表中符合搜尋條件的記錄。\n\n具體化檢視表的已儲存資料會依原樣讀取，**不會重新整理**；若要重新整理，請使用 `refresh-materialized-view` 動作。無法建立、更新或刪除其記錄。"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "具體化檢視表"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "尋找具體化檢視表中符合搜尋條件的單一記錄；符合的記錄超過一筆即為錯誤。\n\n具體化檢視表的已儲存資料會依原樣讀取，**不會重新整理**；若要重新整理，請使用 `refresh-materialized-view` 動作。無法建立、更新或刪除其記錄。"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "具體化檢視表"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "根據具體化檢視表的定義查詢，重新整理其已儲存的資料。\n\n選項取決於資料庫：\n- **PostgreSQL**：`concurrent` 會在不封鎖讀取者的情況下重新整理；具體化檢視表需要唯一索引\n- **Oracle**：`method` 與 `atomic_refresh`；重新整理會隱含地認可，因此無法在交易中進行\n\n在 PostgreSQL 上，除非已有交易在進行中，否則重新整理會被認可。"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "具體化檢視表"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "資料庫所列出的具體化檢視表名稱"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "並行重新整理"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "僅限 PostgreSQL：若為 `True`，具體化檢視表會以 `REFRESH MATERIALIZED VIEW CONCURRENTLY` 重新整理，不會封鎖讀取者。\n\n**需求：** 具體化檢視表必須有一個只使用欄位名稱且沒有 `WHERE` 子句的唯一索引，而且必須已填入資料。\n\n若為 `False`（預設值），重新整理會在完成之前鎖定具體化檢視表，禁止讀取。"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "重新整理方法"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "會套用自上次重新整理以來記錄在具體化檢視表記錄檔中的變更；具體化檢視表必須支援快速重新整理"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "不可分割的重新整理"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

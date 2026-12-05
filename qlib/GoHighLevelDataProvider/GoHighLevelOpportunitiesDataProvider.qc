@@ -53,7 +53,7 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
                 "desc": "Get a specific opportunity by ID",
             },
             "q": <DataProviderOptionInfo>{
-                "display_name": "Search Query",
+                "display_name": "Search query",
                 "short_desc": "Search query for opportunities",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search query for opportunities",
@@ -65,7 +65,7 @@ public class GoHighLevelOpportunitiesDataProvider inherits GoHighLevelDataProvid
                 "desc": "Filter by pipeline ID",
             },
             "pipeline_stage_id": <DataProviderOptionInfo>{
-                "display_name": "Pipeline Stage ID",
+                "display_name": "Pipeline stage ID",
                 "short_desc": "Filter by pipeline stage ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by pipeline stage ID",

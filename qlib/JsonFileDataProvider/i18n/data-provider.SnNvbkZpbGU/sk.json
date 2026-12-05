@@ -84,7 +84,7 @@
           "message": "Kódovanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Chyby kódovania"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Čo dáva vstupný text, ktorý nie je platný vo svojom kódovaní znakov: `raise` (predvolené) vyvolá chybu `INVALID-ENCODING`, `latin1` prečíta neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` a `keep` ho ponechá vo vstupnom kódovaní bez kontroly"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Vyvolať chybu"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "Čítať neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` s jeho bajtmi"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ponechať bez kontroly"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "Zápis záznamov ako štandardného poľa JSON do špecifického umiestnenia súboru.\n\nZáznamy sa zhromažďujú a zapisujú ako pole JSON po dokončení akcie.\n\n### Kľúčové možnosti\n- `path`: umiestnenie výstupného súboru (požadované)\n- `pretty_print`: formátovať výstup JSON s odsadením (predvolené: `True`)\n- `encoding`: kódovanie znakov (predvolené: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "Cesta k výstupnému súboru"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Kódovanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Pekný tlačový výstup"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Kódovanie US-ASCII"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Pekný tlačový výstup"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

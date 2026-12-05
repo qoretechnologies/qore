@@ -43,14 +43,14 @@ public class InstantlyLeadLabelDataType inherits HashDataType {
                 "required": True,
             },
             "interest_status_label": {
-                "display_name": "Interest Status Label",
+                "display_name": "Interest status label",
                 "short_desc": "Interest status",
                 "type": StringOrNothingType,
                 "desc": "The interest status associated with this label (e.g., `positive`, "
                     "`negative`, `neutral`)",
             },
             "interest_status": {
-                "display_name": "Interest Status",
+                "display_name": "Interest status",
                 "short_desc": "Interest status number",
                 "type": IntOrNothingType,
                 "desc": "The numeric interest status value",
@@ -62,7 +62,7 @@ public class InstantlyLeadLabelDataType inherits HashDataType {
                 "desc": "The description of the label",
             },
             "use_with_ai": {
-                "display_name": "Use With AI",
+                "display_name": "Use with AI",
                 "short_desc": "Use with AI flag",
                 "type": BoolOrNothingType,
                 "desc": "Whether this label should be used with AI",

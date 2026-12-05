@@ -38,7 +38,7 @@ public class ChargebeeDeleteCustomerRequestDataType inherits HashDataType {
             },
             "delete_payment_method": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Delete Payment Method",
+                "display_name": "Delete payment method",
                 "short_desc": "Whether to delete payment method",
                 "desc": "If `True`, the payment method associated with the customer will also be deleted",
             },

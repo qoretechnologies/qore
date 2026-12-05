@@ -36,6 +36,7 @@
 // declarations of the LLVM headers
 #include <qore/Qore.h>
 #include "qore/intern/QoreModuleIsolation.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <dlfcn.h>
 
@@ -61,8 +62,10 @@ struct qore_isolated_module {
 };
 
 //! the binary modules loaded with their dependencies isolated, in the order loaded
-std::mutex qore_isolated_modules_lock;
-std::vector<qore_isolated_module> qore_isolated_modules;
+static QoreNeverDestroyed<std::mutex> qore_isolated_modules_lock_storage;
+std::mutex& qore_isolated_modules_lock = qore_isolated_modules_lock_storage.value;
+static QoreNeverDestroyed<std::vector<qore_isolated_module>> qore_isolated_modules_storage;
+std::vector<qore_isolated_module>& qore_isolated_modules = qore_isolated_modules_storage.value;
 
 //! Returns true if the address is the canonical PLT entry of the function with the given name
 /** A position-dependent executable that takes the address of a function of a shared library (ex: passes \c free as
@@ -300,6 +303,17 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
         // assigns (freopen() reuses the FILE that they point to), so its original and the executable's copy point to
         // the same FILE; only a program that assigns one itself would make them differ, which Qore does not do
         if (name && (!strcmp(name, "stdin") || !strcmp(name, "stdout") || !strcmp(name, "stderr"))) {
+            continue;
+        }
+        // the guard of the stack protector where it is a global variable (glibc on aarch64, for example; x86_64 keeps
+        // it in thread-local storage): the dynamic linker defines it in its RELRO segment and sets it before it
+        // relocates the executable, so the executable's copy has its value, and neither is written again, as the
+        // original is read-only once the relocations are done; an isolated module, which binds to the original, reads
+        // the same value; more strongly, every function reads the guard through one binding (the same object, through
+        // the same GOT slot of its own object file) in both its prologue and its epilogue, so even if the copy and the
+        // original differed, no function could fail its check falsely: the copy only decides which value guards
+        // which object (qore#8558)
+        if (name && !strcmp(name, "__stack_chk_guard")) {
             continue;
         }
         // other data copied into the executable (ex: QCS_DEFAULT of libqore, environ of the C library) is written

@@ -30,7 +30,7 @@ public class InstantlyAuditLogDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Audit Log ID",
+                "display_name": "Audit log ID",
                 "short_desc": "Audit log UUID",
                 "type": StringType,
                 "desc": "The unique identifier (UUID) of the audit log entry",

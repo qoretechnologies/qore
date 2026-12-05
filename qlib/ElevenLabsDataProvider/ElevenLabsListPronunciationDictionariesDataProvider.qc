@@ -117,20 +117,20 @@ public class ElevenLabsListPronunciationDictionariesResponseType inherits HashDa
     public {
         const Fields = {
             "pronunciation_dictionaries": {
-                "display_name": "Pronunciation Dictionaries",
+                "display_name": "Pronunciation dictionaries",
                 "short_desc": "List of pronunciation dictionaries",
                 "desc": "The list of pronunciation dictionaries",
                 "type": new SoftListDataType("PronunciationDictionaries",
                     new ElevenLabsPronunciationDictionarySummaryDataType(), False),
             },
             "has_more": {
-                "display_name": "Has More",
+                "display_name": "Has more",
                 "short_desc": "Whether more results are available",
                 "desc": "Indicates whether more results are available",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "next_cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "Cursor for the next page",
                 "desc": "The cursor to use to retrieve the next page of results",
                 "type": AbstractDataProviderTypeMap."*string",

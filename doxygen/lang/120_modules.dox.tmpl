@@ -1517,6 +1517,15 @@ qcc of this Qore installation
     generated code keeps the identity, so existing compiled modules keep loading.  Ordinary binary modules written
     in C/C++ are not affected.
 
+    On RPM-based systems the package of the %Qore library provides the capability
+    <tt>qore-aot-runtime(</tt><em>identity</em><tt>)</tt> (with the architecture suffix of the package, for example
+    <tt>qore-aot-runtime(3f4c...e19a)(x86-64)</tt>), and every package of AOT modules built with the %Qore RPM macros
+    (package \c qore-rpm-macros) requires the identity that its modules were compiled for, so the package manager
+    refuses to install it with a %Qore library of another identity.  The build of a package whose spec uses
+    \c %qore_enable_aot_post fails if an AOT module has no identity or a damaged one; without it, such a module
+    gets no requirement, as RPM ignores the errors of its dependency generators.  \c qcc writes the identity in an ELF section of its own in each module
+    (\c .qore.aot.module.v1), and the library in \c .qore.aot.runtime.v1; both survive stripping.
+
     Executables compiled with \c qcc, and the script objects (\c "*.qo") linked into them, record the identity as
     well and are refused the same way when they are run with a %Qore library of another identity, before any of
     their code runs; an executable then exits with status 2, for example:
@@ -1713,8 +1722,9 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       own work (its threads, waits and thread data) needs no such declaration.  The module's own code may use the
       builtin functionality of the declared domains also when a call is resolved at run time
       (@ref Qore::call_function() "call_function()", a method call on an untyped value, a call reference that the
-      module's code creates), for a sandboxed caller too; the same calls that the caller's code makes are checked
-      against the caller's restrictions.  The module's own functions and methods that declare a domain are checked
+      module's code creates and calls itself), for a sandboxed caller too; the same calls that the caller's code makes
+      are checked against the caller's restrictions, also when the caller gives its code (a call reference or a
+      closure) to the module to call.  The module's own functions and methods that declare a domain are checked
       against the code that calls the module when they are entered: code restricted from the domain cannot reach them
       through other code of the module either (a function or method of the module that does not declare the domain, a
       call that the module resolves at run time, a call reference that the module creates, or a thread that the module

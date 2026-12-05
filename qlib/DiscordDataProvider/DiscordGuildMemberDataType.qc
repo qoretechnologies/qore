@@ -30,7 +30,7 @@ public class DiscordGuildMemberDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "user": {
-                "display_name": "Discord User",
+                "display_name": "Discord user",
                 "short_desc": "The user this guild member represents",
                 "desc": "The user this guild member represents",
                 "type": DiscordUserDataType,
@@ -42,7 +42,7 @@ public class DiscordGuildMemberDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "avatar": {
-                "display_name": "Avatar Hash",
+                "display_name": "Avatar hash",
                 "short_desc": "The member's guild avatar hash",
                 "desc": "The member's guild avatar hash",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -54,13 +54,13 @@ public class DiscordGuildMemberDataType inherits HashDataType {
                 "type": new ListDataType("DiscordRoleList", StringType, True),
             },
             "joined_at": {
-                "display_name": "Join Date",
+                "display_name": "Join date",
                 "short_desc": "When the user joined the guild",
                 "desc": "When the user joined the guild",
                 "type": AbstractDataProviderTypeMap."*softdate",
             },
             "premium_since": {
-                "display_name": "Premium Date",
+                "display_name": "Premium date",
                 "short_desc": "When the user started boosting the guild",
                 "desc": "When the user started boosting the guild",
                 "type": AbstractDataProviderTypeMap."*softdate",
@@ -78,13 +78,13 @@ public class DiscordGuildMemberDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."bool",
             },
             "flags": {
-                "display_name": "Guild Member Flags",
+                "display_name": "Guild member flags",
                 "short_desc": "Guild member flags represented as a bit set",
                 "desc": "Guild member flags represented as a bit set, defaults to 0",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "pending": {
-                "display_name": "Membership Pending?",
+                "display_name": "Membership pending?",
                 "short_desc": "Whether the user has not yet passed the guild's Membership Screening requirements",
                 "desc": "Whether the user has not yet passed the guild's Membership Screening requirements",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -97,7 +97,7 @@ public class DiscordGuildMemberDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "communication_disabled_until": {
-                "display_name": "Communication Disabled End",
+                "display_name": "Communication disabled end",
                 "short_desc": "When the user's communication timeout will expire",
                 "desc": "When the user's timeout will expire and the user will be able to communicate in the guild "
                     "again, null or a time in the past if the user is not timed out",

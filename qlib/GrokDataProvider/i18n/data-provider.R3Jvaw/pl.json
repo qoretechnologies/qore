@@ -460,7 +460,7 @@
           "message": "Autorem wiadomości jest narzędzie"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "Identyfikator wywołania narzędzia"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Wywołanie narzędzia, na które odpowiada to wiadomość"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Wywołania narzędzi"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Typ narzędzia"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Kara za częstotliwość"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Liczba od -2.0 do 2.0. Wartości dodatnie nakładają karę na nowe tokeny na podstawie ich dotychczasowej częstotliwości w tekście, zmniejszając prawdopodobieństwo powtarzania przez model tego samego wiersza dosłownie"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "Prawdopodobieństwo logarytmiczne"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Określa, czy zwracać prawdopodobieństwa logarytmiczne tokenów wyjściowych. Jeśli `true`, zwraca prawdopodobieństwa logarytmiczne każdego tokena wyjściowego zwróconego w treści wiadomości"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Prawdopodobieństwo logarytmiczne najlepszych tokenów (Top Logprobs)"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Liczba całkowita od 0 do 8 określająca liczbę najbardziej prawdopodobnych tokenów do zwrócenia na każdej pozycji tokenu. W przypadku użycia tego parametru `logprobs` musi mieć wartość `true`"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "Maksymalna liczba tokenów dopełnienia"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Górny limit liczby tokenów, które można wygenerować dla dopełnienia, w tym widocznych tokenów wyjściowych i tokenów rozumowania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "Maksymalna liczba tokenów (przestarzałe)"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Maksymalna liczba tokenów, które można wygenerować w dopełnieniu czatu. Przestarzałe; zamiast tego użyj max_completion_tokens"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.display_name": {
-          "source": "Number of Choices",
+          "source": "Number of choices",
           "message": "Liczba wariantów"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bg.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Liczba wariantów dopełnienia czatu do wygenerowania dla każdej wiadomości wejściowej. Pamiętaj, że opłata jest naliczana na podstawie liczby wygenerowanych tokenów we wszystkich wariantach"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Kara za obecność"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Liczba od -2.0 do 2.0. Wartości dodatnie nakładają karę na nowe tokeny w zależności od tego, czy pojawiły się już w tekście, zwiększając prawdopodobieństwo poruszania nowych tematów przez model"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit Bias"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Modyfikuje prawdopodobieństwo pojawienia się określonych tokenów w dopełnieniu. Mapuje identyfikatory tokenów (jako ciągi znaków) na wartości bias od `-100` do `100`. Wartości `-100` lub `100` skutkują zablokowaniem lub wyłącznym wyborem danego tokena.\n\n**Przykład**: `{\"50256\": -100}`, aby zapobiec tokenowi końca tekstu"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Wysiłek rozumowania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Określa standardowy tekst wyjściowy"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Obiekt JSON"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Określa, że model musi wygenerować poprawny JSON na wyjściu"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Data początkowa dla wyników wyszukiwania w formacie ISO-8601 (RRRR-MM-DD)"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "Maks. liczba wyników wyszukiwania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Maks. liczba wyników wyszukiwania na zapytanie"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Tryb wyszukiwania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Niech model sam decyduje, kiedy wyszukiwać"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "Cytowania zwrotu"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Jeśli określono, system dołoży wszelkich starań, aby próbkować deterministycznie, tak aby powtarzające się żądania z tym samym ziarnem i parametrami zwracały ten sam wynik"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekwencje zatrzymujące"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Jeśli `true`, częściowe delty wiadomości będą wysyłane jako zdarzenia SSE (Server-Sent Events) zawierające tylko dane, gdy będą dostępne, a strumień zostanie zakończony wiadomością `data: [DONE]`"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Opcje strumienia"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Opcje strumieniowania odpowiedzi. Ustawiaj tylko wtedy, gdy wybrano `stream: true`"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "Uwzględnij użycie?"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Jeśli ustawione, dodatkowy fragment zostanie przesłany przed wiadomością `data: [DONE]`. Pole usage w tym fragmencie pokazuje statystyki zużycia tokenów dla całego żądania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura próbkowania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Dla funkcji"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Wybór narzędzia"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Model musi wywołać jedno lub więcej narzędzi"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Równoległe wywołania narzędzi"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Opcjonalna nazwa uczestnika"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Kara za częstotliwość"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Liczba od -2.0 do 2.0. Wartości dodatnie nakładają karę na nowe tokeny na podstawie ich dotychczasowej częstotliwości w tekście, zmniejszając prawdopodobieństwo powtarzania przez model tego samego wiersza dosłownie"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "Prawdopodobieństwo logarytmiczne"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Określa, czy zwracać prawdopodobieństwa logarytmiczne tokenów wyjściowych. Jeśli `true`, zwraca prawdopodobieństwa logarytmiczne każdego tokena wyjściowego zwróconego w treści wiadomości"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Prawdopodobieństwo logarytmiczne najlepszych tokenów (Top Logprobs)"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Liczba całkowita od 0 do 8 określająca liczbę najbardziej prawdopodobnych tokenów do zwrócenia na każdej pozycji tokenu. W przypadku użycia tego parametru `logprobs` musi mieć wartość `true`"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Max Completion Tokens",
+          "source": "Max completion tokens",
           "message": "Maksymalna liczba tokenów dopełnienia"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Górny limit liczby tokenów, które można wygenerować dla dopełnienia, w tym widocznych tokenów wyjściowych i tokenów rozumowania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens (Deprecated)",
+          "source": "Max tokens (deprecated)",
           "message": "Maksymalna liczba tokenów (przestarzałe)"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Maksymalna liczba tokenów, które można wygenerować w dopełnieniu czatu. Przestarzałe; zamiast tego użyj max_completion_tokens"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Kara za obecność"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Liczba od -2.0 do 2.0. Wartości dodatnie nakładają karę na nowe tokeny w zależności od tego, czy pojawiły się już w tekście, zwiększając prawdopodobieństwo poruszania nowych tematów przez model"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit Bias"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Modyfikuje prawdopodobieństwo pojawienia się określonych tokenów w dopełnieniu. Mapuje identyfikatory tokenów (jako ciągi znaków) na wartości bias od `-100` do `100`. Wartości `-100` lub `100` skutkują zablokowaniem lub wyłącznym wyborem danego tokena.\n\n**Przykład**: `{\"50256\": -100}`, aby zapobiec tokenowi końca tekstu"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Wysiłek rozumowania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Określa standardowy tekst wyjściowy"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Obiekt JSON"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Określa, że model musi wygenerować poprawny JSON na wyjściu"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Data początkowa dla wyników wyszukiwania w formacie ISO-8601 (RRRR-MM-DD)"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "Maks. liczba wyników wyszukiwania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Maks. liczba wyników wyszukiwania na zapytanie"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Tryb wyszukiwania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Niech model sam decyduje, kiedy wyszukiwać"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "Cytowania zwrotu"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Jeśli określono, system dołoży wszelkich starań, aby próbkować deterministycznie, tak aby powtarzające się żądania z tym samym ziarnem i parametrami zwracały ten sam wynik"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekwencje zatrzymujące"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Jeśli `true`, częściowe delty wiadomości będą wysyłane jako zdarzenia SSE (Server-Sent Events) zawierające tylko dane, gdy będą dostępne, a strumień zostanie zakończony wiadomością `data: [DONE]`"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Opcje strumienia"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Opcje strumieniowania odpowiedzi. Ustawiaj tylko wtedy, gdy wybrano `stream: true`"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "Uwzględnij użycie?"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Jeśli ustawione, dodatkowy fragment zostanie przesłany przed wiadomością `data: [DONE]`. Pole usage w tym fragmencie pokazuje statystyki zużycia tokenów dla całego żądania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura próbkowania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Dla funkcji"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Wybór narzędzia"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Model musi wywołać jedno lub więcej narzędzi"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Równoległe wywołania narzędzi"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Wiadomość systemowa (lub deweloperska) wstawiana na początku kontekstu modelu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura próbkowania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Temperatura próbkowania od 0 do 2. Wyższe wartości sprawiają, że wyniki są bardziej losowe"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Maksymalna liczba tokenów wyjściowych"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Unikalny identyfikator poprzedniej odpowiedzi do użycia jako kontekst do kontynuacji bez powtarzania danych wejściowych"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Klucz kontekstu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "Niejawny identyfikator używany do ładowania i zapisywania kontekstu konwersacji. Używany tylko wtedy, gdy skonfigurowany jest magazyn kontekstu konwersacji"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "Maksymalna liczba tur"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Maks. myślenie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "Generuj podsumowanie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Niestandardowe narzędzie funkcji"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "Wyszukiwanie w sieci"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Wbudowany narzędzie wyszukiwania w sieci"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Wybór narzędzia"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Model musi wywołać jedno lub więcej narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Równoległe wywołania narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Określa, czy zezwalać na równoległe wykonywanie narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "Data początkowa dla wyników wyszukiwania w formacie ISO-8601 (RRRR-MM-DD)"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "Maks. liczba wyników wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Maks. liczba wyników wyszukiwania na zapytanie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Tryb wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "Niech model sam decyduje, kiedy wyszukiwać"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "Cytowania zwrotu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "Zestaw par klucz-wartość do dołączenia do odpowiedzi. Maksymalnie 16 par; klucze do 64 znaków, wartości do 512 znaków"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "Format tekstu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Opis przeznaczenia schematu w czytelnej formie"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nazwa schematu"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "Strukturalne wyjście zgodne ze schematem JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Obiekt JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "Dodatkowe dane wyjściowe do uwzględnienia w odpowiedzi modelu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "Klucz pamięci podręcznej promptu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "Używane przez xAI do buforowania odpowiedzi na podobne żądania w celu optymalizacji wskaźnika trafień w pamięci podręcznej"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "Prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "Określa, czy zwracać prawdopodobieństwa logarytmiczne tokenów wyjściowych. Jeśli `true`, zwraca prawdopodobieństwa logarytmiczne każdego tokenu wyjściowego"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Główne prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "Jeśli `true`, odpowiedź będzie przetwarzana asynchronicznie w tle. Użyj akcji `get-response` ze zwróconym identyfikatorem odpowiedzi, aby odpytywać o wynik"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Poziom usługi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "Wiadomość systemowa (lub deweloperska) wstawiana na początku kontekstu modelu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura próbkowania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "Temperatura próbkowania od 0 do 2. Wyższe wartości sprawiają, że wyniki są bardziej losowe"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Maksymalna liczba tokenów wyjściowych"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -2848,7 +2848,7 @@
           "message": "Unikalny identyfikator poprzedniej odpowiedzi do użycia jako kontekst do kontynuacji bez powtarzania danych wejściowych"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Klucz kontekstu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udGV4dF9rZXk.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "Niejawny identyfikator używany do ładowania i zapisywania kontekstu konwersacji. Używany tylko wtedy, gdy skonfigurowany jest magazyn kontekstu konwersacji"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "Maksymalna liczba tur"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X3R1cm5z.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "Maks. myślenie"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "Generuj podsumowanie"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "Niestandardowe narzędzie funkcji"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "Wyszukiwanie w sieci"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "Wbudowany narzędzie wyszukiwania w sieci"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Wybór narzędzia"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -3196,7 +3196,7 @@
           "message": "Model musi wywołać jedno lub więcej narzędzi"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Równoległe wywołania narzędzi"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "Określa, czy zezwalać na równoległe wykonywanie narzędzi"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "Data początkowa dla wyników wyszukiwania w formacie ISO-8601 (RRRR-MM-DD)"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "Maks. liczba wyników wyszukiwania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "Maks. liczba wyników wyszukiwania na zapytanie"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Tryb wyszukiwania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -3292,7 +3292,7 @@
           "message": "Niech model sam decyduje, kiedy wyszukiwać"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "Cytowania zwrotu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "Zestaw par klucz-wartość do dołączenia do odpowiedzi. Maksymalnie 16 par; klucze do 64 znaków, wartości do 512 znaków"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "Format tekstu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "Opis przeznaczenia schematu w czytelnej formie"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nazwa schematu"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.bmFtZQ.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "Strukturalne wyjście zgodne ze schematem JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Obiekt JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkdyb2tUZXh0Rm9ybWF0Q29uZmlnRGF0YVR5cGU6R3Jva1RleHRGb3JtYXRDb25maWcjNzIwMjM5N2VjODdhNmUwOTdhZDExZjM0NWZlNzMzODNlNzQwOTMzOThhM2U4ZWFlNjFhYTBmYTI0YzkwMGQ4Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "Dodatkowe dane wyjściowe do uwzględnienia w odpowiedzi modelu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "Klucz pamięci podręcznej promptu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": "Używane przez xAI do buforowania odpowiedzi na podobne żądania w celu optymalizacji wskaźnika trafień w pamięci podręcznej"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "Prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bG9ncHJvYnM.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Określa, czy zwracać prawdopodobieństwa logarytmiczne tokenów wyjściowych. Jeśli `true`, zwraca prawdopodobieństwa logarytmiczne każdego tokenu wyjściowego"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Główne prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Jeśli `true`, odpowiedź będzie przetwarzana asynchronicznie w tle. Użyj akcji `get-response` ze zwróconym identyfikatorem odpowiedzi, aby odpytywać o wynik"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Poziom usługi"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Wiadomość systemowa (lub deweloperska) wstawiana na początku kontekstu modelu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Temperatura próbkowania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Temperatura próbkowania od 0 do 2. Wyższe wartości sprawiają, że wyniki są bardziej losowe"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Maksymalna liczba tokenów wyjściowych"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "Unikalny identyfikator poprzedniej odpowiedzi do użycia jako kontekst do kontynuacji bez powtarzania danych wejściowych"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.display_name": {
-          "source": "Context Key",
+          "source": "Context key",
           "message": "Klucz kontekstu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.Y29udGV4dF9rZXk.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "Niejawny identyfikator używany do ładowania i zapisywania kontekstu konwersacji. Używany tylko wtedy, gdy skonfigurowany jest magazyn kontekstu konwersacji"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.display_name": {
-          "source": "Max Turns",
+          "source": "Max turns",
           "message": "Maksymalna liczba tur"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bWF4X3R1cm5z.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Maks. myślenie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.display_name": {
-          "source": "Generate Summary",
+          "source": "Generate summary",
           "message": "Generuj podsumowanie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.Z2VuZXJhdGVfc3VtbWFyeQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "Niestandardowe narzędzie funkcji"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "Wyszukiwanie w sieci"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2g.short_desc": {
@@ -4072,7 +4072,7 @@
           "message": "Wbudowany narzędzie wyszukiwania w sieci"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Wybór narzędzia"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "Model musi wywołać jedno lub więcej narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Równoległe wywołania narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "Określa, czy zezwalać na równoległe wykonywanie narzędzi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "Data początkowa dla wyników wyszukiwania w formacie ISO-8601 (RRRR-MM-DD)"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.display_name": {
-          "source": "Max Search Results",
+          "source": "Max search results",
           "message": "Maks. liczba wyników wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bWF4X3NlYXJjaF9yZXN1bHRz.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "Maks. liczba wyników wyszukiwania na zapytanie"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "Tryb wyszukiwania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.bW9kZQ.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "Niech model sam decyduje, kiedy wyszukiwać"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.display_name": {
-          "source": "Return Citations",
+          "source": "Return citations",
           "message": "Cytowania zwrotu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.cmV0dXJuX2NpdGF0aW9ucw.short_desc": {
@@ -4276,7 +4276,7 @@
           "message": "Zestaw par klucz-wartość do dołączenia do odpowiedzi. Maksymalnie 16 par; klucze do 64 znaków, wartości do 512 znaków"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.display_name": {
-          "source": "Text Format",
+          "source": "Text format",
           "message": "Format tekstu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dGV4dA.short_desc": {
@@ -4312,7 +4312,7 @@
           "message": "Opis przeznaczenia schematu w czytelnej formie"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nazwa schematu"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.bmFtZQ.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "Strukturalne wyjście zgodne ze schematem JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Obiekt JSON"
         },
         "app.R3Jvaw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sTFdScGNtVmpkQTpHcm9rVGV4dEZvcm1hdENvbmZpZ0RhdGFUeXBlOkdyb2tUZXh0Rm9ybWF0Q29uZmlnIzcyMDIzOTdlYzg3YTZlMDk3YWQxMWYzNDVmZTczMzgzZTc0MDkzMzk4YTNlOGVhZTYxYWEwZmEyNGM5MDBkOGY.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -4408,7 +4408,7 @@
           "message": "Dodatkowe dane wyjściowe do uwzględnienia w odpowiedzi modelu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "Klucz pamięci podręcznej promptu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -4420,7 +4420,7 @@
           "message": "Używane przez xAI do buforowania odpowiedzi na podobne żądania w celu optymalizacji wskaźnika trafień w pamięci podręcznej"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "Prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bG9ncHJvYnM.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "Określa, czy zwracać prawdopodobieństwa logarytmiczne tokenów wyjściowych. Jeśli `true`, zwraca prawdopodobieństwa logarytmiczne każdego tokenu wyjściowego"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Główne prawdopodobieństwa logarytmiczne"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -4456,7 +4456,7 @@
           "message": "Jeśli `true`, odpowiedź będzie przetwarzana asynchronicznie w tle. Użyj akcji `get-response` ze zwróconym identyfikatorem odpowiedzi, aby odpytywać o wynik"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Poziom usługi"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VydmljZV90aWVy.short_desc": {

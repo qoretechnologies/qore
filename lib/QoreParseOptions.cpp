@@ -31,6 +31,10 @@
 #include <qore/QoreParseOptions.h>
 #include <qore/Restrictions.h>
 
+#include <type_traits>
+
+static_assert(std::is_trivially_destructible_v<QoreParseOptions>, "QoreParseOptions has no destructor");
+
 // Extended option constants (bits 64+)
 const QoreParseOptions QoreParseOptions::NO_CLASS_DEFS(0, 1LL << 0);       // bit 64
 const QoreParseOptions QoreParseOptions::NO_CONSTANT_DEFS(0, 1LL << 1);    // bit 65

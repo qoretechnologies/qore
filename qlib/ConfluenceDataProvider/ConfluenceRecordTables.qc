@@ -127,7 +127,7 @@ public class ConfluenceRecordTables {
         #! The blog posts table
         const BlogPostsTable = <RestSchemaRecordTableInfo>{
             "name": "blogposts",
-            "display_name": "Blog Posts",
+            "display_name": "Blog posts",
             "short_desc": "Confluence blog posts as records",
             "desc": "Confluence blog posts as records",
             "list_action": "getBlogPosts",

@@ -53,7 +53,7 @@ public class PdfCoSearchAndReplaceWithImageRequestDataType inherits HashDataType
             },
             "replaceImage": {
                 "type": StringType,
-                "display_name": "Replace Image",
+                "display_name": "Replace image",
                 "short_desc": "URL to the replacement image",
                 "desc": "URL to the replacement image",
                 "required": True,
@@ -67,13 +67,13 @@ public class PdfCoSearchAndReplaceWithImageRequestDataType inherits HashDataType
             },
             "caseSensitive": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Case Sensitive",
+                "display_name": "Case sensitive",
                 "short_desc": "Use case-sensitive matching",
                 "desc": "Set to `False` to disable case-sensitive matching (default: `True`)",
             },
             "replacementLimit": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Replacement Limit",
+                "display_name": "Replacement limit",
                 "short_desc": "Maximum number of replacements",
                 "desc": "Maximum number of replacements to perform. `0` means unlimited "
                     "(default: `0`).",
@@ -99,7 +99,7 @@ public class PdfCoSearchAndReplaceWithImageRequestDataType inherits HashDataType
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

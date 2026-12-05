@@ -38,20 +38,20 @@ public class ChargebeeUpdateSubscriptionRequestDataType inherits HashDataType {
             },
             "subscription_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Subscription Items",
+                "display_name": "Subscription items",
                 "short_desc": "List of item price objects",
                 "desc": "List of subscription item objects containing item_price_id, quantity, "
                     "unit_price, etc.",
             },
             "billing_cycles": {
                 "type": IntOrNothingType,
-                "display_name": "Billing Cycles",
+                "display_name": "Billing cycles",
                 "short_desc": "Number of billing cycles",
                 "desc": "The number of billing cycles the subscription runs before cancelling",
             },
             "auto_collection": {
                 "type": StringOrNothingType,
-                "display_name": "Auto Collection",
+                "display_name": "Auto collection",
                 "short_desc": "Auto-collect payments",
                 "desc": "Whether to automatically collect charges for this subscription",
                 "allowed_values": (

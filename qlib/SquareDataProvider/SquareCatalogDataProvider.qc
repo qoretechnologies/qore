@@ -45,14 +45,14 @@ public class SquareCatalogDataProvider inherits SquareDataProviderBase {
         #! Search options
         const SearchOptions = {
             "object_types": <DataProviderOptionInfo>{
-                "display_name": "Object Types",
+                "display_name": "Object types",
                 "short_desc": "Filter by object types",
                 "type": AbstractDataProviderType::get(new Type("softlist<string>")),
                 "desc": "Filter catalog objects by type (ITEM, ITEM_VARIATION, CATEGORY, "
                     "DISCOUNT, TAX, MODIFIER, MODIFIER_LIST, IMAGE)",
             },
             "begin_time": <DataProviderOptionInfo>{
-                "display_name": "Begin Time",
+                "display_name": "Begin time",
                 "short_desc": "Filter by update time",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Return catalog objects updated at or after this timestamp",

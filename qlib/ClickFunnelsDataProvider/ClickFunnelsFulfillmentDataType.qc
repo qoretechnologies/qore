@@ -72,7 +72,7 @@ public class ClickFunnelsFulfillmentDataType inherits HashDataType {
             },
             "shipping_provider": {
                 "type": StringOrNothingType,
-                "display_name": "Shipping Provider",
+                "display_name": "Shipping provider",
                 "short_desc": "The shipping provider",
                 "desc": "The shipping provider for the fulfillment",
             },
@@ -84,7 +84,7 @@ public class ClickFunnelsFulfillmentDataType inherits HashDataType {
             },
             "shipped_at": {
                 "type": DateOrNothingType,
-                "display_name": "Shipped At",
+                "display_name": "Shipped at",
                 "short_desc": "When the fulfillment was shipped",
                 "desc": "The timestamp when the fulfillment was shipped",
             },

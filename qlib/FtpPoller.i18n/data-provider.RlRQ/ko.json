@@ -28,7 +28,7 @@
           "message": "FTP 서버에 업로드된 파일에 반응합니다. 액션 구성에 따라 이벤트에 파일 데이터 자체가 포함될지 아니면 로컬 파일시스템의 파일 위치 링크가 포함될지 결정됩니다. 어떤 경우든 이 이벤트는 파일 데이터가 이미 다운로드되어 로컬에서 사용 가능함을 나타냅니다. 처리 후 원격 파일을 삭제하거나 이동하려면 remote_file_disposition을 DELETE 또는 MOVE로 설정하세요. NONE이면 다음 규칙이 적용됩니다. 핸들러가 파일을 이동하거나 이름을 바꾸거나 삭제해야 합니다. 그대로 두면 다음 폴링에서 다시 전달됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Glob 마스크"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "폴링할 파일과 일치시킬 glob 마스크입니다. `regex`이 `true`인 경우 정규식으로 처리됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "원자적 파일 전송"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "원격 파일을 먼저 임시 위치(`tempfile_template`에서 지정)로 이동한 다음 전송이 완전히 완료되면 최종 위치로 이동하는 `local_dir` 기반 원자적 전송 메커니즘을 사용합니다.\n\n이를 통해 파일이 완전히 전송될 때까지 절대 읽히지 않도록 보장합니다"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "로컬 디렉터리"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "파일을 가져오는 데 사용할 로컬 디렉터리"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "최소 폴링 연령"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "파일 폴링 간격(초)"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "오류 재시도 지연 시간"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "FTP 오류가 발생한 후와 파일이 거부된 후 다시 폴링하기 전까지 대기할 시간(초)입니다. 오류는 error 레벨로 기록되며, 이 지연 시간 이후 폴링이 계속됩니다.\n\n네트워크 중단이나 서버 재시작과 같은 일시적인 문제는 FTP에서 흔히 발생합니다. 낮은 값을 설정하면 이러한 문제를 빠르게 복구할 수 있으며, 높은 값을 설정하면 지속적으로 장애가 발생하는 서버의 부하를 줄일 수 있습니다.\n\n**참고**: 이 지연 시간이 적용되는 동안에는 파일을 폴링하지 않습니다"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "정규식 일치"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "`true`인 경우 `mask`은 glob 패턴 대신 정규식으로 처리됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "원격 파일 처리 방식"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "처리 후 파일을 원상태로 유지합니다. 후처리 동안 파일을 수동으로 이동하거나 삭제해야 합니다. 그렇지 않으면 이후 폴링에도 파일이 나타납니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "원격 파일 이동 대상"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "처리 후 원격 파일의 대상 템플릿입니다. 원본 파일 이름에는 `%s`을 사용하세요. 이 옵션은 `remote_file_disposition`이 `MOVE`일 때만 사용되며, 그렇지 않으면 무시됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "정규식 옵션"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "정규식 옵션의 비트필드(`1` = 대소문자 무시, `2` = EOL을 일반 문자로 처리). `regex`가 `true`이 아니면 무시됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "내림차순 정렬"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "정렬에 사용할 데이터의 `name` 또는 `date`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "임시 파일 이름 템플릿"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

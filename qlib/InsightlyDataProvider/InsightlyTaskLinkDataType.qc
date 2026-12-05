@@ -32,7 +32,7 @@ public class InsightlyTaskLinkDataType inherits HashDataType {
         const Fields = {
             "TASK_LINK_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Task Link ID",
+                "display_name": "Task link ID",
                 "short_desc": "The unique task link identifier",
                 "desc": "The unique identifier of the task link",
             },

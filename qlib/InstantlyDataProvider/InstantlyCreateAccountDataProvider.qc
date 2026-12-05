@@ -53,13 +53,13 @@ public class InstantlyCreateAccountRequestDataType inherits HashDataType {
             },
             "daily_limit": {
                 "type": IntOrNothingType,
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Email sending limit per day",
                 "desc": "The maximum number of emails that can be sent per day from this account",
             },
             "warmup_status": {
                 "type": IntOrNothingType,
-                "display_name": "Warmup Status",
+                "display_name": "Warmup status",
                 "short_desc": "Warmup status code",
                 "desc": "The warmup status: `0` = Paused, `1` = Active",
                 "allowed_values": (

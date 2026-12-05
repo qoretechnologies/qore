@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -474,7 +475,9 @@ struct alignas(64) CacheStripe {
 constexpr size_t CacheStripeCount = 64;
 
 //! the locks of the caches of generics that belong to one object each; see qore_cache_stripe_lock()
-CacheStripe cache_stripes[CacheStripeCount];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<CacheStripe[CacheStripeCount]> cache_stripes_storage;
+CacheStripe (&cache_stripes)[CacheStripeCount] = cache_stripes_storage.value;
 
 //! the fork handler of the cache stripes, which are leaf locks never held together (see QoreForkHandlers.h)
 class CacheStripesForkHandler : public QoreForkHandler {
@@ -512,7 +515,8 @@ public:
     }
 };
 
-CacheStripesForkHandler cache_stripes_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<CacheStripesForkHandler> cache_stripes_fork_handler;
 }
 
 std::mutex& qore_cache_stripe_lock(const void* obj) {

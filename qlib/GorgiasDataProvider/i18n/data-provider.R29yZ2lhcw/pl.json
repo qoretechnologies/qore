@@ -388,7 +388,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "Notatka wewnętrzna"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -416,11 +416,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.display_name": {
@@ -476,11 +476,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.Y3VzdG9tZXI.display_name": {
@@ -556,7 +556,7 @@
           "message": "Treść wiadomości w formacie HTML. Podaj `body_text` lub `body_html`"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Treść tekstowa"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Ym9keV90ZXh0.short_desc": {
@@ -592,7 +592,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "Notatka wewnętrzna"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -620,11 +620,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZXh0ZXJuYWxfaWQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "Zewnętrzny identyfikator wiadomości z zintegrowanego systemu"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "Od agenta"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.ZnJvbV9hZ2VudA.short_desc": {
@@ -776,11 +776,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.bWVzc2FnZXM.field.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.c3RhdHVz.display_name": {
@@ -832,7 +832,7 @@
           "message": "Krytyczny"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "Przypisany użytkownik"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -856,7 +856,7 @@
           "message": "ID użytkownika lub zespołu do przypisania"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "Przypisany zespół"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Kod koloru szesnastkowego dla tagu (np. `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nazwa tagu"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Nowy temat (maks. 998 znaków)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.display_name": {
-          "source": "Assignee User",
+          "source": "Assignee user",
           "message": "Przypisany użytkownik"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdXNlcg.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "ID użytkownika lub zespołu do przypisania"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.display_name": {
-          "source": "Assignee Team",
+          "source": "Assignee team",
           "message": "Przypisany zespół"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.YXNzaWduZWVfdGVhbQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Kod koloru szesnastkowego dla tagu (np. `#F58D86`)"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nazwa tagu"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.dGFncw.field.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Określa, czy oznaczyć zgłoszenie jako spam"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.display_name": {
-          "source": "Snooze Until",
+          "source": "Snooze until",
           "message": "Odłóż do"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLXRpY2tldA.option.c25vb3plX2RhdGV0aW1l.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Zamknięte"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.display_name": {
-          "source": "Assignee User ID",
+          "source": "Assignee user ID",
           "message": "Identyfikator przypisanego użytkownika"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.YXNzaWduZWVfdXNlcl9pZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "Notatka wewnętrzna"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -1352,11 +1352,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.bGlzdC10aWNrZXRz.option.bGltaXQ.display_name": {
@@ -2124,7 +2124,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "Notatka wewnętrzna"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2152,11 +2152,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2212,15 +2212,15 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Treść tekstowa"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Temat wiadomości (dla kanału e-mail)"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "Od agenta"
         },
         "app.R29yZ2lhcw.action.Y3JlYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "Identyfikator wiadomości do zaktualizowania"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Treść tekstowa"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Ym9keV90ZXh0.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "API"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmludGVybmFsLW5vdGU.display_name": {
-          "source": "Internal Note",
+          "source": "Internal note",
           "message": "Notatka wewnętrzna"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOnBob25l.display_name": {
@@ -2588,11 +2588,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.Y2hhbm5lbA.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.display_name": {
@@ -2648,11 +2648,11 @@
           "message": "WhatsApp"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmNvbnRhY3RfZm9ybQ.display_name": {
-          "source": "Contact Form",
+          "source": "Contact form",
           "message": "Formularz kontaktowy"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.dmlh.allowed-value.c3RyaW5nOmhlbHAtY2VudGVy.display_name": {
-          "source": "Help Center",
+          "source": "Help center",
           "message": "Centrum pomocy"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.c3ViamVjdA.display_name": {
@@ -2668,7 +2668,7 @@
           "message": "Zaktualizowany temat wiadomości"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.display_name": {
-          "source": "From Agent",
+          "source": "From agent",
           "message": "Od agenta"
         },
         "app.R29yZ2lhcw.action.dXBkYXRlLW1lc3NhZ2U.option.ZnJvbV9hZ2VudA.short_desc": {

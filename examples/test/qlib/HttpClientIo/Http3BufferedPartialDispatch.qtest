@@ -1,0 +1,481 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 client buffered partial response dispatch over QUIC
+
+/*  Http3BufferedPartialDispatch.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#8220: in the HTTP/3 client, when a partial response arrives before the stream's
+    registration and a subsequent response (another part or end_stream) is read by the I/O thread while the
+    registering thread is about to dispatch or is dispatching the buffered part, the I/O thread must queue the
+    later response behind the buffered part for the single FIFO drain owner, and the drain owner must hold its
+    own strong reference to the action taken under stream_lock at registration.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3BufferedPartialDispatchTest
+
+const HangTimeout = 30s;
+
+class TwoChunkHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release_chunk1();
+        Queue release_chunk2();
+        Queue release_gated();
+    }
+
+    resetGates() {
+        release_chunk1.clear();
+        release_chunk2.clear();
+        release_gated.clear();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/warmup") {
+            return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        }
+        if (cx.raw_path == "/gated") {
+            release_gated.get(HangTimeout);
+            return makeResponse(200, "gated-ok", {"Content-Type": MimeTypeText});
+        }
+        if (cx.raw_path == "/two-chunks-gated") {
+            int calls = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeOctetStream},
+                "send_callback": *binary sub () {
+                    switch (++calls) {
+                        case 1:
+                            release_chunk1.get(HangTimeout);
+                            return binary("part-1:");
+                        case 2:
+                            release_chunk2.get(HangTimeout);
+                            return binary("part-2");
+                    }
+                },
+            };
+        }
+        int calls = 0;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeOctetStream},
+            "send_callback": *binary sub () {
+                switch (++calls) {
+                    case 1:
+                        return binary("chunk-1:");
+                    case 2:
+                        release_chunk2.get(HangTimeout);
+                        return binary("chunk-2");
+                }
+            },
+        };
+    }
+}
+
+class Http3BufferedPartialDispatchTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TwoChunkHandler handler;
+        int port;
+    }
+
+    constructor() : QUnit::Test("Http3BufferedPartialDispatch", "1.0") {
+        addTestCase("H3 buffered partial response followed by end_stream on I/O thread delivers in FIFO order without UAF",
+            \testBufferedPartialThenEndStream());
+        addTestCase("H3 cancelStream during buffered partial dispatch settles cleanly",
+            \testCancelDuringBufferedPartialDispatch());
+        addTestCase("H3 cancelStream racing I/O thread final delivery delivers one result",
+            \testCancelRacingIoDelivery());
+        addTestCase("H3 cancelStream racing I/O thread partial delivery settles cleanly",
+            \testCancelRacingIoPartialDelivery());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new TwoChunkHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("two-chunk", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    testBufferedPartialThenEndStream() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit delete mgr;
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        # Warm up the HTTP/3 connection so the QUIC handshake is complete before we arm hold points
+        hash<auto> warm = mgr.request(url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup H3 request succeeded");
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+
+        Counter reg_held(1);
+        Counter reg_release(1);
+        Counter buf1(1);
+        Counter disp_held(1);
+        Counter disp_release(1);
+        Counter buf2(1);
+
+        handler.resetGates();
+        bool chunk2_released = False;
+        on_exit {
+            if (!chunk2_released) {
+                handler.release_chunk2.push(True);
+            }
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit {
+            if (reg_release.getCount()) {
+                reg_release.dec();
+            }
+            if (disp_release.getCount()) {
+                disp_release.dec();
+            }
+        }
+
+        # Step 1: hold registering thread after endSubmitOk() so chunk-1 arrives and is buffered before registerStream()
+        call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+        call_function("dbg_http_hold_at", "h3-response-buffered", buf1, new Counter(0));
+
+        Queue start_result();
+        background sub () {
+            try {
+                stream.startStreaming("GET", "/two-chunks", {});
+                start_result.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                start_result.push({"error": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        assertEq(0, reg_held.waitForZero(HangTimeout), "submitting thread paused before registerStream()");
+        assertEq(0, buf1.waitForZero(HangTimeout), "chunk-1 buffered on I/O thread before registerStream()");
+
+        # Step 2: arm h3-buffered-dispatch and a second h3-response-buffered before releasing registerStream()
+        call_function("dbg_http_hold_at", "h3-buffered-dispatch", disp_held, disp_release);
+        call_function("dbg_http_hold_at", "h3-response-buffered", buf2, new Counter(0));
+        reg_release.dec();
+
+        assertEq(0, disp_held.waitForZero(HangTimeout), "registering thread paused at dispatchBufferedResponses()");
+
+        # Step 3: release chunk-2 (with end_stream) on the server while registering thread is paused before dispatch.
+        # On the unfixed base, the I/O thread takes the action directly, dispatches chunk-2 + end_stream, and frees
+        # the action before the registering thread resumes (causing UAF / out-of-order delivery).
+        # With the fix, the I/O thread queues chunk-2 behind chunk-1 (triggering h3-response-buffered).
+        chunk2_released = True;
+        handler.release_chunk2.push(True);
+        assertEq(0, buf2.waitForZero(HangTimeout), "chunk-2 queued behind buffered chunk-1 on I/O thread");
+
+        # Step 4: resume registering thread; it must drain chunk-1 then chunk-2 in strict FIFO order
+        disp_release.dec();
+        hash<auto> sr = start_result.get(HangTimeout);
+        assertEq(True, sr.ok, sprintf("startStreaming succeeded: %y", sr));
+
+        # Read all chunks from the stream and verify exact order and content
+        binary received = binary();
+        list<string> order = ();
+        int status_code = 0;
+        bool saw_end = False;
+        while (True) {
+            auto item = stream.readData(HangTimeout);
+            if (!exists item) {
+                break;
+            }
+            if (item.typeCode() == NT_HASH) {
+                if (item.status_code) {
+                    status_code = item.status_code;
+                }
+                if (item.body) {
+                    binary b = item.body.typeCode() == NT_BINARY ? item.body : binary(item.body);
+                    received += b;
+                    order += b.toString();
+                }
+                if (item.end_stream) {
+                    saw_end = True;
+                    break;
+                }
+            } else if (item.typeCode() == NT_BINARY) {
+                received += item;
+                order += item.toString();
+            }
+        }
+        assertEq(200, status_code, "received 200 status code");
+        assertEq(True, saw_end, "received end_stream");
+        assertEq("chunk-1:chunk-2", received.toString(), sprintf("exact FIFO order (chunks: %y)", order));
+    }
+
+    testCancelDuringBufferedPartialDispatch() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit delete mgr;
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        hash<auto> warm = mgr.request(url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup H3 request succeeded");
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+
+        Counter reg_held(1);
+        Counter reg_release(1);
+        Counter buf1(1);
+        Counter disp_held(1);
+        Counter disp_release(1);
+
+        handler.resetGates();
+        bool chunk2_released = False;
+        on_exit {
+            if (!chunk2_released) {
+                handler.release_chunk2.push(True);
+            }
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit {
+            if (reg_release.getCount()) {
+                reg_release.dec();
+            }
+            if (disp_release.getCount()) {
+                disp_release.dec();
+            }
+        }
+
+        call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+        call_function("dbg_http_hold_at", "h3-response-buffered", buf1, new Counter(0));
+
+        Queue start_result();
+        background sub () {
+            try {
+                stream.startStreaming("GET", "/two-chunks", {});
+                start_result.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                start_result.push({"error": ex.err + ": " + ex.desc});
+            }
+        }();
+
+        assertEq(0, reg_held.waitForZero(HangTimeout), "submitting thread paused before registerStream()");
+        assertEq(0, buf1.waitForZero(HangTimeout), "chunk-1 buffered on I/O thread");
+
+        call_function("dbg_http_hold_at", "h3-buffered-dispatch", disp_held, disp_release);
+        reg_release.dec();
+        assertEq(0, disp_held.waitForZero(HangTimeout), "registering thread paused at dispatchBufferedResponses()");
+
+        # Cancel the stream while the registering thread is paused before buffered dispatch;
+        # release server chunk-2 so the handler thread doesn't linger
+        stream.cancel();
+        chunk2_released = True;
+        handler.release_chunk2.push(True);
+
+        disp_release.dec();
+        hash<auto> sr = start_result.get(HangTimeout);
+        assertRegex("HTTPCLIENT-CANCELLED", sr.error ?? "",
+            sprintf("startStreaming reported cancellation cleanly: %y", sr));
+
+        # Connection must still be healthy and usable for subsequent requests
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "subsequent H3 request succeeds after cancel during buffered dispatch");
+    }
+
+    testCancelRacingIoDelivery() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit delete mgr;
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        hash<auto> warm = mgr.request(url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup H3 request succeeded");
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+
+        handler.resetGates();
+        bool gated_released = False;
+        on_exit {
+            if (!gated_released) {
+                handler.release_gated.push(True);
+            }
+        }
+        Counter io_held(1);
+        Counter io_release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit {
+            if (io_release.getCount()) {
+                io_release.dec();
+            }
+        }
+
+        call_function("dbg_http_hold_at", "h3-io-dispatch", io_held, io_release);
+
+        # Use server-gated /gated so the response is guaranteed to arrive AFTER registerStream()
+        # and always hit handleReading() / h3-io-dispatch (never buffered pre-registration)
+        Future f = stream.submitAsync("GET", "/gated").future;
+        gated_released = True;
+        handler.release_gated.push(True);
+        assertEq(0, io_held.waitForZero(HangTimeout), "I/O thread paused right after takeResponseAction()");
+
+        # Cancel from client thread while I/O thread holds the atomically-claimed final response:
+        # cancelStream() must not deliver a duplicate HTTP3-CANCELLED error or double-decrement active_stream_count
+        stream.cancel();
+        io_release.dec();
+
+        # Because takeResponseAction() atomically claimed the final response before cancelStream() ran,
+        # the Future must resolve to the 200 response (never HTTP3-CANCELLED or FUTURE-TIMEOUT)
+        hash<auto> resp = f.get(HangTimeout);
+        assertEq(200, resp.status_code, "claimed final response delivered cleanly");
+        assertEq("gated-ok", resp.body, "claimed final response body matches");
+
+        # Verify connection stays healthy and active_stream_count did not underflow
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "subsequent H3 request succeeds after cancel racing I/O delivery");
+    }
+
+    testCancelRacingIoPartialDelivery() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit delete mgr;
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        hash<auto> warm = mgr.request(url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup H3 request succeeded");
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch () {
+            }
+        }
+
+        handler.resetGates();
+        bool c1_released = False;
+        bool c2_released = False;
+        on_exit {
+            if (!c1_released) {
+                handler.release_chunk1.push(True);
+            }
+            if (!c2_released) {
+                handler.release_chunk2.push(True);
+            }
+        }
+        Counter io_held(1);
+        Counter io_release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit {
+            if (io_release.getCount()) {
+                io_release.dec();
+            }
+        }
+
+        call_function("dbg_http_hold_at", "h3-io-dispatch", io_held, io_release);
+
+        # Start streaming /two-chunks-gated: chunk-1 is gated until startStreaming() returns so it
+        # always hits handleReading() / h3-io-dispatch as a non-final (end_stream=False) partial delivery.
+        stream.startStreaming("GET", "/two-chunks-gated", {});
+        c1_released = True;
+        handler.release_chunk1.push(True);
+        assertEq(0, io_held.waitForZero(HangTimeout), "I/O thread paused on partial delivery at h3-io-dispatch");
+
+        # Cancel from client thread while I/O thread holds buffered_dispatch[sid] for the partial delivery:
+        # cancelStream() must hand HTTP3-CANCELLED to endIoPartialDispatch() without racing execute().
+        stream.cancel();
+        c2_released = True;
+        handler.release_chunk2.push(True);
+        io_release.dec();
+
+        # Connection must stay healthy and usable for subsequent requests
+        hash<auto> after = mgr.request(url, "GET", "/warmup");
+        assertEq(200, after.status_code, "subsequent H3 request succeeds after cancel racing I/O partial delivery");
+    }
+}

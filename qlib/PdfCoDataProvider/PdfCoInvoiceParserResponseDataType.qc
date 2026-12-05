@@ -115,7 +115,7 @@ public class PdfCoInvoiceVendorDataType inherits HashDataType {
             },
             "contactInformation": {
                 "type": (new PdfCoContactInformationDataType()).getOrNothingType(),
-                "display_name": "Contact Information",
+                "display_name": "Contact information",
                 "short_desc": "Vendor contact details",
                 "desc": "Vendor contact details (phone, fax, email)",
             },
@@ -151,7 +151,7 @@ public class PdfCoInvoicePartyDataType inherits HashDataType {
             },
             "contactInformation": {
                 "type": (new PdfCoContactInformationDataType()).getOrNothingType(),
-                "display_name": "Contact Information",
+                "display_name": "Contact information",
                 "short_desc": "Party contact details",
                 "desc": "Party contact details (phone, fax, email)",
             },
@@ -175,13 +175,13 @@ public class PdfCoInvoiceCustomerDataType inherits HashDataType {
         const Fields = {
             "billTo": {
                 "type": (new PdfCoInvoicePartyDataType()).getOrNothingType(),
-                "display_name": "Bill To",
+                "display_name": "Bill to",
                 "short_desc": "Billing party",
                 "desc": "Billing party details",
             },
             "shipTo": {
                 "type": (new PdfCoInvoicePartyDataType()).getOrNothingType(),
-                "display_name": "Ship To",
+                "display_name": "Ship to",
                 "short_desc": "Shipping party",
                 "desc": "Shipping party details",
             },
@@ -212,7 +212,7 @@ public class PdfCoInvoiceHeaderDataType inherits HashDataType {
             },
             "poNo": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "Purchase order number",
             },
@@ -236,13 +236,13 @@ public class PdfCoBankingInformationDataType inherits HashDataType {
         const Fields = {
             "bankName": {
                 "type": StringOrNothingType,
-                "display_name": "Bank Name",
+                "display_name": "Bank name",
                 "short_desc": "Bank name",
                 "desc": "Bank name",
             },
             "accountHolderName": {
                 "type": StringOrNothingType,
-                "display_name": "Account Holder Name",
+                "display_name": "Account holder name",
                 "short_desc": "Account holder name",
                 "desc": "Account holder name",
             },
@@ -260,43 +260,43 @@ public class PdfCoBankingInformationDataType inherits HashDataType {
             },
             "swiftBicCode": {
                 "type": StringOrNothingType,
-                "display_name": "SWIFT/BIC Code",
+                "display_name": "SWIFT/BIC code",
                 "short_desc": "SWIFT or BIC code",
                 "desc": "SWIFT or BIC code",
             },
             "bankAddress": {
                 "type": (new PdfCoAddressDataType()).getOrNothingType(),
-                "display_name": "Bank Address",
+                "display_name": "Bank address",
                 "short_desc": "Bank postal address",
                 "desc": "Bank postal address",
             },
             "bankRoutingCode": {
                 "type": StringOrNothingType,
-                "display_name": "Bank Routing Code",
+                "display_name": "Bank routing code",
                 "short_desc": "Bank routing code",
                 "desc": "Bank routing code",
             },
             "bankCode": {
                 "type": StringOrNothingType,
-                "display_name": "Bank Code",
+                "display_name": "Bank code",
                 "short_desc": "Bank code",
                 "desc": "Bank code",
             },
             "branchNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Branch Number",
+                "display_name": "Branch number",
                 "short_desc": "Branch number",
                 "desc": "Branch number",
             },
             "purposeCode": {
                 "type": StringOrNothingType,
-                "display_name": "Purpose Code",
+                "display_name": "Purpose code",
                 "short_desc": "Payment purpose code",
                 "desc": "Payment purpose code",
             },
             "additionalNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Additional Notes",
+                "display_name": "Additional notes",
                 "short_desc": "Additional banking notes",
                 "desc": "Additional banking notes",
             },
@@ -314,7 +314,7 @@ public class PdfCoPaymentDetailsDataType inherits HashDataType {
         const Fields = {
             "paymentTerms": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Payment terms",
                 "desc": "Payment terms",
             },
@@ -357,7 +357,7 @@ public class PdfCoPaymentDetailsDataType inherits HashDataType {
             },
             "bankingInformation": {
                 "type": (new PdfCoBankingInformationDataType()).getOrNothingType(),
-                "display_name": "Banking Information",
+                "display_name": "Banking information",
                 "short_desc": "Banking details for payment",
                 "desc": "Banking details for payment",
             },
@@ -411,7 +411,7 @@ public class PdfCoInvoiceParserBodyDataType inherits HashDataType {
             },
             "paymentDetails": {
                 "type": (new PdfCoPaymentDetailsDataType()).getOrNothingType(),
-                "display_name": "Payment Details",
+                "display_name": "Payment details",
                 "short_desc": "Payment terms, totals, and banking information",
                 "desc": "Payment terms, totals, and banking information",
             },
@@ -481,7 +481,7 @@ public class PdfCoInvoiceParserResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },

@@ -102,14 +102,14 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": "/data/config.yaml",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Input Stream",
+                "display_name": "Input stream",
                 "short_desc": "Input stream to read",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An `InputStream` object to read YAML documents from. Use this for "
                         "reading from network connections, compressed files, or other sources.",
             },
             "data": <DataProviderOptionInfo>{
-                "display_name": "YAML Data",
+                "display_name": "YAML data",
                 "short_desc": "YAML data as string",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "YAML data provided directly as a string, useful for embedded data "
@@ -117,7 +117,7 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": "---\nname: Alice\n---\nname: Bob",
             },
             "skip_empty_documents": <DataProviderOptionInfo>{
-                "display_name": "Skip Empty Documents",
+                "display_name": "Skip empty documents",
                 "short_desc": "Skip empty documents",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "When `True` (default), documents that parse to `NOTHING` are skipped. "
@@ -126,7 +126,7 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": True,
             },
             "max_documents": <DataProviderOptionInfo>{
-                "display_name": "Max Documents",
+                "display_name": "Max documents",
                 "short_desc": "Maximum documents to read",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum number of documents to read from the stream. Use `0` (default) "
@@ -135,7 +135,7 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": 100,
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Character Encoding",
+                "display_name": "Character encoding",
                 "short_desc": "Input encoding",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Character encoding for reading the YAML data. Default: `UTF-8`.",

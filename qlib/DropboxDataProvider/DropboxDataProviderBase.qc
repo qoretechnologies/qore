@@ -40,7 +40,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "The OAuth2 client ID (\"app key\") of the Dropbox app used to reach Dropbox",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "The OAuth2 client secret for the Dropbox API",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client secret (\"app secret\") of the Dropbox app used to reach Dropbox",

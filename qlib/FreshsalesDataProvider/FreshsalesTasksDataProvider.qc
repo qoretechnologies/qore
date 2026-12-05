@@ -60,8 +60,8 @@ public class FreshsalesTasksDataProvider inherits FreshsalesDataProviderBase {
                 "desc": "Filter tasks by status",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "open", "display_name": "Open"},
-                    <AllowedValueInfo>{"value": "due today", "display_name": "Due Today"},
-                    <AllowedValueInfo>{"value": "due tomorrow", "display_name": "Due Tomorrow"},
+                    <AllowedValueInfo>{"value": "due today", "display_name": "Due today"},
+                    <AllowedValueInfo>{"value": "due tomorrow", "display_name": "Due tomorrow"},
                     <AllowedValueInfo>{"value": "overdue", "display_name": "Overdue"},
                     <AllowedValueInfo>{"value": "completed", "display_name": "Completed"},
                 ),

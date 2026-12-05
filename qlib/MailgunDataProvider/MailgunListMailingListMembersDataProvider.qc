@@ -46,7 +46,7 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
         #! Search options
         const SearchOptions = {
             "list_address": <DataProviderOptionInfo>{
-                "display_name": "Mailing List",
+                "display_name": "Mailing list",
                 "short_desc": "The mailing list address",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The email address of the mailing list to get members from",

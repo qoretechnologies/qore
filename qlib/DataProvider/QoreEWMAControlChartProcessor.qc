@@ -40,7 +40,7 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "lambda": <DataProviderOptionInfo>{
-                "display_name": "Smoothing Factor",
+                "display_name": "Smoothing factor",
                 "short_desc": "EWMA smoothing parameter (0-1)",
                 "desc": "How quickly the EWMA reacts to changes; higher values "
                     "(closer to `1.0`) react faster but are more sensitive to noise; "
@@ -53,7 +53,7 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
                 "example_value": 0.2,
             },
             "sigma_multiplier": <DataProviderOptionInfo>{
-                "display_name": "Control Limit Width",
+                "display_name": "Control limit width",
                 "short_desc": "Number of standard deviations for control limits",
                 "desc": "How wide the control limits are as a multiple of the standard "
                     "deviation; larger values mean fewer false alarms but slower detection "
@@ -65,7 +65,7 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
                 "example_value": 3.0,
             },
             "target": <DataProviderOptionInfo>{
-                "display_name": "Target Value",
+                "display_name": "Target value",
                 "short_desc": "Center line target value (omit for auto from window mean)",
                 "desc": "The expected center/target value for the process; when not set, "
                     "the mean of the sliding window history is used automatically; "

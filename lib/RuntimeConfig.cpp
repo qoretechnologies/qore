@@ -37,6 +37,7 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <new>
 #include <type_traits>
@@ -160,8 +161,9 @@ RuntimeConfig::Impl& RuntimeConfig::implRef() {
 
 const RuntimeConfig::Impl& RuntimeConfig::implRef() const {
     if (!impl) {
-        static const Impl empty;
-        return empty;
+        // never destroyed: code run at exit can still read the configuration (qore#8450)
+        static const QoreNeverDestroyed<Impl> empty;
+        return empty.value;
     }
     return *impl;
 }
@@ -391,59 +393,6 @@ RuntimeConfigHelper::RuntimeConfigHelper() : config(rc_get_current()), needs_syn
 RuntimeConfigHelper::~RuntimeConfigHelper() {
     if (needs_sync) {
         rc_sync_to_thread(config);
-    }
-}
-
-//! sets the statement and the location of the current thread, with the parse options of \a rc
-/** Out of line: the options are a temporary passed by reference, and a caller that takes the address of a local gets
-    the stack protector's check; RuntimeConfigLocationHelper, which calls this only when it is given no exception sink
-    or no parse options, runs on every AST statement
-*/
-static __attribute__((noinline, cold)) void rc_update_thread_location(const AbstractStatement* stmt,
-        const QoreProgramLocation* loc, const RuntimeConfig& rc) {
-    update_runtime_statement_location(stmt, loc, rc.getParseOptions());
-}
-
-RuntimeConfigLocationHelper::RuntimeConfigLocationHelper(RuntimeConfig& rc,
-        const QoreProgramLocation* new_loc,
-        const AbstractStatement* new_stmt,
-        bool has_po,
-        const QoreParseOptions& new_po,
-        ExceptionSink* xsink)
-    : rc(rc), old_loc(rc.getLocation()), old_stmt(rc.getStatement()), old_po(rc.getParseOptions()),
-      tls_old_loc(rc.getLocation()), tls_old_stmt(rc.getStatement()), tls_old_po(rc.getParseOptions()),
-      restore_po(has_po), used_swap(false) {
-    rc.setLocation(new_loc);
-    if (new_stmt) {
-        rc.setStatement(new_stmt);
-    }
-    if (has_po) {
-        rc.setParseOptions(new_po);
-    }
-    // Sync to TLS so code that falls back to TLS (like rc_get_current() from contexts
-    // without RuntimeConfig access) gets the correct location
-    if (xsink) {
-        used_swap = true;
-        swap_runtime_statement_location(xsink, rc.getStatement(), rc.getLocation(), rc.getParseOptions(),
-            tls_old_stmt, tls_old_loc, tls_old_po);
-    } else {
-        rc_update_thread_location(rc.getStatement(), rc.getLocation(), rc);
-    }
-}
-
-RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper() {
-    rc.setLocation(old_loc);
-    rc.setStatement(old_stmt);
-    if (restore_po) {
-        rc.setParseOptions(old_po);
-    }
-    // Restore TLS to old values
-    if (restore_po) {
-        update_runtime_statement_location(tls_old_stmt, tls_old_loc, tls_old_po);
-    } else if (used_swap) {
-        update_runtime_statement_location(tls_old_stmt, tls_old_loc);
-    } else {
-        rc_update_thread_location(old_stmt, old_loc, rc);
     }
 }
 

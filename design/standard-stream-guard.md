@@ -43,22 +43,74 @@ A descriptor numbered 0, 1 or 2 is a process standard stream whatever object hol
 stdio and the programs that the process starts use the numbers.  A process with a standard descriptor closed gives
 that number to the next descriptor it creates.  The startup of the process (`qore_ensure_standard_fds()` in
 `include/qore/intern/qore_stdio.h`, called by the `qore` and `qcc` commands and `qore_init()`) opens the null device
-on missing standard descriptors, but native code (a module, an embedding application) can close one later.  Two
+on missing standard descriptors, but native code (a module, an embedding application) can close one later.  Three
 measures cover that case:
 
-- *At open*: a descriptor that restricted code creates through a File never takes a standard number.
-  `qore_qf_private::openFd()` (every policy-checked open: File::open(), open2(), the reopening methods, the file
-  streams, `q_open_policy_checked()`), `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()`
-  call `qore_qf_private::moveFromStandardDescriptor()`, which duplicates a descriptor numbered 0-2 above 2
-  (close-on-exec) and closes the original when the caller is restricted.  The duplicate shares the open file
-  description, so an unnamed file stays unnamed and File::linkUnnamed() links it through the moved descriptor.
-  Without it the File would be the process's standard stream for every Program from the moment it is opened (the
-  standard I/O objects read and write that number), which no check of later method calls could undo.  Code that the
-  rule allows keeps the lowest free descriptor, as before.
+- *At activation*: when a sandbox manager is given to a Program (`Program::setSandboxManager()` in `QC_Program.qpp`,
+  `QoreProgram::setSandboxManager()` in the C++ API), `qore_refill_standard_descriptors()` (`lib/QoreFile.cpp`) reopens
+  each closed standard descriptor on the null device before the manager is set, in
+  `qore_program_private::setOwnSandboxManager()` under the Program's sandbox lock once the check of the caller's
+  permission to replace a manager has passed, so that a refused call changes nothing in the process (the C++ API makes
+  no such check).  The descriptors are checked in ascending order, so each open takes the number checked, also when
+  several are closed; the reopened descriptors are not close-on-exec, as at startup.  Other threads may change the
+  descriptor table meanwhile, so a standard descriptor number is never given to `dup2()` (unlike
+  `qore_ensure_standard_fds()` at single-threaded startup): a descriptor that another thread created on the number
+  between the check and the open is kept and the extra one is closed, and if the open takes another standard number the
+  descriptors are checked again.  POSIX only.  If one cannot be checked, reopened or made inheritable
+  (`SANDBOX-STANDARD-DESCRIPTOR-ERROR`), the activation fails closed without a C++ exception:
+  `Program::setSandboxManager()` and `QoreProgram::setSandboxManager(sm, xsink)` raise the error and set no manager;
+  `QoreProgram::setSandboxManager(sm)`, which reports no errors and which callers use to give a Program a sandbox that
+  is already active (binary modules such as the Python module), sets the manager together with the manager that denies
+  every policy access (`qore_program_private::addDenyAllSandbox()`; refusing the manager there would leave the code
+  unsandboxed), so that the code cannot create the descriptors that a policy governs.  The faults and concurrent changes
+  are tested deterministically with a debug plan (`QoreDbgStandardRefillPlan`, `dbg_standard_refill_run()`).  This is
+  the measure that covers the descriptors that the library does not create itself (those of binary modules and of the
+  libraries they use), which the measures below cannot: they act only where the library creates the descriptor.  It does
+  not cover a descriptor that another thread of the process holds on a closed standard number at the moment of the
+  reopening (a library's background thread reading a configuration file, for example): the descriptor is open, so it is
+  left to the thread, and when the thread closes it the number is free with the sandbox active (qore#8533).  The
+  reopening cannot tell such a descriptor from one that stays, and replacing it would close another thread's descriptor;
+  the descriptors that the library creates are therefore also moved when they are created (below).  A sandbox that
+  restricts code is given to it with these APIs: a Program that sandboxed code creates or parses code in, and a module's
+  Program (`inherit_module_sandbox_manager()`, which calls `setOwnSandboxManager()` directly), inherit the sandbox of
+  code that was activated before, and do not reopen the descriptors again.  The cost is three `fcntl(F_GETFD)` calls per
+  activation.  The host descriptor table rule completes it: native host code that closes a standard descriptor after the
+  activation opens the gap again for the descriptors that the library does not create, so a host that no longer needs a
+  standard descriptor makes it refer to the null device (`dup2()`) instead of closing it (documented in the sandboxing
+  chapter, `sandbox_standard_descriptors`).
+- *At creation*: a descriptor that the library creates for restricted code never takes a standard number, and
+  neither does a socket that it creates for any code once a sandbox was activated in the process.  Both helpers
+  duplicate a descriptor numbered 0-2 above 2 (`F_DUPFD_CLOEXEC`, or `F_DUPFD` and `FD_CLOEXEC` where the system has
+  no `F_DUPFD_CLOEXEC`) and close the original; if the duplicate cannot be made, the original is closed too and the
+  creation fails (errno set), so they fail closed (`qore_move_from_standard_descriptor_intern()` in `lib/QoreFile.cpp`).
+  - Sockets: `qore_move_from_standard_descriptor()` (`include/qore/intern/QoreLibIntern.h`) moves the descriptor when
+    `qore_standard_descriptors_reserved` is set or the caller is restricted.  The flag is set when
+    `qore_refill_standard_descriptors()` succeeds, and by `QoreProgram::setSandboxManager(sm)` when it sets the
+    manager although the reopening failed; it is never cleared.  It does not depend on the thread that creates the
+    socket, so the sockets that an async I/O thread or the resolver creates for restricted code are covered as well,
+    and so are the host's own sockets.  The callers are the socket helpers of
+    `include/qore/intern/qore_socket_private.h` (`qore_socket_cloexec()`, `qore_socket_cloexec_nonblock()`,
+    `qore_accept_cloexec()`, `qore_accept_nonblock()`), through which every socket of the library is created or
+    accepted: TCP, UDP and UNIX sockets, connect, bind and the port probes and reservations of a bind, `accept()` and
+    the accept poll operation, the HTTP/2 connections (on a Socket) and the UDP sockets of HTTP/3 and QUIC; the socket
+    of a QUIC connection migration (`lib/QuicPollOperations.cpp`) and the sockets of the resolver
+    (`QoreCaresSockets::asocket()` in `lib/QoreSocket.cpp`) call it directly.
+  - Files: `qore_qf_private::moveFromStandardDescriptor()` moves the descriptor only when the caller is restricted, as
+    Files are opened in the thread of their caller.  `qore_qf_private::openFd()` (every policy-checked open:
+    File::open(), open2(), the reopening methods, the file streams, named pipes, `q_open_policy_checked()`),
+    `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()` call it.  The duplicate shares the
+    open file description, so an unnamed file stays unnamed and File::linkUnnamed() links it through the moved
+    descriptor.  Without it the File would be the process's standard stream for every Program from the moment it is
+    opened (the standard I/O objects read and write that number), which no check of later method calls could undo.  A
+    File of code that the rule allows keeps the lowest free descriptor, as before, also with a sandbox active: a host
+    that puts a File on a standard number does so on purpose, and the File is refused to restricted code (*At call*).
+
+  Code that the rule allows keeps the lowest free descriptor for its sockets while no sandbox was activated in the
+  process, as before.
 - *At call*: a File with a standard descriptor that other code created and lent to restricted code is refused as
   described above.
 
-The decision is made only for a descriptor numbered 0-2, so other opens cost one comparison.
+The decision is made only for a descriptor numbered 0-2, so other creations cost one comparison.
 
 ## Shared open file descriptions
 
@@ -89,5 +141,12 @@ and can be disabled.
 
 - Opening a standard stream's file by path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/dev/tty`) is a new open
   of a path, governed by the filesystem policy.
-- Descriptors that other classes create (sockets, the pipes of process modules) are not moved from standard numbers.
+- The descriptors that binary modules and the libraries they use create are not moved from standard numbers; they
+  are covered only by the reopening at activation, so a standard descriptor that native code closes after the
+  activation, or that another thread held at the activation and closed afterwards, can be given to one of them.
+- The library's internal descriptors that no restricted code gets (the wakeup channels of threads and of the event
+  notifiers, the event loops' epoll and kqueue descriptors, io_uring, the pipes of `backquote()` and `system()`) are
+  not moved either.
+- A descriptor that the host itself put on a closed standard number before the activation is open, so the reopening
+  leaves it; it is the host's (a File that holds it is refused to restricted code as described above).
 - `check_terminal_io()` stays keyed on the object.

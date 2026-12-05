@@ -65,7 +65,7 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                 "depends_on": ("inventory_id",),
             },
             "filter_category_id": <DataProviderOptionInfo>{
-                "display_name": "Filter Category",
+                "display_name": "Filter category",
                 "short_desc": "Filter by category identifier",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Only return products in the given category.",
@@ -103,13 +103,13 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                 "desc": "Return products priced at or below this value.",
             },
             "filter_stock_from": <DataProviderOptionInfo>{
-                "display_name": "Filter Stock From",
+                "display_name": "Filter stock from",
                 "short_desc": "Minimum stock count",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Return products with stock at or above this value.",
             },
             "filter_stock_to": <DataProviderOptionInfo>{
-                "display_name": "Filter Stock To",
+                "display_name": "Filter stock to",
                 "short_desc": "Maximum stock count",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Return products with stock at or below this value.",
@@ -126,7 +126,7 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                 ),
             },
             "filter_locations": <DataProviderOptionInfo>{
-                "display_name": "Filter Locations",
+                "display_name": "Filter locations",
                 "short_desc": "Filter by warehouse location",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Return only products assigned to the supplied warehouse location "
@@ -134,7 +134,7 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
                     "the location-code format).",
             },
             "include_variants": <DataProviderOptionInfo>{
-                "display_name": "Include Variants",
+                "display_name": "Include variants",
                 "short_desc": "Include product variants in the output",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "When `True`, include product variants alongside their parent "

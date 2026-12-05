@@ -37,14 +37,14 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         #! Base constructor options for ConvertAPI data providers
         const BaseConstructorOptions = {
             "convertapirestclient": <DataProviderOptionInfo>{
-                "display_name": "ConvertAPI REST Client",
+                "display_name": "ConvertAPI REST client",
                 "short_desc": "The ConvertApiRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("ConvertApiRestClient::ConvertApiRestClientIo")),
                 "desc": "The `ConvertApiRestClientIo` object to use for API calls",
             },
             "convertapirestclient_options": <DataProviderOptionInfo>{
-                "display_name": "ConvertAPI REST Client Options",
+                "display_name": "ConvertAPI REST client options",
                 "short_desc": "Options for creating a ConvertApiRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ConvertApiRestClientIo` object if one is not provided "

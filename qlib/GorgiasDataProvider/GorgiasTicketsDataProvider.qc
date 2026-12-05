@@ -62,7 +62,7 @@ public class GorgiasTicketsDataProvider inherits GorgiasDataProviderBase {
                 "allowed_values": StatusAllowedValues,
             },
             "assignee_user_id": <DataProviderOptionInfo>{
-                "display_name": "Assignee User ID",
+                "display_name": "Assignee user ID",
                 "short_desc": "Filter by assigned agent",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter tickets by the assigned agent's ID",

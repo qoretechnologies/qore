@@ -37,7 +37,7 @@ public class ConstantContactEmailAddressDataType inherits HashDataType {
             },
             "permission_to_send": {
                 "type": StringOrNothingType,
-                "display_name": "Permission to Send",
+                "display_name": "Permission to send",
                 "short_desc": "Email sending permission status",
                 "desc": "The permission status for sending emails",
                 "allowed_values": (
@@ -53,17 +53,17 @@ public class ConstantContactEmailAddressDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "not_set",
-                        "display_name": "Not Set",
+                        "display_name": "Not set",
                         "desc": "Permission not yet set",
                     },
                     <AllowedValueInfo>{
                         "value": "pending_confirmation",
-                        "display_name": "Pending Confirmation",
+                        "display_name": "Pending confirmation",
                         "desc": "Awaiting confirmation",
                     },
                     <AllowedValueInfo>{
                         "value": "temp_hold",
-                        "display_name": "Temporary Hold",
+                        "display_name": "Temporary hold",
                         "desc": "Temporarily on hold",
                     },
                     <AllowedValueInfo>{
@@ -87,13 +87,13 @@ public class ConstantContactEmailAddressDataType inherits HashDataType {
             },
             "opt_in_source": {
                 "type": StringOrNothingType,
-                "display_name": "Opt-In Source",
+                "display_name": "Opt-in source",
                 "short_desc": "The source of the opt-in",
                 "desc": "The source that generated the opt-in for the email address",
             },
             "opt_in_date": {
                 "type": StringOrNothingType,
-                "display_name": "Opt-In Date",
+                "display_name": "Opt-in date",
                 "short_desc": "When the contact opted in",
                 "desc": "The date the contact opted in (ISO-8601 format)",
             },
@@ -310,10 +310,10 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
                 "example_value": 5,
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 1, "display_name": "Newsletter"},
-                    <AllowedValueInfo>{"value": 2, "display_name": "Product Update"},
+                    <AllowedValueInfo>{"value": 2, "display_name": "Product update"},
                     <AllowedValueInfo>{"value": 3, "display_name": "Announcement"},
-                    <AllowedValueInfo>{"value": 4, "display_name": "Birthday/Anniversary"},
-                    <AllowedValueInfo>{"value": 5, "display_name": "Custom Code Email"},
+                    <AllowedValueInfo>{"value": 4, "display_name": "Birthday/anniversary"},
+                    <AllowedValueInfo>{"value": 5, "display_name": "Custom code email"},
                 ),
             },
             "from_email": {
@@ -332,7 +332,7 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
             },
             "reply_to_email": {
                 "type": EmailOrNothingType,
-                "display_name": "Reply-To Email",
+                "display_name": "Reply-To email",
                 "short_desc": "The reply-to email address",
                 "desc": "The email address for replies",
                 "example_value": "replies@example.com",
@@ -346,7 +346,7 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
             },
             "html_content": {
                 "type": StringOrNothingType,
-                "display_name": "HTML Content",
+                "display_name": "HTML content",
                 "short_desc": "The email HTML body content",
                 "desc": "The HTML content of the email body (format types `1` and `5` only)",
             },
@@ -360,13 +360,13 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
             },
             "physical_address_in_footer": {
                 "type": new ConstantContactFooterAddressDataType(AutoHashOrNothingType),
-                "display_name": "Physical Address in Footer",
+                "display_name": "Physical address in footer",
                 "short_desc": "Address override for email footer",
                 "desc": "Override the organization's physical address shown in the email footer",
             },
             "contact_list_ids": {
                 "type": AutoListOrNothingType,
-                "display_name": "Contact List IDs",
+                "display_name": "Contact list IDs",
                 "short_desc": "Target contact list IDs",
                 "desc": "List of contact list IDs to send the campaign to",
             },
@@ -389,7 +389,7 @@ public class ConstantContactCampaignActivityRefDataType inherits HashDataType {
         const Fields = {
             "campaign_activity_id": {
                 "type": StringOrNothingType,
-                "display_name": "Campaign Activity ID",
+                "display_name": "Campaign activity ID",
                 "short_desc": "The campaign activity identifier",
                 "desc": "The unique identifier for the campaign activity",
             },
@@ -400,7 +400,7 @@ public class ConstantContactCampaignActivityRefDataType inherits HashDataType {
                 "desc": "The role of the campaign activity",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "primary_email",
-                        "display_name": "Primary Email",
+                        "display_name": "Primary email",
                         "desc": "The main marketing email message"},
                     <AllowedValueInfo>{"value": "resend",
                         "display_name": "Resend",
@@ -412,7 +412,7 @@ public class ConstantContactCampaignActivityRefDataType inherits HashDataType {
             },
             "contact_list_ids": {
                 "type": AutoListOrNothingType,
-                "display_name": "Contact List IDs",
+                "display_name": "Contact list IDs",
                 "short_desc": "Associated contact list IDs",
                 "desc": "List of contact list IDs associated with this campaign activity",
             },
@@ -448,13 +448,13 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
             },
             "address_line3": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 3",
+                "display_name": "Address line 3",
                 "short_desc": "Third address line",
                 "desc": "The third address line",
             },
             "address_optional": {
                 "type": StringOrNothingType,
-                "display_name": "Address Optional",
+                "display_name": "Address optional",
                 "short_desc": "Additional address details",
                 "desc": "Additional address details (suite, floor, etc.)",
             },
@@ -558,7 +558,7 @@ public class ConstantContactBulkActivityExcludeDataType inherits HashDataType {
         const Fields = {
             "contact_ids": {
                 "type": AutoListOrNothingType,
-                "display_name": "Exclude Contact IDs",
+                "display_name": "Exclude contact IDs",
                 "short_desc": "Contact IDs to exclude",
                 "desc": "A list of contact IDs to exclude from the activity",
             },
@@ -591,7 +591,7 @@ public class ConstantContactBulkActivitySourceDataType inherits HashDataType {
             },
             "list_ids": {
                 "type": AutoListOrNothingType,
-                "display_name": "Source List IDs",
+                "display_name": "Source list IDs",
                 "short_desc": "List of source contact list IDs",
                 "desc": "A list of contact list IDs whose members will be included in the "
                     "activity. Mutually exclusive with other source fields",
@@ -612,21 +612,21 @@ public class ConstantContactBulkActivitySourceDataType inherits HashDataType {
             },
             "all_active_contacts": {
                 "type": BoolOrNothingType,
-                "display_name": "All Active Contacts",
+                "display_name": "All active contacts",
                 "short_desc": "Include all active contacts",
                 "desc": "Set to `True` to include all billable contacts. "
                     "Mutually exclusive with other source fields",
             },
             "new_subscriber": {
                 "type": BoolOrNothingType,
-                "display_name": "New Subscribers",
+                "display_name": "New subscribers",
                 "short_desc": "Include contacts from last 30 days",
                 "desc": "Set to `True` to include only contacts created in the last 30 days. "
                     "Mutually exclusive with other source fields",
             },
             "engagement_level": {
                 "type": StringOrNothingType,
-                "display_name": "Engagement Level",
+                "display_name": "Engagement level",
                 "short_desc": "Filter by engagement level",
                 "desc": "Filter contacts by engagement level. "
                     "Mutually exclusive with other source fields",
@@ -679,12 +679,12 @@ public class ConstantContactSmsConsentDataType inherits HashDataType {
         const Fields = {
             "sms_consent_permission": {
                 "type": StringOrNothingType,
-                "display_name": "Consent Permission",
+                "display_name": "Consent permission",
                 "short_desc": "SMS consent permission status",
                 "desc": "The SMS consent permission status",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "pending_confirmation",
-                        "display_name": "Pending Confirmation",
+                        "display_name": "Pending confirmation",
                         "desc": "Awaiting consent confirmation"},
                     <AllowedValueInfo>{"value": "explicit",
                         "display_name": "Explicit",
@@ -693,19 +693,19 @@ public class ConstantContactSmsConsentDataType inherits HashDataType {
             },
             "consent_type": {
                 "type": StringOrNothingType,
-                "display_name": "Consent Type",
+                "display_name": "Consent type",
                 "short_desc": "The type of consent",
                 "desc": "The type of SMS consent (e.g., `promotional_sms`)",
             },
             "advertised_frequency": {
                 "type": IntOrNothingType,
-                "display_name": "Advertised Frequency",
+                "display_name": "Advertised frequency",
                 "short_desc": "Message frequency count",
                 "desc": "The advertised message frequency count",
             },
             "advertised_interval": {
                 "type": StringOrNothingType,
-                "display_name": "Advertised Interval",
+                "display_name": "Advertised interval",
                 "short_desc": "Frequency interval",
                 "desc": "The advertised frequency interval (e.g., `daily`, `weekly`, `monthly`)",
             },
@@ -746,19 +746,19 @@ public class ConstantContactSmsChannelDataType inherits HashDataType {
         const Fields = {
             "sms_channel_id": {
                 "type": StringOrNothingType,
-                "display_name": "SMS Channel ID",
+                "display_name": "SMS channel ID",
                 "short_desc": "Unique SMS channel identifier",
                 "desc": "The unique identifier for the SMS channel (UUID format)",
             },
             "sms_address": {
                 "type": StringOrNothingType,
-                "display_name": "SMS Address",
+                "display_name": "SMS address",
                 "short_desc": "Phone number without dial code",
                 "desc": "The phone number without the country dial code",
             },
             "dial_code": {
                 "type": StringOrNothingType,
-                "display_name": "Dial Code",
+                "display_name": "Dial code",
                 "short_desc": "Country dialing code",
                 "desc": "The country dialing code (e.g., `1` for US)",
             },
@@ -770,13 +770,13 @@ public class ConstantContactSmsChannelDataType inherits HashDataType {
             },
             "create_source": {
                 "type": StringOrNothingType,
-                "display_name": "Create Source",
+                "display_name": "Create source",
                 "short_desc": "Source of the SMS channel creation",
                 "desc": "The source that created the SMS channel record",
             },
             "update_source": {
                 "type": StringOrNothingType,
-                "display_name": "Update Source",
+                "display_name": "Update source",
                 "short_desc": "Source of the last update",
                 "desc": "The source that last updated the SMS channel record",
             },
@@ -795,7 +795,7 @@ public class ConstantContactSmsChannelDataType inherits HashDataType {
             "sms_channel_consents": {
                 "type": new ListDataType("SmsConsentList",
                     new ConstantContactSmsConsentDataType(), True),
-                "display_name": "SMS Channel Consents",
+                "display_name": "SMS channel consents",
                 "short_desc": "SMS consent records",
                 "desc": "A list of SMS consent records for this channel",
             },

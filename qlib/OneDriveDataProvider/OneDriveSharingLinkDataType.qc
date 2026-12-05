@@ -35,7 +35,7 @@ public class OneDriveSharingLinkDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "link": {
-                "display_name": "Link Details",
+                "display_name": "Link details",
                 "short_desc": "The sharing link details",
                 "desc": "The sharing link details including URL, type, and scope",
                 "type": new OneDriveSharingLinkDetailDataType(),
@@ -59,7 +59,7 @@ public class OneDriveSharingLinkDataType inherits HashDataType {
                 "type": DateOrNothingType,
             },
             "hasPassword": {
-                "display_name": "Has Password",
+                "display_name": "Has password",
                 "short_desc": "Whether the link is password protected",
                 "desc": "Indicates whether the link has a password set",
                 "type": AbstractDataProviderTypeMap."*bool",

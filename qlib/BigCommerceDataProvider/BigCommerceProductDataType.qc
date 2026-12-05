@@ -70,12 +70,12 @@ public class BigCommerceProductDataType inherits HashDataType {
                 "desc": "Product price",
             },
             "cost_price": {
-                "display_name": "Cost Price",
+                "display_name": "Cost price",
                 "type": SoftFloatOrNothingType,
                 "desc": "Cost price of the product",
             },
             "retail_price": {
-                "display_name": "Retail Price",
+                "display_name": "Retail price",
                 "type": SoftFloatOrNothingType,
                 "desc": "Retail price (MSRP)",
             },
@@ -95,12 +95,12 @@ public class BigCommerceProductDataType inherits HashDataType {
                 "desc": "ID of the product brand",
             },
             "inventory_level": {
-                "display_name": "Inventory Level",
+                "display_name": "Inventory level",
                 "type": SoftIntOrNothingType,
                 "desc": "Current inventory level",
             },
             "inventory_tracking": {
-                "display_name": "Inventory Tracking",
+                "display_name": "Inventory tracking",
                 "type": SoftStringOrNothingType,
                 "desc": "Inventory tracking method",
                 "allowed_values": (
@@ -112,12 +112,12 @@ public class BigCommerceProductDataType inherits HashDataType {
                 ),
             },
             "is_visible": {
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the product is visible on the storefront",
             },
             "is_featured": {
-                "display_name": "Is Featured",
+                "display_name": "Is featured",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the product is featured",
             },

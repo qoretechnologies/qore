@@ -53,9 +53,9 @@ for locale, wait, faces in zip(LOCALES, WAIT, FACES):
         assert len(re.findall(r"^\s*[-*] ", source, re.M)) == len(re.findall(r"^\s*[-*] ", value, re.M)), (locale, key, "lists")
         assert not re.search(r"ZXQ|LITERAL\d+XZ", value), (locale, key, "draft marker")
         by_source[source] = value
-    assert by_source["Wait for Image Job"] == wait, locale
-    assert by_source["Mesh Faces"] == faces, locale
-    for source in ("Prompt Guidance", "Increase image resolution for reuse in larger layouts.",
-                   "Keep Original Background", "Light Source Strength"):
+    assert by_source["Wait for image job"] == wait, locale
+    assert by_source["Mesh faces"] == faces, locale
+    for source in ("Prompt guidance", "Increase image resolution for reuse in larger layouts.",
+                   "Keep original background", "Light source strength"):
         assert by_source[source] != source, (locale, source)
 print(f"{len(root)} messages x {len(LOCALES)} locales: exact IDs/sources, protected syntax, and targeted translations passed")

@@ -165,14 +165,14 @@ public class ShippoCreateShipmentRequestDataType inherits HashDataType {
             },
             "extra": {
                 "type": new ShippoShipmentExtraDataType(AutoHashOrNothingType),
-                "display_name": "Extra Options",
+                "display_name": "Extra options",
                 "short_desc": "Additional options",
                 "desc": "Extra shipment options including insurance, signature confirmation, "
                     "billing, COD, and more",
             },
             "customs_declaration": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customs Declaration",
+                "display_name": "Customs declaration",
                 "short_desc": "Customs declaration ID",
                 "desc": "Object ID of the customs declaration for international shipments",
             },

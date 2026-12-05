@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/SwitchStatement.h"
@@ -196,7 +197,7 @@ int SwitchStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
     int rc = 0;
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // the value is kept while the cases run, but the temporaries created by its expression are released first
     ValueEvalOptimizedRefHolder se(xsink);
@@ -239,7 +240,7 @@ int SwitchStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Except
     int rc_state = 0;
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // the value is kept while the cases run, but the temporaries created by its expression are released first
     ValueEvalRefHolder se(xsink);
@@ -528,7 +529,9 @@ void SwitchStatement::parseCommit(QoreProgram* pgm) {
     }
 }
 
-QoreString QoreSwitchValueOperatorNode::op_str("switch value");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreSwitchValueOperatorNode_op_str_storage("switch value");
+QoreString& QoreSwitchValueOperatorNode::op_str = QoreSwitchValueOperatorNode_op_str_storage.value;
 
 namespace {
 //! the value of the switch statement whose case is being matched (QoreSwitchCaseValueScope)

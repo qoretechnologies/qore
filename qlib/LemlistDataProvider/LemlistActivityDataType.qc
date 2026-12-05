@@ -49,7 +49,7 @@ public class LemlistActivityDataType inherits HashDataType {
             },
             "campaignName": {
                 "type": StringOrNothingType,
-                "display_name": "Campaign Name",
+                "display_name": "Campaign name",
                 "short_desc": "Campaign name",
                 "desc": "The name of the campaign associated with this activity",
             },
@@ -61,7 +61,7 @@ public class LemlistActivityDataType inherits HashDataType {
             },
             "leadEmail": {
                 "type": StringOrNothingType,
-                "display_name": "Lead Email",
+                "display_name": "Lead email",
                 "short_desc": "Lead email address",
                 "desc": "The email address of the lead associated with this activity",
             },
@@ -73,7 +73,7 @@ public class LemlistActivityDataType inherits HashDataType {
             },
             "isFirst": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is First",
+                "display_name": "Is first",
                 "short_desc": "Whether this is the first occurrence",
                 "desc": "`True` if this is the first time this activity type occurred for this lead in this campaign",
             },

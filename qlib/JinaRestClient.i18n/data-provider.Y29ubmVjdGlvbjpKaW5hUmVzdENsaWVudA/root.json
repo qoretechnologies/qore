@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
-          "message": "Jina AI REST Connection"
+          "source": "Jina AI REST connection",
+          "message": "Jina AI REST connection"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to Jina AI search and content processing APIs",

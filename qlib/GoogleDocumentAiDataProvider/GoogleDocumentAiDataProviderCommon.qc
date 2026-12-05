@@ -29,7 +29,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
 
         const ConstructorOptions = {
             "gcp_project_id": <DataProviderOptionInfo>{
-                "display_name": "GCP Project ID",
+                "display_name": "GCP project ID",
                 "short_desc": "GCP project that owns the Document AI processors",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "GCP project ID — used to build the processor URL.",
@@ -37,7 +37,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 "example_value": "my-gcp-project-123",
             },
             "gcp_region": <DataProviderOptionInfo>{
-                "display_name": "GCP Region",
+                "display_name": "GCP region",
                 "short_desc": "Document AI processor region",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Document AI region (e.g. `us`, `eu`).  Determines the "
@@ -47,7 +47,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 "allowed_values_creatable": True,
             },
             "gcp_sa_json_path": <DataProviderOptionInfo>{
-                "display_name": "Google Credential Location",
+                "display_name": "Google credential location",
                 "short_desc": "Location of a service-account or authorized-user credential file",
                 "type": AbstractDataProviderType::get(StringOrNothingType, NOTHING, {
                     DTT_FromLocation: True,
@@ -59,7 +59,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 "sensitive": True,
             },
             "gcp_quota_project_id": <DataProviderOptionInfo>{
-                "display_name": "Quota Project",
+                "display_name": "Quota project",
                 "short_desc": "Optional project used for API quota and billing",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Overrides the environment and credential file quota project. This is independent of the resource project.",

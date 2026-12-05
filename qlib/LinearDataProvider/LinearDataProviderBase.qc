@@ -31,19 +31,19 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
         #! Base constructor options for Linear data providers
         const BaseConstructorOptions = {
             "linearrestclient": <DataProviderOptionInfo>{
-                "display_name": "Linear REST Client",
+                "display_name": "Linear REST client",
                 "short_desc": "The LinearRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("LinearRestClient::LinearRestClientIo")),
                 "desc": "The `LinearRestClientIo` object to use for API calls",
             },
             "linearrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Linear REST Client Options",
+                "display_name": "Linear REST client options",
                 "short_desc": "Options for creating a LinearRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `LinearRestClientIo` object if one is not provided directly",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "API Token",
+                "display_name": "API token",
                 "short_desc": "Linear API token",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Linear API token (API key or OAuth2 access token) for authentication",
@@ -56,7 +56,7 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "desc": "The OAuth2 client ID for authentication",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "The OAuth2 client secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The OAuth2 client secret for authentication",

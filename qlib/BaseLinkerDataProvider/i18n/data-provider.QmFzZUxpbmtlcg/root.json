@@ -396,8 +396,8 @@
           "message": "Initial order status; see `list-order-statuses`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGF0ZV9hZGQ.display_name": {
-          "source": "Date Added",
-          "message": "Date Added"
+          "source": "Date added",
+          "message": "Date added"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGF0ZV9hZGQ.short_desc": {
           "source": "Order creation timestamp",
@@ -428,8 +428,8 @@
           "message": "Payment method description"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2RfY29k.display_name": {
-          "source": "Cash On Delivery",
-          "message": "Cash On Delivery"
+          "source": "Cash on delivery",
+          "message": "Cash on delivery"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2RfY29k.short_desc": {
           "source": "Whether this is a COD order",
@@ -452,16 +452,16 @@
           "message": "`True` marks the order as paid in full at creation time."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9jb21tZW50cw.display_name": {
-          "source": "Customer Comments",
-          "message": "Customer Comments"
+          "source": "Customer comments",
+          "message": "Customer comments"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9jb21tZW50cw.short_desc": {
           "source": "Free-text comments from the buyer",
           "message": "Free-text comments from the buyer"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
-          "message": "Admin Comments"
+          "source": "Admin comments",
+          "message": "Admin comments"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.YWRtaW5fY29tbWVudHM.short_desc": {
           "source": "Internal admin comments",
@@ -484,8 +484,8 @@
           "message": "Customer phone number"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
-          "message": "User Login"
+          "source": "User login",
+          "message": "User login"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.dXNlcl9sb2dpbg.short_desc": {
           "source": "Customer login (marketplace username)",
@@ -500,8 +500,8 @@
           "message": "Shipping method name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
-          "message": "Delivery Price"
+          "source": "Delivery price",
+          "message": "Delivery price"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
           "source": "Shipping cost (gross)",
@@ -516,8 +516,8 @@
           "message": "Recipient full name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
-          "message": "Delivery Company"
+          "source": "Delivery company",
+          "message": "Delivery company"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
           "source": "Recipient company name",
@@ -532,24 +532,24 @@
           "message": "Street address"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
-          "message": "Delivery Postcode"
+          "source": "Delivery postcode",
+          "message": "Delivery postcode"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
           "source": "Postal code",
           "message": "Postal code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
-          "message": "Delivery City"
+          "source": "Delivery city",
+          "message": "Delivery city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
           "source": "City",
           "message": "City"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
-          "message": "Delivery State/Province"
+          "source": "Delivery state/province",
+          "message": "Delivery state/province"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
           "source": "State or province",
@@ -576,16 +576,16 @@
           "message": "Billing recipient full name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb21wYW55.display_name": {
-          "source": "Invoice Company",
-          "message": "Invoice Company"
+          "source": "Invoice company",
+          "message": "Invoice company"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb21wYW55.short_desc": {
           "source": "Billing company name",
           "message": "Billing company name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9uaXA.display_name": {
-          "source": "Invoice Tax ID",
-          "message": "Invoice Tax ID"
+          "source": "Invoice tax ID",
+          "message": "Invoice tax ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9uaXA.short_desc": {
           "source": "NIP / VAT / tax identifier",
@@ -600,24 +600,24 @@
           "message": "Billing street address"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9wb3N0Y29kZQ.display_name": {
-          "source": "Invoice Postcode",
-          "message": "Invoice Postcode"
+          "source": "Invoice postcode",
+          "message": "Invoice postcode"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9wb3N0Y29kZQ.short_desc": {
           "source": "Billing postal code",
           "message": "Billing postal code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jaXR5.display_name": {
-          "source": "Invoice City",
-          "message": "Invoice City"
+          "source": "Invoice city",
+          "message": "Invoice city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jaXR5.short_desc": {
           "source": "Billing city",
           "message": "Billing city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9zdGF0ZQ.display_name": {
-          "source": "Invoice State/Province",
-          "message": "Invoice State/Province"
+          "source": "Invoice state/province",
+          "message": "Invoice state/province"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9zdGF0ZQ.short_desc": {
           "source": "Billing state or province",
@@ -632,8 +632,8 @@
           "message": "Billing 2-letter ISO country code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfaWQ.display_name": {
-          "source": "Delivery Point ID",
-          "message": "Delivery Point ID"
+          "source": "Delivery point ID",
+          "message": "Delivery point ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfaWQ.short_desc": {
           "source": "Pickup-point identifier",
@@ -644,40 +644,40 @@
           "message": "Identifier of the pickup point / parcel locker (e.g. InPost locker code)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.display_name": {
-          "source": "Delivery Point Name",
-          "message": "Delivery Point Name"
+          "source": "Delivery point name",
+          "message": "Delivery point name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.short_desc": {
           "source": "Pickup-point display name",
           "message": "Pickup-point display name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.display_name": {
-          "source": "Delivery Point Address",
-          "message": "Delivery Point Address"
+          "source": "Delivery point address",
+          "message": "Delivery point address"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.short_desc": {
           "source": "Pickup-point street address",
           "message": "Pickup-point street address"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Point Postcode",
-          "message": "Delivery Point Postcode"
+          "source": "Delivery point postcode",
+          "message": "Delivery point postcode"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.short_desc": {
           "source": "Pickup-point postal code",
           "message": "Pickup-point postal code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.display_name": {
-          "source": "Delivery Point City",
-          "message": "Delivery Point City"
+          "source": "Delivery point city",
+          "message": "Delivery point city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.short_desc": {
           "source": "Pickup-point city",
           "message": "Pickup-point city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.d2FudF9pbnZvaWNl.display_name": {
-          "source": "Wants Invoice",
-          "message": "Wants Invoice"
+          "source": "Wants invoice",
+          "message": "Wants invoice"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.d2FudF9pbnZvaWNl.short_desc": {
           "source": "Whether the customer requested an invoice",
@@ -696,24 +696,24 @@
           "message": "Identifier of a custom personal order source (see `list-order-sources`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
-          "message": "Extra Field 1"
+          "source": "Extra field 1",
+          "message": "Extra field 1"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
-          "message": "Extra Field 2"
+          "source": "Extra field 2",
+          "message": "Extra field 2"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZXh0cmFfZmllbGRfMg.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
-          "message": "Custom Extra Fields"
+          "source": "Custom extra fields",
+          "message": "Custom extra fields"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
           "source": "Map of custom extra field ID to value",
@@ -748,8 +748,8 @@
           "message": "Comma-separated list of variant attributes, e.g. `Size: L, Color: Red`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
-          "message": "Marketplace Listing ID"
+          "source": "Marketplace listing ID",
+          "message": "Marketplace listing ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.short_desc": {
           "source": "Marketplace auction/listing ID",
@@ -784,8 +784,8 @@
           "message": "Warehouse location code."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {
           "source": "Name of the product",
@@ -796,8 +796,8 @@
           "message": "Product name shown on the order line."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
-          "message": "Price (Gross)"
+          "source": "Price (gross)",
+          "message": "Price (gross)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.short_desc": {
           "source": "Unit price including tax",
@@ -856,16 +856,16 @@
           "message": "The storage the product originates from. One of `db`, `shop`, `warehouse`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
-          "message": "BaseLinker Inventory"
+          "source": "BaseLinker inventory",
+          "message": "BaseLinker inventory"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
-          "message": "External Shop"
+          "source": "External shop",
+          "message": "External shop"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
-          "message": "Legacy Warehouse"
+          "source": "Legacy warehouse",
+          "message": "Legacy warehouse"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.c3RvcmFnZV9pZA.display_name": {
           "source": "Storage ID",
@@ -960,8 +960,8 @@
           "message": "Payment method description"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2RfY29k.display_name": {
-          "source": "Cash On Delivery",
-          "message": "Cash On Delivery"
+          "source": "Cash on delivery",
+          "message": "Cash on delivery"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2RfY29k.short_desc": {
           "source": "Whether this is a COD order",
@@ -972,16 +972,16 @@
           "message": "`True` marks the order as cash-on-delivery."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9jb21tZW50cw.display_name": {
-          "source": "Customer Comments",
-          "message": "Customer Comments"
+          "source": "Customer comments",
+          "message": "Customer comments"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9jb21tZW50cw.short_desc": {
           "source": "Free-text comments from the buyer",
           "message": "Free-text comments from the buyer"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
-          "message": "Admin Comments"
+          "source": "Admin comments",
+          "message": "Admin comments"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.YWRtaW5fY29tbWVudHM.short_desc": {
           "source": "Internal admin comments",
@@ -1004,8 +1004,8 @@
           "message": "Customer phone number"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
-          "message": "User Login"
+          "source": "User login",
+          "message": "User login"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.dXNlcl9sb2dpbg.short_desc": {
           "source": "Customer login (marketplace username)",
@@ -1020,8 +1020,8 @@
           "message": "Shipping method name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
-          "message": "Delivery Price"
+          "source": "Delivery price",
+          "message": "Delivery price"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
           "source": "Shipping cost (gross)",
@@ -1036,8 +1036,8 @@
           "message": "Recipient full name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
-          "message": "Delivery Company"
+          "source": "Delivery company",
+          "message": "Delivery company"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
           "source": "Recipient company name",
@@ -1052,24 +1052,24 @@
           "message": "Street address"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
-          "message": "Delivery Postcode"
+          "source": "Delivery postcode",
+          "message": "Delivery postcode"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
           "source": "Postal code",
           "message": "Postal code"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
-          "message": "Delivery City"
+          "source": "Delivery city",
+          "message": "Delivery city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
           "source": "City",
           "message": "City"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
-          "message": "Delivery State/Province"
+          "source": "Delivery state/province",
+          "message": "Delivery state/province"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
           "source": "State or province",
@@ -1096,16 +1096,16 @@
           "message": "Billing recipient full name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb21wYW55.display_name": {
-          "source": "Invoice Company",
-          "message": "Invoice Company"
+          "source": "Invoice company",
+          "message": "Invoice company"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb21wYW55.short_desc": {
           "source": "Billing company name",
           "message": "Billing company name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9uaXA.display_name": {
-          "source": "Invoice Tax ID",
-          "message": "Invoice Tax ID"
+          "source": "Invoice tax ID",
+          "message": "Invoice tax ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9uaXA.short_desc": {
           "source": "NIP / VAT / tax identifier",
@@ -1120,24 +1120,24 @@
           "message": "Billing street address"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9wb3N0Y29kZQ.display_name": {
-          "source": "Invoice Postcode",
-          "message": "Invoice Postcode"
+          "source": "Invoice postcode",
+          "message": "Invoice postcode"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9wb3N0Y29kZQ.short_desc": {
           "source": "Billing postal code",
           "message": "Billing postal code"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jaXR5.display_name": {
-          "source": "Invoice City",
-          "message": "Invoice City"
+          "source": "Invoice city",
+          "message": "Invoice city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jaXR5.short_desc": {
           "source": "Billing city",
           "message": "Billing city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9zdGF0ZQ.display_name": {
-          "source": "Invoice State/Province",
-          "message": "Invoice State/Province"
+          "source": "Invoice state/province",
+          "message": "Invoice state/province"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9zdGF0ZQ.short_desc": {
           "source": "Billing state or province",
@@ -1152,8 +1152,8 @@
           "message": "Billing 2-letter ISO country code"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfaWQ.display_name": {
-          "source": "Delivery Point ID",
-          "message": "Delivery Point ID"
+          "source": "Delivery point ID",
+          "message": "Delivery point ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfaWQ.short_desc": {
           "source": "Pickup-point identifier",
@@ -1164,64 +1164,64 @@
           "message": "Identifier of the pickup point / parcel locker (e.g. InPost locker code)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.display_name": {
-          "source": "Delivery Point Name",
-          "message": "Delivery Point Name"
+          "source": "Delivery point name",
+          "message": "Delivery point name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfbmFtZQ.short_desc": {
           "source": "Pickup-point display name",
           "message": "Pickup-point display name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.display_name": {
-          "source": "Delivery Point Address",
-          "message": "Delivery Point Address"
+          "source": "Delivery point address",
+          "message": "Delivery point address"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfYWRkcmVzcw.short_desc": {
           "source": "Pickup-point street address",
           "message": "Pickup-point street address"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Point Postcode",
-          "message": "Delivery Point Postcode"
+          "source": "Delivery point postcode",
+          "message": "Delivery point postcode"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfcG9zdGNvZGU.short_desc": {
           "source": "Pickup-point postal code",
           "message": "Pickup-point postal code"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.display_name": {
-          "source": "Delivery Point City",
-          "message": "Delivery Point City"
+          "source": "Delivery point city",
+          "message": "Delivery point city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfcG9pbnRfY2l0eQ.short_desc": {
           "source": "Pickup-point city",
           "message": "Pickup-point city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.d2FudF9pbnZvaWNl.display_name": {
-          "source": "Wants Invoice",
-          "message": "Wants Invoice"
+          "source": "Wants invoice",
+          "message": "Wants invoice"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.d2FudF9pbnZvaWNl.short_desc": {
           "source": "Whether the customer requested an invoice",
           "message": "Whether the customer requested an invoice"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
-          "message": "Extra Field 1"
+          "source": "Extra field 1",
+          "message": "Extra field 1"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
-          "message": "Extra Field 2"
+          "source": "Extra field 2",
+          "message": "Extra field 2"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZXh0cmFfZmllbGRfMg.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
-          "message": "Custom Extra Fields"
+          "source": "Custom extra fields",
+          "message": "Custom extra fields"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
           "source": "Map of custom extra field ID to value",
@@ -1232,8 +1232,8 @@
           "message": "Map of `{\"<extra_field_id>\": <value>}`. Text fields take strings; file fields take a `{\"title\": \"<filename>\", \"file\": \"<base64>\"}` hash where the base64-encoded file must not exceed 2 MB."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.display_name": {
-          "source": "Pick State",
-          "message": "Pick State"
+          "source": "Pick state",
+          "message": "Pick state"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.short_desc": {
           "source": "Product-collection workflow flag",
@@ -1244,16 +1244,16 @@
           "message": "Product-collection (picking) workflow flag. `0` = not all products collected; `1` = all products collected."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.allowed-value.aW50OjA.display_name": {
-          "source": "Not Collected",
-          "message": "Not Collected"
+          "source": "Not collected",
+          "message": "Not collected"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGlja19zdGF0ZQ.allowed-value.aW50OjE.display_name": {
           "source": "Collected",
           "message": "Collected"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.display_name": {
-          "source": "Pack State",
-          "message": "Pack State"
+          "source": "Pack state",
+          "message": "Pack state"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.short_desc": {
           "source": "Product-packing workflow flag",
@@ -1264,16 +1264,16 @@
           "message": "Product-packing workflow flag. `0` = not all products packed; `1` = all products packed."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.allowed-value.aW50OjA.display_name": {
-          "source": "Not Packed",
-          "message": "Not Packed"
+          "source": "Not packed",
+          "message": "Not packed"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGFja19zdGF0ZQ.allowed-value.aW50OjE.display_name": {
           "source": "Packed",
           "message": "Packed"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.display_name": {
-          "source": "Star Rating",
-          "message": "Star Rating"
+          "source": "Star rating",
+          "message": "Star rating"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.short_desc": {
           "source": "Star rating (0-5)",
@@ -1284,28 +1284,28 @@
           "message": "Star rating in the range `0`-`5`, where `0` means no star."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjA.display_name": {
-          "source": "No Star",
-          "message": "No Star"
+          "source": "No star",
+          "message": "No star"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjE.display_name": {
-          "source": "1 Star",
-          "message": "1 Star"
+          "source": "1 star",
+          "message": "1 star"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjI.display_name": {
-          "source": "2 Stars",
-          "message": "2 Stars"
+          "source": "2 stars",
+          "message": "2 stars"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjM.display_name": {
-          "source": "3 Stars",
-          "message": "3 Stars"
+          "source": "3 stars",
+          "message": "3 stars"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjQ.display_name": {
-          "source": "4 Stars",
-          "message": "4 Stars"
+          "source": "4 stars",
+          "message": "4 stars"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.c3Rhcg.allowed-value.aW50OjU.display_name": {
-          "source": "5 Stars",
-          "message": "5 Stars"
+          "source": "5 stars",
+          "message": "5 stars"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXN0YXR1cw.display_name": {
           "source": "Set order status",
@@ -1360,8 +1360,8 @@
           "message": "Order whose payment is being recorded"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kb25l.display_name": {
-          "source": "Amount Paid",
-          "message": "Amount Paid"
+          "source": "Amount paid",
+          "message": "Amount paid"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kb25l.short_desc": {
           "source": "Total amount paid (order currency)",
@@ -1384,8 +1384,8 @@
           "message": "When the payment was received. Sent to the BaseLinker `setOrderPayment` API as Unix seconds (the conversion is performed inside `doRequestImpl()`); the field is exposed as a date so the UI can render a date/time picker rather than asking the user for a raw epoch number."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9jb21tZW50.display_name": {
-          "source": "Payment Comment",
-          "message": "Payment Comment"
+          "source": "Payment comment",
+          "message": "Payment comment"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9jb21tZW50.short_desc": {
           "source": "Free-text payment note",
@@ -1456,16 +1456,16 @@
           "message": "The storage the product originates from. One of `db`, `shop`, `warehouse`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
-          "message": "BaseLinker Inventory"
+          "source": "BaseLinker inventory",
+          "message": "BaseLinker inventory"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
-          "message": "External Shop"
+          "source": "External shop",
+          "message": "External shop"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
-          "message": "Legacy Warehouse"
+          "source": "Legacy warehouse",
+          "message": "Legacy warehouse"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.c3RvcmFnZV9pZA.display_name": {
           "source": "Storage ID",
@@ -1504,8 +1504,8 @@
           "message": "Optional product-variant identifier."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bmFtZQ.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bmFtZQ.short_desc": {
           "source": "Name of the product",
@@ -1576,8 +1576,8 @@
           "message": "Comma-separated list of variant attributes, e.g. `Size: L, Color: Red`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
-          "message": "Price (Gross)"
+          "source": "Price (gross)",
+          "message": "Price (gross)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.cHJpY2VfYnJ1dHRv.short_desc": {
           "source": "Unit price including tax",
@@ -1624,8 +1624,8 @@
           "message": "Weight per unit in kilograms."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
-          "message": "Marketplace Listing ID"
+          "source": "Marketplace listing ID",
+          "message": "Marketplace listing ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.YXVjdGlvbl9pZA.short_desc": {
           "source": "Marketplace auction/listing ID",
@@ -1676,16 +1676,16 @@
           "message": "The storage the product originates from. One of `db`, `shop`, `warehouse`."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
-          "message": "BaseLinker Inventory"
+          "source": "BaseLinker inventory",
+          "message": "BaseLinker inventory"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
-          "message": "External Shop"
+          "source": "External shop",
+          "message": "External shop"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
-          "message": "Legacy Warehouse"
+          "source": "Legacy warehouse",
+          "message": "Legacy warehouse"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.c3RvcmFnZV9pZA.display_name": {
           "source": "Storage ID",
@@ -1724,8 +1724,8 @@
           "message": "Optional product-variant identifier."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bmFtZQ.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bmFtZQ.short_desc": {
           "source": "Name of the product",
@@ -1796,8 +1796,8 @@
           "message": "Comma-separated list of variant attributes, e.g. `Size: L, Color: Red`."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
-          "message": "Price (Gross)"
+          "source": "Price (gross)",
+          "message": "Price (gross)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.cHJpY2VfYnJ1dHRv.short_desc": {
           "source": "Unit price including tax",
@@ -1844,8 +1844,8 @@
           "message": "Weight per unit in kilograms."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
-          "message": "Marketplace Listing ID"
+          "source": "Marketplace listing ID",
+          "message": "Marketplace listing ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.YXVjdGlvbl9pZA.short_desc": {
           "source": "Marketplace auction/listing ID",
@@ -1928,8 +1928,8 @@
           "message": "Create a new BaseLinker order return via `addOrderReturn`. Returns the new `return_id` on success."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.b3JkZXJfaWQ.display_name": {
-          "source": "Source Order ID",
-          "message": "Source Order ID"
+          "source": "Source order ID",
+          "message": "Source order ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.b3JkZXJfaWQ.short_desc": {
           "source": "Original order being returned (if any)",
@@ -1940,8 +1940,8 @@
           "message": "Identifier of the original order this return is associated with."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.c3RhdHVzX2lk.display_name": {
-          "source": "Return Status ID",
-          "message": "Return Status ID"
+          "source": "Return status ID",
+          "message": "Return status ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.c3RhdHVzX2lk.short_desc": {
           "source": "Initial return status",
@@ -1972,8 +1972,8 @@
           "message": "External reference number for the return"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGF0ZV9hZGQ.display_name": {
-          "source": "Date Added",
-          "message": "Date Added"
+          "source": "Date added",
+          "message": "Date added"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGF0ZV9hZGQ.short_desc": {
           "source": "Return creation timestamp",
@@ -2008,8 +2008,8 @@
           "message": "`True` marks the return as refunded."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
-          "message": "Admin Comments"
+          "source": "Admin comments",
+          "message": "Admin comments"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.YWRtaW5fY29tbWVudHM.short_desc": {
           "source": "Internal admin comments",
@@ -2032,16 +2032,16 @@
           "message": "Customer phone number"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
-          "message": "User Login"
+          "source": "User login",
+          "message": "User login"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.dXNlcl9sb2dpbg.short_desc": {
           "source": "Customer login (marketplace username)",
           "message": "Customer login (marketplace username)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
-          "message": "Delivery Price"
+          "source": "Delivery price",
+          "message": "Delivery price"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
           "source": "Return shipping cost",
@@ -2056,8 +2056,8 @@
           "message": "Sender full name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
-          "message": "Delivery Company"
+          "source": "Delivery company",
+          "message": "Delivery company"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
           "source": "Sender company name",
@@ -2072,24 +2072,24 @@
           "message": "Street address"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
-          "message": "Delivery Postcode"
+          "source": "Delivery postcode",
+          "message": "Delivery postcode"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
           "source": "Postal code",
           "message": "Postal code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
-          "message": "Delivery City"
+          "source": "Delivery city",
+          "message": "Delivery city"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
           "source": "City",
           "message": "City"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
-          "message": "Delivery State/Province"
+          "source": "Delivery state/province",
+          "message": "Delivery state/province"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
           "source": "State or province",
@@ -2108,24 +2108,24 @@
           "message": "ISO 3166-1 alpha-2 country code (e.g. `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
-          "message": "Extra Field 1"
+          "source": "Extra field 1",
+          "message": "Extra field 1"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
-          "message": "Extra Field 2"
+          "source": "Extra field 2",
+          "message": "Extra field 2"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZXh0cmFfZmllbGRfMg.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
-          "message": "Custom Extra Fields"
+          "source": "Custom extra fields",
+          "message": "Custom extra fields"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
           "source": "Map of custom extra field ID to value",
@@ -2136,8 +2136,8 @@
           "message": "Map of `{\"<extra_field_id>\": <value>}` for custom order-return extra fields configured in BaseLinker. Text fields take strings; file fields take a `{\"title\": \"<filename>\", \"file\": \"<base64>\"}` hash where the base64-encoded file must not exceed 2 MB."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmdW5kX2FjY291bnRfbnVtYmVy.display_name": {
-          "source": "Refund Account Number",
-          "message": "Refund Account Number"
+          "source": "Refund account number",
+          "message": "Refund account number"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmdW5kX2FjY291bnRfbnVtYmVy.short_desc": {
           "source": "Bank account for the refund",
@@ -2184,8 +2184,8 @@
           "message": "Comma-separated list of variant attributes, e.g. `Size: L, Color: Red`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.display_name": {
-          "source": "Marketplace Listing ID",
-          "message": "Marketplace Listing ID"
+          "source": "Marketplace listing ID",
+          "message": "Marketplace listing ID"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.YXVjdGlvbl9pZA.short_desc": {
           "source": "Marketplace auction/listing ID",
@@ -2220,8 +2220,8 @@
           "message": "Warehouse location code."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bmFtZQ.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bmFtZQ.short_desc": {
           "source": "Name of the product",
@@ -2232,8 +2232,8 @@
           "message": "Product name shown on the order line."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.display_name": {
-          "source": "Price (Gross)",
-          "message": "Price (Gross)"
+          "source": "Price (gross)",
+          "message": "Price (gross)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.cHJpY2VfYnJ1dHRv.short_desc": {
           "source": "Unit price including tax",
@@ -2292,16 +2292,16 @@
           "message": "The storage the product originates from. One of `db`, `shop`, `warehouse`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOmRi.display_name": {
-          "source": "BaseLinker Inventory",
-          "message": "BaseLinker Inventory"
+          "source": "BaseLinker inventory",
+          "message": "BaseLinker inventory"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOnNob3A.display_name": {
-          "source": "External Shop",
-          "message": "External Shop"
+          "source": "External shop",
+          "message": "External shop"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZQ.allowed-value.c3RyaW5nOndhcmVob3VzZQ.display_name": {
-          "source": "Legacy Warehouse",
-          "message": "Legacy Warehouse"
+          "source": "Legacy warehouse",
+          "message": "Legacy warehouse"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.c3RvcmFnZV9pZA.display_name": {
           "source": "Storage ID",
@@ -2384,8 +2384,8 @@
           "message": "Return to update"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.YWRtaW5fY29tbWVudHM.display_name": {
-          "source": "Admin Comments",
-          "message": "Admin Comments"
+          "source": "Admin comments",
+          "message": "Admin comments"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.YWRtaW5fY29tbWVudHM.short_desc": {
           "source": "Internal admin comments",
@@ -2408,16 +2408,16 @@
           "message": "Customer phone number"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.dXNlcl9sb2dpbg.display_name": {
-          "source": "User Login",
-          "message": "User Login"
+          "source": "User login",
+          "message": "User login"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.dXNlcl9sb2dpbg.short_desc": {
           "source": "Customer login (marketplace username)",
           "message": "Customer login (marketplace username)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcHJpY2U.display_name": {
-          "source": "Delivery Price",
-          "message": "Delivery Price"
+          "source": "Delivery price",
+          "message": "Delivery price"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcHJpY2U.short_desc": {
           "source": "Return shipping cost",
@@ -2432,8 +2432,8 @@
           "message": "Sender full name"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY29tcGFueQ.display_name": {
-          "source": "Delivery Company",
-          "message": "Delivery Company"
+          "source": "Delivery company",
+          "message": "Delivery company"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY29tcGFueQ.short_desc": {
           "source": "Sender company name",
@@ -2448,24 +2448,24 @@
           "message": "Street address"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcG9zdGNvZGU.display_name": {
-          "source": "Delivery Postcode",
-          "message": "Delivery Postcode"
+          "source": "Delivery postcode",
+          "message": "Delivery postcode"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfcG9zdGNvZGU.short_desc": {
           "source": "Postal code",
           "message": "Postal code"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY2l0eQ.display_name": {
-          "source": "Delivery City",
-          "message": "Delivery City"
+          "source": "Delivery city",
+          "message": "Delivery city"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY2l0eQ.short_desc": {
           "source": "City",
           "message": "City"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfc3RhdGU.display_name": {
-          "source": "Delivery State/Province",
-          "message": "Delivery State/Province"
+          "source": "Delivery state/province",
+          "message": "Delivery state/province"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfc3RhdGU.short_desc": {
           "source": "State or province",
@@ -2484,24 +2484,24 @@
           "message": "ISO 3166-1 alpha-2 country code (e.g. `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMQ.display_name": {
-          "source": "Extra Field 1",
-          "message": "Extra Field 1"
+          "source": "Extra field 1",
+          "message": "Extra field 1"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMQ.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMg.display_name": {
-          "source": "Extra Field 2",
-          "message": "Extra Field 2"
+          "source": "Extra field 2",
+          "message": "Extra field 2"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZXh0cmFfZmllbGRfMg.short_desc": {
           "source": "Free-form extra field",
           "message": "Free-form extra field"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.display_name": {
-          "source": "Custom Extra Fields",
-          "message": "Custom Extra Fields"
+          "source": "Custom extra fields",
+          "message": "Custom extra fields"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.Y3VzdG9tX2V4dHJhX2ZpZWxkcw.short_desc": {
           "source": "Map of custom extra field ID to value",
@@ -2532,8 +2532,8 @@
           "message": "Return to transition"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1zdGF0dXM.option.c3RhdHVzX2lk.display_name": {
-          "source": "Return Status ID",
-          "message": "Return Status ID"
+          "source": "Return status ID",
+          "message": "Return status ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1zdGF0dXM.option.c3RhdHVzX2lk.short_desc": {
           "source": "Target return status",
@@ -2564,8 +2564,8 @@
           "message": "Return being refunded"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.b3JkZXJfcmVmdW5kX2RvbmU.display_name": {
-          "source": "Refund Amount",
-          "message": "Refund Amount"
+          "source": "Refund amount",
+          "message": "Refund amount"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.b3JkZXJfcmVmdW5kX2RvbmU.short_desc": {
           "source": "Total amount refunded (return currency)",
@@ -2588,8 +2588,8 @@
           "message": "When the refund was issued. Sent to the BaseLinker `setOrderReturnRefund` API as Unix seconds (the conversion is performed inside `doRequestImpl()`); the field is exposed as a date so the UI can render a date/time picker rather than asking the user for a raw epoch number."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2NvbW1lbnQ.display_name": {
-          "source": "Refund Comment",
-          "message": "Refund Comment"
+          "source": "Refund comment",
+          "message": "Refund comment"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2NvbW1lbnQ.short_desc": {
           "source": "Short comment for the refund",
@@ -2600,8 +2600,8 @@
           "message": "Short free-text comment attached to the refund (max 50 characters)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.ZXh0ZXJuYWxfcmVmdW5kX2lk.display_name": {
-          "source": "External Refund ID",
-          "message": "External Refund ID"
+          "source": "External refund ID",
+          "message": "External refund ID"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.ZXh0ZXJuYWxfcmVmdW5kX2lk.short_desc": {
           "source": "Identifier assigned by the refund provider",
@@ -2708,8 +2708,8 @@
           "message": "Identifier of the parent product when this product is a variant or bundle component."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.aXNfYnVuZGxl.display_name": {
-          "source": "Is Bundle",
-          "message": "Is Bundle"
+          "source": "Is bundle",
+          "message": "Is bundle"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.aXNfYnVuZGxl.short_desc": {
           "source": "Whether this product is a bundle",
@@ -2824,28 +2824,28 @@
           "message": "Internal product rating in the range `0`-`5`, where `0` means no rating."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjA.display_name": {
-          "source": "No Rating",
-          "message": "No Rating"
+          "source": "No rating",
+          "message": "No rating"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjE.display_name": {
-          "source": "1 Star",
-          "message": "1 Star"
+          "source": "1 star",
+          "message": "1 star"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjI.display_name": {
-          "source": "2 Stars",
-          "message": "2 Stars"
+          "source": "2 stars",
+          "message": "2 stars"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjM.display_name": {
-          "source": "3 Stars",
-          "message": "3 Stars"
+          "source": "3 stars",
+          "message": "3 stars"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjQ.display_name": {
-          "source": "4 Stars",
-          "message": "4 Stars"
+          "source": "4 stars",
+          "message": "4 stars"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.c3Rhcg.allowed-value.aW50OjU.display_name": {
-          "source": "5 Stars",
-          "message": "5 Stars"
+          "source": "5 stars",
+          "message": "5 stars"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.bWFudWZhY3R1cmVyX2lk.display_name": {
           "source": "Manufacturer ID",
@@ -2908,8 +2908,8 @@
           "message": "Map of `{\"<warehouse_id>\": \"<location>\"}`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGV4dF9maWVsZHM.display_name": {
-          "source": "Text Fields",
-          "message": "Text Fields"
+          "source": "Text fields",
+          "message": "Text fields"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGV4dF9maWVsZHM.short_desc": {
           "source": "Multilang text fields",
@@ -2972,8 +2972,8 @@
           "message": "List of tag names (strings) to associate with this product."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YnVuZGxlX3Byb2R1Y3Rz.display_name": {
-          "source": "Bundle Products",
-          "message": "Bundle Products"
+          "source": "Bundle products",
+          "message": "Bundle products"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YnVuZGxlX3Byb2R1Y3Rz.short_desc": {
           "source": "Products included in this bundle",
@@ -3156,8 +3156,8 @@
           "message": "Order to ship"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
-          "message": "Courier Code"
+          "source": "Courier code",
+          "message": "Courier code"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.Y291cmllcl9jb2Rl.short_desc": {
           "source": "Courier to use",
@@ -3180,8 +3180,8 @@
           "message": "Courier account identifier; see `list-courier-accounts`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.display_name": {
-          "source": "Courier Fields",
-          "message": "Courier Fields"
+          "source": "Courier fields",
+          "message": "Courier fields"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.short_desc": {
           "source": "Courier-specific field values",
@@ -3232,8 +3232,8 @@
           "message": "Parcel height"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.cGFja2FnZXM.field.aW5zdXJhbmNl.display_name": {
-          "source": "Insurance Amount",
-          "message": "Insurance Amount"
+          "source": "Insurance amount",
+          "message": "Insurance amount"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.cGFja2FnZXM.field.aW5zdXJhbmNl.short_desc": {
           "source": "Declared value for insurance",
@@ -3284,8 +3284,8 @@
           "message": "Retrieve a shipping label for a courier package via `getLabel`. The label is returned as a base64-encoded blob (typically a PDF)."
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
-          "message": "Courier Code"
+          "source": "Courier code",
+          "message": "Courier code"
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.Y291cmllcl9jb2Rl.short_desc": {
           "source": "Courier issuing the label",
@@ -3328,8 +3328,8 @@
           "message": "Delete a courier package (shipment) via `deleteCourierPackage`."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
-          "message": "Courier Code"
+          "source": "Courier code",
+          "message": "Courier code"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Y291cmllcl9jb2Rl.short_desc": {
           "source": "Courier that owns the package",
@@ -3360,8 +3360,8 @@
           "message": "Carrier-assigned tracking/package number. Supply either this or `package_id`."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Zm9yY2VfZGVsZXRl.display_name": {
-          "source": "Force Delete",
-          "message": "Force Delete"
+          "source": "Force delete",
+          "message": "Force delete"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.Zm9yY2VfZGVsZXRl.short_desc": {
           "source": "Delete locally even if the carrier call fails",

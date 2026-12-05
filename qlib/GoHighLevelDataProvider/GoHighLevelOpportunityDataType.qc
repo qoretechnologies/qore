@@ -44,7 +44,7 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "monetaryValue": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Monetary Value",
+                "display_name": "Monetary value",
                 "short_desc": "The monetary value of the opportunity",
                 "desc": "The monetary value of the opportunity",
             },
@@ -56,7 +56,7 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "pipelineStageId": {
                 "type": StringOrNothingType,
-                "display_name": "Pipeline Stage ID",
+                "display_name": "Pipeline stage ID",
                 "short_desc": "The current stage in the pipeline",
                 "desc": "The current stage in the pipeline",
             },
@@ -104,13 +104,13 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "lastStatusChangeAt": {
                 "type": DateOrNothingType,
-                "display_name": "Last Status Change",
+                "display_name": "Last status change",
                 "short_desc": "Timestamp of the last status change",
                 "desc": "Timestamp of the last status change",
             },
             "lastStageChangeAt": {
                 "type": DateOrNothingType,
-                "display_name": "Last Stage Change",
+                "display_name": "Last stage change",
                 "short_desc": "Timestamp of the last stage change",
                 "desc": "Timestamp of the last stage change",
             },

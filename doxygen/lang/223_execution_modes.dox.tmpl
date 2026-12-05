@@ -350,6 +350,12 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     carries QORD metadata with format version, feature flags, maximum IR opcode,
     dependencies, and optional diagnostic build information.
 
+    On Windows, a MinGW import-library link can omit the COFF weak external reference to
+    \c qore_rt_object_param_mark even when the \c libqore DLL exports it. A dynamically linked AOT
+    executable may therefore always call \c qore_rt_object_slot_replace to mark object parameters.
+    This fallback preserves program behavior but misses the faster marking operation. Verification
+    with the native Windows loader is pending.
+
     Unlike direct script execution with \c qore, a generated AOT executable
     dispatches a named Qore entry function. The default entry is \c main(); use
     \c -e \c FN or \c --entry=FN to select another function. Code intended to
@@ -632,10 +638,11 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v56. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v55 or earlier. The linker and runtime refuse
+    The current AOT format is v57. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    executables, if they were produced by a development compiler using v56 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
-    reverse fold releases on an exceptional exit.
+    reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
+    that a loop sets once (map, select and map-select).
 
     Common \c qcc options:
 

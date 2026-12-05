@@ -526,14 +526,14 @@ public const ODataExpressions = {
                     "label_after": "between",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Lower Bound",
+                    "display_name": "Lower bound",
                     "short_desc": "The lower bound (inclusive)",
                     "desc": "The lower bound for the field value (inclusive)",
                     "example_value": 100,
                     "label_after": "and",
                 },
                 <DataProviderArgInfo>{
-                    "display_name": "Upper Bound",
+                    "display_name": "Upper bound",
                     "short_desc": "The upper bound (inclusive)",
                     "desc": "The upper bound for the field value (inclusive)",
                     "example_value": 1000,

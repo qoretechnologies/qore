@@ -39,7 +39,7 @@ public class DeelTerminateContractRequestDataType inherits HashDataType {
             },
             "termination_reason": {
                 "type": StringType,
-                "display_name": "Termination Reason",
+                "display_name": "Termination reason",
                 "short_desc": "The reason for termination",
                 "desc": "The reason for terminating the contract",
                 "required": True,
@@ -47,7 +47,7 @@ public class DeelTerminateContractRequestDataType inherits HashDataType {
             },
             "last_day_of_work": {
                 "type": StringOrNothingType,
-                "display_name": "Last Day of Work",
+                "display_name": "Last day of work",
                 "short_desc": "The worker's last working day",
                 "desc": "The last day the worker will be active (YYYY-MM-DD format)",
                 "example_value": "2026-03-31",

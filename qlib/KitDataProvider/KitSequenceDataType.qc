@@ -50,13 +50,13 @@ public class KitSequenceDataType inherits HashDataType {
             },
             "hold_count": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Hold Count",
+                "display_name": "Hold count",
                 "short_desc": "The number of subscribers on hold",
                 "desc": "The number of subscribers currently on hold in the sequence",
             },
             "subscriber_count": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Subscriber Count",
+                "display_name": "Subscriber count",
                 "short_desc": "The number of subscribers",
                 "desc": "The total number of subscribers in the sequence",
             },

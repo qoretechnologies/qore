@@ -352,7 +352,7 @@
           "message": "Einen neuen Kontakt in Constant Contact erstellen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-Mail-Adresse"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Das Zeitstempel, zu dem die E-Mail-Adresse hinzugefügt wurde (ISO-8601-Format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "Opt-In-Datum"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Das Datum, an dem der Kontakt sich eingetragen hat (ISO-8601-Format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "Opt-In-Quelle"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Die Quelle, die die Zustimmung für die E-Mail-Adresse generiert hat"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "Berechtigung zum Senden"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Explizit gewährte Berechtigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "Nicht festgelegt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -448,7 +448,7 @@
           "message": "Berechtigung noch nicht festgelegt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "Ausstehende Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -456,7 +456,7 @@
           "message": "Warten auf Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "Vorübergehender Stopp"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -532,7 +532,7 @@
           "message": "Firmenname des Kontakts"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.display_name": {
-          "source": "Create Source",
+          "source": "Create source",
           "message": "Erstellungsquelle"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Vom Kontakt selbst erstellt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "Listenmitgliedschaften"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Liste der Tag-IDs, die auf den Kontakt angewendet werden sollen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "Geburtsmonat"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Der Geburtsmonat des Kontakts (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "Geburtstag (Tag)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Die Telefonnummer als Zeichenkette"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "Straßenadressen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Die Straßenzugangslinie"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Benutzerdefinierte Felder"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Der zu aktualisierende Kontakt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-Mail-Adresse"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Das Zeitstempel, zu dem die E-Mail-Adresse hinzugefügt wurde (ISO-8601-Format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "Opt-In-Datum"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -900,7 +900,7 @@
           "message": "Das Datum, an dem der Kontakt sich eingetragen hat (ISO-8601-Format)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "Opt-In-Quelle"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Die Quelle, die die Zustimmung für die E-Mail-Adresse generiert hat"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "Berechtigung zum Senden"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Explizit gewährte Berechtigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "Nicht festgelegt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -948,7 +948,7 @@
           "message": "Berechtigung noch nicht festgelegt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "Ausstehende Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -956,7 +956,7 @@
           "message": "Warten auf Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "Vorübergehender Stopp"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1016,7 +1016,7 @@
           "message": "Firmenname des Kontakts"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.display_name": {
-          "source": "Update Source",
+          "source": "Update source",
           "message": "Aktualisierungsquelle"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Vom Kontakt selbst aktualisiert"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "Listenmitgliedschaften"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Liste von Tag-IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "Geburtsmonat"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Der Geburtsmonat des Kontakts (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "Geburtstag (Tag)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Die Telefonnummer als Zeichenkette"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "Straßenadressen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Die Straßenzugangslinie"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Benutzerdefinierte Felder"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Gelöschte Kontakte"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "Nicht festgelegt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -1412,7 +1412,7 @@
           "message": "Kontakte ohne festgelegten Status"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "Ausstehende Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -1420,7 +1420,7 @@
           "message": "Kontakte mit ausstehender Bestätigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "Vorübergehender Stopp"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1448,7 +1448,7 @@
           "message": "Kontakte nach Kontaktlistenzugehörigkeit filtern"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Aktualisiert nach"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Der Name des Tags"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.display_name": {
-          "source": "Tag Source",
+          "source": "Tag source",
           "message": "Tag-Quelle"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Ein vorhandenes benutzerdefiniertes Feld in Constant Contact aktualisieren"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "Benutzerdefiniertes Feld-ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1920,7 +1920,7 @@
           "message": "Benutzerdefiniertes Feld aus Constant Contact löschen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "Benutzerdefiniertes Feld-ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Benutzerdefinierte Felder in Constant Contact auflisten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "Benutzerdefiniertes Feld-ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Einzelnes benutzerdefiniertes Feld anhand der ID aus Constant Contact abrufen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "Benutzerdefiniertes Feld-ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "Der Name des Segments"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "Segmentkriterien"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "Der neue Name des Segments"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "Segmentkriterien"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Nach Datum sortieren"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.display_name": {
-          "source": "Modified Date",
+          "source": "Modified date",
           "message": "Änderungsdatum"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.desc": {
@@ -2136,7 +2136,7 @@
           "message": "Nach Änderungsdatum sortieren"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.display_name": {
-          "source": "Created Date",
+          "source": "Created date",
           "message": "Erstellungsdatum"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.desc": {
@@ -2200,7 +2200,7 @@
           "message": "Der Name der E-Mail-Kampagne"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.display_name": {
-          "source": "Campaign Activities",
+          "source": "Campaign activities",
           "message": "Kampagnenaktivitäten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Liste der Kampagnenaktivitätskonfigurationen einschließlich Absender, Betreff, HTML-Inhalt und Ziellisten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.display_name": {
-          "source": "Contact List IDs",
+          "source": "Contact list IDs",
           "message": "Kontaktlisten-IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Newsletter"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjI.display_name": {
-          "source": "Product Update",
+          "source": "Product update",
           "message": "Produktaktualisierung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjM.display_name": {
@@ -2248,11 +2248,11 @@
           "message": "Ankündigung"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjQ.display_name": {
-          "source": "Birthday/Anniversary",
+          "source": "Birthday/anniversary",
           "message": "Geburtstag/Jahrestag"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjU.display_name": {
-          "source": "Custom Code Email",
+          "source": "Custom code email",
           "message": "Benutzerdefinierte Code‑E-Mail"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.ZnJvbV9lbWFpbA.display_name": {
@@ -2280,7 +2280,7 @@
           "message": "Der Anzeigename des Absenders"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.display_name": {
-          "source": "HTML Content",
+          "source": "HTML content",
           "message": "HTML-Inhalt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "Der HTML-Inhalt des E-Mail-Körpers (nur für Formattypen `1` und `5`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.display_name": {
-          "source": "Physical Address in Footer",
+          "source": "Physical address in footer",
           "message": "Physische Adresse im Footer"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Die sekundäre Adresszeile"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.display_name": {
-          "source": "Address Line 3",
+          "source": "Address line 3",
           "message": "Adresszeile 3"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "Die dritte Adresszeile"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.display_name": {
-          "source": "Address Optional",
+          "source": "Address optional",
           "message": "Adresse optional"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "Der Vorschautekst, der nach dem Betreff in E-Mail-Clients angezeigt wird (nur für Formattypen `3`, `4` und `5`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.display_name": {
-          "source": "Reply-To Email",
+          "source": "Reply-To email",
           "message": "Antwort-E-Mail"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "Eine E-Mail-Kampagnenaktivität zum Senden in Constant Contact planen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.display_name": {
-          "source": "Campaign Activity ID",
+          "source": "Campaign activity ID",
           "message": "Kampagnenaktivitäts-ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Die zu planende Kampagnenaktivität"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.display_name": {
-          "source": "Scheduled Date",
+          "source": "Scheduled date",
           "message": "Geplantes Datum"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "Kontakte im Bulk-Verfahren in Constant Contact importieren"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.display_name": {
-          "source": "Import Data",
+          "source": "Import data",
           "message": "Daten importieren"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Quelle der Kontakte, die zu den Listen hinzugefügt werden sollen. Verwenden Sie eines der sich gegenseitig ausschließenden Felder: `contact_ids`, `list_ids`, `tag_ids`, `segment_id`, `all_active_contacts`, `new_subscriber` oder `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "Alle aktiven Kontakte"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "Eine Liste von Kontakt‑IDs, die in die Aktivität einbezogen werden sollen (max. 500). Gegenseitig ausschließend zu anderen Quellfeldern"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "Engagement-Level"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Optionales Ausschluss‑Objekt, um bestimmte Kontakte zu filtern, wenn `all_active_contacts` oder `list_ids` verwendet wird"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "Kontakt-IDs ausschließen"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "Eine Liste von Kontakt‑IDs, die von der Aktivität ausgeschlossen werden sollen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "Quell-Liste IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "Eine Liste von Kontaktlisten‑IDs, deren Mitglieder in die Aktivität einbezogen werden. Gegenseitig ausschließend zu anderen Quellfeldern"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "Neue Abonnenten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -2952,7 +2952,7 @@
           "message": "Quelle der Kontakte, die aus den Listen entfernt werden sollen. Verwenden Sie eines der sich gegenseitig ausschließenden Felder: `contact_ids`, `list_ids`, `tag_ids`, `all_active_contacts` oder `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "Alle aktiven Kontakte"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "Eine Liste von Kontakt‑IDs, die in die Aktivität einbezogen werden sollen (max. 500). Gegenseitig ausschließend zu anderen Quellfeldern"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "Engagement-Level"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "Optionales Ausschluss‑Objekt, um bestimmte Kontakte zu filtern, wenn `all_active_contacts` oder `list_ids` verwendet wird"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "Kontakt-IDs ausschließen"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.short_desc": {
@@ -3044,7 +3044,7 @@
           "message": "Eine Liste von Kontakt‑IDs, die von der Aktivität ausgeschlossen werden sollen"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "Quell-Liste IDs"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -3056,7 +3056,7 @@
           "message": "Eine Liste von Kontaktlisten‑IDs, deren Mitglieder in die Aktivität einbezogen werden. Gegenseitig ausschließend zu anderen Quellfeldern"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "Neue Abonnenten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "Aktualisieren Sie die Constant Contact-Kontoinformationen.\n\n**Wichtig**: Dies verwendet PUT-Semantik (vollständiges Ersetzen). Alle in der Anfrage nicht enthaltenen Felder werden auf ihre Standardwerte zurückgesetzt. Schließen Sie alle Felder ein, die Sie beibehalten möchten"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "Organisationsname"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {

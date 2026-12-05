@@ -44,7 +44,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "where_cond": <DataProviderOptionInfo>{
-                "display_name": "Filter Expression",
+                "display_name": "Filter expression",
                 "short_desc": "A filter condition built in the editor",
                 "desc": "A structured filter expression (`hash<DataProviderExpression>`) built by "
                     "the expression builder, or a DPQL string for text-based configuration",
@@ -52,7 +52,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
                 "server_expression_handling": True,
             },
             "dpql_where": <DataProviderOptionInfo>{
-                "display_name": "DPQL Filter",
+                "display_name": "DPQL filter",
                 "short_desc": "A filter condition written in DPQL",
                 "desc": "The filter condition, written in DPQL: the records for which it is true are passed on; for "
                     "example `@status == \"active\" && @score >= 90`",
@@ -117,7 +117,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         return action.options + {
             "where_cond": <ActionOptionInfo>{
-                "display_name": "Filter Expression",
+                "display_name": "Filter expression",
                 "desc": "A boolean expression to filter records; matching records pass through, "
                     "non-matching records are dropped",
                 "type": AbstractDataProviderTypeMap."*bool",

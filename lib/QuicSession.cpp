@@ -31,6 +31,7 @@
 
 #include <climits>
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreAbstractLoggerInterface.h>
 #include <qore/QoreSSLCertificate.h>
 #include <qore/QoreSSLPrivateKey.h>
@@ -402,16 +403,24 @@ std::string QuicSession::getCipherVersion() const {
 
 #ifdef DEBUG
 //! Protects the state of qore_quic_test_hold_client_settings() and qore_quic_test_wait_settings_waiters()
-static std::mutex quic_test_settings_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_settings_m_storage;
+static std::mutex& quic_test_settings_m = quic_test_settings_m_storage.value;
 // a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
 // a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF, "quic_test_settings");
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF,
+    "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
-static std::condition_variable quic_test_settings_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> quic_test_settings_cond_storage;
+static std::condition_variable& quic_test_settings_cond = quic_test_settings_cond_storage.value;
 //! True while the server's SETTINGS are held back from client sessions
 static bool quic_test_hold_settings = false;
 //! The client sessions whose SETTINGS are held; a session removes itself in its destructor
-static std::map<QuicSession*, std::weak_ptr<QuicSession>> quic_test_held_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<QuicSession*, std::weak_ptr<QuicSession>>> quic_test_held_sessions_storage;
+static std::map<QuicSession*, std::weak_ptr<QuicSession>>& quic_test_held_sessions
+    = quic_test_held_sessions_storage.value;
 //! The number of threads waiting in QuicSession::waitForRemoteSettings()
 static int64_t quic_test_settings_waiters = 0;
 
@@ -503,7 +512,9 @@ bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms) {
 static std::atomic<int64_t> quic_test_clock_offset_ns{0};
 
 //! The QUIC packets processed by client and server connections; see qore_quic_test_packets_received()
-static std::mutex quic_test_rx_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_rx_m_storage;
+static std::mutex& quic_test_rx_m = quic_test_rx_m_storage.value;
 static int64_t quic_test_rx_client = 0;
 static int64_t quic_test_rx_server = 0;
 
@@ -522,12 +533,26 @@ static std::string quic_test_describe_undelivered();
 //! Set by the first advance of the QUIC test clock: datagrams are counted from then on (see quic_test_undelivered())
 static std::atomic<bool> quic_test_clock_used{false};
 
+//! The sends of datagrams that the QUIC connections of the process made since the first advance of the QUIC test
+//! clock, never taken back: a pass of qore_quic_test_advance_clock() is quiet only if no datagram was sent in it
+static std::atomic<int64_t> quic_test_send_count{0};
+
+//! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
+//! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+/** It has no fork handler: a process must not fork while an advance runs, or the child finds it locked (and the I/O
+    threads of the parent parked), and its own advances wait forever
+*/
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_advance_m_storage;
+static std::mutex& quic_test_advance_m = quic_test_advance_m_storage.value;
+
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
     if (ms < 0) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the QUIC test clock only goes forward; got %lld ms",
             (long long)ms);
         return -1;
     }
+    std::lock_guard<std::mutex> advance_guard(quic_test_advance_m);
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return -1;
@@ -572,22 +597,40 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             "their commands within 30 seconds; the QUIC test clock was not advanced");
         return -1;
     };
+    // the state of the connections is compared from one pass to the next while the I/O threads are parked (see
+    // AsyncIoControllerPriv::dbgParkIoThreads()), and the clock is advanced while they are parked: a step of an
+    // operation (for a wake, an event or a timer) that ran after the check and before the advance could otherwise
+    // send a packet that its peer processes on the new clock (a pass waited for the commands of the I/O threads, which
+    // they take before they run the steps that they start, so the steps of the operations that a pass woke ran while
+    // the pass checked) (qore#8472)
+    struct QuietState {
+        int64_t client = -1, server = -1, completed = -1, sent = -1;
+
+        bool operator==(const QuietState& other) const {
+            return client == other.client && server == other.server && completed == other.completed
+                && sent == other.sent;
+        }
+    };
+    QuietState prev;
     bool quiet = false;
+    // false for a pass after one whose workers were busy when the I/O threads were parked: it waits for them without
+    // waking the operations again, which would give the workers new steps
+    bool wake = true;
     for (int pass = 0; pass < 100 && !quiet; ++pass) {
-        int64_t client_before, server_before;
-        qore_quic_test_packets_received(client_before, server_before);
-        int64_t completed_before;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_before)) {
+        int64_t completed;
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
         }
-        ctrl->dbgWakeAllSockets();
+        if (wake) {
+            ctrl->dbgWakeAllSockets();
+        }
+        wake = true;
         if (wait_io()) {
             return -1;
         }
-        int64_t completed_after;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_after)) {
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
@@ -595,31 +638,85 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
         if (wait_io()) {
             return -1;
         }
-        int64_t client_after, server_after;
-        qore_quic_test_packets_received(client_after, server_after);
+#ifdef DEBUG
+        // a test holds the advance here, with the worker threads idle and before the I/O threads are parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockBeforePark);
+#endif
+        // the steps that the I/O threads started (for the wakes above, for an event or a timer) have run when they
+        // are parked
+        if (!ctrl->dbgParkIoThreads(30000)) {
+            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the I/O threads of the async I/O controller did not stop "
+                "between two steps within 30 seconds; the QUIC test clock was not advanced");
+            return -1;
+        }
+        // the I/O threads are unparked whatever happens below, once
+        struct Unpark {
+            AsyncIoControllerPriv* ctrl;
+            bool parked = true;
+
+            void unpark() {
+                if (parked) {
+                    parked = false;
+                    ctrl->dbgUnparkIoThreads();
+                }
+            }
+
+            ~Unpark() {
+                unpark();
+            }
+        } unpark{*ctrl};
+#ifdef DEBUG
+        // a test holds the advance here, with the I/O threads parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockParked);
+#endif
+        // a step of an operation implemented in Qore or a callback that the I/O threads gave a worker thread (in
+        // Phase 2 of their iteration, which waitForProcessing() does not wait for) is not waited for here: one that
+        // waits for the I/O threads (a synchronous QUIC call of a socket, AsyncIoController::waitForProcessing())
+        // would wait until they are unparked; the threads are unparked, and the next pass waits for the workers
+        // before it parks the threads again, without waking the operations
+        if (!ctrl->dbgWaitWorkersIdle(0, completed)) {
+            unpark.unpark();
+            wake = false;
+            continue;
+        }
+        QuietState now;
+        qore_quic_test_packets_received(now.client, now.server);
+        now.completed = completed;
+        now.sent = quic_test_send_count.load(std::memory_order_acquire);
         std::vector<int> undelivered;
         bool in_flight = quic_test_undelivered(undelivered);
-        quiet = client_after == client_before && server_after == server_before && completed_after == completed_before
-            && !in_flight && !quic_test_pending_input();
+        // quiet: the worker threads are idle; since the threads were last parked, every operation ran again, and no
+        // connection processed or sent a packet, and no operation completed; and no datagram is on its way or waits
+        // in a socket
+        quiet = now == prev && !in_flight && !quic_test_pending_input();
+        prev = now;
+        if (quiet) {
+            int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
+                + ms * 1000000LL;
+            unpark.unpark();
+            // the operations of the connections handle the timers that are due on the new clock now
+            ctrl->dbgWakeAllSockets();
+            return total / 1000000LL;
+        }
         // waits until the datagrams that are still on their way have been read by the connections they were sent to;
         // the I/O threads read a datagram when it is in its socket, so the next pass sees what it caused
-        if (!quiet && in_flight && !quic_test_wait_delivered(30000)) {
-            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not read "
-                "within 30 seconds (%s); the QUIC test clock was not advanced",
-                quic_test_describe_undelivered().c_str());
-            return -1;
+        unpark.unpark();
+        if (in_flight) {
+            if (!quic_test_wait_delivered(30000)) {
+                xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
+                    "read within 30 seconds (%s); the QUIC test clock was not advanced",
+                    quic_test_describe_undelivered().c_str());
+                return -1;
+            }
         }
     }
-    if (!quiet) {
-        xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
-            "QUIC test clock was not advanced");
-        return -1;
-    }
-    int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
-        + ms * 1000000LL;
-    // the operations of the connections handle the timers that are due on the new clock now
-    ctrl->dbgWakeAllSockets();
-    return total / 1000000LL;
+    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets, or the worker threads of "
+        "the asynchronous I/O controller were still busy, after 100 passes; the QUIC test clock was not advanced");
+    return -1;
+}
+
+int64_t qore_quic_test_clock_advance_ms() {
+    return quic_test_clock_offset_ns.load(std::memory_order_acquire) / 1000000LL;
 }
 
 void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
@@ -629,8 +726,12 @@ void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
 }
 
 //! The UDP sockets that QUIC connections of the process have received packets on; see qore_quic_test_note_receive_fd()
-static std::mutex quic_test_fds_m;
-static std::set<int> quic_test_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_fds_m_storage;
+static std::mutex& quic_test_fds_m = quic_test_fds_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::set<int>> quic_test_fds_storage;
+static std::set<int>& quic_test_fds = quic_test_fds_storage.value;
 
 void qore_quic_test_note_receive_fd(int fd) {
     std::lock_guard<std::mutex> g(quic_test_fds_m);
@@ -644,18 +745,26 @@ struct QuicTestAddrCounts {
 };
 
 //! The datagrams sent to and received at addresses, by address (see quic_test_addr_key()); under quic_test_fds_m
-static std::map<std::string, QuicTestAddrCounts> quic_test_addr_counts;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, QuicTestAddrCounts>> quic_test_addr_counts_storage;
+static std::map<std::string, QuicTestAddrCounts>& quic_test_addr_counts = quic_test_addr_counts_storage.value;
 
 //! Signaled when datagrams have been received; see quic_test_wait_delivered()
-static std::condition_variable quic_test_received_cv;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> quic_test_received_cv_storage;
+static std::condition_variable& quic_test_received_cv = quic_test_received_cv_storage.value;
 
 //! The datagrams sent to each address, by "address:port", never forgotten; under quic_test_fds_m
 /** See qore_quic_test_datagram_totals(): a test whose peer runs in another process exchanges these totals with it
 */
-static std::map<std::string, int64_t> quic_test_sent_to_total;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, int64_t>> quic_test_sent_to_total_storage;
+static std::map<std::string, int64_t>& quic_test_sent_to_total = quic_test_sent_to_total_storage.value;
 
 //! The datagrams received from each address, by "address:port", never forgotten; under quic_test_fds_m
-static std::map<std::string, int64_t> quic_test_received_from_total;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, int64_t>> quic_test_received_from_total_storage;
+static std::map<std::string, int64_t>& quic_test_received_from_total = quic_test_received_from_total_storage.value;
 
 //! Returns "address:port" for an address, with an IPv4-mapped IPv6 address as IPv4; an empty string for another family
 static std::string quic_test_addr_str(const struct sockaddr* addr) {
@@ -735,6 +844,7 @@ bool qore_quic_test_note_sent(int fd, const struct sockaddr* addr, socklen_t add
     if (!quic_test_clock_used.load(std::memory_order_acquire)) {
         return false;
     }
+    quic_test_send_count.fetch_add(count, std::memory_order_acq_rel);
     return quic_test_add_sent(fd, addr, count);
 }
 
@@ -751,9 +861,13 @@ void qore_quic_test_take_back_sent(int fd, const struct sockaddr* addr, socklen_
 
 //! Set while a test hook makes sends fail; see qore_quic_test_set_send_hook()
 static std::atomic<bool> quic_test_send_hook_set{false};
-static std::mutex quic_test_send_hook_m;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_send_hook_m_storage;
+static std::mutex& quic_test_send_hook_m = quic_test_send_hook_m_storage.value;
 //! The test hook; shared, as a send can call it while it is replaced
-static std::shared_ptr<const std::function<int(int)>> quic_test_send_hook;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::shared_ptr<const std::function<int(int)>>> quic_test_send_hook_storage;
+static std::shared_ptr<const std::function<int(int)>>& quic_test_send_hook = quic_test_send_hook_storage.value;
 
 int qore_quic_test_send_error(int fd) {
     if (!quic_test_send_hook_set.load(std::memory_order_acquire)) {
@@ -1107,6 +1221,10 @@ QuicSession::~QuicSession() {
     // Lifetime requirement: the dispatcher (owned by qore_socket_private) must outlive
     // all sessions; qore_socket_private destroys sessions (via shared_ptr) before itself.
     unregisterFromDispatcher();
+
+    // Release any remaining half-read body InputStreams so they are not left assigned to
+    // the I/O thread after the session is destroyed (qore#8547).
+    cleanupStreamInputStreams();
 
     if (h3_conn_) {
         nghttp3_conn_del(h3_conn_);
@@ -3363,10 +3481,14 @@ void QuicSession::closeIdleLocked() {
 
 #ifdef DEBUG
 //! the last value of QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT that closed a session, under its lock
-static std::mutex quic_test_idle_close_lock;
-static std::string quic_test_idle_close_last_token;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> quic_test_idle_close_lock_storage;
+static std::mutex& quic_test_idle_close_lock = quic_test_idle_close_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> quic_test_idle_close_last_token_storage;
+static std::string& quic_test_idle_close_last_token = quic_test_idle_close_last_token_storage.value;
 // a leaf lock: its holder only compares and copies the string; a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
     "quic_test_idle_close_at_submit");
 
 //! Test hook: idle-closes the session of the next client request submitted after QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT
@@ -3392,7 +3514,9 @@ static bool quic_test_idle_close_at_submit() {
 
 //! the last value of QORE_QUIC_TEST_UNRESPONSIVE_CLOSE_AT_SUBMIT that closed a session (guarded by
 //! quic_test_idle_close_lock)
-static std::string quic_test_unresponsive_close_last_token;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> quic_test_unresponsive_close_last_token_storage;
+static std::string& quic_test_unresponsive_close_last_token = quic_test_unresponsive_close_last_token_storage.value;
 
 //! Test hook: closes the session of the next client request submitted after
 //! QORE_QUIC_TEST_UNRESPONSIVE_CLOSE_AT_SUBMIT got a new value as unresponsive, as if the peer response timeout of an
@@ -5596,6 +5720,24 @@ uint64_t QuicSession::getBytesInFlight() const {
 }
 
 #ifdef DEBUG
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {
@@ -8033,8 +8175,12 @@ int QuicSession::h3ResetStreamCallback(nghttp3_conn* /* conn */, int64_t stream_
 #ifdef DEBUG
 namespace {
 //! the sessions whose staged data dbg_quic_hold_stream_data() held back since the last release
-std::mutex dbg_quic_held_sessions_m;
-std::vector<std::weak_ptr<QuicSession>> dbg_quic_held_sessions;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_held_sessions_m_storage;
+std::mutex& dbg_quic_held_sessions_m = dbg_quic_held_sessions_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<std::weak_ptr<QuicSession>>> dbg_quic_held_sessions_storage;
+std::vector<std::weak_ptr<QuicSession>>& dbg_quic_held_sessions = dbg_quic_held_sessions_storage.value;
 
 //! called from nghttp3's C callback: no exception may leave it
 void dbg_quic_note_held_session(QuicSession* session) {
@@ -8722,9 +8868,12 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
     bool erased = false;
     for (auto it = stream_input_streams_.begin(); it != stream_input_streams_.end(); ) {
         if (it->second.eof) {
-            if (!it->second.need_reassign) {
+            if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
-                it->second.input_stream->unassignThread(&tmp);
+                it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
+                tmp.clear();
+                it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
             erased = true;
@@ -8748,12 +8897,12 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
     }
 
     // Thread reassignment (first call only)
-    if (info.need_reassign) {
+    if (info.claim_tid < 0) {
         info.input_stream->reassignThread(xsink);
         if (*xsink) {
             return;
         }
-        info.need_reassign = false;
+        info.claim_tid = q_gettid();
     }
 
     // Read one chunk
@@ -8808,17 +8957,24 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
     }
 }
 
-void QuicSession::cleanupStreamInputStreams(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+void QuicSession::cleanupStreamInputStreams() {
+    // Called only from ~QuicSession() when shared_ptr refcount has reached 0; no I/O thread
+    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
+    // that safely releases each stream's thread assignment from any thread (qore#8547).
     for (auto& [stream_id, info] : stream_input_streams_) {
-        if (!info.need_reassign) {
-            info.input_stream->unassignThread(xsink);
+        if (info.claim_tid >= 0) {
+            ExceptionSink tmp;
+            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
+            info.claim_tid = -1;
+            if (tmp) {
+                tmp.clear();
+            }
         }
     }
     stream_input_streams_.clear();
     bound_bodies_.clear();
     has_active_input_streams_.store(false, std::memory_order_release);
-    updateKeepAliveAfterStreamStateChangeLocked();
 }
 
 bool QuicSession::needsTimedInputStreamPass() const {
