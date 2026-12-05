@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the request targets that an HTTP server logs over HTTP/1.1 and HTTP/2 have their query values masked as
+    the server's masking mode and added names select (qore#8627).  Every request is made through a real server, and
+    the log is read only after the server stops, so all its messages have been written
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerQueryLogMaskingTest
+
+#! Keeps every message logged
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params.toString();
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! Returns the masked path of the request context, which handlers see
+class MaskedPathHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": cx.masked_path,
+        };
+    }
+}
+
+#! The code of a tenant, which a sandbox governs
+const TenantSource = "%modern
+%requires HttpServer
+
+string sub set_server_mask(object server) {
+    try {
+        server.setRequestQueryLogMasking(HttpQueryLogMasking::Full);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub set_controller_mask(object ctrl) {
+    try {
+        ctrl.setRequestQueryLogMasking(<HttpQueryLogMaskInfo>{\"mode\": HttpQueryLogMasking::Full});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub make_server() {
+    return new HttpServer(<HttpServerOptionInfo>{});
+}
+";
+
+#! A request target with sensitive values (SECRET-...) and values that are not sensitive by default (PUBLIC-...)
+const Query = "code=SECRET-code&state=SECRET-state&X-Amz-Signature=SECRET-sig&my_access_token_v2=SECRET-pat"
+    "&tenant_ref=PUBLIC-tenant&page=PUBLIC-page";
+
+#! The query as the default mode logs it
+const NameMaskedQuery = "code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+    "&tenant_ref=PUBLIC-tenant&page=PUBLIC-page";
+
+#! The query with tenant_ref added to the names
+const AddedNameQuery = "code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+    "&tenant_ref=<masked>&page=PUBLIC-page";
+
+#! The query as the mask-all mode logs it
+const MaskAllQuery = "code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+    "&tenant_ref=<masked>&page=<masked>";
+
+public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
+    constructor() : Test("HttpServerQueryLogMaskingTest", "1.0") {
+        addTestCase("default mode", \defaultModeTest());
+        addTestCase("added names", \addedNamesTest());
+        addTestCase("mask-all mode", \maskAllTest());
+        addTestCase("full mode", \fullTest());
+        addTestCase("mode changed while running", \changeModeTest());
+        addTestCase("sandboxed code", \sandboxTest());
+
+        # Return for compatibility with test harness that checks the process's return value
+        set_return_value(main());
+    }
+
+    defaultModeTest() {
+        foreach string protocol in ("h1", "h2") {
+            hash<auto> rv = run(protocol, <HttpServerOptionInfo>{});
+            checkMask(protocol, rv.mask, HttpQueryLogMasking::NameMasked, ());
+            check(protocol, rv, NameMaskedQuery, ("SECRET-",));
+        }
+    }
+
+    addedNamesTest() {
+        foreach string protocol in ("h1", "h2") {
+            hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
+                "request_query_log_mask_names": ("Tenant-Ref",),
+            });
+            checkMask(protocol, rv.mask, HttpQueryLogMasking::NameMasked, ("Tenant-Ref",));
+            check(protocol, rv, AddedNameQuery, ("SECRET-", "PUBLIC-tenant"));
+        }
+    }
+
+    maskAllTest() {
+        foreach string protocol in ("h1", "h2") {
+            hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
+                "request_query_log_masking": HttpQueryLogMasking::MaskAll,
+            });
+            check(protocol, rv, MaskAllQuery, ("SECRET-", "PUBLIC-"));
+        }
+    }
+
+    fullTest() {
+        foreach string protocol in ("h1", "h2") {
+            hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
+                "request_query_log_masking": HttpQueryLogMasking::Full,
+            });
+            check(protocol, rv, Query, ());
+        }
+    }
+
+    changeModeTest() {
+        foreach string protocol in ("h1", "h2") {
+            hash<auto> rv = run(protocol, <HttpServerOptionInfo>{}, sub (HttpServer server) {
+                server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
+            });
+            checkMask(protocol, rv.mask, HttpQueryLogMasking::MaskAll, ());
+            check(protocol, rv, MaskAllQuery, ("SECRET-", "PUBLIC-"));
+
+            rv = run(protocol, <HttpServerOptionInfo>{
+                "request_query_log_masking": HttpQueryLogMasking::MaskAll,
+            }, sub (HttpServer server) {
+                server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
+            });
+            checkMask(protocol, rv.mask, HttpQueryLogMasking::NameMasked, ("tenant_ref",));
+            check(protocol, rv, AddedNameQuery, ("SECRET-", "PUBLIC-tenant"));
+        }
+    }
+
+    #! sandboxed code changes the masking only of a server that its sandbox created
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_server_mask", server));
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_controller_mask", server.getHttpAsyncIo()));
+        checkMask("host", server.getRequestQueryLogMasking(), HttpQueryLogMasking::NameMasked, ());
+
+        # the tenant's own server
+        object tenant_server = p.callFunction("make_server");
+        on_exit tenant_server.stop();
+        assertEq("ok", p.callFunction("set_server_mask", tenant_server));
+        checkMask("tenant", tenant_server.getRequestQueryLogMasking(), HttpQueryLogMasking::Full, ());
+        # trusted code changes the masking of any server
+        tenant_server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
+        checkMask("trusted", tenant_server.getRequestQueryLogMasking(), HttpQueryLogMasking::MaskAll, ());
+    }
+
+    #! checks the masking settings that the server returns
+    private checkMask(string protocol, hash<HttpQueryLogMaskInfo> mask, HttpQueryLogMasking mode,
+            list<string> names) {
+        # the modes are compared by value: "===" of the same enum member from different Programs is False
+        # (qore#8633)
+        assertTrue(mode == mask.mode, sprintf("%s: mode %y", protocol, mask.mode));
+        assertEq(names, mask.names, protocol);
+    }
+
+    #! checks the log of a request to a handler and a request without one
+    private check(string protocol, hash<auto> rv, string query, list<string> absent) {
+        string log = rv.log;
+        string label = sprintf("%s: %y", protocol, rv.mask);
+        string http_ver = protocol == "h1" ? "HTTP/1.1" : "HTTP/2";
+        # the request line at INFO
+        assertNeq(-1, log.find(sprintf("GET /q?%s %s", query, http_ver)), label + ": request line");
+        if (protocol == "h2") {
+            # the diagnostics of the HTTP/2 connection at DEBUG
+            assertNeq(-1, log.find(sprintf("stream=1 GET /q?%s", query)), label + ": HTTP/2 diagnostics");
+        }
+        # the masked path that the handler sees
+        assertEq("/q?" + query, rv.body, label + ": masked_path");
+        # the log of a request without a handler, with the path of its header hash
+        assertNeq(-1, log.find(sprintf("no handler for url=\"/none?%s\"", query)), label + ": no handler");
+        assertNeq(-1, log.find(sprintf("path: \"none?%s\"", query)), label + ": header path");
+        foreach string value in (absent) {
+            assertEq(-1, log.find(value), sprintf("%s: %y is not in the log", label, value));
+        }
+        if (!absent) {
+            # nothing is masked
+            assertEq(-1, log.find("<masked>"), label + ": nothing is masked");
+        }
+    }
+
+    #! returns the log of a request to a handler and of a request without one, and what the handler returned
+    private hash<auto> run(string protocol, hash<HttpServerOptionInfo> opts, *code before) {
+        CapturingAppender appender();
+        Logger logger("capture", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        opts.logger = logger;
+
+        HttpServer server(opts);
+        on_exit server.stop();
+        server.setHandler("q", "/q", NOTHING, new MaskedPathHandler(), NOTHING, False);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        if (before) {
+            before(server);
+        }
+
+        hash<auto> rv;
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": protocol,
+                "accept_all_certs": True,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", port);
+
+            hash<auto> resp = mgr.request(url, "GET", "/q?" + Query);
+            assertEq(200, resp.status_code);
+            assertEq(protocol, resp.protocol);
+            rv.body = resp.body;
+
+            # a request without a handler is answered with 501 Not Implemented
+            assertEq(501, mgr.request(url, "GET", "/none?" + Query).status_code);
+        }
+        rv.mask = server.getRequestQueryLogMasking();
+        server.stop();
+        rv.log = foldl $1 + "\n" + $2, appender.getMessages();
+        return rv;
+    }
+}

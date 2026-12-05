@@ -184,6 +184,11 @@ public class HttpAsyncSocketIoController {
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
+
+        #! The masking of the query values of the request targets that the diagnostics log
+        /** Replaced as a whole, so that a reader gets a consistent copy (see setRequestQueryLogMasking())
+        */
+        hash<HttpQueryLogMaskInfo> query_log_mask = <HttpQueryLogMaskInfo>{};
     }
 
     private {
@@ -468,6 +473,9 @@ public class HttpAsyncSocketIoController {
           of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
           waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
           zero
+        - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMaskInfo "HttpQueryLogMaskInfo" hash: how the
+          query values of the request targets that the diagnostics log are masked (default: the values of parameters
+          with a sensitive name; see @ref httpserverutil_query_log_masking)
 
         @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero
     */
@@ -490,7 +498,25 @@ public class HttpAsyncSocketIoController {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("io_operation_timeout (%y) must be greater than zero",
                 io_operation_timeout);
         }
+        if (opts.request_query_log_mask) {
+            query_log_mask = cast<hash<HttpQueryLogMaskInfo>>(opts.request_query_log_mask);
+        }
         self.handler_pool = new Priv::HttpHandlerPool(opts);
+    }
+
+    #! Sets how the query values of the request targets that the diagnostics log are masked
+    /** @param mask the masking mode and the names added to the defaults (see @ref httpserverutil_query_log_masking)
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change
+        the masking of an object that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @since HttpServerAsyncIo 1.0
+    */
+    setRequestQueryLogMasking(hash<HttpQueryLogMaskInfo> mask) {
+        # the masking protects the credentials of the requests of the controller's owner
+        SandboxManager::checkObjectOwnedByCaller(self, "change the masking of the logged request targets of");
+        query_log_mask = mask;
     }
 
     #! Updates the logger used for HTTP-level async I/O diagnostics
@@ -9898,8 +9924,11 @@ public class HttpAsyncSocketIoController {
 
     #! Returns a safe request target only when protocol diagnostics are enabled
     private string getLogRequestPath(string path) {
-        return logger && logger.isEnabledFor(LoggerLevel::DEBUG)
-            ? mask_sensitive_url_query_values(path) : "";
+        if (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG)) {
+            return "";
+        }
+        hash<HttpQueryLogMaskInfo> mask = query_log_mask;
+        return mask_sensitive_url_query_values(path, mask.mode, mask.names);
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode

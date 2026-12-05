@@ -202,6 +202,7 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("listener header and body logging", \testListenerLogging());
         addTestCase("no handler for a request with credentials", \testNoHandler());
         addTestCase("URL-bearing headers", \testUrlHeaders());
+        addTestCase("query values of request targets", \testRequestTargetQuery());
         addTestCase("rejected Authorization headers", \testRejectedAuthorization());
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
@@ -445,6 +446,28 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             "https://<masked>@public-content-location.invalid/c?session=<masked>",
             "url=https://public-refresh.invalid/cb?code=<masked>", "public-link.invalid/l?cursor=<masked>",
             "public-referer.invalid/cb?code=<masked>"));
+    }
+
+    #! the request line, the no-handler log and its logged headers mask the query values of sensitive names by
+    #! default, and keep the others (qore#8627)
+    testRequestTargetQuery() {
+        string log = run(sub (HTTPClient client) {
+            post(client, "/root?code=SECRET-REQ-code&state=SECRET-REQ-state&X-Amz-Signature=SECRET-REQ-sig"
+                "&my_access_token_v2=SECRET-REQ-pat&page=public-page");
+            hash<auto> info;
+            try {
+                client.send(NOTHING, "GET", "/none?session=SECRET-REQ-session&sig=SECRET-REQ-sig2&page=public-nh",
+                    NOTHING, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+        }, NOTHING, NOTHING, LoggerLevel::INFO);
+        checkNoSecrets(log);
+        assertRegex("POST /root\\?code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+            "&page=public-page HTTP/1.1", log);
+        assertRegex("no handler for url=\"/none\\?session=<masked>&sig=<masked>&page=public-nh\"", log);
+        # the path of the logged header hash
+        assertRegex("path: \"none\\?session=<masked>&sig=<masked>&page=public-nh\"", log);
     }
 
     testRejectedAuthorization() {
