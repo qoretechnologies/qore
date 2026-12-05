@@ -171,6 +171,12 @@
 #ifdef __linux__
 #include <dirent.h>
 #endif
+#ifndef _Q_WINDOWS
+#include <spawn.h>
+#ifdef DARWIN
+#include <crt_externs.h>
+#endif
+#endif
 
 #include <atomic>
 #include <csignal>
@@ -29895,6 +29901,72 @@ private:
     QoreDbgStandardRefillPlan* old;
 };
 
+#ifndef _Q_WINDOWS
+//! returns the environment of the process for posix_spawn()
+static char** dbg_environ() {
+#ifdef DARWIN
+    return *_NSGetEnviron();
+#else
+    return environ;
+#endif
+}
+
+//! the directory of the listings of dbg_event_notifier_inherit_check(); set only while it runs
+static std::string dbg_notifier_inherit_dir;
+
+//! Starts a shell that lists its descriptors in \a path with posix_spawn(), which gives it every descriptor of the
+//! process that is not close-on-exec, and waits for it; returns 0 or an errno value
+static int dbg_spawn_list_fds(const std::string& path) {
+    std::string cmd = "ls /dev/fd > '" + path + "'";
+    const char* argv[] = {"sh", "-c", cmd.c_str(), nullptr};
+    pid_t pid;
+    int rc;
+    {
+        // the child gets a copy of the environment: it must not change while it is copied
+        QoreEnvironmentReadLock env_lock;
+        rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, const_cast<char* const*>(argv), dbg_environ());
+    }
+    if (rc) {
+        return rc;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return errno;
+        }
+    }
+    return 0;
+}
+
+//! the hook of the creation of the descriptor of an event notifier: a program is started while it is not set up
+static void dbg_notifier_inherit_hook(int fd) {
+    dbg_spawn_list_fds(dbg_notifier_inherit_dir + "/during");
+}
+
+//! Starts a program while an event notifier's descriptor has been created and is not set up yet (qore#8568)
+/** The program lists its descriptors in the file \c during in \a dir; the same program is started before the notifier
+    is created and lists them in \c before.  The notifier is destroyed before the function returns.  A descriptor
+    that the notifier creates is inherited by the program if it is not close-on-exec when it is created (a pipe on
+    macOS made close-on-exec only after it was created), and then shows in \c during but not in \c before.
+*/
+static QoreValue f_dbg_event_notifier_inherit_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringDataHelper dir(get_param_value(params, 0));
+    std::string d(dir ? dir.c_str() : "");
+    if (int err = dbg_spawn_list_fds(d + "/before")) {
+        return xsink->raiseErrnoException("DBG-NOTIFIER-INHERIT-ERROR", err, "cannot start the listing");
+    }
+    dbg_notifier_inherit_dir = d;
+    QoreEventNotifier::dbg_create_hook.store(dbg_notifier_inherit_hook, std::memory_order_release);
+    {
+        ReferenceHolder<QoreEventNotifier> n(new QoreEventNotifier(xsink), xsink);
+    }
+    QoreEventNotifier::dbg_create_hook.store(nullptr, std::memory_order_release);
+    dbg_notifier_inherit_dir.clear();
+    return QoreValue();
+}
+#endif
+
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -50041,6 +50113,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_sandbox_deny_all_fail_set_manager", f_dbg_sandbox_deny_all_fail_set_manager,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_event_notifier_inherit_check", f_dbg_event_notifier_inherit_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "dir");
+#endif
     qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_standard_refill_set_manager", f_dbg_standard_refill_set_manager, QCF_NO_FLAGS,
