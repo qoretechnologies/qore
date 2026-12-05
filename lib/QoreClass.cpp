@@ -8591,7 +8591,8 @@ public:
 #ifdef DEBUG
 //! a test hook called by AncestryRegistry::complete() after the list of ancestors of a subclass is published, with
 //! the lock of the registry held, and by QoreClass::rescanParents() after the parent classes are rescanned (with the
-//! lock held if the class is registered) (qore#7614); see qore_dbg_set_ancestry_publish_hook()
+//! lock held if any class is registered with a parent class whose ancestry is not final) (qore#7614); see
+//! qore_dbg_set_ancestry_publish_hook()
 std::atomic<void (*)(const QoreClass*)> ancestry_publish_hook{nullptr};
 #endif
 }
@@ -8600,7 +8601,13 @@ std::atomic<void (*)(const QoreClass*)> ancestry_publish_hook{nullptr};
 //! sets the test hook called after the list of ancestors of a subclass is published by the completion of the ancestry
 //! of a parent class (qore#7614); debug builds only, looked up by test modules with dlsym()
 /** The hook can be called with the lock of the registry of ancestries held: it must not add base classes, close
-    classes nor destroy classes, but it can wait for other threads that read lists of ancestors
+    classes nor destroy classes, but it can wait for other threads that read lists of ancestors, as long as they do
+    nothing that takes this lock: publishing a class (when the publication reaches a class whose ancestry is not
+    final, qore_class_private::markAncestorsShared()), adding a base class to a class (linkBaseClass()), closing,
+    rescanning or destroying a class, copying an imported class into another Program
+    (qore_class_private::relinkCopiedAncestry()), or any other function of the registry; a hook that waits for such a
+    thread deadlocks.  qore_dbg_ancestry_registry_locked() only tries the lock and never waits for it, so the hook can
+    call it
 */
 extern "C" DLLEXPORT void qore_dbg_set_ancestry_publish_hook(void (*hook)(const QoreClass*)) {
     ancestry_publish_hook.store(hook, std::memory_order_release);
@@ -8803,6 +8810,9 @@ struct AncestryRegistry {
                     }
                     l.cls->spans_programs_cache.store(0, std::memory_order_relaxed);
 #ifdef DEBUG
+                    // called with the lock of the registry of ancestries held: a hook that waits for another
+                    // thread deadlocks if that thread takes this lock, for example if it publishes, links, closes or
+                    // destroys a class (see qore_dbg_set_ancestry_publish_hook() for the full list)
                     if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
                         hook(l.cls->cls);
                     }
@@ -17047,6 +17057,9 @@ void QoreClass::rescanParents() {
         SharedSmlAppendHelper shared_append;
         priv->scl->rescanParents(this);
 #ifdef DEBUG
+        // called with the lock of the registry of ancestries held if any class is registered with a parent class
+        // whose ancestry is not final (rescanNeedsAncestryLock()): a hook that waits for another thread deadlocks if
+        // that thread takes this lock (see qore_dbg_set_ancestry_publish_hook())
         if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
             hook(this);
         }
