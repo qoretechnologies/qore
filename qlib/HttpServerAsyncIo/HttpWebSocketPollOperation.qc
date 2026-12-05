@@ -119,6 +119,22 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             qore#7239)
         */
         list<int> pending_cleanup_work = ();
+
+        #! True once the completion context has been set (see @ref setCompletionContext())
+        /** Protected by @ref dispatch_mutex.  Before it is set, the frames that arrive in the upgrade window are
+            processed inline (see @ref setConnection() and @ref onPollComplete()); once it is set, frames run user code
+            only on handler-pool drainers, and when its controller, or the target that it was given, is gone, they are
+            dropped (qore#8484)
+        */
+        bool completion_context_set;
+
+        #! True if the completion context was given an async target; protected by @ref dispatch_mutex
+        bool completion_target_set;
+
+        #! True once the connection was failed because its completion context is gone (qore#8484)
+        /** Protected by @ref dispatch_mutex: the connection is failed once (see @ref onPollComplete())
+        */
+        bool lost_context_failed;
     }
 
     #! Creates the poll operation
@@ -157,6 +173,31 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # drainInlineLocked() also wakes the controller for any echoes
         # processServerFrame() pushed to send_queue.
         drainInlineLocked();
+    }
+
+    #! Sets the completion context, after which the frames run user code only on handler-pool drainers (qore#8484)
+    /** See @ref HttpConnectionPollOperationBase::setCompletionContext(); the frames that arrive before it is set (the
+        upgrade window) are processed inline, those that arrive once its controller, or the target that it was given,
+        is gone are dropped (see @ref onPollComplete() and @ref onComplete())
+    */
+    setCompletionContext(HttpAsyncSocketIoController controller, string uh, string state,
+            *HttpAsyncTarget target) {
+        HttpConnectionPollOperationBase::setCompletionContext(controller, uh, state, target);
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
+        AutoLock al(dispatch_mutex);
+        completion_context_set = True;
+        completion_target_set = exists target;
+    }
+
+    #! Returns @ref True if the completion context was set and its controller, or the target that it was given, is
+    #! gone; the caller holds @ref dispatch_mutex
+    /** A deleted object is no value for its class type (qore#7760).  The frames are then dropped, as the work of the
+        handler pool is once its controller is gone (qore#8088): their user code never runs on a callback dispatcher
+        worker or under @ref dispatch_mutex (qore#8484)
+    */
+    private bool completionContextLostLocked() {
+        return completion_context_set && (!completion_controller || (completion_target_set && !completion_target));
     }
 
     #! Sets the done counter for lifecycle signaling
@@ -332,6 +373,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         between op construction and @c registerH1WebSocketConnection), this
         method falls back to an inline drain that matches the legacy
         @ref setConnection() behavior.
+
+        Once the completion context is set, the frames run user code only on handler-pool drainers: when its
+        controller, or the target that it was given, is gone, the frames are dropped, as the work of the handler pool
+        is then (qore#8088), and the connection, whose messages are lost, is failed once with close code 1011, as by a
+        drainer whose task cannot run it (see @ref abortDrain(), qore#8484).
     */
     public onPollComplete() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -341,6 +387,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         *HttpAsyncSocketIoController c;
         *HttpAsyncTarget t;
         auto log_handler;
+        # the connection to fail when the completion context is gone, and the error of its close frame's queueing
+        auto conn;
+        *hash<ExceptionInfo> close_err;
         {
             AutoLock al(dispatch_mutex);
             if (completed || !wsc) {
@@ -356,16 +405,40 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 }
                 return;
             }
-            if (!completion_controller || !completion_target) {
+            if (completionContextLostLocked()) {
+                # the controller, or the target, is gone: the frames, which run user code, are dropped, and the
+                # connection, whose messages are lost, is failed once with close code 1011, as by a drainer whose task
+                # cannot run it (see abortDrain()); the failure is logged and the connection woken after the lock
+                # (qore#8484)
+                dropReceivedFramesLocked();
+                if (!lost_context_failed) {
+                    lost_context_failed = True;
+                    conn = wsc;
+                    log_handler = handler;
+                    try {
+                        sendClose(WSCC_InternalServerError, "the received messages could not be processed");
+                    } catch (hash<ExceptionInfo> ex) {
+                        close_err = ex;
+                    }
+                }
+            } else if (!completion_controller || !completion_target) {
                 # Pre-completionContext fallback: drain inline under the
                 # mutex.  Mirrors @ref setConnection()'s upgrade-window drain.
                 drainInlineLocked();
                 return;
+            } else {
+                c = completion_controller;
+                t = completion_target;
+                log_handler = handler;
+                dispatching = True;
             }
-            c = completion_controller;
-            t = completion_target;
-            log_handler = handler;
-            dispatching = True;
+        }
+        if (!c) {
+            # the completion context is gone (see above)
+            if (exists conn) {
+                failConnection(\conn, log_handler, close_err);
+            }
+            return;
         }
         try {
             submitDrainer(c, t, log_handler);
@@ -702,7 +775,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         This runs on an AsyncSocketIo callback dispatcher worker, so it never waits for user code: when a
         handler-pool drainer is running (for example a \c gotMessage() that takes a long time when the peer
         disconnects), the result is handed to the drainer, which finishes the operation when it is done; when
-        frames remain to be processed, a drainer is submitted to process them and finish the operation.
+        frames remain to be processed, a drainer is submitted to process them and finish the operation.  Once the
+        completion context was set, when its controller, or the target that it was given, is gone, the remaining
+        frames are dropped (qore#8484): the connection's end is signaled once, without running their user code.
     */
     nothing onComplete(hash<SocketPollResultInfo> result) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -710,6 +785,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         *HttpAsyncSocketIoController c;
         *HttpAsyncTarget t;
         auto log_handler;
+        # True if the remaining frames are dropped: the completion context is gone (qore#8484)
+        bool drop_frames;
         {
             AutoLock al(dispatch_mutex);
             completed = True;
@@ -723,7 +800,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 }
                 return;
             }
-            if (wsc && completion_controller && completion_target && hasReceivedFrames()) {
+            if (completionContextLostLocked()) {
+                # the controller, or the target, is gone: the remaining frames, which run user code, are dropped
+                # (qore#8484)
+                drop_frames = True;
+            } else if (wsc && completion_controller && completion_target && hasReceivedFrames()) {
                 # the remaining frames run user code: process them on a handler-pool thread
                 c = completion_controller;
                 t = completion_target;
@@ -745,7 +826,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 return;
             }
         }
-        finishCompletion(result);
+        finishCompletion(result, drop_frames);
     }
 
     #! Finishes the operation after the last frame has been dispatched
@@ -755,7 +836,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
 
         @param result the result passed to @ref onComplete()
         @param drop_frames True to drop the remaining frames instead of processing them (a drainer whose task cannot
-        run it, see @ref handlerPoolDrain())
+        run it, see @ref handlerPoolDrain(), or a completion context that is gone, see @ref onComplete())
     */
     private finishCompletion(hash<SocketPollResultInfo> result, bool drop_frames = False) {
         # pinned for the method: see @ref httpasyncio_lock_pin
