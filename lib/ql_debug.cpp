@@ -45,6 +45,8 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QC_Channel.h"
+#include "qore/intern/QoreChannel.h"
 #include "qore/intern/ql_file.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
@@ -47971,15 +47973,18 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h1-io-dispatch" and \c "h2-io-dispatch": the I/O thread of an HTTP/1.1 or HTTP/2
     client poll operation took the action of a request for a delivery that does not end its response (the response
     header or a part of its body, or for HTTP/1.1 the end of the response of a protocol switch, after which the
-    connection keeps the request) and released its lock, before it delivers it (qore#8552)
+    connection keeps the request) and released its lock, before it delivers it (qore#8552);
+    \c "channel-error-delivered": the action of a streamed request delivered the request's error to its Channel and
+    closed the Channel with it, before it does anything else (the thread that delivered the error, with the action's
+    lock, armed for the Channel; qore#8675)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
     \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
     of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points, and the client
-    poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points (the object is compared, not
-    referenced)
+    poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of the
+    \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -48066,6 +48071,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1IoDispatch);
     } else if (!strcmp(name->c_str(), "h2-io-dispatch")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2IoDispatch);
+    } else if (!strcmp(name->c_str(), "channel-error-delivered")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -48098,6 +48105,22 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     h.release = release.release();
     QoreValue target = get_param_value(params, 3);
     h.target = target.getType() == NT_OBJECT ? static_cast<const void*>(target.get<const QoreObject>()) : nullptr;
+    if (h.target && point == static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered)) {
+        // the action that reaches the point knows the Channel's private data, not its object; compared only
+        ReferenceHolder<QoreChannel> ch(static_cast<QoreChannel*>(const_cast<QoreObject*>(
+            target.get<const QoreObject>())->getReferencedPrivateData(CID_CHANNEL, xsink)), xsink);
+        if (!ch) {
+            h.reached->deref(xsink);
+            h.release->deref(xsink);
+            h = DbgHttpHold();
+            if (!*xsink) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be a "
+                    "Channel", name->c_str());
+            }
+            return QoreValue();
+        }
+        h.target = *ch;
+    }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
     }
