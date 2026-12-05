@@ -1309,6 +1309,16 @@ public:
     //! Debug-only: lets the I/O threads parked by dbgParkIoThreads() go on
     DLLLOCAL void dbgUnparkIoThreads();
 
+    //! Debug-only: waits until a call of dbgParkIoThreads() is parking the I/O threads or has parked them
+    /** A test reads with it that the QUIC test clock waits for the I/O threads (see qore_quic_test_advance_clock()):
+        while a step that the test holds runs on an I/O thread, the threads stay parking until the step ends
+
+        @param timeout_ms the maximum time to wait
+
+        @return true if the threads are parking or parked; false if no park started within \a timeout_ms
+    */
+    DLLLOCAL bool dbgWaitParkPending(int timeout_ms);
+
     //! Debug-only: sets or clears the shutdown mark of an owner, as flushCallbacksByOwner() does around its wait
     /** For tests of the work of an owner that is shutting down, which cannot otherwise hold the mark at a given point
     */
@@ -3236,7 +3246,8 @@ private:
 #ifdef DEBUG
     //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
     QoreThreadLock dbg_park_m;
-    //! Debug-only: signaled when an I/O thread parks or leaves its parking, and when the threads are unparked
+    //! Debug-only: signaled when a park starts, when an I/O thread parks or leaves its parking, and when the threads
+    //! are unparked
     QoreCondition dbg_park_cond;
     //! Debug-only: true while the I/O threads are to park; set under dbg_park_m, read without it by the threads
     std::atomic<bool> dbg_park{false};

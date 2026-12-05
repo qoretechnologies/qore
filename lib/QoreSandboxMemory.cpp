@@ -32,6 +32,7 @@
 // Sandbox memory accounting: see "Phase 4: memory" in design/sandbox-resource-limits.md
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreThreadList.h"
@@ -225,7 +226,7 @@ struct QoreSandboxBinaryCharge {
 std::mutex sb_binary_lock;
 std::unordered_map<const void*, QoreSandboxBinaryCharge> sb_binary_map;
 // a leaf lock: no other lock is taken while it is held (charging is done after it is released)
-QoreForkStdMutex sb_binary_fork_handler{sb_binary_lock, QFLR_LEAF, "sandbox_binary_charges"};
+QoreNeverDestroyed<QoreForkStdMutex> sb_binary_fork_handler{sb_binary_lock, QFLR_LEAF, "sandbox_binary_charges"};
 }
 
 std::atomic<int64_t> qore_sb_binary_count{0};

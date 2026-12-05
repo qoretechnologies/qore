@@ -7519,7 +7519,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     QoreValue value = fromBits(value_bits);
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
     // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
-    // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
+    // it has one (qore#5694); it is pushed with pushHeld() to preserve complex types (e.g., hash<string, bool>)
     // a value that owns nothing (an int, for example) needs no reference; an enum value holds a reference to its
     // declaration without a node, and needsRef() is true for it as for a node (qore#7917)
     const QoreListNode* old_argv = thread_push_single_implicit_arg(value.needsRef() ? value.refSelf() : value, false,
@@ -8389,7 +8389,11 @@ extern "C" DLLEXPORT void qore_rt_list_append(uint64_t list_bits, uint64_t value
 
 extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits) {
     QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
-    qore_list_private::get(*list)->pushIntern(fromBits(value_bits).refSelf());
+    qore_list_private* priv = qore_list_private::get(*list);
+    // the storage is grown before the value is referenced: a std::bad_alloc leaves no reference owned by nobody
+    // (qore#8468)
+    priv->reserveForPush();
+    priv->pushIntern(fromBits(value_bits).refSelf());
 }
 
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
@@ -12198,6 +12202,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
 
     // Build single-element list with pre-allocated capacity
     ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
+    // the storage is allocated before the argument is referenced: a std::bad_alloc leaves no reference owned by
+    // nobody (qore#8468)
+    qore_list_private::get(**arg_list)->reserve(1);
     QoreValue arg0 = fromBits(arg0_bits);
     if (arg0.needsRef()) {
         arg0.refSelf();

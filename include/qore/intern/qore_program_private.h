@@ -1396,7 +1396,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned OpaqueTargetShardBits = 6;
-    DLLLOCAL static OpaqueTargetShard opaque_shards[1u << OpaqueTargetShardBits];
+    DLLLOCAL static OpaqueTargetShard (&opaque_shards)[1u << OpaqueTargetShardBits];
 
     //! returns the stripe holding the entry of \a n
     DLLLOCAL static OpaqueTargetShard& getOpaqueTargetShard(const AbstractQoreNode* n) {
@@ -9394,11 +9394,11 @@ private:
     /** No reference is taken from this set: a Program without references stays in it until it is destroyed
     */
     typedef std::set<QoreProgram*> qore_program_set_t;
-    static qore_program_set_t qore_program_set;
+    static qore_program_set_t& qore_program_set;
     //! the registered Programs: those with references, by ID; see derefUnregister()
     typedef std::unordered_map<qore_program_id_t, QoreProgram*> programid_to_program_map_t;
-    static programid_to_program_map_t programid_to_program_map;
-    static QoreRWLock lck_programMap; // to protect program list manipulation
+    static programid_to_program_map_t& programid_to_program_map;
+    static QoreRWLock& lck_programMap; // to protect program list manipulation
 
 public:
     //! registers a debug program, so that it is made consistent in a child process created with fork()

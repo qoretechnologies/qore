@@ -336,7 +336,7 @@ public:
    DLLLOCAL int releaseSignals(const sig_vec_t& sig_vec, const char* name);
 };
 
-DLLLOCAL extern QoreSignalManager QSM;
+DLLLOCAL extern QoreSignalManager& QSM;
 
 #endif // _QORE_QORESIGNAL_H
 #endif // HAVE_SIGNAL_HANDLING

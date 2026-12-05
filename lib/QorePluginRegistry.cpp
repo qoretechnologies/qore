@@ -8,6 +8,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreBufferNode.h>
 #include <qore/QorePluginLLVM.h>
 #include <qore/QorePluginType.h>
@@ -105,7 +106,8 @@ std::atomic<bool> plugin_operations_published{false};
 
 // the registry can be used in a child process created with fork() (see QoreForkHandlers.h); its holders check for
 // cancellation (the thread list) and read the trace settings below (the environment)
-QoreForkStdMutex plugin_registry_fork_handler(plugin_registry_mutex, QFLR_PLUGIN_REGISTRY, "plugin_registry");
+QoreNeverDestroyed<QoreForkStdMutex> plugin_registry_fork_handler(plugin_registry_mutex, QFLR_PLUGIN_REGISTRY,
+    "plugin_registry");
 
 // read the first time they are needed, also under the registry lock, with no static initialization guard
 constinit QoreEnvFlag plugin_register_trace("QORE_PLUGIN_REGISTER_TRACE");

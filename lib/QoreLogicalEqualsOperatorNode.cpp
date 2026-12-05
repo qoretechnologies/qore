@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -86,8 +87,16 @@ QoreLogicalNotEqualsOperatorNode* QoreLogicalNotEqualsOperatorNode::create(Lexic
 }
 
 
-QoreString QoreLogicalEqualsOperatorNode::logical_equals_str("logical equals operator expression");
-QoreString QoreLogicalNotEqualsOperatorNode::logical_not_equals_str("logical not equals operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalEqualsOperatorNode_logical_equals_str_storage(
+    "logical equals operator expression");
+QoreString& QoreLogicalEqualsOperatorNode::logical_equals_str
+    = QoreLogicalEqualsOperatorNode_logical_equals_str_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalNotEqualsOperatorNode_logical_not_equals_str_storage(
+    "logical not equals operator expression");
+QoreString& QoreLogicalNotEqualsOperatorNode::logical_not_equals_str
+    = QoreLogicalNotEqualsOperatorNode_logical_not_equals_str_storage.value;
 
 static void set_binary_analysis_eq(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_string_private.h"
@@ -152,7 +153,9 @@ Base* qore_make_cast(LexicalSemanticPolicy policy, Args&&... args) {
 }
 }
 
-QoreString QoreParseCastOperatorNode::cast_str("cast operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreParseCastOperatorNode_cast_str_storage("cast operator expression");
+QoreString& QoreParseCastOperatorNode::cast_str = QoreParseCastOperatorNode_cast_str_storage.value;
 
 static bool qore_cast_parse_type_is_auto(const QoreParseTypeInfo* pti) {
     return pti && !pti->isWildcardTypeArg() && !pti->hasExplicitSubtypeList() && !strcmp(pti->cscope->ostr, "auto");

@@ -194,6 +194,21 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("token: <masked>...", http_mask_data("token: \"ab\"cd\""));
         # URL passwords
         assertEq("db: https://user:<masked>@host:80/x", http_mask_data("db: https://user:s3cr3t@host:80/x"));
+        # a password with ":", and each URL of a line (#8498)
+        assertEq("https://user:<masked>@h/", http_mask_data("https://user:a:b:c@h/"));
+        assertEq("a https://u:<masked>@h/x b http://v:<masked>@g/ c",
+            http_mask_data("a https://u:p1@h/x b http://v:p2@g/ c"));
+        # a password with "/", as parse_url() accepts, and a run that does not end at "@" before another URL
+        assertEq("https://u:<masked>@h/", http_mask_data("https://u:a/b@h/"));
+        assertEq("postgres://u:<masked>@db:5432/x", http_mask_data("postgres://u:p/ss@db:5432/x"));
+        assertEq("ftp://u:<masked>@h/", http_mask_data("ftp://u:p\\/q@h/"));
+        assertEq("https://u:a/ http://v:<masked>@g/", http_mask_data("https://u:a/ http://v:p@g/"));
+        assertEq("x://a:b://c:d e://f:<masked>@g", http_mask_data("x://a:b://c:d e://f:p@g"));
+        # a user part with a quote, also after a password run that ends at a quote (#8498)
+        assertEq("db: https://o'brien:<masked>@host/x", http_mask_data("db: https://o'brien:s3cr3t@host/x"));
+        assertEq("x://a:b'c://o'b:<masked>@g", http_mask_data("x://a:b'c://o'b:p@g"));
+        assertEq("\"https://o\"b:<masked>@h/\" 'ftp://u:<masked>@g/'",
+            http_mask_data("\"https://o\"b:p@h/\" 'ftp://u:q@g/'"));
         assertEq("https://host:80/x", http_mask_data("https://host:80/x"));
         # masking twice changes nothing and loses nothing
         string once = http_mask_data("{token: \"a\", name: \"b\"}");

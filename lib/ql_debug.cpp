@@ -29211,6 +29211,24 @@ static QoreValue f_dbg_quic_clock_advance_ms(const QoreListNode* params, Runtime
     return qore_quic_test_clock_advance_ms();
 }
 
+//! Debug-only: waits until an advance of the QUIC test clock parks the I/O threads of the asynchronous I/O controller
+//! or has parked them; returns false if none does within the timeout (qore#8472)
+/** A test that holds a step of an operation on an I/O thread reads with it that the advance waits for the step
+*/
+static QoreValue f_dbg_quic_wait_clock_parking(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int timeout_ms = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(static_cast<AsyncIoControllerPriv*>(
+        ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (*xsink || !ctrl) {
+        return QoreValue();
+    }
+    return ctrl->dbgWaitParkPending(timeout_ms);
+}
+
 //! Debug-only: server QUIC connections closed from now on send nothing to their peer (qore#6930)
 /** See qore_quic_test_silent_server_close()
 */
@@ -32239,9 +32257,16 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     The arming is stored on the shared mutation context, so arming a DatasourcePool covers whichever
     pooled connection the calling thread is allocated.
 
+    A statement that a mutation observer callback issues in the thread (re-entrantly, under the same declaration)
+    is not the declared operation: by default it never takes the arming, so the abort reaches the declared
+    operation's own statement at the armed boundary; with \a observer_statement only such a statement takes it, and
+    the operation's own statement does not (issue #8358).
+
     @param ds the Datasource or DatasourcePool to arm
     @param op_id the exact declared operation identity to abort on; an empty string disarms
     @param when the boundary; see @ref sql_mutation_debug_fault_codes
+    @param observer_statement True to abort a statement that a mutation observer callback issues under the
+    operation's declaration in the thread instead of the operation's own statement
  */
 static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -32255,6 +32280,7 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
     // helper must stay in scope for as long as "op_id" is used below
     QoreStringDataHelper op_id(get_param_value(params, 1));
     const int when = (int)get_param_value(params, 2).getAsBigInt();
+    const bool observer_statement = get_param_value(params, 3).getAsBool();
 
     QoreObject* o = const_cast<QoreObject*>(obj);
 
@@ -32267,7 +32293,8 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
         return QoreValue();
     }
     if (mds) {
-        qore_datasource_ops(mds).getOrCreateMutationContext()->dbgArmFault(op_id ? op_id.c_str() : nullptr, when);
+        qore_datasource_ops(mds).getOrCreateMutationContext()->dbgArmFault(op_id ? op_id.c_str() : nullptr, when,
+            observer_statement);
         return QoreValue();
     }
 
@@ -32278,7 +32305,7 @@ static QoreValue f_dbg_ds_arm_connection_abort(const QoreListNode* params, Runti
     }
     if (dsp) {
         // the pool owns the context under its own lock, so it does the arming itself
-        dsp->dbgArmConnectionAbort(op_id ? op_id.c_str() : nullptr, when);
+        dsp->dbgArmConnectionAbort(op_id ? op_id.c_str() : nullptr, when, observer_statement);
         return QoreValue();
     }
 
@@ -45824,7 +45851,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     client stream to drain, as the send loops of the HTTP/3 client connections do (qore#8432);
     \c "quic-streaming-response-full": a streamed HTTP/3 response sent by a poll operation found the stream's send
     buffer full and is about to wait for the client's acknowledgements (the I/O thread: to be armed only with a release
-    Counter of 0, so that it only reports it; qore#8432)
+    Counter of 0, so that it only reports it; qore#8432); \c "quic-clock-before-park": an advance of the QUIC test
+    clock (dbg_quic_advance_clock()) waited for the worker and I/O threads of the asynchronous I/O controller and is
+    about to park the I/O threads; \c "quic-clock-parked": an advance of the QUIC test clock parked the I/O threads and
+    is about to check that they are quiet (both on the advancing thread; qore#8472)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -45897,6 +45927,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientDrainWait);
     } else if (!strcmp(name->c_str(), "quic-streaming-response-full")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
+    } else if (!strcmp(name->c_str(), "quic-clock-before-park")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockBeforePark);
+    } else if (!strcmp(name->c_str(), "quic-clock-parked")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockParked);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -49272,6 +49306,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_clock_advance_ms", f_dbg_quic_clock_advance_ms,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_wait_clock_parking", f_dbg_quic_wait_clock_parking,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_count_datagrams", f_dbg_quic_count_datagrams,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
@@ -49410,10 +49446,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_release_detached_async_io_sockets", f_dbg_release_detached_async_io_sockets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_ds_arm_connection_abort", f_dbg_ds_arm_connection_abort,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
         QC_ABSTRACTDATASOURCE->getTypeInfo(), QORE_PARAM_NO_ARG, "ds",
         stringTypeInfo, QORE_PARAM_NO_ARG, "op_id",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "when");
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "when",
+        boolTypeInfo, QoreValue(false), "observer_statement");
     qns.addBuiltinVariant("dbg_dsp_add_next_wait", f_dbg_dsp_add_next_wait,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",

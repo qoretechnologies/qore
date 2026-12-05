@@ -97,7 +97,7 @@ static void csvCivilFromDays(int64_t z, int64_t& y, unsigned& m, unsigned& d) {
     y = static_cast<int64_t>(yoe) + era * 400 + (m <= 2);
 }
 
-//! The size of the buffer for the text of a date cell; the longest is 31 characters
+//! The size of the buffer for the text of a date cell; the longest is 30 characters
 //! ("-290308-12-21T19:59:05.224192Z")
 static constexpr size_t CsvDateBufSize = 40;
 
@@ -484,7 +484,8 @@ struct CsvColumnType {
 //! Infer column type from a sample of string values
 /** A column of integers is an int column, of integers and floats a float column, of the ISO-8601 dates that
     writeCSV() writes a date column, of the ISO-8601 durations in seconds that it writes a date column of durations
-    (qore#8502), and any other column is a string column; null values are left out.
+    (qore#8502), of the texts "true" and "false" that writeCSV() writes for a boolean a boolean column (qore#8506),
+    and any other column is a string column; null values are left out.
 */
 static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         const std::string& null_string) {
@@ -492,6 +493,7 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
     bool all_float = true;
     bool all_date = true;
     bool all_duration = true;
+    bool all_bool = true;
     bool has_non_null = false;
 
     for (const auto& v : values) {
@@ -514,8 +516,11 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         if (all_duration && !tryParseCsvDuration(v, ival)) {
             all_duration = false;
         }
+        if (all_bool && v != "true" && v != "false") {
+            all_bool = false;
+        }
 
-        if (!all_int && !all_float && !all_date && !all_duration) {
+        if (!all_int && !all_float && !all_date && !all_duration && !all_bool) {
             return {ColumnType::STRING};
         }
     }
@@ -534,6 +539,9 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
     }
     if (all_duration) {
         return {ColumnType::DATE, true};
+    }
+    if (all_bool) {
+        return {ColumnType::BOOL};
     }
     return {ColumnType::STRING};
 }
@@ -585,16 +593,25 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         return;
     }
 
+    // a field after the sample that is not a value of the type of its column is null, with the value of a null cell
+    // of the type, as an empty field is (qore#8505): an integer out of the range of an int64 and a float out of the
+    // range of a double are not values of their type, as strtoll() and strtod() set ERANGE for them
     switch (cd.type) {
         case ColumnType::INT64: {
-            int64_t val = 0;
-            tryParseInt(field, val);
+            int64_t val;
+            if (!tryParseInt(field, val)) {
+                cd.null_mask[idx] = 1;
+                val = 0;
+            }
             cd.int_data.push_back(val);
             break;
         }
         case ColumnType::FLOAT64: {
-            double val = 0.0;
-            tryParseFloat(field, val);
+            double val;
+            if (!tryParseFloat(field, val)) {
+                cd.null_mask[idx] = 1;
+                val = std::numeric_limits<double>::quiet_NaN();
+            }
             ensureFloatCapacity(cd.float_data, cd.n_rows);
             cd.float_data(idx) = val;
             break;
@@ -602,12 +619,18 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         case ColumnType::STRING:
             cd.str_data.push_back(field);
             break;
-        case ColumnType::BOOL:
-            cd.bool_data.push_back(
-                (field == "true" || field == "True" || field == "1") ? 1 : 0);
+        case ColumnType::BOOL: {
+            // only the texts that writeCSV() writes are boolean values: any other field is null (qore#8506)
+            uint8_t val = 0;
+            if (field == "true") {
+                val = 1;
+            } else if (field != "false") {
+                cd.null_mask[idx] = 1;
+            }
+            cd.bool_data.push_back(val);
             break;
+        }
         case ColumnType::DATE: {
-            // a field after the sample that is not a date (or duration) of the column is null
             int64_t val = 0;
             if (!(cd.isDuration() ? tryParseCsvDuration(field, val) : tryParseCsvDate(field, val))) {
                 cd.null_mask[idx] = 1;

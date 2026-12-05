@@ -108,7 +108,7 @@ protected:
     const QoreTypeInfo* returnTypeInfo;
     FunctionalOperator* iterator_func;
 
-    DLLLOCAL static QoreString select_str;
+    DLLLOCAL static QoreString& select_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

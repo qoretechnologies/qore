@@ -238,10 +238,10 @@
 - A TSan report makes the process exit with code 66, so a test whose output has no failure can still fail under TSan.
 - Some tests cannot run under TSan whatever the code does, and fail without a report from it: `misc/hashdecl.qtest` and
   `misc/deep-release.qtest` recurse past TSan's limit of 64K nested calls (it crashes in `__tsan::CurrentStackId`);
-  `misc/stdio/stdio-startup.qtest` starts V8, which TSan cannot run; `misc/test-listener-addresses.qtest` does so
-  much work in Qore code that it exceeds the 300 second limit of `run_tests.sh` at TSan's slowdown.  The test that
-  exceeded it with it now runs in parts (`misc/module-loader/ConcurrentModuleProgramMerge-<n>.qtest`), which have not
-  been measured under TSan.  `classes/Datasource/pending-values-lock.qtest` and
+  `misc/stdio/stdio-startup.qtest` starts V8, which TSan cannot run.  The listener-address and concurrent module
+  merge tests each exceeded the 300 second limit of `run_tests.sh` under TSan before they were split.
+  Their timings under TSan are unknown for the individual parts (`misc/TestListenerAddresses-{1..5}.qtest` and
+  `misc/module-loader/ConcurrentModuleProgramMerge-<n>.qtest`).  `classes/Datasource/pending-values-lock.qtest` and
   `classes/Program/program-thread-containers-fork.qtest` fork while other threads hold locks (pending-values-lock
   with the debug hook of qore#6142, which forks while Datasource locks are held), and under TSan the forked child
   blocks inside TSan's runtime, with no report; both pass in debug and release builds.

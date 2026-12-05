@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -180,7 +181,8 @@ public:
     }
 };
 
-ConstantValueLocksForkHandler constant_value_locks_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ConstantValueLocksForkHandler> constant_value_locks_fork_handler;
 }
 
 std::mutex& ConstantEntry::runtimeValueLock() const {

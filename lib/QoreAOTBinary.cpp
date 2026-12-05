@@ -5892,7 +5892,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                     return QoreValue();
                 }
                 needs_eval |= wrap_const_ref_in_rcr && elem.needsEval();
-                qore_list_private::get(**list)->pushIntern(elem);
+                qore_list_private* lp = qore_list_private::get(**list);
+                // the storage is grown while the value is still owned here: a std::bad_alloc releases it (qore#8468)
+                try {
+                    lp->reserveForPush();
+                } catch (std::bad_alloc&) {
+                    elem.discard(nullptr);
+                    throw;
+                }
+                lp->pushIntern(elem);
             }
             QoreValue rv(list.release());
             if (!qoreAOTApplyContainerValueType(rv, kind, type_path, getProgram(), error)) {

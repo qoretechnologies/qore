@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSocketObject.h>
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/Http2Session.h"
@@ -121,7 +122,9 @@ int qore_async_io_deadline_to_poll_timeout_ms(int64 deadline_us, int64 now_us) {
 }
 
 // --- Global singleton state ---
-static QoreThreadLock aio_singleton_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> aio_singleton_lock_storage;
+static QoreThreadLock& aio_singleton_lock = aio_singleton_lock_storage.value;
 static AsyncIoControllerPriv* aio_singleton = nullptr;
 static QoreObject* aio_singleton_obj = nullptr;
 
@@ -153,7 +156,8 @@ public:
     }
 };
 
-AsyncIoSingletonForkHandler aio_singleton_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<AsyncIoSingletonForkHandler> aio_singleton_fork_handler;
 }
 
 //! Program cleanup callback: cancel all async I/O operations belonging to the program being destroyed
@@ -8431,6 +8435,8 @@ bool AsyncIoControllerPriv::dbgParkIoThreads(int timeout_ms) {
     {
         AutoLocker al(dbg_park_m);
         dbg_park.store(true, std::memory_order_release);
+        // wakes the threads that wait for a park to start (see dbgWaitParkPending())
+        dbg_park_cond.broadcast();
     }
     // the threads that run are counted and woken under m, which keeps their contexts alive (see wakeSocket()); a
     // thread that is blocked in its poll wakes and parks at the top of its loop; one that acknowledged the
@@ -8445,10 +8451,10 @@ bool AsyncIoControllerPriv::dbgParkIoThreads(int timeout_ms) {
             }
         }
     }
-    int64 deadline_us = get_epoch_us() + (int64)timeout_ms * 1000;
+    int64 deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
     AutoLocker al(dbg_park_m);
     while (dbg_parked < running) {
-        int64 remaining_us = deadline_us - get_epoch_us();
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
         if (remaining_us <= 0) {
             break;
         }
@@ -8458,6 +8464,19 @@ bool AsyncIoControllerPriv::dbgParkIoThreads(int timeout_ms) {
         dbg_park.store(false, std::memory_order_release);
         dbg_park_cond.broadcast();
         return false;
+    }
+    return true;
+}
+
+bool AsyncIoControllerPriv::dbgWaitParkPending(int timeout_ms) {
+    int64 deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+    AutoLocker al(dbg_park_m);
+    while (!dbg_park.load(std::memory_order_acquire)) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            return false;
+        }
+        dbg_park_cond.wait2(dbg_park_m, (remaining_us + 999) / 1000);
     }
     return true;
 }

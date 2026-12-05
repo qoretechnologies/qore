@@ -3747,7 +3747,10 @@ private:
         the current object (qore#8168), which enters it with qore_rt_try_enter_native_method_self_jit_v1().  The
         arguments set in \a type_guards (from jitMethodFastEntry()) are checked for the exact type of their native
         parameters before the context is entered, and the call takes the fallback for one that does not have it
-        (emitFastEntryNativeTypeGuard(), qore#8169).
+        (emitFastEntryNativeTypeGuard(), qore#8169).  An argument that can be a deleted object, or a list or hash freed
+        under a weak reference, for a parameter that refuses it (fastEntryArgumentNeedsLiveGuard()) is checked there too,
+        and the call takes the fallback, which raises the parameter's error, for one that is not live
+        (emitFastEntryLiveGuards(), qore#7760).
     */
     llvm::Value* emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
             const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
