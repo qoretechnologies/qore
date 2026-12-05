@@ -61,6 +61,7 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/qore_url_authority.h"
 
 #include <unordered_set>
 #include <set>
@@ -3733,10 +3734,8 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     if (const std::string* auth_val = qore_find_http_header(headers, "host")) {
         authority = *auth_val;
     } else if (!host_.empty()) {
-        authority = host_;
-        if (port_ != 0 && port_ != 443) {
-            authority += ":" + std::to_string(port_);
-        }
+        // an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1, RFC 3986 section 3.2.2; qore#8645)
+        authority = qore_url_authority(host_, port_ != 443 ? port_ : 0);
     }
     if (!authority.empty()) {
         add_nv(":authority", 10, authority.c_str(), authority.size());
@@ -3881,10 +3880,8 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     if (const std::string* auth_val = qore_find_http_header(headers, "host")) {
         authority = *auth_val;
     } else if (!host_.empty()) {
-        authority = host_;
-        if (port_ != 0 && port_ != 443) {
-            authority += ":" + std::to_string(port_);
-        }
+        // an IPv6 address literal is given in brackets (RFC 9114 section 4.3.1, RFC 3986 section 3.2.2; qore#8645)
+        authority = qore_url_authority(host_, port_ != 443 ? port_ : 0);
     }
     if (!authority.empty()) {
         add_nv(":authority", 10, authority.c_str(), authority.size());

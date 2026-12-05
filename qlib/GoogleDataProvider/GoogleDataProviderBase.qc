@@ -533,7 +533,8 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         string disc_url = GoogleDataProviderBase::getUrlForApi(api);
         hash<UrlInfo> url_info = parse_url(disc_url);
         RestClientIo::RestClientIo rest({
-            "url": sprintf("%s://%s", url_info.protocol, url_info.host),
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+            "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
         });
@@ -760,7 +761,8 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
         hash<UrlInfo> url_info = parse_url(DiscoveryUrlBase);
         RestClientIo::RestClientIo rest({
-            "url": sprintf("%s://%s", url_info.protocol, url_info.host),
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+            "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
         });

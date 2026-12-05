@@ -146,23 +146,41 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             return;
         }
 
-        // Split host:port
+        // Split host:port; an IPv6 address literal is given in brackets: "[::1]:3128" (RFC 3986 section 3.2.2), and
+        // the host is kept without them (qore#8645)
         std::string proxy_host;
         int proxy_port = ssl ? 443 : 80;
-        size_t colon = hostport.rfind(':');
-        // Skip if the colon is part of an IPv6 literal "[::]:port"
-        if (colon != std::string::npos
-                && (colon == 0 || hostport[colon - 1] != ']')) {
-            proxy_host = hostport.substr(0, colon);
-            try {
-                proxy_port = std::stoi(hostport.substr(colon + 1));
-            } catch (...) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                    "invalid proxy port '%s'", hostport.substr(colon + 1).c_str());
+        std::string port_str;
+        bool has_port = false;
+        if (hostport[0] == '[') {
+            size_t close = hostport.find(']');
+            if (close == std::string::npos
+                    || (close + 1 < hostport.size() && hostport[close + 1] != ':')) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
                 return;
             }
+            proxy_host = hostport.substr(1, close - 1);
+            if (close + 1 < hostport.size()) {
+                port_str = hostport.substr(close + 2);
+                has_port = true;
+            }
         } else {
-            proxy_host = hostport;
+            size_t colon = hostport.rfind(':');
+            if (colon != std::string::npos) {
+                proxy_host = hostport.substr(0, colon);
+                port_str = hostport.substr(colon + 1);
+                has_port = true;
+            } else {
+                proxy_host = hostport;
+            }
+        }
+        if (has_port) {
+            try {
+                proxy_port = std::stoi(port_str);
+            } catch (...) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid proxy port '%s'", port_str.c_str());
+                return;
+            }
         }
 
         proxy_info_.reset(new ProxyInfo{std::move(proxy_host), proxy_port, ssl});

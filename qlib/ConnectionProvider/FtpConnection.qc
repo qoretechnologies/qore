@@ -347,7 +347,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         string url = self.url;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password, urlh.host);
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
+            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password,
+                format_url_host(urlh.host));
             if (urlh.port) {
                 url += sprintf(":%d", urlh.port);
             }

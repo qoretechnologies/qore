@@ -113,6 +113,9 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::format_url_host() "format_url_host()", which encloses an IPv6 address literal in brackets
+      for the authority of a URL or an HTTP \c Host header
+      (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
     - added @ref Util::check_caller_domain_access() "check_caller_domain_access()" and
       @ref Util::check_creator_domain_access() "check_creator_domain_access()", which refuse an operation of any
       functional domain that library code performs for a caller restricted from it (see @ref sandbox_caller_domains;
@@ -2946,6 +2949,32 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     string path = parts[1].val() ? parts[1] : "/" + ltrim(default_path ?? "", "/");
     return parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
+}
+
+#! Returns a host as it is written in the authority of a URL or in an HTTP \c Host header
+/** @par Example:
+    @code{.py}
+hash<UrlInfo> h = parse_url("http://[::1]:8080/path");
+# h.host = "::1"
+string url = sprintf("%s://%s:%d", h.protocol, format_url_host(h.host), h.port);
+# url = "http://[::1]:8080"
+    @endcode
+
+    @param host a host name, an IPv4 address or an IPv6 address literal; @ref Qore::parse_url() "parse_url()"
+    returns an IPv6 address literal without brackets, and no host for a URL without one, such as
+    <tt>file:///tmp</tt>
+
+    @return the host as given, except that an IPv6 address literal (a host with a colon) is enclosed in brackets, as
+    RFC 3986 section 3.2.2 and RFC 9110 section 7.2 require; a host that already starts with a bracket is returned as
+    given; an empty string if there is no host
+
+    @since Util 3.0
+*/
+public string sub format_url_host(*string host) {
+    if (!exists host) {
+        return "";
+    }
+    return (host.find(":") >= 0 && host !~ /^\[/) ? "[" + host + "]" : host;
 }
 
 #! Returns the HTTP request target (the path and query) of a URL

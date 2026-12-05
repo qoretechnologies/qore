@@ -396,8 +396,8 @@ public class HttpClientStreamHandle {
     */
     hash<auto> getConnectWaitTimeout(int waited_ms) {
         hash<HttpClientConnectionInfo> info = conn.getConnectionInfo();
-        # a UNIX domain socket has no port
-        string target = info.port ? sprintf("%s:%d", info.host, info.port) : info.host;
+        # a UNIX domain socket has no port; an IPv6 address literal is given in brackets (qore#8645)
+        string target = info.port ? sprintf("%s:%d", format_url_host(info.host), info.port) : info.host;
         return {
             "desc": sprintf("connection establishment timed out: the connection to %s was not established before the "
                 "time of the request ran out (after a wait of %d ms)", target, waited_ms),

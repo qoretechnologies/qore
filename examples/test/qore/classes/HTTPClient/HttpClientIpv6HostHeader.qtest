@@ -1,0 +1,442 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - IPv6 loopback sockets and the authority that the HTTP clients write on the wire
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The HTTP clients give an IPv6 address literal in brackets wherever they write the host of a URL into an authority:
+# the Host header, the request target of a request through a proxy, the CONNECT target, and the URLs that are rebuilt
+# from the parts of a parsed URL, such as the safe URL of a connection (RFC 9110 section 7.2, RFC 3986 section 3.2.2;
+# issue #8645): a server that parses "Host: ::1:8080" strictly refuses the request
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ConnectionProvider
+%requires RestClient
+%requires HttpClientIo
+%requires RedisDataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientIpv6HostHeaderTest
+
+#! a hang guard only, long enough for a run under valgrind
+const Timeout = 120s;
+
+#! the first line and the Host header of a request that a RawHttpServer received
+hashdecl RawRequestInfo {
+    string line;
+    *string host;
+    *string proxy_authorization;
+}
+
+#! a server on [::1] that records the first line and the Host header of each request and answers it
+class RawHttpServer {
+    public {
+        #! the port of the server
+        int port;
+    }
+
+    private {
+        Socket s();
+        #! the requests received
+        Queue requests();
+        #! the server thread is running
+        Counter running(1);
+        #! the response for each request
+        string response;
+    }
+
+    #! creates the server; throws an exception if no socket can listen on [::1]
+    constructor(string response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+            "Connection: close\r\n\r\n{}") {
+        self.response = response;
+        s.bind("[::1]:0", True);
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    #! stops the server: a connection that sends "STOP" ends its thread (the thread holds a reference to the server,
+    #! so this is not done in the destructor)
+    stop() {
+        try {
+            Socket c();
+            c.connect(sprintf("[::1]:%d", port), Timeout);
+            c.send("STOP\r\n\r\n");
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server thread has already ended
+        }
+        running.waitForZero();
+        s.close();
+    }
+
+    #! returns the next request received
+    hash<RawRequestInfo> get() {
+        return requests.get(Timeout);
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket c = s.accept();
+            on_exit c.close();
+            string head;
+            while (head !~ /\r\n\r\n/) {
+                head += c.recv(-1, Timeout);
+            }
+            if (head =~ /^STOP\r\n/) {
+                return;
+            }
+            list<string> lines = head.split("\r\n");
+            # the body, so that closing the connection does not reset it before the client reads the response
+            string body_start = head.substr(head.find("\r\n\r\n") + 4);
+            *string cl = (map $1, lines, $1 =~ /^content-length:/i)[0];
+            if (cl) {
+                int len = int(cl.substr(cl.find(":") + 1)) - body_start.size();
+                if (len > 0) {
+                    c.recvBinary(len, Timeout);
+                }
+            }
+            *string host_line = (map $1, lines, $1 =~ /^host:/i)[0];
+            *string auth_line = (map $1, lines, $1 =~ /^proxy-authorization:/i)[0];
+            requests.push(<RawRequestInfo>{
+                "line": lines[0],
+                "host": host_line ? trim(host_line.substr(host_line.find(":") + 1)) : NOTHING,
+                "proxy_authorization": auth_line ? trim(auth_line.substr(auth_line.find(":") + 1)) : NOTHING,
+            });
+            c.send(response);
+        }
+    }
+}
+
+#! records the authority of each request: the \c :authority pseudo-header of an HTTP/2 or HTTP/3 request
+class AuthorityHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the authority of each request received
+        Queue authorities();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        authorities.push(hdr.":authority" ?? hdr.host);
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
+    constructor() : Test("HttpClientIpv6HostHeaderTest", "1.0") {
+        addTestCase("format_url_host()", \formatUrlHostTest());
+        addTestCase("HTTPClient Host header", \httpClientTest());
+        addTestCase("HTTPClient through a proxy", \httpClientProxyTest());
+        addTestCase("HTTPClient CONNECT through a proxy", \httpClientConnectTest());
+        addTestCase("HTTPClient HTTP/2 :authority", \http2Test());
+        addTestCase("HttpClientIo HTTP/2 CONNECT through a proxy", \http2ConnectTest());
+        addTestCase("HttpClientIo Digest authentication of a CONNECT", \digestConnectTest());
+        addTestCase("HTTPClient HTTP/3 :authority", \http3Test());
+        addTestCase("RestClient Host header", \restClientTest());
+        addTestCase("RestClient through a proxy", \restClientProxyTest());
+        addTestCase("RestConnection ping and safe URL", \restConnectionTest());
+        addTestCase("FtpClient URL", \ftpClientUrlTest());
+        addTestCase("RedisClient safe URL", \redisSafeUrlTest());
+        set_return_value(main());
+    }
+
+    formatUrlHostTest() {
+        hash<string, string> cases = {
+            "::1": "[::1]",
+            "2001:db8::1": "[2001:db8::1]",
+            "fe80::1%eth0": "[fe80::1%eth0]",
+            "[::1]": "[::1]",
+            "127.0.0.1": "127.0.0.1",
+            "example.com": "example.com",
+            "": "",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, format_url_host(i.key), i.key);
+        }
+        # a URL without a host, such as a file URL, has no host to format
+        assertEq("", format_url_host());
+        assertEq("", format_url_host(parse_url("file:///tmp").host));
+        # a URL rebuilt from the parts of a parsed URL is the same URL
+        hash<UrlInfo> h = parse_url("http://[::1]:8080/path");
+        assertEq("::1", h.host);
+        string url = sprintf("%s://%s:%d%s", h.protocol, format_url_host(h.host), h.port, h.path);
+        assertEq("http://[::1]:8080/path", url);
+        assertEq(h, parse_url(url));
+    }
+
+    httpClientTest() {
+        RawHttpServer srv = getServer();
+        if (!srv) {
+            return;
+        }
+        on_exit srv.stop();
+        string authority = sprintf("[::1]:%d", srv.port);
+        HTTPClient hc({"url": "http://" + authority});
+        hash<auto> info;
+        hc.send(NOTHING, "GET", "/a", NOTHING, False, \info);
+        hash<RawRequestInfo> req = srv.get();
+        assertEq("GET /a HTTP/1.1", req.line);
+        assertEq(authority, req.host);
+        # the request headers in the info hash give the same Host header
+        assertEq(authority, info.headers.Host);
+        # the Host header with the default port has no port
+        assertEq("[::1]", getHostHeaderValue("http://[::1]"));
+        assertEq("[::1]", getHostHeaderValue("https://[::1]:443"));
+        assertEq("[2001:db8::1]:8080", getHostHeaderValue("http://[2001:db8::1]:8080"));
+        # hosts that are not IPv6 address literals are as before
+        assertEq("127.0.0.1:8080", getHostHeaderValue("http://127.0.0.1:8080"));
+        assertEq("example.com", getHostHeaderValue("http://example.com"));
+    }
+
+    httpClientProxyTest() {
+        RawHttpServer proxy = getServer();
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        # the request target of a request through a proxy is the absolute URL of the target, with its Host header
+        HTTPClient hc({"url": "http://[2001:db8::1]:8081", "proxy": sprintf("http://[::1]:%d", proxy.port)});
+        hc.send(NOTHING, "GET", "/b");
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("GET http://[2001:db8::1]:8081/b HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]:8081", req.host);
+
+        hc.setURL("http://[2001:db8::1]");
+        hc.send(NOTHING, "GET", "/c");
+        req = proxy.get();
+        assertEq("GET http://[2001:db8::1]/c HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]", req.host);
+    }
+
+    httpClientConnectTest() {
+        RawHttpServer proxy = getServer("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        # an HTTPS target through an HTTP proxy is reached with CONNECT; the proxy refuses it
+        HTTPClient hc({"url": "https://[2001:db8::1]:8443", "proxy": sprintf("http://[::1]:%d", proxy.port)});
+        assertThrows("HTTP1-CONNECT-ERROR", "403", sub () { hc.send(NOTHING, "GET", "/d"); });
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8443 HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]:8443", req.host);
+    }
+
+    http2Test() {
+        # skips the test if the host has no IPv6 loopback address
+        {
+            RawHttpServer probe = getServer();
+            if (!probe) {
+                return;
+            }
+            probe.stop();
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h2", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        AuthorityHandler handler();
+        server.setDefaultHandler("h2", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "::1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+        }).port;
+        server.waitForAsyncIo();
+        string authority = sprintf("[::1]:%d", port);
+        HTTPClient hc({"url": "https://" + authority, "http_version": "2.0", "ssl_verify_cert": False,
+            "timeout": Timeout});
+        on_exit hc.disconnect();
+        assertEq(200, hc.send(NOTHING, "GET", "/h").status_code);
+        assertTrue(hc.isHttp2Active());
+        assertEq(authority, handler.authorities.get(Timeout));
+    }
+
+    http2ConnectTest() {
+        RawHttpServer proxy = getServer("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        # an HTTP/2 connection through a proxy is tunneled with CONNECT; HTTPClient tunnels with HTTP/1 and gives the
+        # tunnel to HTTP/2, while the HttpClientIo connection manager with the "h2" protocol tunnels with HTTP/2's own
+        # connection
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "proxy_url": sprintf("http://[::1]:%d", proxy.port),
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        try {
+            mgr.request("https://[2001:db8::1]:8444", "GET", "/i");
+            fail("the proxy refused the tunnel");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("403", ex.desc, ex.err);
+        }
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8444 HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]:8444", req.host);
+    }
+
+    digestConnectTest() {
+        RawHttpServer proxy = getServer("HTTP/1.1 407 Proxy Authentication Required\r\n"
+            "Proxy-Authenticate: Digest realm=\"proxy\", nonce=\"abc\", qop=\"auth\"\r\n"
+            "Content-Length: 0\r\nConnection: close\r\n\r\n");
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        # the URI of the Digest credentials of a CONNECT request is its request target (RFC 7616 section 3.4)
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": sprintf("http://user:pass@[::1]:%d", proxy.port),
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        try {
+            mgr.request("https://[2001:db8::1]:8445", "GET", "/l");
+            fail("the proxy refused the credentials");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("407", ex.desc, ex.err);
+        }
+        # the first CONNECT gets the challenge, the second answers it
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8445 HTTP/1.1", req.line);
+        req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8445 HTTP/1.1", req.line);
+        assertRegex("^Digest ", req.proxy_authorization ?? "");
+        assertRegex("uri=\"\\[2001:db8::1\\]:8445\"", req.proxy_authorization ?? "");
+    }
+
+    http3Test() {
+        # skips the test if the host has no IPv6 loopback address
+        {
+            RawHttpServer probe = getServer();
+            if (!probe) {
+                return;
+            }
+            probe.stop();
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h3", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        AuthorityHandler handler();
+        server.setDefaultHandler("h3", handler);
+        int port;
+        try {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "::1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("QUIC is not available: %s: %s", ex.err, ex.desc));
+        }
+        server.waitForAsyncIo();
+        string authority = sprintf("[::1]:%d", port);
+        HTTPClient hc({"url": "https://" + authority, "http_version": "3.0", "ssl_verify_cert": False,
+            "timeout": Timeout});
+        on_exit hc.disconnect();
+        assertEq(200, hc.send(NOTHING, "GET", "/j").status_code);
+        assertEq(authority, handler.authorities.get(Timeout));
+
+        # the HttpClientIo connection manager's own HTTP/3 connection
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.request("https://" + authority, "GET", "/k").status_code);
+        assertEq(authority, handler.authorities.get(Timeout));
+    }
+
+    restClientTest() {
+        RawHttpServer srv = getServer();
+        if (!srv) {
+            return;
+        }
+        on_exit srv.stop();
+        string authority = sprintf("[::1]:%d", srv.port);
+        RestClient rc({"url": "http://" + authority, "data": "json"});
+        rc.post("/e", {});
+        hash<RawRequestInfo> req = srv.get();
+        assertEq("POST /e HTTP/1.1", req.line);
+        assertEq(authority, req.host);
+    }
+
+    restClientProxyTest() {
+        RawHttpServer proxy = getServer();
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        RestClient rc({"url": "http://[2001:db8::1]:8082", "data": "json",
+            "proxy": sprintf("http://[::1]:%d", proxy.port)});
+        rc.post("/f", {});
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("POST http://[2001:db8::1]:8082/f HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]:8082", req.host);
+    }
+
+    restConnectionTest() {
+        RawHttpServer srv = getServer();
+        if (!srv) {
+            return;
+        }
+        on_exit srv.stop();
+        string authority = sprintf("[::1]:%d", srv.port);
+        RestConnection c("t", "t", "http://" + authority, {"monitor": False},
+            {"ping_method": "POST", "ping_path": "/g", "ping_body": {}});
+        assertEq("http://" + authority, c.safe_url);
+        assertEq("http://" + authority, c.url);
+        hash<PingInfo> ping = c.ping();
+        assertTrue(ping.ok, ping.info);
+        hash<RawRequestInfo> req = srv.get();
+        assertEq("POST /g HTTP/1.1", req.line);
+        assertEq(authority, req.host);
+
+        # the safe URL masks the password and keeps the brackets
+        RestConnection c2("t", "t", "http://user:pass@[2001:db8::1]:8083/api", {"monitor": False}, {});
+        assertEq("http://user:<masked>@[2001:db8::1]:8083/api", c2.safe_url);
+        RestConnection c3("t", "t", "http://example.com:8083", {"monitor": False}, {});
+        assertEq("http://example.com:8083", c3.safe_url);
+    }
+
+    ftpClientUrlTest() {
+        FtpClient fc("ftp://[2001:db8::1]:2121");
+        assertEq("ftp://[2001:db8::1]:2121", fc.getURL());
+        fc = new FtpClient("ftp://example.com:2121");
+        assertEq("ftp://example.com:2121", fc.getURL());
+    }
+
+    redisSafeUrlTest() {
+        RedisClient c("redis://user@[2001:db8::1]:6390/2", False);
+        assertEq("redis://user@[2001:db8::1]:6390/2", c.getSafeURL());
+        c = new RedisClient("redis://localhost:6390", False);
+        assertEq("redis://localhost:6390", c.getSafeURL());
+    }
+
+    #! returns the Host header that an HTTPClient for the given URL sends
+    private string getHostHeaderValue(string url) {
+        return (new HTTPClient({"url": url})).getHostHeaderValue();
+    }
+
+    #! returns a server on [::1], or skips the test if the host has no IPv6 loopback address
+    private *RawHttpServer getServer(*string response) {
+        try {
+            return exists response ? new RawHttpServer(response) : new RawHttpServer();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no IPv6 loopback address: %s: %s", ex.err, ex.desc));
+        }
+    }
+}
