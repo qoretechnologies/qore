@@ -3348,7 +3348,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         // one can run a destructor, and the entries are deleted after the values are released, as such a
         // destructor can read a constant too (see ConstantReleaseList)
         if (!ns_const) {
-            ConstantReleaseList l(xsink);
+            ConstantReleaseList l(xsink, &const_release_list);
             {
                 AutoLocker al(plock);
                 qore_root_ns_private::clearConstants(*RootNS, l);
@@ -4783,7 +4783,7 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // clear constants if not already cleared, after the variables, whose destructors can read them (qore#8590)
     if (!ns_const) {
         // the entries are deleted after the values are released (see ConstantReleaseList)
-        ConstantReleaseList l(xsink);
+        ConstantReleaseList l(xsink, &const_release_list);
         qore_root_ns_private::clearConstants(*RootNS, l);
         ns_const = true;
         //printd(5, "qore_program_private::del() this: %p cleared constants\n", this);

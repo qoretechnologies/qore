@@ -48,9 +48,14 @@ constant as well, also one released before it, so the entries of the constants a
 values are released (`ConstantReleaseList`, which `ConstantList::clear()` moves the values and the entries to): a
 constant released before reads as no value (`ConstantEntry::released`; no initializer runs for it, such as the first
 read of a lazily initialized AOT constant), never as a freed entry.  Code compiled ahead of time resolves a
-reference to a constant by name when the code first runs; a reference that first runs then, after the constants are
-cleared, is not found, and raises an exception (`describeUnresolvedAOTSymbol()`), also not a read of freed memory.  The
-namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their constants in the same way.
+reference to a constant by name when the code first runs, where the other execution modes hold the entry from the
+parse: the release list keeps the entries of the cleared lists by name until it deletes them, and the Program's
+teardown makes it the Program's `const_release_list`, which `qore_aot_resolve_constant_path_value()` searches for a
+name that the namespaces and classes no longer have; a reference that first runs then finds the same entry as the
+other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  An entry that
+another Program's list holds too keeps a reference of the release list while it can be found, as that Program can
+release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
+constants in the same way, but no Program searches their release list.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
 reference, and the thread runs the teardown when it leaves the Program's code (`decThreadCount()`).

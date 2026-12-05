@@ -37,6 +37,8 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             "constant closure: ok",
             "constant object: ok",
             "constant queue: ok",
+            "first read: class constant released, namespace constant released, top-level constant released, "
+                "literal [1, \"two\"]",
             "global list: ok",
             "global: ok",
             "namespace variable: ok",

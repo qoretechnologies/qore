@@ -74,6 +74,20 @@ class LateReader {
     }
 }
 
+# an object whose destructor is the first code to read constants, when the constants' values are released: code
+# compiled ahead of time resolves a constant reference by name when it first runs, and finds the same entry as the
+# other execution modes then (qore#8590); the output is the same in every mode
+class FirstReader {
+    destructor() {
+        printf("first read: class constant %s, namespace constant %s, top-level constant %s, literal %y\n",
+            exists Ledger::Path ? "set" : "released", exists Store::Name ? "set" : "released",
+            exists TopName ? "set" : "released", Literal);
+    }
+}
+
+# a constant with a value made at parse time
+const Literal = (1, "two");
+
 # returns a closure that holds an object whose destructor reads a constant
 code sub make_closure() {
     Reporter r("constant closure", \Ledger::path());
@@ -85,6 +99,7 @@ code sub make_closure() {
 Queue sub make_queue() {
     Queue q();
     q.push(new LateReader("constant queue"));
+    q.push(new FirstReader());
     return q;
 }
 

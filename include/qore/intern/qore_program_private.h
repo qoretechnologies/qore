@@ -63,6 +63,7 @@ extern QoreHashNode* ENV;
 
 // Forward declaration to avoid circular includes
 class QoreSandboxManager;
+class ConstantReleaseList;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -1022,6 +1023,11 @@ public:
     //! the objects of the Program's own classes that its cleared constants held, deleted while only the thread that
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
+    //! the list that the teardown releases the constants with, while their values are released, else nullptr
+    /** Code compiled ahead of time that resolves a reference to a constant by name then finds its entry there
+        (ConstantReleaseList::findReleased(); qore#8590); set and read only by the thread that deletes the Program
+    */
+    ConstantReleaseList* const_release_list = nullptr;
     QoreNamespace* QoreNS = nullptr;
 
     //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define

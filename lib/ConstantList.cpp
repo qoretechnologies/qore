@@ -1069,16 +1069,59 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     cnemap.clear();
 }
 
-ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink) : xsink(xsink),
-        values(new QoreListNode(autoTypeInfo)) {
+ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),
+        values(new QoreListNode(autoTypeInfo)), active(active) {
+    if (active) {
+        assert(!*active);
+        *active = this;
+    }
 }
 
 ConstantReleaseList::~ConstantReleaseList() {
     // the values first: their destructors can read the constants, whose entries are deleted afterwards
     values->deref(xsink);
+    released.clear();
+    if (active) {
+        assert(*active == this);
+        *active = nullptr;
+    }
+    // the references to the entries that other lists held too; if another list released one meanwhile, this is the
+    // last reference, which releases its values and deletes it now
+    for (ConstantEntry* ce : shared) {
+        ce->deref(xsink);
+    }
     for (ConstantEntry* ce : entries) {
         delete ce;
     }
+}
+
+void ConstantReleaseList::index(const ConstantList* cl, ConstantEntry* ce) {
+    try {
+        released.push_back(std::make_pair(cl, ce));
+    } catch (std::bad_alloc&) {
+        // the constant is then not found by name while the values are released: a reference to it that is first
+        // resolved then raises an exception, which is the behavior before qore#8590
+    }
+}
+
+bool ConstantReleaseList::holdShared(ConstantEntry* ce) {
+    try {
+        shared.push_back(ce);
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    ce->ref();
+    return true;
+}
+
+ConstantEntry* ConstantReleaseList::findReleased(const ConstantList* cl, const char* name) const {
+    // only references that are first resolved while the values are released search here
+    for (auto& i : released) {
+        if (i.first == cl && !strcmp(i.second->getName(), name)) {
+            return i.second;
+        }
+    }
+    return nullptr;
 }
 
 void ConstantReleaseList::retire(ConstantEntry* ce) {
@@ -1094,8 +1137,18 @@ void ConstantReleaseList::retire(ConstantEntry* ce) {
 // called at runtime
 void ConstantList::clear(ConstantReleaseList& l) {
     for (auto& i : cnemap) {
-        if (i.second) {
-            i.second->deref(l);
+        if (ConstantEntry* ce = i.second) {
+            // an entry that another list holds too (of a Program sharing the namespace) can be released by that
+            // list at any time: the release list takes a reference of its own to it, so that it stays valid while
+            // it can be found by name (see ConstantReleaseList::index()); an entry that only this list holds
+            // cannot gain a reference, and the release list deletes it after its index
+            if (ce->reference_count() > 1 && !l.holdShared(ce)) {
+                // not found by name then, as before qore#8590
+                ce->deref(l);
+                continue;
+            }
+            l.index(this, ce);
+            ce->deref(l);
         }
     }
 

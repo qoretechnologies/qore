@@ -106,6 +106,7 @@ struct ClassNs {
 
 class RuntimeConstantRefNode;
 class ConstantEntry;
+class ConstantList;
 
 DLLLOCAL bool qore_is_deferred_runtime_init_exception(ExceptionSink* xsink);
 
@@ -155,7 +156,11 @@ DLLLOCAL uint64_t qore_next_constant_init_seq();
 class ConstantReleaseList {
 public:
     //! @param xsink for the exceptions of the destructors run when the values are released
-    DLLLOCAL ConstantReleaseList(ExceptionSink* xsink);
+    /** @param active if not null, set to this list until the entries are deleted, so that a reference to a
+        constant that is resolved by name while the values are released finds the entry
+        (qore_program_private::const_release_list; see findReleased())
+    */
+    DLLLOCAL ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active = nullptr);
 
     //! Releases the values, then deletes the entries
     DLLLOCAL ~ConstantReleaseList();
@@ -168,10 +173,35 @@ public:
     //! Takes an entry whose values were moved to getValues(), to delete it after the values are released
     DLLLOCAL void retire(ConstantEntry* ce);
 
+    //! Keeps the entry that the cleared list \a cl had under its name, to be found until the entries are deleted
+    /** Code compiled ahead of time resolves a reference to a constant by its name when the code first runs
+        (qore_aot_resolve_constant_path_value()), where the other execution modes hold the entry from the parse; a
+        reference that first runs while the values are released finds the same entry here, which reads as no value
+        if it was released (ConstantEntry::released), as in the other modes, and not an unknown constant
+        (qore#8590)
+    */
+    DLLLOCAL void index(const ConstantList* cl, ConstantEntry* ce);
+
+    //! Takes a reference to an entry that another list holds as well, released after the values (see index())
+    /** The entry stays valid while it is indexed, also if the other holder releases it meanwhile
+
+        @return false if the reference could not be kept (no memory), true if it was taken
+    */
+    DLLLOCAL bool holdShared(ConstantEntry* ce);
+
+    //! Returns the entry that the cleared list \a cl had under \a name, or nullptr
+    DLLLOCAL ConstantEntry* findReleased(const ConstantList* cl, const char* name) const;
+
 private:
     ExceptionSink* xsink;
     QoreListNode* values;
     std::vector<ConstantEntry*> entries;
+    //! the entries of the cleared lists, by list (see index())
+    std::vector<std::pair<const ConstantList*, ConstantEntry*>> released;
+    //! the entries that another list holds too, with a reference of their own (see holdShared())
+    std::vector<ConstantEntry*> shared;
+    //! the pointer that refers to this list while it is active, reset when the entries are deleted
+    ConstantReleaseList** active;
 
     // not implemented
     ConstantReleaseList(const ConstantReleaseList&) = delete;
