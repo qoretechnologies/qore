@@ -10,6 +10,7 @@
 
 #include "df_csv.h"
 
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreSandboxManager.h>
 
 #include <cassert>
@@ -20,7 +21,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <qore/QoreFdStreambuf.h>
 #include <limits>
 #include <locale>
 #include <string>
@@ -1145,6 +1145,13 @@ void QoreDataFrame::writeCSV(const std::string& path,
     }
 
     file.close();
+    if (!file) {
+        int err = file.getErrno();
+        std::remove(path.c_str());
+        xsink->raiseException("DATAFRAME-IO-ERROR",
+            "error writing CSV file '%s': %s", path.c_str(),
+            err ? std::strerror(err) : "I/O error");
+    }
 }
 
 } // namespace QoreDataFrameNS

@@ -3452,11 +3452,18 @@ nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool 
 
 //! Exercises QoreFdStreambuf / QoreFdIStream / QoreFdOStream while standard descriptors may be closed (qore#8639)
 hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
+#ifndef _QORE_HAS_FD_STREAMBUF
+#error "_QORE_HAS_FD_STREAMBUF must be defined by qore/QoreFdStreambuf.h"
+#endif
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     int write_fd = -1;
     int read_fd = -1;
+    bool write_cloexec = false;
+    bool read_cloexec = false;
+    bool write_stdout_ebadf = false;
     bool write_ok = false;
     bool putback_ok = false;
+    bool tell_unsupported = false;
     std::string read_back;
 
     {
@@ -3467,6 +3474,19 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
             return QoreValue();
         }
         write_fd = ofs.getFd();
+#ifndef _WIN32
+        int wflags = fcntl(write_fd, F_GETFD);
+        write_cloexec = (wflags >= 0) && ((wflags & FD_CLOEXEC) != 0);
+        // Attempt a direct write to fd 1 while ofs is open: when fd 1 was closed without sandbox,
+        // it must fail with EBADF (proving fd 1 is not aliasing the open output file).
+        errno = 0;
+        ssize_t wrc = ::write(1, "STDOUT_LEAK_MARKER", 18);
+        write_stdout_ebadf = (wrc < 0 && errno == EBADF);
+#else
+        write_cloexec = true;
+        write_stdout_ebadf = true;
+#endif
+        tell_unsupported = (ofs.tellp() == std::ostream::pos_type(-1));
         // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
         ofs << content->c_str();
         ofs.close();
@@ -3481,6 +3501,13 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
             return QoreValue();
         }
         read_fd = ifs.getFd();
+#ifndef _WIN32
+        int rflags = fcntl(read_fd, F_GETFD);
+        read_cloexec = (rflags >= 0) && ((rflags & FD_CLOEXEC) != 0);
+#else
+        read_cloexec = true;
+#endif
+        tell_unsupported = tell_unsupported && (ifs.tellg() == std::istream::pos_type(-1));
         if (content->size() > 0) {
             int first = ifs.get();
             ifs.unget();
@@ -3494,6 +3521,15 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         ifs.close();
     }
 
+    // verify O_RDWR is rejected with EINVAL and leaves the file untouched
+    bool rdwr_open = false;
+    int rdwr_errno = 0;
+    {
+        QoreFdOStream rdwr(path->c_str(), O_RDWR);
+        rdwr_open = rdwr.is_open();
+        rdwr_errno = rdwr.getErrno();
+    }
+
     // verify error path on non-existent file records errno and leaves buffer closed
     std::string missing = std::string(path->c_str()) + ".nonexistent.8639";
     QoreFdIStream missing_ifs(missing.c_str());
@@ -3502,9 +3538,15 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
 
     rv->setKeyValue("write_fd", static_cast<int64>(write_fd), xsink);
     rv->setKeyValue("read_fd", static_cast<int64>(read_fd), xsink);
+    rv->setKeyValue("write_cloexec", write_cloexec, xsink);
+    rv->setKeyValue("read_cloexec", read_cloexec, xsink);
+    rv->setKeyValue("write_stdout_ebadf", write_stdout_ebadf, xsink);
+    rv->setKeyValue("tell_unsupported", tell_unsupported, xsink);
     rv->setKeyValue("write_ok", write_ok, xsink);
     rv->setKeyValue("putback_ok", putback_ok, xsink);
     rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
+    rv->setKeyValue("rdwr_open", rdwr_open, xsink);
+    rv->setKeyValue("rdwr_errno", static_cast<int64>(rdwr_errno), xsink);
     rv->setKeyValue("missing_open", missing_open, xsink);
     rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
     return rv.release();

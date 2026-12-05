@@ -106,6 +106,10 @@ linked statically with libqore), so that an image loaded eagerly (`LD_BIND_NOW`)
 runtime identity check; where the symbol is absent the code marks the object with `qore_rt_object_slot_replace()` as
 before.  The declaration is a runtime-identity source, so such images require the matching runtime identity.
 
+`QoreFdStreambuf`, `QoreFdIStream`, and `QoreFdOStream` (`qore/QoreFdStreambuf.h`, feature macro
+`_QORE_HAS_FD_STREAMBUF`) add exported descriptor-backed C++ stream classes under API 2.4 (#8639) with out-of-line
+implementations in `libqore`; no existing declaration or layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

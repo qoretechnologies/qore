@@ -36,6 +36,7 @@ string sub fd_is(int fd) {
 try {
     string csv_in = dir + "/in.csv";
     string csv_out = dir + "/out.csv";
+    string pq_path = dir + "/data.parquet";
     {
         File f();
         f.open2(csv_in, O_CREAT | O_WRONLY | O_TRUNC);
@@ -43,19 +44,27 @@ try {
     }
 
     if (run_case == "stdout-target") {
+        # Actually close fd 1 without sandbox so readCSV/writeCSV exercise the closed-fd-1 path
+        close_stdout();
+        *int before = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
         DataFrame df = DataFrame::readCSV(csv_in);
         df.writeCSV(csv_out);
-        printf("DF_STDOUT_OK\n");
-        flush();
+        *int after = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
         push lines, sprintf("rows %d", df.numRows());
-        push lines, sprintf("out_exists %d", is_file(csv_out) ? 1 : 0);
+        push lines, sprintf("written_ok %d", ReadOnlyFile::readTextFile(csv_out) == "a,b\n1,hello\n2,world\n" ? 1 : 0);
+        push lines, sprintf("stdout_after %s", fd_is(1));
+        if (exists before && exists after) {
+            push lines, sprintf("moves_delta %d", after - before);
+        }
     } else if (run_case == "read-no-sandbox" || run_case == "read-sandbox") {
         if (run_case == "read-sandbox") {
             SandboxManager sm();
             sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
-            Program p(PO_NEW_STYLE);
-            p.setSandboxManager(sm);
-            p.parse("sub noop() {}", "activate");
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sm);
+            pgm.parse("sub noop() {}", "activate");
         }
         close_stdout();
         *int before = Option::HAVE_LIBRARY_DEBUGGING
@@ -73,9 +82,9 @@ try {
         if (run_case == "write-sandbox") {
             SandboxManager sm();
             sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
-            Program p(PO_NEW_STYLE);
-            p.setSandboxManager(sm);
-            p.parse("sub noop() {}", "activate");
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sm);
+            pgm.parse("sub noop() {}", "activate");
         }
         close_stdout();
         *int before = Option::HAVE_LIBRARY_DEBUGGING
@@ -88,6 +97,50 @@ try {
         push lines, sprintf("stdout_after %s", fd_is(1));
         if (exists before && exists after) {
             push lines, sprintf("moves_delta %d", after - before);
+        }
+    } else if (run_case == "parquet-no-sandbox" || run_case == "parquet-sandbox") {
+        DataFrame df = DataFrame::readCSV(csv_in);
+        if (run_case == "parquet-sandbox") {
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sm);
+            pgm.parse("sub noop() {}", "activate");
+        }
+        close_stdout();
+        *int before = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+        df.writeParquet(pq_path);
+        DataFrame df2 = DataFrame::readParquet(pq_path);
+        *int after = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+        push lines, sprintf("rows %d", df2.numRows());
+        push lines, sprintf("stdout_after %s", fd_is(1));
+        if (exists before && exists after) {
+            push lines, sprintf("moves_delta %d", after - before);
+        }
+    } else if (run_case == "error-paths") {
+        # missing CSV raises DATAFRAME-IO-ERROR
+        string read_err = "";
+        try {
+            DataFrame::readCSV(dir + "/missing.csv");
+        } catch (hash<ExceptionInfo> ex) {
+            read_err = ex.err;
+        }
+        push lines, sprintf("read_err %s", read_err);
+
+        # writeCSV to /dev/full (Linux) must report write/close error as DATAFRAME-IO-ERROR
+        if (is_dev("/dev/full")) {
+            DataFrame df = DataFrame::readCSV(csv_in);
+            string write_err = "";
+            try {
+                df.writeCSV("/dev/full");
+            } catch (hash<ExceptionInfo> ex) {
+                write_err = ex.err;
+            }
+            push lines, sprintf("devfull_err %s", write_err);
+        } else {
+            push lines, "devfull_err SKIPPED";
         }
     }
 } catch (hash<ExceptionInfo> ex) {

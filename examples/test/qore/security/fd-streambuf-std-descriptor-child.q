@@ -33,48 +33,52 @@ string sub fd_is(int fd) {
 }
 
 try {
-    # > 16 KiB payload to exercise QoreFdStreambuf overflow, xsputn direct write, underflow, and putback
-    string payload = strmul("0123456789abcdef\n", 1024);
-    string fpath = dir + "/streambuf-test.txt";
+    # payload > 8 KiB to exercise both buffered overflow() and direct xsputn()
+    string payload = strmul("line-0123456789-abcdef\n", 450);
+    string target = dir + "/stream-test.txt";
 
     if (run_case == "stdout-target") {
-        hash<auto> r = cpp_api_fd_streambuf_test(fpath, payload);
-        printf("STDOUT_MARKER_OK\n");
-        flush();
+        # Close stdout without sandbox: QoreFdOStream must move off fd 1 so a write to fd 1 gets EBADF
+        # and cannot contaminate the opened output file.
+        close_stdout();
+        hash<auto> r = cpp_api_fd_streambuf_test(target, payload);
         push lines, sprintf("write_fd %d", r.write_fd);
         push lines, sprintf("read_fd %d", r.read_fd);
-        push lines, sprintf("write_ok %d", r.write_ok ? 1 : 0);
-        push lines, sprintf("putback_ok %d", r.putback_ok ? 1 : 0);
+        push lines, sprintf("write_cloexec %d", r.write_cloexec ? 1 : 0);
+        push lines, sprintf("read_cloexec %d", r.read_cloexec ? 1 : 0);
+        push lines, sprintf("write_stdout_ebadf %d", r.write_stdout_ebadf ? 1 : 0);
         push lines, sprintf("content_eq %d", r.content == payload ? 1 : 0);
-        push lines, sprintf("missing_open %d", r.missing_open ? 1 : 0);
-        push lines, sprintf("missing_errno %d", r.missing_errno);
-    } else {
+        push lines, sprintf("stdout_after %s", fd_is(1));
+    } else if (run_case == "no-sandbox" || run_case == "sandboxed") {
         if (run_case == "sandboxed") {
             SandboxManager sm();
             sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
-            Program p(PO_NEW_STYLE);
-            p.setSandboxManager(sm);
-            p.parse("sub noop() {}", "activate");
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sm);
+            pgm.parse("sub noop() {}", "activate");
         }
         close_stdout();
-        *int before_moves = Option::HAVE_LIBRARY_DEBUGGING
+        *int before = Option::HAVE_LIBRARY_DEBUGGING
             ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-
-        hash<auto> r = cpp_api_fd_streambuf_test(fpath, payload);
-
-        *int after_moves = Option::HAVE_LIBRARY_DEBUGGING
+        hash<auto> r = cpp_api_fd_streambuf_test(target, payload);
+        *int after = Option::HAVE_LIBRARY_DEBUGGING
             ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-
         push lines, sprintf("write_fd %d", r.write_fd);
         push lines, sprintf("read_fd %d", r.read_fd);
+        push lines, sprintf("write_cloexec %d", r.write_cloexec ? 1 : 0);
+        push lines, sprintf("read_cloexec %d", r.read_cloexec ? 1 : 0);
+        push lines, sprintf("write_stdout_ebadf %d", r.write_stdout_ebadf ? 1 : 0);
+        push lines, sprintf("tell_unsupported %d", r.tell_unsupported ? 1 : 0);
         push lines, sprintf("write_ok %d", r.write_ok ? 1 : 0);
         push lines, sprintf("putback_ok %d", r.putback_ok ? 1 : 0);
         push lines, sprintf("content_eq %d", r.content == payload ? 1 : 0);
+        push lines, sprintf("rdwr_open %d", r.rdwr_open ? 1 : 0);
+        push lines, sprintf("rdwr_errno %d", r.rdwr_errno);
         push lines, sprintf("missing_open %d", r.missing_open ? 1 : 0);
         push lines, sprintf("missing_errno %d", r.missing_errno);
         push lines, sprintf("stdout_after %s", fd_is(1));
-        if (exists before_moves && exists after_moves) {
-            push lines, sprintf("moves_delta %d", after_moves - before_moves);
+        if (exists before && exists after) {
+            push lines, sprintf("moves_delta %d", after - before);
         }
     }
 } catch (hash<ExceptionInfo> ex) {

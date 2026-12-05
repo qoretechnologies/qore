@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2026 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -32,372 +32,182 @@
 #ifndef _QORE_FD_STREAMBUF_H
 #define _QORE_FD_STREAMBUF_H
 
-/** @file QoreFdStreambuf.h
-    Provides a descriptor-backed @c std::streambuf and convenience @c std::istream / @c std::ostream
-    wrappers that open files with @c O_CLOEXEC and move their descriptor off standard descriptor
-    numbers 0, 1 and 2 via q_move_from_standard_descriptor().
-*/
+#include <qore/common.h>
 
-#include <qore/QoreLib.h>
-
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
 #include <istream>
 #include <ostream>
 #include <streambuf>
-#include <sys/stat.h>
+#include <string>
 
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
+#include <fcntl.h>
+#include <sys/types.h>
 
-//! A buffered @c std::streambuf backed by a file descriptor moved off standard descriptor numbers 0, 1 and 2
-/** Binary modules that need C++ stream I/O (such as @c std::getline() or formatted @c std::ostream output)
-    can use this class (or the @ref QoreFdIStream and @ref QoreFdOStream convenience wrappers) instead of
-    @c std::ifstream / @c std::ofstream so that a file opened while a standard descriptor of the process is
-    closed never takes descriptor number 0, 1 or 2 (see q_move_from_standard_descriptor()).
+//! Feature macro indicating that QoreFdStreambuf, QoreFdIStream, and QoreFdOStream are available (module API 2.4)
+#define _QORE_HAS_FD_STREAMBUF 1
 
-    The descriptor is opened with @c O_CLOEXEC on POSIX platforms and closed automatically on destruction.
+//! Descriptor-backed std::streambuf that opens files with O_CLOEXEC and moves descriptors off standard numbers 0-2
+/** Binary modules that need C++ stream I/O (std::istream / std::ostream, std::getline, operator<<, etc.)
+    should use @ref QoreFdIStream or @ref QoreFdOStream rather than std::ifstream / std::ofstream so that:
+    - the opened descriptor always has FD_CLOEXEC set (POSIX), and
+    - the descriptor is moved above 2 via q_move_from_standard_descriptor() whenever standard descriptor
+      0, 1, or 2 was closed in the process (qore#8540, qore#8639).
 
-    @since %Qore 3.0
+    Limitations:
+    - Single-direction only: open() accepts O_RDONLY or O_WRONLY and rejects O_RDWR with EINVAL.
+    - Seeking is not supported: seekoff() and seekpos() are not overridden (tellg() / tellp() return -1).
+    - Non-copyable and non-movable.
+    - The destructor calls close() (noexcept); write/flush errors during destruction are swallowed.
+      Callers writing to a QoreFdOStream should call close() explicitly and check the stream state.
+    - On Windows, files are opened in binary mode (_O_BINARY), so CRLF translation is not performed.
+
+    @since %Qore 3.0 (additive in module API 2.4)
 */
-class QoreFdStreambuf : public std::streambuf {
+class DLLEXPORT QoreFdStreambuf : public std::streambuf {
 public:
-    //! Default buffer size in bytes for input and output buffering
-    static constexpr size_t BufSize = 8192;
+    //! Creates a closed streambuf
+    QoreFdStreambuf();
 
-    //! Number of putback characters preserved in the input buffer
-    static constexpr size_t PutbackSize = 8;
-
-    //! Constructs a closed stream buffer
-    QoreFdStreambuf() noexcept {
-        resetBuffers();
-    }
-
-    //! Adopts an already-open file descriptor, moving it off standard descriptor numbers 0-2
-    /** @param raw_fd a file descriptor owned by the caller (or -1 for a closed buffer); if \a raw_fd is 0, 1 or 2
-        it is moved with q_move_from_standard_descriptor().  If the move fails, \a raw_fd is closed, the buffer
-        remains closed, and getErrno() returns the error number.
-    */
-    explicit QoreFdStreambuf(int raw_fd) noexcept {
-        resetBuffers();
-        if (raw_fd >= 0) {
-            fd = q_move_from_standard_descriptor(raw_fd);
-            if (fd < 0) {
-                last_errno = errno;
-            }
-        }
-    }
+    //! Destroys the streambuf, flushing and closing any open descriptor (noexcept; errors swallowed)
+    ~QoreFdStreambuf() override;
 
     QoreFdStreambuf(const QoreFdStreambuf&) = delete;
     QoreFdStreambuf& operator=(const QoreFdStreambuf&) = delete;
+    QoreFdStreambuf(QoreFdStreambuf&&) = delete;
+    QoreFdStreambuf& operator=(QoreFdStreambuf&&) = delete;
 
-    //! Flushes any buffered output and closes the owned descriptor if open
-    ~QoreFdStreambuf() override {
-        close();
-    }
+    //! Opens a file with O_CLOEXEC and moves the descriptor off 0-2 via q_move_from_standard_descriptor()
+    /** @param path filesystem path to open (must not be nullptr)
+        @param flags open(2) flags; must specify O_RDONLY or O_WRONLY (O_RDWR is rejected with EINVAL);
+        O_CLOEXEC (POSIX) and _O_BINARY (Windows) are added automatically
+        @param mode file creation mode used when O_CREAT is set (default 0666)
 
-    //! Opens a file with @c O_CLOEXEC and moves the descriptor off standard descriptor numbers 0-2
-    /** @param path filesystem path to open
-        @param flags @c open() flags (such as @c O_RDONLY or @c O_WRONLY | @c O_CREAT | @c O_TRUNC); @c O_CLOEXEC
-        is added automatically on POSIX platforms
-        @param mode file creation mode used when @c O_CREAT is in \a flags (default @c 0666)
-
-        @return @c true on success, @c false on error (with @c errno and getErrno() set and no descriptor leaked)
+        @return true on success, false on failure (getErrno() holds the errno)
     */
-    bool open(const char* path, int flags, int mode = 0666) noexcept {
-        close();
-        last_errno = 0;
-        if (!path) {
-            last_errno = EINVAL;
-            errno = EINVAL;
-            return false;
-        }
-#ifdef O_CLOEXEC
-        flags |= O_CLOEXEC;
-#endif
-#ifdef _WIN32
-        flags |= _O_BINARY;
-        int new_fd = ::_open(path, flags, mode);
-#else
-        int new_fd;
-        do {
-            new_fd = ::open(path, flags, static_cast<mode_t>(mode));
-        } while (new_fd < 0 && errno == EINTR);
-#endif
-        if (new_fd < 0) {
-            last_errno = errno;
-            return false;
-        }
-        fd = q_move_from_standard_descriptor(new_fd);
-        if (fd < 0) {
-            last_errno = errno;
-            return false;
-        }
-        resetBuffers();
-        return true;
-    }
+    bool open(const char* path, int flags, mode_t mode = 0666);
 
-    //! Returns @c true if the stream buffer currently owns an open file descriptor
-    bool is_open() const noexcept {
-        return fd >= 0;
-    }
-
-    //! Returns the owned file descriptor, or -1 if closed
-    int getFd() const noexcept {
-        return fd;
-    }
-
-    //! Returns the @c errno value recorded by the most recent failed operation (or 0)
-    int getErrno() const noexcept {
-        return last_errno;
-    }
-
-    //! Flushes buffered output and closes the owned descriptor
-    /** @return @c true if flushing and closing succeeded (or the buffer was already closed), @c false on error
+    //! Flushes any buffered output and closes the descriptor
+    /** @return true on success (or if already closed), false if flushing or close() failed (getErrno() set)
     */
-    bool close() noexcept {
-        if (fd < 0) {
-            return true;
-        }
-        bool ok = flushOutput();
-        int flush_err = ok ? 0 : last_errno;
-        int close_rc;
-#ifdef _WIN32
-        close_rc = ::_close(fd);
-#else
-        do {
-            close_rc = ::close(fd);
-        } while (close_rc < 0 && errno == EINTR);
-#endif
-        fd = -1;
-        resetBuffers();
-        if (close_rc < 0) {
-            if (ok) {
-                last_errno = errno;
-            }
-            ok = false;
-        } else if (!ok) {
-            last_errno = flush_err;
-            errno = flush_err;
-        }
-        return ok;
-    }
+    bool close();
+
+    //! Returns true if a descriptor is currently open
+    bool is_open() const noexcept;
+
+    //! Returns the underlying file descriptor, or -1 if closed
+    int getFd() const noexcept;
+
+    //! Returns the last errno captured from a failed open/read/write/close, or 0
+    int getErrno() const noexcept;
 
 protected:
-    int_type underflow() override {
-        if (gptr() < egptr()) {
-            return traits_type::to_int_type(*gptr());
-        }
-        if (fd < 0) {
-            return traits_type::eof();
-        }
-        size_t n_putback = static_cast<size_t>(gptr() - eback());
-        if (n_putback > PutbackSize) {
-            n_putback = PutbackSize;
-        }
-        if (n_putback > 0) {
-            std::memmove(in_buf + (PutbackSize - n_putback), gptr() - n_putback, n_putback);
-        }
-#ifdef _WIN32
-        int n = ::_read(fd, in_buf + PutbackSize, static_cast<unsigned int>(BufSize));
-#else
-        ssize_t n;
-        do {
-            n = ::read(fd, in_buf + PutbackSize, BufSize);
-        } while (n < 0 && errno == EINTR);
-#endif
-        if (n <= 0) {
-            if (n < 0) {
-                last_errno = errno;
-            }
-            return traits_type::eof();
-        }
-        setg(in_buf + (PutbackSize - n_putback), in_buf + PutbackSize, in_buf + PutbackSize + n);
-        return traits_type::to_int_type(*gptr());
-    }
-
-    int_type overflow(int_type ch) override {
-        if (fd < 0) {
-            return traits_type::eof();
-        }
-        if (!flushOutput()) {
-            return traits_type::eof();
-        }
-        if (!traits_type::eq_int_type(ch, traits_type::eof())) {
-            *pptr() = traits_type::to_char_type(ch);
-            pbump(1);
-        }
-        return traits_type::not_eof(ch);
-    }
-
-    std::streamsize xsputn(const char* s, std::streamsize count) override {
-        if (fd < 0 || count <= 0) {
-            return 0;
-        }
-        std::streamsize avail = epptr() - pptr();
-        if (count <= avail) {
-            std::memcpy(pptr(), s, static_cast<size_t>(count));
-            pbump(static_cast<int>(count));
-            return count;
-        }
-        if (!flushOutput()) {
-            return 0;
-        }
-        if (static_cast<size_t>(count) >= BufSize) {
-            return writeAll(s, static_cast<size_t>(count)) ? count : 0;
-        }
-        std::memcpy(pptr(), s, static_cast<size_t>(count));
-        pbump(static_cast<int>(count));
-        return count;
-    }
-
-    int sync() override {
-        if (fd < 0) {
-            return 0;
-        }
-        return flushOutput() ? 0 : -1;
-    }
+    int_type underflow() override;
+    int_type overflow(int_type ch = traits_type::eof()) override;
+    std::streamsize xsputn(const char* s, std::streamsize count) override;
+    int sync() override;
 
 private:
-    int fd = -1;
-    int last_errno = 0;
-    char in_buf[PutbackSize + BufSize];
-    char out_buf[BufSize];
-
-    void resetBuffers() noexcept {
-        setg(in_buf + PutbackSize, in_buf + PutbackSize, in_buf + PutbackSize);
-        setp(out_buf, out_buf + BufSize);
-    }
-
-    bool writeAll(const char* data, size_t len) noexcept {
-        size_t written = 0;
-        while (written < len) {
-#ifdef _WIN32
-            int n = ::_write(fd, data + written, static_cast<unsigned int>(len - written));
-#else
-            ssize_t n;
-            do {
-                n = ::write(fd, data + written, len - written);
-            } while (n < 0 && errno == EINTR);
-#endif
-            if (n < 0) {
-                last_errno = errno;
-                return false;
-            }
-            if (n == 0) {
-                last_errno = EIO;
-                errno = EIO;
-                return false;
-            }
-            written += static_cast<size_t>(n);
-        }
-        return true;
-    }
-
-    bool flushOutput() noexcept {
-        std::ptrdiff_t n = pptr() - pbase();
-        if (n > 0) {
-            if (!writeAll(pbase(), static_cast<size_t>(n))) {
-                return false;
-            }
-            setp(out_buf, out_buf + BufSize);
-        }
-        return true;
-    }
+    struct Priv;
+    Priv* priv;
 };
 
-//! Input stream backed by a @ref QoreFdStreambuf
-/** Opens files with @c O_RDONLY | @c O_CLOEXEC and moves the descriptor off standard descriptor numbers 0-2.
+//! Internal base-from-member holder so QoreFdIStream/QoreFdOStream construct std::istream/std::ostream once
+struct DLLEXPORT QoreFdStreamBase {
+    QoreFdStreambuf buf;
 
-    @since %Qore 3.0
+    QoreFdStreamBase();
+    ~QoreFdStreamBase();
+
+    QoreFdStreamBase(const QoreFdStreamBase&) = delete;
+    QoreFdStreamBase& operator=(const QoreFdStreamBase&) = delete;
+    QoreFdStreamBase(QoreFdStreamBase&&) = delete;
+    QoreFdStreamBase& operator=(QoreFdStreamBase&&) = delete;
+};
+
+//! Input stream backed by QoreFdStreambuf (O_CLOEXEC + moved off standard descriptors 0-2)
+/** Non-copyable and non-movable; seeking is unsupported (tellg() returns -1).
+
+    @since %Qore 3.0 (additive in module API 2.4)
 */
-class QoreFdIStream : public std::istream {
+class DLLEXPORT QoreFdIStream : private QoreFdStreamBase, public std::istream {
 public:
-    //! Opens \a path for reading
-    explicit QoreFdIStream(const char* path, int extra_flags = 0) : std::istream(nullptr) {
-        init(&buf);
-        if (!buf.open(path, O_RDONLY | extra_flags)) {
-            setstate(std::ios::failbit);
-        }
-    }
+    //! Creates a closed input stream
+    QoreFdIStream();
+
+    //! Creates and opens an input stream for reading
+    explicit QoreFdIStream(const char* path);
+
+    //! Creates and opens an input stream for reading
+    explicit QoreFdIStream(const std::string& path);
+
+    //! Destroys the input stream, closing any open descriptor
+    ~QoreFdIStream() override;
 
     QoreFdIStream(const QoreFdIStream&) = delete;
     QoreFdIStream& operator=(const QoreFdIStream&) = delete;
+    QoreFdIStream(QoreFdIStream&&) = delete;
+    QoreFdIStream& operator=(QoreFdIStream&&) = delete;
 
-    //! Returns @c true if the underlying file descriptor is open
-    bool is_open() const noexcept {
-        return buf.is_open();
-    }
+    //! Opens the file for reading; sets failbit on failure
+    void open(const char* path);
 
-    //! Returns the owned file descriptor, or -1 if closed
-    int getFd() const noexcept {
-        return buf.getFd();
-    }
+    //! Opens the file for reading; sets failbit on failure
+    void open(const std::string& path);
 
-    //! Returns the @c errno value recorded by the most recent failed operation (or 0)
-    int getErrno() const noexcept {
-        return buf.getErrno();
-    }
+    //! Closes the stream; sets failbit if closing fails
+    void close();
 
-    //! Closes the underlying file descriptor
-    void close() {
-        if (!buf.close()) {
-            setstate(std::ios::failbit);
-        }
-    }
+    //! Returns true if the stream is open
+    bool is_open() const noexcept;
 
-private:
-    QoreFdStreambuf buf;
+    //! Returns the underlying file descriptor, or -1 if closed
+    int getFd() const noexcept;
+
+    //! Returns the last errno captured on failure, or 0
+    int getErrno() const noexcept;
 };
 
-//! Output stream backed by a @ref QoreFdStreambuf
-/** Opens files with @c O_WRONLY | @c O_CREAT | @c O_TRUNC | @c O_CLOEXEC and moves the descriptor off
-    standard descriptor numbers 0-2.
+//! Output stream backed by QoreFdStreambuf (O_CLOEXEC + moved off standard descriptors 0-2)
+/** Non-copyable and non-movable; seeking is unsupported (tellp() returns -1).
+    Call close() explicitly and check the stream state (`if (!stream)`) to detect flush/write errors.
 
-    @since %Qore 3.0
+    @since %Qore 3.0 (additive in module API 2.4)
 */
-class QoreFdOStream : public std::ostream {
+class DLLEXPORT QoreFdOStream : private QoreFdStreamBase, public std::ostream {
 public:
-    //! Opens \a path for writing
-    explicit QoreFdOStream(const char* path, int flags = O_WRONLY | O_CREAT | O_TRUNC, int mode = 0666)
-            : std::ostream(nullptr) {
-        init(&buf);
-        if (!buf.open(path, flags, mode)) {
-            setstate(std::ios::failbit);
-        }
-    }
+    //! Creates a closed output stream
+    QoreFdOStream();
+
+    //! Creates and opens an output stream for writing (O_WRONLY | O_CREAT | O_TRUNC by default)
+    explicit QoreFdOStream(const char* path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
+
+    //! Creates and opens an output stream for writing (O_WRONLY | O_CREAT | O_TRUNC by default)
+    explicit QoreFdOStream(const std::string& path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
+
+    //! Destroys the output stream, flushing and closing any open descriptor
+    ~QoreFdOStream() override;
 
     QoreFdOStream(const QoreFdOStream&) = delete;
     QoreFdOStream& operator=(const QoreFdOStream&) = delete;
+    QoreFdOStream(QoreFdOStream&&) = delete;
+    QoreFdOStream& operator=(QoreFdOStream&&) = delete;
 
-    //! Returns @c true if the underlying file descriptor is open
-    bool is_open() const noexcept {
-        return buf.is_open();
-    }
+    //! Opens the file for writing; sets failbit on failure (O_RDWR is rejected with EINVAL)
+    void open(const char* path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
 
-    //! Returns the owned file descriptor, or -1 if closed
-    int getFd() const noexcept {
-        return buf.getFd();
-    }
+    //! Opens the file for writing; sets failbit on failure (O_RDWR is rejected with EINVAL)
+    void open(const std::string& path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
 
-    //! Returns the @c errno value recorded by the most recent failed operation (or 0)
-    int getErrno() const noexcept {
-        return buf.getErrno();
-    }
+    //! Flushes and closes the stream; sets failbit if flushing or closing fails
+    void close();
 
-    //! Flushes buffered output and closes the underlying file descriptor
-    void close() {
-        if (!buf.close()) {
-            setstate(std::ios::failbit);
-        }
-    }
+    //! Returns true if the stream is open
+    bool is_open() const noexcept;
 
-private:
-    QoreFdStreambuf buf;
+    //! Returns the underlying file descriptor, or -1 if closed
+    int getFd() const noexcept;
+
+    //! Returns the last errno captured on failure, or 0
+    int getErrno() const noexcept;
 };
 
 #endif // _QORE_FD_STREAMBUF_H

@@ -1760,6 +1760,12 @@
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
 
+    @par Descriptor-Backed C++ File Streams in the C++ API
+    Binary modules that need \c std::istream or \c std::ostream file I/O can use \c QoreFdStreambuf,
+    \c QoreFdIStream, and \c QoreFdOStream (\c qore/QoreFdStreambuf.h, \c _QORE_HAS_FD_STREAMBUF; additive in module
+    API 2.4; see @ref interruptible_io_descriptors;
+    <a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>).
+
     @par Locale-Independent Float Text in the C++ API
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
     locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
@@ -3523,11 +3529,6 @@
       command's output from is no longer inherited by programs that other threads start while the command runs, which
       made them wait for those programs to end as well
       (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>)
-
-    - security fix: added C++ API descriptor-backed streams (\c QoreFdStreambuf, \c QoreFdIStream, \c QoreFdOStream in
-      \c qore/QoreFdStreambuf.h) and updated the \c dataframe and \c astparser modules to use them so opened files never
-      take a closed standard descriptor number 0-2
-      (<a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

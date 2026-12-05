@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - astparser source/tree file descriptors moved off closed standard descriptor numbers
+# test-platform: macos - astparser file I/O standard descriptor guard
 # test-exec-mode: children - the checks run in child processes that set their own --exec-mode
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -25,26 +25,20 @@ class AstParserStdDescriptorTest inherits QUnit::Test {
     constructor() : QUnit::Test("AstParserStdDescriptorTest", "1.0") {
         addTestCase("AstParser::parseFile moves descriptor off closed fd 1", \parseFileTest());
         addTestCase("AstTree::printTree moves descriptor off closed fd 1", \printTreeTest());
-        addTestCase("AstParser file I/O leaves stdout going to its own target", \stdoutTargetTest());
+        addTestCase("AstParser file I/O round-trip with closed fd 1 without sandbox", \stdoutTargetTest());
+        addTestCase("AstParser error paths report open failures", \errorPathsTest());
         set_return_value(main());
     }
 
-    private hash<string, string> runChild(string run_case, string mode, *reference<string> captured_stdout) {
+    private hash<string, string> runChild(string run_case, string mode) {
         TestSocketDir dir();
         string out = dir.path + "/result.txt";
-        string stdout_file = dir.path + "/stdout.txt";
         string args = sprintf("'%s/astparser-std-descriptor-child.q' '%s' %s '%s'",
             get_script_dir(), out, run_case, dir.path);
-        string redir = run_case == "stdout-target"
-            ? sprintf("</dev/null >'%s' 2>/dev/null", stdout_file)
-            : "</dev/null >/dev/null 2>&1";
-        string cmd = sprintf("'%s' -b --exec-mode=%s %s %s",
-            TestInterpreter::qore_interpreter(), mode, args, redir);
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            TestInterpreter::qore_interpreter(), mode, args);
         string label = sprintf("%s/%s", run_case, mode);
         assertEq(0, system(cmd), label + ": child exited cleanly");
-        if (run_case == "stdout-target" && is_file(stdout_file)) {
-            captured_stdout = ReadOnlyFile::readTextFile(stdout_file);
-        }
         hash<string, string> rv = {};
         if (is_file(out)) {
             foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
@@ -100,11 +94,19 @@ class AstParserStdDescriptorTest inherits QUnit::Test {
 
     stdoutTargetTest() {
         foreach string mode in (Modes) {
-            string captured = "";
-            hash<string, string> r = runChild("stdout-target", mode, \captured);
+            hash<string, string> r = runChild("stdout-target", mode);
             assertEq("1", r.parsed, "stdout-target/" + mode + ": parsed");
             assertEq("1", r.tree_nonempty, "stdout-target/" + mode + ": tree written");
-            assertEq("AST_STDOUT_OK\n", captured, "stdout-target/" + mode + ": stdout went to its own target");
+            assertEq("closed", r.stdout_after, "stdout-target/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(2, r.moves_delta.toInt(), "stdout-target/" + mode + ": both opens moved off fd 1");
+            }
         }
+    }
+
+    errorPathsTest() {
+        hash<string, string> r = runChild("error-paths", "ir");
+        assertEq("1", r.missing_null, "missing source file returns NOTHING");
+        assertEq("FILE-OPEN-ERROR", r.print_err, "printTree to non-existent dir raises FILE-OPEN-ERROR");
     }
 }

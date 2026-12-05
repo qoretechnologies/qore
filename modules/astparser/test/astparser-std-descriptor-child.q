@@ -43,13 +43,21 @@ try {
     }
 
     if (run_case == "stdout-target") {
+        # Actually close fd 1 without sandbox so parseFile/printTree exercise the closed-fd-1 path
+        close_stdout();
+        *int before = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
         AstParser p();
         *AstTree t = p.parseFile(src_path);
         t.printTree(tree_path);
-        printf("AST_STDOUT_OK\n");
-        flush();
+        *int after = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
         push lines, sprintf("parsed %d", exists t ? 1 : 0);
         push lines, sprintf("tree_nonempty %d", ReadOnlyFile::readTextFile(tree_path).val() ? 1 : 0);
+        push lines, sprintf("stdout_after %s", fd_is(1));
+        if (exists before && exists after) {
+            push lines, sprintf("moves_delta %d", after - before);
+        }
     } else if (run_case == "parse-no-sandbox" || run_case == "parse-sandbox") {
         AstParser p();
         if (run_case == "parse-sandbox") {
@@ -92,6 +100,20 @@ try {
         if (exists before && exists after) {
             push lines, sprintf("moves_delta %d", after - before);
         }
+    } else if (run_case == "error-paths") {
+        AstParser p();
+        *AstTree missing = p.parseFile(dir + "/missing.q");
+        push lines, sprintf("missing_null %d", !exists missing ? 1 : 0);
+        push lines, sprintf("parse_err_count %d", p.getErrorCount());
+
+        *AstTree t = p.parseFile(src_path);
+        string print_err = "";
+        try {
+            t.printTree(dir + "/no-such-dir/tree.txt");
+        } catch (hash<ExceptionInfo> ex) {
+            print_err = ex.err;
+        }
+        push lines, sprintf("print_err %s", print_err);
     }
 } catch (hash<ExceptionInfo> ex) {
     push lines, sprintf("error %s: %s", ex.err, ex.desc);

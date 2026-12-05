@@ -28,11 +28,12 @@
 #include "AstParser.h"
 #include "CSTWalk.h"
 
+#include <qore/QoreFdStreambuf.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <cstdio>
-#include <qore/QoreFdStreambuf.h>
 #include <functional>
 #include <iterator>
 #include <memory>

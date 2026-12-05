@@ -138,7 +138,11 @@ measures cover that case:
     descriptor that a library thread creates on a closed number before the activation and closes after it would be
     left to it by the reopening (it is open), and free the number with the sandbox active.  A binary module applies the
     same rule to its own descriptors with the public `q_move_from_standard_descriptor()` (`include/qore/QoreLib.h`),
-    which the modules of this repository use for their own sockets, files and directories (mongodb, krb5, ml, i18n).
+    which the modules of this repository use for their own sockets, files and directories (mongodb, krb5, ml, i18n, and
+    dataframe's Parquet I/O via Arrow's descriptor-taking `Open(int fd)`), and with `QoreFdIStream`/`QoreFdOStream`
+    (`include/qore/QoreFdStreambuf.h`, `_QORE_HAS_FD_STREAMBUF`, qore#8639), which open C++ file streams with
+    `O_CLOEXEC` and move descriptors off 0-2 (used by dataframe's CSV I/O and astparser's file parsing and tree
+    printing).
 
   Code that the rule allows keeps the lowest free descriptor for its sockets and Files while no sandbox was activated
   in the process, as before.
@@ -182,12 +186,11 @@ and can be disabled.
   naming of another thread, the processor count; the library names its threads only from the threads themselves,
   which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
   configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
-  example; the vendored line editor of the linenoise module is one).  The files that the dataframe module (CSV
-  reading and writing) and the astparser module (reading a source file, writing a tree) open use `QoreFdIStream` and
-  `QoreFdOStream` (`include/qore/QoreFdStreambuf.h`, qore#8639), which open with `O_CLOEXEC` and move descriptors off
-  0-2 via `q_move_from_standard_descriptor()`.  Such a descriptor from an external library can still take a closed
-  standard number, and hold it across an activation; the reopening at activation and the host descriptor table rule
-  cover them.
+  example; the vendored line editor of the linenoise module is one).  Such a descriptor from an external library can
+  still take a closed standard number, and hold it across an activation; the reopening at activation and the host
+  descriptor table rule cover them.
+- The parse-time `%include` path in `lib/scanner.lpp` still opens files with `fopen()` (tracked separately in
+  qore#8652).
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the
   relocation check of the `qore` command, `qore_ensure_standard_fds()`, the `/etc/TIMEZONE` read on Solaris), or on
   Windows, or in debug test code (`lib/ql_debug.cpp`); the `popen()` fallback of `backquote()` is used only where
