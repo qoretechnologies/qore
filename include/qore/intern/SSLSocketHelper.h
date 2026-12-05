@@ -265,6 +265,17 @@ public:
     DLLLOCAL int applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
             const std::string& target);
 
+#ifdef DEBUG
+    //! Debug-only: invokes the currently installed OpenSSL verify callback on this live SSL session (qore#8538)
+    /** @param preverify_ok the preverify_ok flag passed to the verify callback (0 or 1)
+        @param has_callback set to true if a verify callback is installed on the SSL object
+        @param out_error set to the X509_STORE_CTX error code after the callback returns (X509_V_OK if no callback)
+        @param xsink exception sink for allocation/initialization errors
+        @return callback return value (0 = reject, non-zero = accept), or -1 on error
+    */
+    DLLLOCAL int dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error, ExceptionSink* xsink);
+#endif
+
     DLLLOCAL bool captureRemoteCert() const;
     DLLLOCAL void clearRemoteCertContext() const;
 
