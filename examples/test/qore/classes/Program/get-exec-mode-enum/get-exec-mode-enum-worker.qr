@@ -60,7 +60,7 @@ foreach hash<auto> i in (ModeNames.pairIterator()) {
     check(i.key, p, i.value);
 }
 
-# hot calls, so that the calling code is compiled in the native modes
+# repeated calls whose result is assigned to an ExecMode variable each time (the code of the jit mode is native)
 {
     Program p(get_parse_options());
     p.setExecMode(EM_IR);
