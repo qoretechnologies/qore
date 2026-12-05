@@ -13,12 +13,52 @@
 %requires DebugMcpServer
 %requires McpClient
 %requires ../../qore/debug/ClosingDebugServer.qm
+%requires WebSocketClient
 
 %try-module process >= 2.2
 %define NoProcess
 %endtry
 
 %exec-class DebugMcpServerTest
+
+#! A session attached to a debug server whose callback for the end of the connection waits at a gate (qore#8542)
+/** The client releases its connection before it calls the callback, so while the callback waits, a command is sent
+    after the connection ended and before the session knows it
+*/
+class GatedRemoteSession inherits DebugMcpRemoteSession {
+    public {
+        #! reaches zero when the callback for the end of the connection is called
+        Counter closing(1);
+    }
+
+    private {
+        #! the callback for the end of the connection waits until it reaches zero; see openGate()
+        Counter gate(1);
+        #! True once the gate is open
+        bool open;
+    }
+
+    constructor(string url) : DebugMcpRemoteSession(url, NOTHING, NOTHING, -1) {
+        # the client of the session, with the callback that waits at the gate
+        wsc = new WebSocketClient(\gatedEvent(), {"url": self.url});
+    }
+
+    #! Lets the callback for the end of the connection continue; can be called more than once
+    openGate() {
+        if (!open) {
+            open = True;
+            gate.dec();
+        }
+    }
+
+    private gatedEvent(*data msg) {
+        if (!exists msg) {
+            closing.dec();
+            gate.waitForZero();
+        }
+        wscEvent(msg);
+    }
+}
 
 public class DebugMcpServerTest inherits QUnit::Test {
     private {
@@ -99,6 +139,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
             \remoteClosedBeforeWelcomeTest());
         addTestCase("an attached session: the connection ends without an answer to a command",
             \remoteClosedBeforeAnswerTest());
+        addTestCase("an attached session: the connection ends before a command is sent",
+            \remoteClosedBeforeSendTest());
         addTestCase("tools of the server", \toolListTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
@@ -235,6 +277,30 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
             "without an answer to the command \"session/get\"", \remote.connect());
         assertThrows("DEBUG-MCP-ERROR", "closed the connection", \remote.doCommandImpl(), {"cmd": "session/get"});
+        assertTrue(server.finish(), "the session connected to the server");
+    }
+
+    # a command that is sent after the connection ended, before the session knows it, fails as a command after the session
+    # knows it (qore#8542)
+    remoteClosedBeforeSendTest() {
+        # the server answers the first command and then closes the connection
+        ClosingDebugServer server(True, True);
+        on_exit server.finish();
+        GatedRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()));
+        on_exit remote.close();
+        # run first: the callback for the end of the connection must not wait when the session is closed
+        on_exit remote.openGate();
+        hash<auto> report = remote.connect();
+        assertEq("closing-server", report.server);
+        # the client released the connection and calls the callback for its end, which waits at the gate; the time is
+        # only a limit for a failure
+        assertEq(0, remote.closing.waitForZero(60s), "the connection ended");
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection",
+            \remote.doCommandImpl(), {"cmd": "session/get"});
+        # once the session knows that the connection ended, a command fails in the same way
+        remote.openGate();
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection",
+            \remote.doCommandImpl(), {"cmd": "session/get"});
         assertTrue(server.finish(), "the session connected to the server");
     }
 
