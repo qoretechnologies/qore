@@ -185,9 +185,10 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
         list<int> input_ids = encoding.input_ids;
         int token_count = input_ids.size();
 
-        # Determine byte offsets from offset_mapping
+        # Determine UTF-8 byte offsets from offset_mapping (HFTokenizer returns UTF-8 byte offsets)
+        binary utf8_bytes = convert_encoding(original_text, "UTF-8").toBinary();
         int start_offset = 0;
-        int end_offset = original_text.size();
+        int end_offset = utf8_bytes.size();
         if (exists encoding.offset_mapping && encoding.offset_mapping.size() > 0) {
             # Find first non-special token offset
             for (int i = 0; i < encoding.offset_mapping.size(); ++i) {
@@ -207,10 +208,10 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
             }
         }
 
-        # Extract the text substring
+        # Extract the text substring using UTF-8 byte offsets (binary::substr is byte-based)
         string chunk_text;
-        if (end_offset > start_offset && end_offset <= original_text.size()) {
-            chunk_text = original_text.substr(start_offset, end_offset - start_offset);
+        if (end_offset > start_offset && end_offset <= utf8_bytes.size()) {
+            chunk_text = utf8_bytes.substr(start_offset, end_offset - start_offset).toString("UTF-8");
         } else {
             chunk_text = original_text;
         }

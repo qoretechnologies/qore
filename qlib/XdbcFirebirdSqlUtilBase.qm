@@ -2954,7 +2954,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         }
                         case Type::String: {
                             if (defval =~ /^'.*'$/) {
-                                defval = defval[1..(defval.size() - 2)];
+                                defval = substr(defval, 1, defval.length() - 2);
                                 defval =~ s/''/'/g;
                             }
                             break;

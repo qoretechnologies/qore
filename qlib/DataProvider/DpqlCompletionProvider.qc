@@ -618,7 +618,7 @@ public class DpqlCompletionProvider {
         }
 
         # Check the last non-whitespace character/token
-        *string last_char = trimmed.size() > 0 ? trimmed[trimmed.size() - 1] : NOTHING;
+        *string last_char = trimmed.length() > 0 ? trimmed[-1] : NOTHING;
 
         # Check if we're inside an index accessor [...]
         if (checkInBrackets(before)) {

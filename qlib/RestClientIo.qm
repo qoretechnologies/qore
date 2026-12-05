@@ -4611,6 +4611,25 @@ rest.addSensitiveHeaders("Qorus-Token");
             return (remaining_us + 999) / 1000;
         }
 
+        #! Truncates a string at a character boundary so its byte length does not exceed \a max_bytes
+        static string truncateToByteLimit(string str, int max_bytes) {
+            if (max_bytes <= 0) {
+                return "";
+            }
+            if (str.size() <= max_bytes) {
+                return str;
+            }
+            string head = str.substr(0, max_bytes);
+            while (head.size() > max_bytes && head.length() > 0) {
+                int target = (head.length() * max_bytes) / head.size();
+                if (target >= head.length()) {
+                    target = head.length() - 1;
+                }
+                head = head.substr(0, target);
+            }
+            return head;
+        }
+
         #! Appends one stream chunk to a bounded text error body buffer.
         private string appendSseErrorBodyChunk(string error_body, auto chunk) {
             string chunk_str = chunk.typeCode() == NT_BINARY ? chunk.toString() : string(chunk);
@@ -4618,10 +4637,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (remaining <= 0) {
                 return error_body;
             }
-            if (chunk_str.size() > remaining) {
-                return error_body + chunk_str.substr(0, remaining);
-            }
-            return error_body + chunk_str;
+            return error_body + RestClientIo::truncateToByteLimit(chunk_str, remaining);
         }
 
         #! Sets the data serialization format
@@ -7408,9 +7424,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             return;
         }
         got_error_body = True;
-        error_body += chunk_str.size() > remaining
-            ? chunk_str.substr(0, remaining)
-            : chunk_str;
+        error_body += RestClientIo::truncateToByteLimit(chunk_str, remaining);
     }
 
     private raiseResponseError() {

@@ -3183,7 +3183,7 @@ end";
                         }
                         case Type::String: {
                             if (defval =~ /^'.*'$/s) {
-                                defval = defval[1..(defval.size() - 2)];
+                                defval = substr(defval, 1, defval.length() - 2);
                                 # MariaDB 10.2.7 and later give a string default as a literal in which a backslash
                                 # escapes a character, as \\ a backslash and \n a new line
                                 defval = ds.getServerVersion() >= 100207
@@ -3200,7 +3200,7 @@ end";
                 bool ai = row.extra == "auto_increment";
 
                 if (row.column_comment =~ /^'.*'$/) {
-                    row.column_comment = row.column_comment[1..(row.column_comment.size() - 2)];
+                    row.column_comment = substr(row.column_comment, 1, row.column_comment.length() - 2);
                     row.column_comment =~ s/''/'/g;
                 }
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
 %modern
 %allow-debugger
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -22,6 +24,19 @@
 %requires QoreRepl
 %requires ConfluenceRestClient
 %requires GitLabRestClient
+%requires RestClientIo
+%requires QoreTokenizerUtils
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+%ifndef NoSqlite3
+%requires Sqlite3SqlUtil
+%endif
+
+%try-module tokenizer
+%define NoTokenizer
+%endtry
 
 %exec-class QlibMultibyteOffsetsTest
 
@@ -45,15 +60,38 @@ class TestRepl inherits QoreRepl::QoreRepl {
     }
 }
 
+class TestFileHandler inherits WebUtil::FileHandler {
+    constructor(string new_file_root, string url_root = "/", *hash<auto> opt)
+            : WebUtil::FileHandler(new_file_root, url_root, opt) {
+    }
+
+    string getFileRoot() {
+        return file_root;
+    }
+}
+
+class TestRestClientIo inherits RestClientIo::RestClientIo {
+    constructor() : RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    string testAppendSseErrorBody(string buf, auto chunk) {
+        return appendSseErrorBodyChunk(buf, chunk);
+    }
+}
+
 public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     constructor() : Test("QlibMultibyteOffsetsTest", "1.0") {
         addTestCase("DataProviderActionCatalog::moduleNameFromPath non-ASCII module name",
             \dataProviderActionCatalogTest());
-        addTestCase("DpqlTokenizer trailing dot strip on non-ASCII field", \dpqlTokenizerTest());
+        addTestCase("DpqlTokenizer trailing dot and consecutive dots on non-ASCII field", \dpqlTokenizerTest());
+        addTestCase("DpqlCompletionProvider accessor completion after non-ASCII field",
+            \dpqlCompletionProviderTest());
         addTestCase("DebugProgramControl define split with non-ASCII name (bindex -> index)",
             \debugProgramControlDefineTest());
-        addTestCase("WebUtil FileHandler path confinement under non-ASCII root", \webUtilNonAsciiRootTest());
-        addTestCase("Diff unified diff and patch apply on UTF-8 trailing newline", \diffUtf8NewlineTest());
+        addTestCase("WebUtil FileHandler path confinement and trailing DirSep under non-ASCII root",
+            \webUtilNonAsciiRootTest());
+        addTestCase("Diff unified diff and patch apply on UTF-8 trailing newline and blank line",
+            \diffUtf8NewlineTest());
         addTestCase("HttpServerAsyncIo SseEventFormat trailing newline on UTF-8 payload", \sseEventFormatUtf8Test());
         addTestCase("FileLocationHandler getOptions splice with non-ASCII option value",
             \fileLocationHandlerUtf8OptTest());
@@ -63,29 +101,36 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         addTestCase("QoreRepl wrapExpressionIfNeeded trailing semicolon on non-ASCII", \qoreReplNonAsciiTest());
         addTestCase("ConfluenceRestClient and GitLabRestClient trailing slash on non-ASCII URL",
             \restClientNonAsciiUrlTest());
+        addTestCase("Sqlite3SqlUtil non-ASCII string column default unquoting", \sqlite3DefaultNonAsciiTest());
+        addTestCase("RestClientIo SSE error body byte budget on multi-byte UTF-8", \restClientIoSseByteBudgetTest());
+        addTestCase("QoreTokenizerUtils DocumentChunker UTF-8 byte offset slicing", \documentChunkerUtf8Test());
 
         set_return_value(main());
     }
 
     dataProviderActionCatalogTest() {
-        # registerPendingApp() calls moduleNameFromPath(module_context) and records the stripped module name
-        # in DataProviderSandboxState::pending_modules; verify via a sandboxed check on a mock pending app
-        string app_name = "CafePendingApp8606";
+        # registerApp() with a non-sandbox-allowed app records moduleNameFromPath(module_path) in
+        # external_io_module_apps; checkModuleSandboxAccess() for "café8606" throws APP-SANDBOX-ACCESS-DENIED
+        # ONLY when moduleNameFromPath("/tmp/café8606.qm") strips ".qm" to "café8606" (not "café8606.")
+        string app_name = "CafeExternalIoApp8606";
         DataProviderActionCatalog::registerPendingApp(app_name, sub () {
             DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
                 "name": app_name,
-                "display_name": "Cafe Pending Test",
+                "display_name": "Cafe External IO Test",
                 "short_desc": "test",
                 "desc": "test",
                 "groups": (AppGroup::DataTransformation,),
+                "external_io": True,
                 "logo": "x",
                 "logo_file_name": "x.svg",
                 "logo_mime_type": "image/svg+xml",
             });
         }, "/tmp/café8606.qm");
-        # Verify the pending app is registered and resolves cleanly
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app_name);
         assertEq(app_name, app_info.name, "pending app with non-ASCII module_context initialized cleanly");
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", sub () {
+            DataProviderActionCatalog::checkModuleSandboxAccess("app", app_name, "café8606", True);
+        });
     }
 
     dpqlTokenizerTest() {
@@ -94,6 +139,24 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         assertEq(2, tokens.size(), "tokenized @café. into field token + dot token");
         assertEq("@café", tokens[0].value, "non-ASCII field name has trailing dot stripped");
         assertEq(".", tokens[1].value, "trailing dot is a separate token");
+
+        # Consecutive dots after non-ASCII character (DpqlTokenizer.qc:941)
+        DataProvider::DpqlTokenizer tok2("@é..c");
+        list<hash<DataProvider::DpqlTokenInfo>> tokens2 = tok2.getAllTokens();
+        assertEq(3, tokens2.size(), "@é..c splits into field, range '..', and identifier");
+        assertEq("@é", tokens2[0].value, "first token is @é");
+        assertEq("..", tokens2[1].value, "second token is ..");
+        assertEq("c", tokens2[2].value, "third token is c");
+    }
+
+    dpqlCompletionProviderTest() {
+        DataProvider::DpqlCompletionProvider prov();
+        list<hash<DataProvider::DpqlCompletionItem>> items = prov.getCompletions("@é[0]", 5, {});
+        hash<string, bool> labels = map {$1.label: True}, items;
+        assertTrue(labels{"["} ?? False, "accessor completion after @é[0] offers '['");
+        assertTrue(labels{"{"} ?? False, "accessor completion after @é[0] offers '{'");
+        assertTrue(labels{"."} ?? False, "accessor completion after @é[0] offers '.'");
+        assertFalse(labels{"$static:"} ?? False, "accessor completion after @é[0] does not fall back to generic start");
     }
 
     debugProgramControlDefineTest() {
@@ -138,7 +201,9 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setWallTimeLimit(10000);
         sm.setMemoryLimit(64 * 1024 * 1024);
-        WebUtil::FileHandler fh(root, "", {"template_sandbox": sm});
+        TestFileHandler fh(root + DirSep, "", {"template_sandbox": sm});
+        assertEq(normalize_dir(root) + DirSep, fh.getFileRoot(),
+            "FileHandler constructor does not double-append DirSep on non-ASCII root");
         server.setDefaultHandler("files", fh);
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit server.stop();
@@ -158,6 +223,13 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "diff_unified() detects trailing newline on UTF-8 strings");
         string patched = Diff::patch_apply(old_s, udiff);
         assertEq(new_s, patched, "patch_apply() preserves trailing newline on UTF-8 strings");
+
+        # Diff.qm:1082: patch_apply on UTF-8 content where result ends with trailing newline
+        string old_multi = "line1\ncafé\n";
+        string new_multi = "line1\ncafé!\n";
+        string udiff_multi = Diff::diff_unified(old_multi, new_multi, "a", "b");
+        assertEq(new_multi, Diff::patch_apply(old_multi, udiff_multi),
+            "patch_apply() produces exact UTF-8 trailing newline");
     }
 
     sseEventFormatUtf8Test() {
@@ -175,8 +247,6 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             f.write("hello-utf8");
         }
         assertTrue(is_file(fpath), "premise: sample file exists");
-        # Option block with non-ASCII value (byte length > char length): getOptions() must strip
-        # exactly opt_str.length() chars so the location remains ".../sample.txt" (not ".../sample.tx")
         string loc = sprintf("file://%s{comment=\"café\"}", fpath);
         string got_err = "";
         string got_desc = "";
@@ -202,6 +272,8 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
     }
 
     httpUtilCookieNonAsciiTest() {
+        assertTrue(HttpUtil::domain_matches("ü.example.com", "example.com"),
+            "domain_matches() matches non-ASCII subdomain against ASCII parent domain");
         assertTrue(HttpUtil::domain_matches("sub.café.example", "café.example"),
             "domain_matches() matches non-ASCII subdomain suffix");
         assertTrue(HttpUtil::path_matches("/café/sub", "/café"),
@@ -221,18 +293,92 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
 
     qoreReplNonAsciiTest() {
         TestRepl repl();
-        # Single expression with trailing ';' and non-ASCII string: must strip trailing ';' and wrap
         string wrapped = repl.testWrap("\"café\";");
-        assertTrue(wrapped != "\"café\";",
+        assertEq("__REPL_EXPR__:\"café\"", wrapped,
             "wrapExpressionIfNeeded() strips trailing semicolon on non-ASCII single expression");
     }
 
     restClientNonAsciiUrlTest() {
-        assertEq("https://café.example",
-            ConfluenceRestClient::ConfluenceRestClientBase::getUrlForSite(NOTHING, "https://café.example/"),
-            "ConfluenceRestClientBase::getUrlForSite() strips trailing slash on non-ASCII URL without looping");
-        assertEq("https://café.example",
-            GitLabRestClient::GitLabRestClientBase::getUrlForHostname("https://café.example/"),
-            "GitLabRestClientBase::getUrlForHostname() strips trailing slash on non-ASCII URL without looping");
+        # Bound each call with a Counter so an infinite loop fails deterministically instead of hanging
+        Counter c1(1);
+        *string res1;
+        background sub () {
+            res1 = ConfluenceRestClient::ConfluenceRestClientBase::getUrlForSite(NOTHING, "https://café.example/");
+            c1.dec();
+        }();
+        assertEq(0, c1.waitForZero(5s), "ConfluenceRestClientBase::getUrlForSite() terminates without looping");
+        assertEq("https://café.example", res1,
+            "ConfluenceRestClientBase::getUrlForSite() strips trailing slash on non-ASCII URL");
+
+        Counter c2(1);
+        *string res2;
+        background sub () {
+            res2 = GitLabRestClient::GitLabRestClientBase::getUrlForHostname("https://café.example/");
+            c2.dec();
+        }();
+        assertEq(0, c2.waitForZero(5s), "GitLabRestClientBase::getUrlForHostname() terminates without looping");
+        assertEq("https://café.example", res2,
+            "GitLabRestClientBase::getUrlForHostname() strips trailing slash on non-ASCII URL");
+    }
+
+    sqlite3DefaultNonAsciiTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%else
+        TmpDir td("qlib-mb-sqlite3-");
+        Datasource ds("sqlite3:@" + td.path + DirSep + "test.db");
+        on_exit ds.close();
+        ds.exec("CREATE TABLE t8606 (id INTEGER PRIMARY KEY, label TEXT DEFAULT 'café')");
+        ds.commit();
+
+        Sqlite3SqlUtil::Sqlite3Table tbl(ds, "t8606");
+        auto col = tbl.describe(){"label"};
+        assertEq("'café'", col.def_val,
+            "Sqlite3Table::describe() strips closing quote from non-ASCII string default (not \"'café'''\")");
+%endif
+    }
+
+    restClientIoSseByteBudgetTest() {
+        TestRestClientIo client();
+        # 4-byte UTF-8 character repeated 10,000 times = 40,000 bytes (> MaxSseErrorBodyBytes = 16,384)
+        string chunk = strmul("😀", 10000);
+        string truncated = client.testAppendSseErrorBody("", chunk);
+        assertTrue(truncated.size() <= RestClientIo::RestClientIo::MaxSseErrorBodyBytes,
+            sprintf("SSE error body byte size %d must not exceed MaxSseErrorBodyBytes (%d)",
+                truncated.size(), RestClientIo::RestClientIo::MaxSseErrorBodyBytes));
+        assertTrue(truncated.length() > 0, "truncated SSE error body is non-empty");
+        assertEq("😀", truncated.substr(0, 1), "truncated SSE error body preserves valid UTF-8 characters");
+    }
+
+    documentChunkerUtf8Test() {
+%ifdef NoTokenizer
+        testSkip("tokenizer module not available");
+%else
+        hash<auto> tok_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "vocab": {
+                    "[UNK]": 0,
+                    "café": 1,
+                    "résumé": 2,
+                    "naïve": 3,
+                    "world": 4,
+                },
+                "unk_token": "[UNK]",
+            },
+            "pre_tokenizer": {
+                "type": "WhitespaceSplit",
+            },
+        };
+        QoreTokenizerUtils::DocumentChunker chunker(tok_cfg, {
+            "chunk_size": 2,
+            "chunk_overlap": 0,
+        });
+        list<hash<auto>> chunks = chunker.chunkText("café résumé naïve world");
+        assertTrue(chunks.size() >= 2, "DocumentChunker produces multiple chunks");
+        assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
+        assertEq("résumé naïve", chunks[1].text, "second chunk slices UTF-8 bytes accurately without right-shift");
+%endif
     }
 }
