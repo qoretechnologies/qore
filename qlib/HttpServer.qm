@@ -5212,6 +5212,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         # checked before anything is created
         compression_levels = checkCompressionLevels(opts.compression_levels ?? {});
+        {
+            HttpQueryLogMasking mode;
+            try {
+                mode = cast<enum<HttpQueryLogMasking>>(opts.request_query_log_masking ?? "name-masked");
+            } catch (hash<ExceptionInfo> ex) {
+                throw "HTTP-SERVER-INIT-ERROR", sprintf("request_query_log_masking (%y) is not a masking mode; "
+                    "expecting one of \"name-masked\", \"mask-all\" or \"full\"", opts.request_query_log_masking);
+            }
+            query_log_mask = new HttpQueryLogMask(mode, opts.request_query_log_mask_names);
+        }
         int idle_threads = opts.idle_threads;
         if (idle_threads <= 0) {
             # auto-detect: 2 × CPU count (or the fixed fallback when sysconf is
@@ -5231,16 +5241,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 opts.io_operation_timeout);
         }
         threadPool = new ThreadPool(-1, idle_threads);
-        {
-            HttpQueryLogMasking mode;
-            try {
-                mode = cast<enum<HttpQueryLogMasking>>(opts.request_query_log_masking ?? "name-masked");
-            } catch (hash<ExceptionInfo> ex) {
-                throw "HTTP-SERVER-INIT-ERROR", sprintf("request_query_log_masking (%y) is not a masking mode; "
-                    "expecting one of \"name-masked\", \"mask-all\" or \"full\"", opts.request_query_log_masking);
-            }
-            query_log_mask = new HttpQueryLogMask(mode, opts.request_query_log_mask_names);
-        }
         # Apply sentinel-based defaults for members whose "real" default is a
         # RuntimeConstantRefNode or expression too complex for the AOT writer
         # to round-trip faithfully; see the hashdecl declaration for context.

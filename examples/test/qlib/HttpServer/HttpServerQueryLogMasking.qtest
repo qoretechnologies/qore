@@ -284,12 +284,16 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
         server.setHandler("q", "/q", NOTHING, new MaskedPathHandler(), NOTHING, False);
         int port;
         if (protocol == "h3") {
-            port = server.addQuicListener(<HttpListenerOptionInfo>{
-                "node": "127.0.0.1",
-                "service": 0,
-                "cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            }).port;
+            try {
+                port = server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
         } else {
             port = server.addListener(<HttpListenerOptionInfo>{
                 "node": "127.0.0.1",

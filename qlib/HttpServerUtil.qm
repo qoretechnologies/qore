@@ -1842,6 +1842,12 @@ public hashdecl HttpQueryLogMaskInfo {
         as the same character
     */
     list<string> names = ();
+
+    #! The added names in the form in which they are compared, prepared once by @ref HttpQueryLogMask
+    /** The masking that a server gives in a request context has them, so that they are not prepared again for each
+        message that masks with it; when not set, they are prepared from \c names
+    */
+    *hash<string, bool> cmp_names;
 }
 
 #! The names of the query parameters whose values HTTP server logs mask by default
@@ -1921,6 +1927,21 @@ string sub http_query_param_cmp_name(string name) {
     return rv;
 }
 
+# returns the masking mode of the masking in a request context; a value that is not a mode masks every query value
+HttpQueryLogMasking sub http_query_log_masking_from_context(auto mode) {
+    try {
+        return cast<enum<HttpQueryLogMasking>>(string(mode));
+    } catch () {
+        return HttpQueryLogMasking::MaskAll;
+    }
+}
+
+# returns the added names of the masking in a request context in the form in which they are compared: as the
+# masking prepared them, or prepared from its names
+*hash<string, bool> sub http_query_log_mask_context_names(hash<auto> mask) {
+    return exists mask.cmp_names ? cast<hash<string, bool>>(mask.cmp_names) : http_query_param_cmp_names(mask.names);
+}
+
 # returns True if a query parameter name is sensitive; see http_is_sensitive_query_param()
 bool sub http_is_sensitive_query_param_intern(string name, *hash<string, bool> names) {
     # a decoded name can have bytes that are not valid text, which a regular expression cannot match; they are taken
@@ -1965,7 +1986,9 @@ str = mask_sensitive_url_query_values("/cb?tenant_ref=t1&page=2", HttpQueryLogMa
     @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the defaults
 
     @return the request target with query values replaced by \c "<masked>" as \a mode selects; the bytes of a target
-    that is not valid in its encoding are read as ISO-8859-1, so the result is valid text
+    that is not valid in its encoding are read as ISO-8859-1, so the result is valid text; a target in UTF-8 or a
+    single-byte encoding that extends ASCII keeps its encoding, a target in another encoding (such as UTF-16) is
+    returned in UTF-8, and a target that cannot be converted to UTF-8 is replaced by a message giving its size
 
     @see @ref httpserverutil_query_log_masking
 
@@ -2069,19 +2092,22 @@ public class HttpQueryLogMask {
         defaults
     */
     constructor(HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked, *softlist<string> names) {
+        cmp_names = http_query_param_cmp_names(names);
         info = <HttpQueryLogMaskInfo>{
             "mode": mode,
             "names": names ?? (),
+            "cmp_names": cmp_names,
         };
-        cmp_names = http_query_param_cmp_names(names);
     }
 
     #! creates the object from a masking hash
     /** @param info the masking mode and the names added to the defaults
     */
     constructor(hash<HttpQueryLogMaskInfo> info) {
-        self.info = info;
+        # the names are prepared here, whatever the hash gives
         cmp_names = http_query_param_cmp_names(info.names);
+        self.info = info;
+        self.info.cmp_names = cmp_names;
     }
 
     #! returns the masking mode and the names added to the defaults
@@ -2665,14 +2691,14 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
             if (value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
                 try {
                     hash<auto> mask = value.query_log_mask;
-                    if (exists mask.mode) {
-                        string mode = mask.mode;
-                        if (mode == HttpQueryLogMasking::MaskAll) {
-                            query_mode = HttpQueryLogMasking::MaskAll;
-                        }
+                    # an unrecognized mode masks every query value
+                    if (exists mask.mode && http_query_log_masking_from_context(mask.mode)
+                            == HttpQueryLogMasking::MaskAll) {
+                        query_mode = HttpQueryLogMasking::MaskAll;
                     }
-                    if (mask.names) {
-                        query_names = (query_names ?? {}) + http_query_param_cmp_names(mask.names);
+                    *hash<string, bool> names = http_query_log_mask_context_names(mask);
+                    if (names) {
+                        query_names = (query_names ?? {}) + names;
                     }
                 } catch () {
                     # a masking that cannot be read masks every query value
@@ -6873,8 +6899,9 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
         }
         try {
             hash<auto> mask = cx.query_log_mask;
-            string mode = mask.mode ?? HttpQueryLogMasking::NameMasked;
-            return http_mask_query_args(args, cast<enum<HttpQueryLogMasking>>(mode), mask.names);
+            return http_mask_query_args_intern(args,
+                exists mask.mode ? http_query_log_masking_from_context(mask.mode) : HttpQueryLogMasking::NameMasked,
+                http_query_log_mask_context_names(mask));
         } catch () {
             return http_mask_query_args(args, HttpQueryLogMasking::MaskAll);
         }

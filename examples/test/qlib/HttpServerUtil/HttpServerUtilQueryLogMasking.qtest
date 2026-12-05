@@ -29,6 +29,7 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         addTestCase("hashdecl", \hashdeclTest());
         addTestCase("lists of request targets", \targetListTest());
         addTestCase("large targets that are not ASCII", \largeTargetTest());
+        addTestCase("the time for targets that are not ASCII", \nonAsciiTimeTest());
         addTestCase("arguments from the query", \queryArgsTest());
         addTestCase("HttpQueryLogMask", \maskObjectTest());
         addTestCase("the masking of a request context", \contextMaskTest());
@@ -262,6 +263,25 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         assertTrue(inlist("query_log_mask", AbstractStreamRequest::ContextKeys));
     }
 
+    #! a target that is not ASCII is masked in about the time of an ASCII target of the same size: the time is linear
+    #! in its size, not quadratic, as when the characters of a UTF-8 target were found by scanning it (qore#8627); the
+    #! two are compared in the same run with a wide factor, from a size at which a quadratic time is already many
+    #! times larger to one that a quadratic time could not process within the limit of a test
+    nonAsciiTimeTest() {
+        foreach int n in (8000, 150000) {
+            hash<string, int> us;
+            foreach string c in ("e", "é") {
+                string target = sprintf("/%s?", c) + (map sprintf("p%d=v%s%d&code=x", $1, c, $1), xrange(n)).join("&");
+                date start = now_us();
+                string masked = mask_sensitive_url_query_values(target);
+                us{c} = get_duration_microseconds(now_us() - start);
+                assertEq(target.size() - n + n * "<masked>".size(), masked.size(), sprintf("%s: %d parameters", c, n));
+            }
+            assertTrue(us."é" <= 10 * us.e + 250000, sprintf("%d parameters: %d us for a target that is not ASCII, "
+                "%d us for an ASCII one", n, us."é", us.e));
+        }
+    }
+
     #! a masking object prepares its names once (qore#8627)
     maskObjectTest() {
         HttpQueryLogMask mask(HttpQueryLogMasking::NameMasked, ("Tenant-Ref", "a\0b"));
@@ -298,9 +318,22 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         # a looser masking does not unmask
         cx.query_log_mask = <HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::Full};
         assertEq("cb?code=<masked>&page=2&tenant_ref=t", http_mask_value(cx).orig_path);
-        # a masking that cannot be read masks every value
-        cx.query_log_mask = {"mode": ("x",)};
-        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", http_mask_value(cx).orig_path);
+        # a masking that cannot be read masks every value: a mode that is not a string, one that is not a mode, and
+        # prepared names that are not a hash of names
+        foreach hash<auto> mask in ({"mode": ("x",)}, {"mode": "bogus"}, {"mode": "MaskAll"},
+                {"mode": "name-masked", "cmp_names": "x"}) {
+            cx.query_log_mask = mask;
+            assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", http_mask_value(cx).orig_path,
+                sprintf("%y", mask));
+            assertEq("{code: \"<masked>\", page: \"<masked>\"}", (new TestHandler()).getMaskedArgsLogString(cx,
+                {"code": "c", "page": "2"}), sprintf("%y", mask));
+        }
+        # the prepared names of the masking are used
+        cx.query_log_mask = (new HttpQueryLogMask(HttpQueryLogMasking::NameMasked, "tenant_ref")).getInfo();
+        assertEq({"tenant_ref": True}, cx.query_log_mask.cmp_names);
+        assertEq("cb?code=<masked>&page=2&tenant_ref=<masked>", http_mask_value(cx).orig_path);
+        assertEq("{tenant_ref: \"<masked>\", page: \"2\"}", (new TestHandler()).getMaskedArgsLogString(cx,
+            {"tenant_ref": "t", "page": "2"}));
         # the handler's maskValue() too
         cx.query_log_mask = {"mode": "mask-all"};
         assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", (new TestHandler()).maskValue(cx).orig_path);
