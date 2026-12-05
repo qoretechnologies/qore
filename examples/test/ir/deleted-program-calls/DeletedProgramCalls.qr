@@ -175,6 +175,8 @@ sub probe(Program b, string fn) {
         dbg_continue_bg_compile(60000);
     }
     if (bg_compiles) {
+        # a hold that did not fire in time would stop the compile later, and the wait would not return (qore#8597)
+        dbg_cancel_bg_compile_hold();
         dbg_wait_bg_compile_idle();
     }
     probe(b, "bg_target");
