@@ -5533,6 +5533,15 @@ int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockSta
     if (*xsink) {
         return 0;
     }
+    // the data breakpoints, as at the event of a statement: the step below ends with the resynchronization of the
+    // snapshots, which would otherwise take a change made by the previous statement as the new snapshot without
+    // reporting it (the entry of a loop body in native code, qore#5565)
+    if (pgm->priv->data_watches.active()) {
+        dbgDataBreakpoints(blockStatement, xsink);
+        if (*xsink || runState == DBG_RS_DETACH) {
+            return 0;
+        }
+    }
 
     int rc = 0;
     if (runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0)) {
@@ -5769,7 +5778,12 @@ void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
 }
 
 void ThreadLocalProgramData::dbgDropDataWatches() {
-    pgm->priv->data_watches.dropThread(this);
+    QoreDataWatchRegistry& dw = pgm->priv->data_watches;
+    // the watches of thread_local variables can have a snapshot of the thread's values: an entry of a watch is added
+    // by the thread only, after the watch was counted under the registry's lock
+    if (dbg_data_watches.load(std::memory_order_relaxed) || dw.hasThreadLocalWatches()) {
+        dw.dropThread(this);
+    }
 }
 
 void ThreadLocalProgramData::dbgDataBreakpointsExpired(const std::vector<unsigned>& ids) {

@@ -335,6 +335,10 @@ Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(r
         is_ref(true),
         name(import_as ? import_as : ref->name),
         typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
+    // a Program that imports a thread_local variable keeps the values of the threads (see clearLocal())
+    if (ref->is_thread_local) {
+        ref->tl_importers.fetch_add(1, std::memory_order_acq_rel);
+    }
     ref->ROreference();
     // set local reference
     val.v.setPtr(ref, ro);
@@ -700,7 +704,12 @@ void Var::del(ExceptionSink* xsink) {
 
     if (is_ref) {
         printd(4, "Var::~Var() refptr: %p\n", val.v.getPtr());
-        val.v.getPtr()->deref(xsink);
+        Var* target = val.v.getPtr();
+        if (target->is_thread_local) {
+            assert(target->tl_importers.load(std::memory_order_relaxed));
+            target->tl_importers.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        target->deref(xsink);
         // clear type so no further deleting will be done
     } else {
         val.removeValue(true).discard(xsink);
@@ -752,6 +761,31 @@ QoreValue Var::eval() const {
             return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
     }
     return val.getReferencedValue();
+}
+
+QoreValue Var::evalThreadValueIfAny() const {
+    assert(is_thread_local);
+    assert(!is_ref);
+    const QoreLValue<qore_gvar_ref_u>* lvar = find_thread_local_lvalue(tl_serial);
+    if (!lvar) {
+        return QoreValue();
+    }
+    // as eval()
+    switch (lvar->getType()) {
+        case NT_WEAKREF: {
+            QoreObject* o = static_cast<WeakReferenceNode*>(lvar->v.n)->get();
+            // Return NOTHING if the target object has been deleted
+            if (!o->isValid()) {
+                return QoreValue();
+            }
+            return o->refSelf();
+        }
+        case NT_WEAKREF_HASH:
+            return static_cast<WeakHashReferenceNode*>(lvar->v.n)->lock();
+        case NT_WEAKREF_LIST:
+            return static_cast<WeakListReferenceNode*>(lvar->v.n)->lock();
+    }
+    return lvar->getReferencedValue();
 }
 
 bool Var::referenceFastRead(QoreValue& rv) const {

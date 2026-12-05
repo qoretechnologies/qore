@@ -5064,6 +5064,18 @@ void get_thread_local_lvalue(uint64_t serial, const QoreProgram* pgm, qore_progr
     lvar = &i->second.lv;
 }
 
+const QoreLValue<qore_gvar_ref_u>* find_thread_local_lvalue(uint64_t serial) {
+    assert(serial);
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    // only the thread changes its map and its values; another thread takes a value out of it only when the variable
+    // is deleted (see ThreadLocalVarRegistry), which the caller holds
+    tlvmap_t::const_iterator i = td->tlvmap.find(serial);
+    return i == td->tlvmap.end() ? nullptr : &i->second.lv;
+}
+
 const QoreProgram* qore_get_thread_local_var_owner(qore_program_id_t& pgm_id) {
     // a variable is created in the Program that parses or loads it
     const QoreProgram* pgm = getProgram();

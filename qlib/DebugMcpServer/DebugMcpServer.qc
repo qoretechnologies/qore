@@ -350,7 +350,8 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
         addTool("qore_debug_set_data_breakpoint", "Sets a data breakpoint, which pauses the thread that changes a "
             "variable or an element or key of its value, before its next statement, and gives the old and new values "
             "in the stop, with an optional condition or hit condition; a local variable of a frame of a paused thread "
-            "is watched while the frame runs, a member of an object until the object is deleted; a change made by a "
+            "is watched while the frame runs, a member of an object until the object is deleted, a thread_local "
+            "variable in every thread, each of which pauses when it changes its own value; a change made by a "
             "thread that cannot be paused is reported as an event without a pause; returns its number, which "
             "qore_debug_delete_breakpoint deletes",
             ("variable", "thread", "frame", "access", "condition", "hit_condition", "max_elements"),

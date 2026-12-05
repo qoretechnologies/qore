@@ -213,6 +213,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("data breakpoints through the protocol", \dataBreakpointProtocolTest());
         addTestCase("data breakpoint targets and values", \dataBreakpointFormatTest());
         addTestCase("data breakpoint conditions, members and foreign writers", \dataBreakpointOptionsTest());
+        addTestCase("data breakpoints of thread_local variables", \dataBreakpointThreadLocalTest());
         set_return_value(main());
     }
 
@@ -1278,6 +1279,93 @@ sub init() {
         dataThreadCmd(d, {"cmd": "thread/go/run", "tid": e.tid});
         resumed = True;
         done.waitForZero();
+        assertEq((), d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//list"}).result);
+    }
+
+    #! A data breakpoint of a thread_local variable, whose value is watched in each thread, with a condition and a
+    #! hit condition, through the protocol (qore#5565)
+    dataBreakpointThreadLocalTest() {
+        DataBreakpointDebugProgramControl d();
+        d.registerConnection(CX);
+        on_exit d.unregisterConnection(CX);
+
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.parse("thread_local *int t;
+sub loop() {
+    for (int i = 1; i <= 8; ++i) {
+        t = i;
+    }
+    int n = 1;
+    n++;
+}
+", "dbp-tl.q");
+        ProgramControl pc = pgm.getProgram();
+        int pgm_id = pc.getProgramId();
+        d.addProgram(pc);
+        on_exit d.removeProgram(pc);
+
+        # created without a stopped thread: no value is read; the condition is evaluated with the value of the thread
+        # that changed its value: 2, 4, 6 and 8 meet it, and the hit condition stops at the second and the fourth
+        hash<auto> ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "t"}, "condition": "t % 2 == 0", "hitCondition": "%2"});
+        assertEq(DebugResponseType::Response, ret.type);
+        hash<auto> t = ret.result;
+        assertEq({"programId": pgm_id, "var": "t", "path": (), "local": False, "description": "t",
+            "kind": "thread_local", "access": "write", "enabled": True, "active": True, "elements": 0, "threads": 0,
+            "condition": "t % 2 == 0", "hitCondition": "%2"}, t - "id");
+        assertEq(DebugDataBreakpointChange::Create, d.events.get(60s).event);
+
+        Counter done(1);
+        bool resumed;
+        on_exit if (!resumed) {
+            d.unregisterConnection(CX);
+            assertFalse(done.waitForZero(60s), "the debugged thread ends");
+        }
+        background sub () {
+            on_exit done.dec();
+            pgm.callFunction("loop");
+        }();
+        hash<auto> e = nextDataEvent(d, bool sub (hash<auto> e) { return e.func == DebugDataBreakpointFunc; });
+        int tid = e.tid;
+        assertEq((t.id,), map $1.id, e.hits);
+        assertEq("3", e.hits[0].old.text);
+        assertEq("4", e.hits[0].new.text);
+        # the stopped thread has a snapshot of its value, which is the last one
+        hash<auto> l = d.processCommand(CX, {"cmd": "program//databreakpoint/" + t.id + "/list"}).result[0];
+        assertEq(1, l.threads);
+        assertEq(tid, l.lastTid);
+        assertFalse(exists l.tid);
+        assertFalse(l.local);
+        # checked in the stopped thread: the value of the thread
+        hash<auto> r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "t"}});
+        assertEq({"supported": True, "description": "t", "accesstypes": ("write",), "canpersist": False,
+            "local": False, "kind": "thread_local", "elements": 0}, r.result);
+
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.func == DebugDataBreakpointFunc; });
+        assertEq(tid, e.tid);
+        assertEq("7", e.hits[0].old.text);
+        assertEq("8", e.hits[0].new.text);
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        e = nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::Interrupt && e.func == "detach";
+        });
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        resumed = True;
+        done.waitForZero();
+        assertTrue(thread_join(tid, 60s));
+        # the snapshot ended with the thread; the data breakpoint stays, and nothing was reported as foreign
+        l = d.processCommand(CX, {"cmd": "program//databreakpoint/" + t.id + "/list"}).result[0];
+        assertEq(0, l.threads);
+        assertTrue(l.active);
+        assertEq(4, l.hits);
+        while (d.events.size()) {
+            e = d.events.get();
+            assertFalse(e.cmd == DebugEventCmd::DataBreakpoint, sprintf("%y", e));
+        }
+
+        assertEq("ok", d.processCommand(CX, {"cmd": "program//databreakpoint/" + t.id + "/delete"}).result);
+        assertEq(DebugDataBreakpointChange::Delete, d.events.get(60s).event);
         assertEq((), d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//list"}).result);
     }
 

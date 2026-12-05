@@ -83,6 +83,18 @@ public class DebugMcpServerTest inherits QUnit::Test {
             "h.a = r;\n"                                                    # 11
             "printf(\"r: %d\\n\", r);\n";                                   # 12
 
+        #! the program of the test of data breakpoints of thread_local variables; the comments are the line numbers
+        const DataBreakpointThreadLocalProgram = "%modern\n"               # 1
+            "thread_local *int t;\n"                                        # 2
+            "sub work() {\n"                                                # 3
+            "    t = 1;\n"                                                  # 4
+            "    t = 2;\n"                                                  # 5
+            "    int n = 1;\n"                                              # 6
+            "    n++;\n"                                                    # 7
+            "}\n"                                                           # 8
+            "work();\n"                                                     # 9
+            "printf(\"t: %d\\n\", t);\n";                                   # 10
+
         #! the time that a tool waits for a pause of a running thread: only a limit for a failure, as the thread pauses
         #! at its next statement, however long that takes on a machine under load
         const PauseBound = 60000;
@@ -110,6 +122,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("attaching to a debug server", \attachTest());
         addTestCase("the usage of qdbg-mcp", \usageTest());
         addTestCase("data breakpoints", \dataBreakpointTest());
+        addTestCase("data breakpoints of thread_local variables", \dataBreakpointThreadLocalTest());
         set_return_value(main());
     }
 
@@ -280,6 +293,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
     }
 
     dataBreakpointTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    dataBreakpointThreadLocalTest() {
         testSkip("no process module 2.2 or later");
     }
 %else
@@ -986,6 +1003,55 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
         r = call(c, "qore_debug_continue");
         assertEq("r: 6\n", r.programOutput);
+        assertTrue(r.state.programEnded);
+        call(c, "qore_debug_terminate");
+    }
+
+    #! A data breakpoint of a thread_local variable set while a thread is paused: the snapshot of the value of that
+    #! thread is taken then, and the thread pauses when it changes its value (qore#5565)
+    dataBreakpointThreadLocalTest() {
+        TmpDir tmp("qore-dmcp-test-");
+        string path = writeProgram(tmp.path, DataBreakpointThreadLocalProgram);
+        hash<auto> s = startServer(tmp.path);
+        on_exit s.process.terminate();
+        McpClient::McpClient c = s.client;
+
+        hash<auto> r = call(c, "qore_debug_launch", {"script": path});
+        assertTrue(r.ok);
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 4"});
+        int bkpt = r.breakpoint;
+        r = call(c, "qore_debug_continue");
+        assertEq(4, (select r.events, $1.reason == "breakpoint")[0].line);
+
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "t"});
+        assertTrue(r.ok, r.error);
+        int t = r.dataBreakpoint;
+        assertEq("t", r.description);
+        assertFalse(r.local);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": bkpt});
+        assertTrue(r.ok, r.error);
+
+        # t = 1 pauses before t = 2, and t = 2 before the next statement
+        r = call(c, "qore_debug_continue");
+        hash<auto> stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(5, stop.line);
+        assertEq((t,), map $1.id, stop.dataBreakpoints);
+        assertEq("1", stop.dataBreakpoints[0].new.value);
+        r = call(c, "qore_debug_continue");
+        stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(6, stop.line);
+        assertEq("1", stop.dataBreakpoints[0].old.value);
+        assertEq("2", stop.dataBreakpoints[0].new.value);
+
+        r = call(c, "qore_debug_command", {"command": "watch list"});
+        assertTrue(r.ok, r.error);
+        assertRegex(sprintf("%d: t \\(thread_local variable of program [0-9]+, the value of each thread; enabled", t),
+            r.text);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": t});
+        assertTrue(r.ok, r.error);
+
+        r = call(c, "qore_debug_continue");
+        assertEq("t: 2\n", r.programOutput);
         assertTrue(r.state.programEnded);
         call(c, "qore_debug_terminate");
     }

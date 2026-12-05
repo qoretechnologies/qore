@@ -1094,8 +1094,6 @@ class DataBreakpointTest inherits QUnit::Test {
             (pgm.getProgram(), <DataBreakpointTarget>{"var": "nonexistent"}));
         assertThrows("DATA-BREAKPOINT-ERROR", "no variable name", \d.addDataBreakpoint(),
             (pgm.getProgram(), <DataBreakpointTarget>{"var": ""}));
-        assertThrows("DATA-BREAKPOINT-ERROR", "thread_local", \d.addDataBreakpoint(),
-            (pgm.getProgram(), <DataBreakpointTarget>{"var": "tl"}));
         assertThrows("DATA-BREAKPOINT-ERROR", "list index must be >= 0", \d.addDataBreakpoint(),
             (pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("b", -1)}));
         assertThrows("DATA-BREAKPOINT-ERROR", "expecting a hash key", \d.addDataBreakpoint(),
