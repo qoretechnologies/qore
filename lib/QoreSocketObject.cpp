@@ -1549,23 +1549,15 @@ static Http2SessionPtr qore_socket_object_get_h2_session(const QoreSocketObject*
 
 WebSocketCloseRecordRef qore_socket_object_get_h2_ws_close_record(QoreSocketObject* s, int32_t stream_id,
         bool create) {
-    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
-    if (h2) {
-        return h2->getWebSocketCloseRecord(stream_id, create);
-    }
-    if (create) {
-        return WebSocketCloseRecordRef();
-    }
-    // the session ended: the socket kept the records of its WebSocket streams
     qore_socket_private* sp;
     {
         my_socket_priv* priv = my_socket_priv::getPriv(*s);
         AutoLocker al(priv->m);
         sp = qore_socket_private::get(*priv->socket);
     }
-    std::lock_guard<std::mutex> lg(sp->h2_ws_close_records_lock);
-    auto it = sp->h2_ws_close_records.find(stream_id);
-    return it == sp->h2_ws_close_records.end() ? WebSocketCloseRecordRef() : it->second;
+    // the session's record, or, after the session ended, the one that the socket kept: read in one step, as the
+    // session can leave the socket meanwhile (#6077, qore#8476)
+    return sp->h2_session.getWebSocketCloseRecord(stream_id, create);
 }
 
 WebSocketCloseRecordRef qore_socket_object_get_quic_ws_close_record(QoreSocketObject* s, int64_t session_id,
