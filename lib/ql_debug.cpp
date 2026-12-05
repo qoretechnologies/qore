@@ -38271,13 +38271,20 @@ static QoreValue f_dbg_hold_reference_lvalue(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
-//! waits for a thread to be held; returns False if none was within the timeout
+//! waits for a thread to be held; returns False if none was within the timeout (no limit if negative) or if the
+//! hold is not armed or was disarmed without holding a thread (dbg_release_reference_lvalue_hold())
 static QoreValue f_dbg_wait_reference_lvalue_held(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
     ReferenceLValueHold& h = reference_lvalue_hold();
     std::unique_lock<std::mutex> l(h.m);
-    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.held; });
+    auto ready = [&h]() { return h.held || !h.armed; };
+    if (timeout_ms < 0) {
+        h.cond.wait(l, ready);
+    } else {
+        h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), ready);
+    }
+    return h.held;
 }
 
 //! lets the held thread continue and waits until it has left the hook; returns False on timeout
@@ -38295,6 +38302,20 @@ static QoreValue f_dbg_continue_reference_lvalue(const QoreListNode* params, Run
     bool rv = h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
     qore_dbg_reference_lvalue_hook.store(nullptr);
     return rv;
+}
+
+//! disarms the hold and lets a held thread go, waiting until it has left the hook; never raises, so that a test can
+//! end the hold in any state: a thread that assigns the value later is not held, and a wait for a held thread ends
+static QoreValue f_dbg_release_reference_lvalue_hold(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceLValueHold& h = reference_lvalue_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    h.armed = false;
+    h.released = true;
+    h.cond.notify_all();
+    h.cond.wait(l, [&h]() { return !h.held; });
+    qore_dbg_reference_lvalue_hook.store(nullptr);
+    return QoreValue();
 }
 
 namespace {
@@ -49409,6 +49430,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_reference_lvalue", f_dbg_continue_reference_lvalue, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_reference_lvalue_hold", f_dbg_release_reference_lvalue_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 0);
     qns.addBuiltinVariant("dbg_reference_bind_rendezvous", f_dbg_reference_bind_rendezvous, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "parties", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
