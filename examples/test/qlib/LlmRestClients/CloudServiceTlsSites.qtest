@@ -1,0 +1,335 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain and hostname verification of cloud/AI clients
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The clients that cloud and AI providers, embedders, rerankers, vector stores, gateways and token exchanges create
+# themselves verify the TLS certificate chain and the host name of their server by default, with the trust options
+# of their configuration or the system's CA certificates (qoretechnologies/qore#8679)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Mime
+%requires json
+%requires RestClient
+%requires RestClientIo
+%requires QoreLlmUtils
+%requires QoreRagUtils
+%requires QoreTokenizerUtils
+%requires QoreOcrUtils
+%requires AnthropicRestClient
+%requires OpenAiRestClient
+%requires OllamaRestClient
+%requires AwsRestClient
+%requires BedrockRestClient
+%requires VertexAiRestClient
+%requires AzureAuth
+%requires QdrantDataProvider
+%requires OpenSearchDataProvider
+%requires VertexAiDataProvider
+%requires HuggingFaceDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class CloudServiceTlsSitesTest
+
+#! Gives the tests the IAM client of the signed-URL provider
+class SignedUrlProbe inherits GoogleCloudStorageCreateSignedUrlDataProvider {
+    constructor(GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rest, hash<GcsAuthContext> auth)
+            : GoogleCloudStorageCreateSignedUrlDataProvider(rest, auth) {
+    }
+
+    constructor(*hash<auto> options) : GoogleCloudStorageCreateSignedUrlDataProvider(options) {
+    }
+
+    RestClientIo::RestClientIo iam() {
+        return getIamClient();
+    }
+}
+
+#! Gives the tests the inference client of the Hugging Face inference provider
+class HfInferenceProbe inherits HuggingFaceInferenceDataProvider {
+    constructor(*hash<auto> options) : HuggingFaceInferenceDataProvider(options) {
+    }
+
+    *RestClientIo::RestClientIo inference() {
+        return inference_rest;
+    }
+}
+
+class CloudServiceTlsSitesTest inherits QUnit::Test {
+    public {
+        #! AWS credentials of the tests: no request reaches AWS
+        const AwsOpts = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_imds_disabled": True,
+        };
+    }
+
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+        #! service-account credential files whose token endpoint is the endpoint of the given kind
+        hash<string, string> sa_files;
+        #! the sites: name, a closure that makes one request to a URL with TLS options, and whether the site
+        #! takes an opt-out
+        list<hash<auto>> sites;
+        string old_adc;
+    }
+
+    constructor() : Test("CloudServiceTlsSitesTest", "1.0", \ARGV) {
+        addTestCase("an unknown issuer is refused", \unknownIssuerTest());
+        addTestCase("a trusted certificate for another host name is refused", \otherNameTest());
+        addTestCase("the configured trust is accepted", \configuredTrustTest());
+        addTestCase("the system trust is accepted", \systemTrustTest());
+        addTestCase("the explicit opt-out disables verification", \optOutTest());
+        addTestCase("the clients of fixed endpoints verify by default", \fixedEndpointTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # no ambient credentials are used
+        setenv("QORE_GCP_ADC_DISABLED", "1");
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("cloud-sites-");
+        pki = new ServiceTlsPki(tmp.path);
+        code responder = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            if (path =~ /token/) {
+                return {"body": make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600})};
+            }
+            return {"body": "{}"};
+        };
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki, responder);
+            string file = sprintf("%s/sa-%s.json", tmp.path, kind);
+            File f();
+            f.open2(file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(make_json({"type": "service_account", "client_email": "sa@example.invalid",
+                "private_key": pki.rsa_key, "token_uri": ep{kind}.url + "/token"}));
+            f.close();
+            sa_files{kind} = file;
+        }
+
+        sites = (
+            {"name": "OpenAiLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                OpenAiRestClient::OpenAiLlmProvider p(<LlmBackendConfig>{"mode": "http", "url": e.url,
+                    "api_key": "k", "model": "m", "max_retries": 0, "provider_options": tls});
+                p.complete("s", "u");
+            }},
+            {"name": "OllamaLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                OllamaRestClient::OllamaLlmProvider p(<LlmBackendConfig>{"mode": "ollama", "url": e.url,
+                    "model": "m", "max_retries": 0, "provider_options": tls});
+                p.complete("s", "u");
+            }},
+            {"name": "AnthropicLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                AnthropicRestClient::AnthropicLlmProvider p(<LlmBackendConfig>{"mode": "anthropic", "url": e.url,
+                    "api_key": "k", "model": "claude-sonnet-4-5", "max_retries": 0, "provider_options": tls});
+                p.complete("s", "u");
+            }},
+            {"name": "VertexAiLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                VertexAiRestClient::VertexAiLlmProvider p(<LlmBackendConfig>{"mode": "vertex-ai", "url": e.url,
+                    "model": "gemini-2.0-flash", "max_retries": 0, "provider_options": {"gcp_project_id": "p",
+                    "gcp_sa_json_path": sa_files{e.kind}} + tls});
+                p.complete("s", "u");
+            }, "token": True},
+            {"name": "VertexAiEmbedder", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": e.url, "model": "text-embedding-005",
+                    "options": {"gcp_project_id": "p", "gcp_sa_json_path": sa_files{e.kind}} + tls});
+                emb.encode("x");
+            }, "token": True},
+            {"name": "BedrockLlmProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                BedrockRestClient::BedrockLlmProvider p(<LlmBackendConfig>{"mode": "bedrock", "url": e.url,
+                    "model": "anthropic.claude-3-haiku-20240307-v1:0", "max_retries": 0,
+                    "provider_options": AwsOpts + tls});
+                p.complete("s", "u");
+            }},
+            {"name": "BedrockEmbedder", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                BedrockRestClient::BedrockEmbedder emb(<EmbedderConfig>{"url": e.url,
+                    "model": "amazon.titan-embed-text-v2:0", "options": AwsOpts + tls});
+                emb.encode("x");
+            }},
+            {"name": "AWS STS AssumeRole", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                AwsRestClient::AwsRestClientIo rc(AwsOpts + {"url": e.url, "aws_service": "s3",
+                    "aws_role_arn": "arn:aws:iam::123456789012:role/r", "aws_sts_endpoint": e.url} + tls);
+            }, "token": True},
+            {"name": "QdrantDataProvider", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                RestClientIo::RestClientIo rc = QdrantDataProvider::getRestConnection({"url": e.url,
+                    "restclient_options": tls});
+                rc.restGet("/collections");
+            }},
+            {"name": "QdrantVectorStore", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                QdrantVectorStore store(<VectorStoreConfig>{"collection": "c", "url": e.url,
+                    "options": {"restclient_options": tls}});
+                store.getDimension();
+            }},
+            {"name": "OpenSearchVectorStore", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                OpenSearchVectorStore store(<VectorStoreConfig>{"collection": "c", "url": e.url,
+                    "options": {"restclient_options": tls}});
+                store.getDimension();
+            }},
+            {"name": "HttpGatewayReranker", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                HttpGatewayReranker rr(<QoreRagUtils::RerankerConfig>{"url": e.url, "options": tls});
+                rr.rerank("q", ("a",), 1);
+            }},
+            {"name": "EmbeddingModel", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                EmbeddingModel em(<EmbeddingConfig>{"mode": "http", "url": e.url, "endpoint_format": "openai",
+                    "tls_options": tls});
+                em.embed("x");
+            }},
+            {"name": "CrossEncoderReranker", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                CrossEncoderReranker cr(<QoreTokenizerUtils::RerankerConfig>{"mode": "http", "url": e.url,
+                    "tls_options": tls});
+                cr.score("q", ("a",));
+            }},
+            {"name": "OcrEngine", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                OcrEngine ocr(<OcrConfig>{"mode": "http", "url": e.url, "tls_options": tls});
+                ocr.extractText(binary("x"));
+            }},
+            {"name": "AzureAuth client credentials", "run": sub (TlsTestEndpoint e, *hash<auto> tls) {
+                AzureAuth::getEntraTokenClientCredentials("tenant", "client", "secret", "scope/.default",
+                    {"base_url": e.url, "force_refresh": True}, tls);
+            }, "no_opt_out": True},
+        );
+    }
+
+    globalTearDown() {
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    #! Runs a site against an endpoint; returns the number of requests the endpoint answered and the exception
+    list<auto> attempt(hash<auto> site, string kind, *hash<auto> tls) {
+        TlsTestEndpoint e = ep{kind};
+        int before = e.getHits();
+        *hash<ExceptionInfo> ex;
+        try {
+            site.run(e, tls);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        return (e.getHits() - before, ex);
+    }
+
+    private checkRefused(string kind, int verify_error, *hash<auto> tls, *code filter) {
+        foreach hash<auto> site in (sites) {
+            if (filter && !filter(site)) {
+                continue;
+            }
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt(site, kind, tls);
+            assertEq(0, hits, sprintf("%s: no request reached the %s endpoint", site.name, kind));
+            if (!ex) {
+                fail(sprintf("%s: the %s endpoint was accepted", site.name, kind));
+                continue;
+            }
+            # the error of a verification is wrapped by some sites; it is checked where it is given
+            if (*int err = tls_verify_error(ex)) {
+                assertEq(verify_error, err, sprintf("%s: %s", site.name, tls_error_text(ex)));
+            }
+        }
+    }
+
+    private checkAccepted(string kind, *hash<auto> tls, *code filter, string what) {
+        foreach hash<auto> site in (sites) {
+            if (filter && !filter(site)) {
+                continue;
+            }
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt(site, kind, tls);
+            assertTrue(hits > 0, sprintf("%s: %s: %s", site.name, what, ex ? tls_error_text(ex) : "no request"));
+            if (ex) {
+                assertNothing(tls_verify_error(ex), sprintf("%s: %s: %s", site.name, what, tls_error_text(ex)));
+            }
+        }
+    }
+
+    unknownIssuerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        checkRefused("unknown", TlsVerifySelfSigned, {"ssl_ca_file": pki.ca_file});
+        checkRefused("unknown", TlsVerifySelfSigned);
+    }
+
+    otherNameTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        checkRefused("other", TlsVerifyHostMismatch, {"ssl_ca_file": pki.ca_file});
+    }
+
+    configuredTrustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, NOTHING, "ssl_ca_file");
+        checkAccepted("trusted", {"ssl_ca_path": pki.ca_path}, NOTHING, "ssl_ca_path");
+        checkAccepted("trusted", {"ssl_trust_store": pki.trustStore()}, NOTHING, "ssl_trust_store");
+    }
+
+    systemTrustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", 20);
+        SslCertFileScope scope(pki.ca_file);
+        checkAccepted("trusted", NOTHING, NOTHING, "SSL_CERT_FILE");
+    }
+
+    optOutTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        code takes = bool sub (hash<auto> site) { return !site.no_opt_out && !site.token; };
+        code token = bool sub (hash<auto> site) { return site.no_opt_out || site.token; };
+        foreach hash<auto> out in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            checkAccepted("unknown", out, takes, sprintf("opt-out %y", out));
+            checkAccepted("other", out, takes, sprintf("opt-out %y", out));
+            # a token exchange is always verified
+            GcpAuth::clearTokenCache();
+            checkRefused("unknown", TlsVerifySelfSigned, out, token);
+        }
+    }
+
+    fixedEndpointTest() {
+        # the Vertex AI data provider's client of the regional endpoint
+        VertexAiDataProvider vdp({"gcp_project_id": "p"});
+        assertEq(True, vdp.getRestClient().getConstructorOptions().ssl_verify_cert);
+
+        # the inference client of the Hugging Face inference provider
+        HfInferenceProbe hf({"apikey": "k"});
+        assertEq(True, hf.inference().getConstructorOptions().ssl_verify_cert);
+
+        # the IAM client of the signed-URL provider takes the provider's trust options
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo gcs({});
+        SignedUrlProbe su(gcs, <GcsAuthContext>{"project_id": "p", "tls_trust": {"ssl_ca_file": "/test/ca.pem"}});
+        hash<auto> opts = su.iam().getConstructorOptions();
+        assertEq(True, opts.ssl_verify_cert);
+        assertEq("/test/ca.pem", opts.ssl_ca_file);
+        # ... which the provider takes from its restclient_options (the trust options only, not an opt-out)
+        SignedUrlProbe su2({"gcp_project_id": "p", "restclient_options": {"ssl_ca_path": "/test/ca",
+            "ssl_verify_cert": False}});
+        opts = su2.iam().getConstructorOptions();
+        assertEq(True, opts.ssl_verify_cert);
+        assertEq("/test/ca", opts.ssl_ca_path);
+        # the storage client itself verifies by default
+        assertEq(True, gcs.getConstructorOptions().ssl_verify_cert);
+    }
+}

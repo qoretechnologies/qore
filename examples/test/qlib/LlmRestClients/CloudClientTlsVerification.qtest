@@ -1,0 +1,437 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain and hostname verification of cloud/AI clients
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The cloud and AI service clients verify the TLS certificate chain and the host name of their server by default,
+# with the configured trust (ssl_trust_store, ssl_ca_file, ssl_ca_path) or the system's CA certificates, and keep
+# an explicit opt-out of the caller's options (qoretechnologies/qore#8679)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Mime
+%requires json
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires AnthropicRestClient
+%requires AssemblyAiRestClient
+%requires AwsRestClient
+%requires AwsTextractRestClient
+%requires AzureDocumentIntelligenceRestClient
+%requires AzureOpenAiRestClient
+%requires BedrockRestClient
+%requires BflRestClient
+%requires BgeM3RestClient
+%requires ChromaRestClient
+%requires CohereRestClient
+%requires DeepgramRestClient
+%requires DeepSeekRestClient
+%requires ElevenLabsRestClient
+%requires ExaRestClient
+%requires FirecrawlRestClient
+%requires FireworksRestClient
+%requires GeminiRestClient
+%requires GoogleCloudStorageRestClient
+%requires GoogleDocumentAiRestClient
+%requires GrokRestClient
+%requires GroqRestClient
+%requires HuggingFaceRestClient
+%requires JinaRestClient
+%requires LlamaParseRestClient
+%requires MilvusRestClient
+%requires MistralRestClient
+%requires OllamaRestClient
+%requires OpenAiRestClient
+%requires PerplexityRestClient
+%requires PineconeRestClient
+%requires SGLangRestClient
+%requires StabilityAiRestClient
+%requires TavilyRestClient
+%requires TogetherRestClient
+%requires UnstructuredRestClient
+%requires VertexAiRestClient
+%requires VoyageRestClient
+%requires WeaviateRestClient
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class CloudClientTlsVerificationTest
+
+class CloudClientTlsVerificationTest inherits QUnit::Test {
+    public {
+        #! The modules of the cloud and AI service families whose connection schemes verify by default
+        const FamilyModules = (
+            "AnthropicRestClient", "AssemblyAiRestClient", "AwsRestClient", "AwsTextractRestClient",
+            "AzureDocumentIntelligenceRestClient", "AzureOpenAiRestClient", "BedrockRestClient", "BflRestClient",
+            "BgeM3RestClient", "ChromaRestClient", "CohereRestClient", "DeepgramRestClient", "DeepSeekRestClient",
+            "ElevenLabsRestClient", "ExaRestClient", "FirecrawlRestClient", "FireworksRestClient",
+            "GeminiRestClient", "GoogleCloudStorageRestClient", "GoogleDocumentAiRestClient", "GrokRestClient",
+            "GroqRestClient", "HuggingFaceRestClient", "JinaRestClient", "LlamaParseRestClient", "MilvusRestClient",
+            "MistralRestClient", "OllamaRestClient", "OpenAiRestClient", "PerplexityRestClient",
+            "PineconeRestClient", "SGLangRestClient", "StabilityAiRestClient", "TavilyRestClient",
+            "TogetherRestClient", "UnstructuredRestClient", "VertexAiRestClient", "VoyageRestClient",
+            "WeaviateRestClient",
+        );
+
+        #! AWS credentials of the tests: no request reaches AWS
+        const AwsOpts = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_service": "service",
+            "aws_imds_disabled": True,
+        };
+    }
+
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+        #! a plain HTTP token endpoint for the clients that authenticate with a token from an endpoint
+        *TlsTestEndpoint token_ep;
+        *string sa_file;
+
+        #! The client rows: name, sync and Io classes (either may be missing), the options for a URL, and whether
+        #! verification is forced (no opt-out)
+        list<hash<auto>> rows;
+    }
+
+    constructor() : Test("CloudClientTlsVerificationTest", "1.0", \ARGV) {
+        addTestCase("the clients verify by default", \defaultPolicyTest());
+        addTestCase("an explicit opt-out of the caller is kept", \optOutPolicyTest());
+        addTestCase("the client options are a fixed point of the policy", \idempotentTest());
+        addTestCase("an unknown issuer is refused", \unknownIssuerTest());
+        addTestCase("a trusted certificate for another host name is refused", \otherNameTest());
+        addTestCase("the configured trust is accepted", \configuredTrustTest());
+        addTestCase("the system trust is accepted", \systemTrustTest());
+        addTestCase("the explicit opt-out disables verification", \optOutTest());
+        addTestCase("the family connection schemes verify by default", \connectionDefaultTest());
+        addTestCase("an explicit False in a connection is honored", \connectionOptOutTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        rows = (
+            row("Anthropic"), row("OpenAi"), row("AzureOpenAi"), row("AzureDocumentIntelligence"), row("Gemini"),
+            row("GoogleCloudStorage"), row("Cohere"), row("Mistral"), row("Groq"), row("Grok"), row("DeepSeek"),
+            row("Perplexity"), row("HuggingFace"), row("Ollama"), row("Pinecone"), row("Weaviate"), row("Chroma"),
+            row("Milvus"), row("Voyage"), row("Jina"), row("Together"), row("Fireworks"),
+            row("SGLang", {"model": "m"}), row("BgeM3"), row("ElevenLabs"), row("Deepgram"), row("AssemblyAi"),
+            row("Exa"), row("Tavily"), row("Firecrawl"), row("LlamaParse"), row("Unstructured"),
+            row("StabilityAi", NOTHING, True),
+            {"name": "GoogleDocumentAi", "sync": "GoogleDocumentAiRestClient", "io": "GoogleDocumentAiRestClientIo",
+             "opts": hash<auto> sub (string url) { return {"url": url, "gcp_sa_json_path": sa_file}; }},
+            {"name": "PineconeAdmin", "sync": "PineconeAdminRestClient", "io": "PineconeAdminRestClientIo",
+             "opts": hash<auto> sub (string url) { return {"url": url, "oauth2_client_id": "id", "oauth2_client_secret": "s",
+                "oauth2_token_url": token_ep.url + "/oauth/token"}; }},
+            {"name": "UnstructuredPlatform", "io": "UnstructuredPlatformRestClientIo",
+             "opts": hash<auto> sub (string url) { return {"url": url, "platform_url": url, "apikey": "k"}; }},
+            {"name": "Aws", "sync": "AwsRestClient", "io": "AwsRestClientIo",
+             "opts": hash<auto> sub (string url) { return AwsOpts + {"url": url}; }},
+            {"name": "AwsTextract", "sync": "AwsTextractRestClient", "io": "AwsTextractRestClientIo",
+             "opts": hash<auto> sub (string url) { return AwsOpts + {"url": url}; }},
+            {"name": "Bedrock", "io": "BedrockRestClientIo",
+             "opts": hash<auto> sub (string url) { return AwsOpts + {"url": url}; }},
+        );
+
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("cloud-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki);
+        }
+        token_ep = new TlsTestEndpoint("plain", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {"body": make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600})};
+        });
+        # a service-account credential whose token endpoint is the plain HTTP loopback endpoint
+        sa_file = tmp.path + "/sa.json";
+        File f();
+        f.open2(sa_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(make_json({"type": "service_account", "client_email": "sa@example.invalid",
+            "private_key": pki.rsa_key, "token_uri": token_ep.url + "/token"}));
+        f.close();
+    }
+
+    globalTearDown() {
+        # the endpoints are stopped before their directory is removed
+        remove ep;
+        remove token_ep;
+        remove pki;
+        remove tmp;
+    }
+
+    #! Returns a standard client row
+    static hash<auto> row(string name, *hash<auto> extra, bool forced = False) {
+        return {
+            "name": name,
+            "sync": name + "RestClient",
+            "io": name + "RestClientIo",
+            "opts": hash<auto> sub (string url) { return {"url": url, "apikey": "k", "api_key": "k"} + extra; },
+            "forced": forced,
+        };
+    }
+
+    #! Returns the classes of a row
+    static list<string> classes(hash<auto> r) {
+        return (map $1, (r.sync, r.io), $1) ?? ();
+    }
+
+    #! Creates a client of a row; a synchronous client is created without connecting
+    static object makeClient(hash<auto> r, string cls, hash<auto> opts) {
+        return cls == r.sync ? create_object(cls, opts, True) : create_object(cls, opts);
+    }
+
+    #! Creates a client of a row and makes a request; returns the number of requests the endpoint answered
+    int attempt(hash<auto> r, string cls, TlsTestEndpoint e, *hash<auto> extra, reference<*hash<ExceptionInfo>> exr) {
+        int before = e.getHits();
+        remove exr;
+        try {
+            object client = makeClient(r, cls, r.opts(e.url) + extra);
+            client.restGet("/v1/tls-check");
+        } catch (hash<ExceptionInfo> ex) {
+            exr = ex;
+        }
+        return e.getHits() - before;
+    }
+
+    #! Checks that a request of every client of every row is refused with the given verification error
+    private checkRefused(string kind, int verify_error, *hash<auto> extra, *code filter) {
+        foreach hash<auto> r in (rows) {
+            if (filter && !filter(r)) {
+                continue;
+            }
+            foreach string cls in (classes(r)) {
+                *hash<ExceptionInfo> ex;
+                int hits = attempt(r, cls, ep{kind}, extra, \ex);
+                assertEq(0, hits, sprintf("%s: no request reached the %s endpoint", cls, kind));
+                if (!ex) {
+                    fail(sprintf("%s: the %s endpoint was accepted", cls, kind));
+                    continue;
+                }
+                assertEq(verify_error, tls_verify_error(ex), sprintf("%s: %s", cls, tls_error_text(ex)));
+            }
+        }
+    }
+
+    #! Checks that a request of every client of every row reaches the endpoint
+    private checkAccepted(string kind, *hash<auto> extra, *code filter, string what) {
+        foreach hash<auto> r in (rows) {
+            if (filter && !filter(r)) {
+                continue;
+            }
+            foreach string cls in (classes(r)) {
+                *hash<ExceptionInfo> ex;
+                int hits = attempt(r, cls, ep{kind}, extra, \ex);
+                assertEq(1, hits, sprintf("%s: %s: %s", cls, what, ex ? tls_error_text(ex) : "no request"));
+                if (ex) {
+                    assertNothing(tls_verify_error(ex), sprintf("%s: %s", cls, tls_error_text(ex)));
+                }
+            }
+        }
+    }
+
+    #! Returns the constructor options of a client of a row (no connection is made)
+    hash<auto> clientOptions(hash<auto> r, string cls, *hash<auto> extra) {
+        object client = makeClient(r, cls, r.opts("https://localhost:1") + extra);
+        return client.getConstructorOptions();
+    }
+
+    defaultPolicyTest() {
+        foreach hash<auto> r in (rows) {
+            foreach string cls in (classes(r)) {
+                hash<auto> opts = clientOptions(r, cls);
+                assertEq(True, opts.ssl_verify_cert, cls);
+                assertFalse(opts.hasKey("ssl_verify_mode"), cls + ": no verification mode is added");
+                assertFalse(opts.accept_all_certs.toBool(), cls);
+            }
+        }
+    }
+
+    optOutPolicyTest() {
+        foreach hash<auto> r in (rows) {
+            foreach string cls in (classes(r)) {
+                hash<auto> opts = clientOptions(r, cls, {"ssl_verify_cert": False});
+                assertEq(r.forced ? True : False, opts.ssl_verify_cert, cls + ": ssl_verify_cert False");
+                opts = clientOptions(r, cls, {"accept_all_certs": True});
+                if (r.forced) {
+                    assertEq(True, opts.ssl_verify_cert, cls + ": accept_all_certs True");
+                    assertEq(False, opts.accept_all_certs, cls + ": accept_all_certs True");
+                } else {
+                    assertFalse(opts.hasKey("ssl_verify_cert"), cls + ": accept_all_certs True");
+                    assertEq(True, opts.accept_all_certs, cls + ": accept_all_certs True");
+                }
+                opts = clientOptions(r, cls, {"ssl_verify_mode": SSL_VERIFY_NONE});
+                assertEq(r.forced ? True : False, opts.ssl_verify_cert, cls + ": ssl_verify_mode NONE");
+                # trust options of the caller are kept
+                opts = clientOptions(r, cls, {"ssl_ca_file": "/nonexistent/ca.pem"});
+                assertEq("/nonexistent/ca.pem", opts.ssl_ca_file, cls);
+                assertEq(True, opts.ssl_verify_cert, cls);
+            }
+        }
+    }
+
+    idempotentTest() {
+        foreach hash<auto> r in (rows) {
+            foreach string cls in (classes(r)) {
+                foreach *hash<auto> extra in ((NOTHING, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                        {"ssl_verify_mode": SSL_VERIFY_NONE})) {
+                    hash<auto> opts = clientOptions(r, cls, extra);
+                    assertEq(opts, RestClient::rest_service_tls_options(opts, NOTHING, r.forced), cls);
+                }
+            }
+        }
+    }
+
+    unknownIssuerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the configured CA does not trust the self-signed certificate
+        checkRefused("unknown", TlsVerifySelfSigned, {"ssl_ca_file": pki.ca_file});
+        # nor do the system's CA certificates
+        checkRefused("unknown", TlsVerifySelfSigned);
+    }
+
+    otherNameTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        checkRefused("other", TlsVerifyHostMismatch, {"ssl_ca_file": pki.ca_file});
+        checkRefused("other", TlsVerifyHostMismatch, {"ssl_trust_store": pki.trustStore()});
+    }
+
+    configuredTrustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, NOTHING, "ssl_ca_file");
+        checkAccepted("trusted", {"ssl_ca_path": pki.ca_path}, NOTHING, "ssl_ca_path");
+        checkAccepted("trusted", {"ssl_trust_store": pki.trustStore()}, NOTHING, "ssl_trust_store");
+    }
+
+    systemTrustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # without the system's trust, the CA's certificate is not trusted
+        checkRefused("trusted", 20);
+        SslCertFileScope scope(pki.ca_file);
+        checkAccepted("trusted", NOTHING, NOTHING, "SSL_CERT_FILE");
+    }
+
+    optOutTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        code unforced = bool sub (hash<auto> r) { return !r.forced; };
+        code forced = bool sub (hash<auto> r) { return r.forced ?? False; };
+        foreach hash<auto> extra in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            checkAccepted("unknown", extra, unforced, sprintf("opt-out %y", extra));
+            checkAccepted("other", extra, unforced, sprintf("opt-out %y", extra));
+            # a client whose verification is forced does not take the opt-out
+            checkRefused("unknown", TlsVerifySelfSigned, extra, forced);
+        }
+    }
+
+    #! Returns the family connection schemes
+    static hash<string, string> familySchemes() {
+        # the schemes registered when their modules are loaded, and those of the scheme map
+        hash<string, string> rv = {"azure-openai": "AzureOpenAiRestClient", "vertex-ai": "VertexAiRestClient"};
+        foreach hash<auto> i in (ConnectionSchemeCache::SchemeMap.pairIterator()) {
+            if (inlist(i.value, FamilyModules)) {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv;
+    }
+
+    connectionDefaultTest() {
+        hash<string, string> schemes = familySchemes();
+        # every family module has a connection scheme
+        assertEq(FamilyModules.size(), (map {$1: True}, schemes.values()).size());
+        foreach hash<auto> i in (schemes.pairIterator()) {
+            hash<ConnectionSchemeInfo> si = ConnectionSchemeCache::getSchemeEx(i.key);
+            assertEq(True, si.options.ssl_verify_cert.default_value, i.key);
+            assertEq("bool", si.options.ssl_verify_cert.type, i.key);
+            assertEq(True, ConnectionSchemeCache::getDefaultOptionValues(i.key).ssl_verify_cert, i.key);
+            # the default is merged into the options of a connection that gives none
+            assertEq(True, ConnectionSchemeCache::validateConnectionOptions("c", i.key, {}, False).ssl_verify_cert,
+                i.key);
+        }
+        # the generic REST and HTTP connections keep their default
+        assertEq(False, ConnectionSchemeCache::getSchemeEx("rests").options.ssl_verify_cert.default_value);
+        assertEq(False, ConnectionSchemeCache::getSchemeEx("https").options.ssl_verify_cert.default_value);
+
+        if (!pki) {
+            return;
+        }
+        # a connection without the option verifies: its client refuses the unknown issuer
+        foreach hash<auto> c in (connectionCases()) {
+            AbstractConnection conn = c.make(ep.unknown.url, {});
+            assertEq(True, conn.getConnectionOptions().ssl_verify_cert, c.name);
+            int before = ep.unknown.getHits();
+            *hash<ExceptionInfo> ex;
+            try {
+                object client = conn.get(False);
+                client.restGet("/v1/tls-check");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq(0, ep.unknown.getHits() - before, c.name);
+            assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING, c.name);
+        }
+    }
+
+    connectionOptOutTest() {
+        foreach hash<auto> i in (familySchemes().pairIterator()) {
+            # an explicit False is not replaced by the default
+            assertEq(False, ConnectionSchemeCache::validateConnectionOptions("c", i.key, {"ssl_verify_cert": False},
+                False).ssl_verify_cert, i.key);
+        }
+        if (!pki) {
+            return;
+        }
+        foreach hash<auto> c in (connectionCases()) {
+            # in the options and in a connection configuration hash
+            foreach bool config in ((False, True)) {
+                AbstractConnection conn = c.make(ep.unknown.url, {"ssl_verify_cert": False}, config);
+                assertEq(False, conn.getConnectionOptions().ssl_verify_cert, c.name);
+                int before = ep.unknown.getHits();
+                try {
+                    object client = conn.get(False);
+                    client.restGet("/v1/tls-check");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertNothing(tls_verify_error(ex), c.name + ": " + tls_error_text(ex));
+                }
+                assertEq(1, ep.unknown.getHits() - before, c.name);
+            }
+        }
+    }
+
+    #! Connections created from options or from a configuration hash
+    list<hash<auto>> connectionCases() {
+        code std = code sub (string cls, hash<auto> base) {
+            return AbstractConnection sub (string url, hash<auto> opts, *bool config) {
+                if (config) {
+                    return create_object(cls, {"name": "c", "desc": "d", "url": url, "opts": base + opts});
+                }
+                return create_object(cls, "c", "d", url, {}, base + opts);
+            };
+        };
+        return (
+            {"name": "anthropic", "make": std("AnthropicRestConnection", {"apikey": "k"})},
+            {"name": "openai", "make": std("OpenAiRestConnection", {"token": "k"})},
+            {"name": "ollama", "make": std("OllamaRestConnection", {})},
+            {"name": "awsrests", "make": std("AwsRestConnection", AwsOpts - "aws_imds_disabled")},
+        );
+    }
+}
