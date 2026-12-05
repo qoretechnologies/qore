@@ -186,15 +186,17 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
 
         # 9. Nested call into the same Program inside a side-effecting argument expression:
         # inner call switches context once, outer call switches context once (2 switches total, no stolen pending entry);
-        # in compiled modes, the permanent CheckCallTarget pre-check (for classes in other non-module Programs where
-        # runtimeMethodLookupIsStable() is false) adds 1 non-switching lookup entry before evaluating args; in AST mode,
-        # the lookup entry is released before side-effecting args and re-entered at the call, giving the exact same
-        # 3 entries, 3 exits, 2 context switches across all 4 modes.
+        # in compiled modes, the CheckCallTarget pre-check before the arguments enters the Program for its lookup the
+        # first time only: the call site caches it (qore#8451), so that a later call enters it once, after its
+        # arguments (2 entries); in AST mode, the lookup entry is released before side-effecting args and re-entered at
+        # the call (3 entries)
+        bool is_ast_mode = (new Program(PO_MODERN).getExecMode() == EM_AST);
         auto arg_fn = int sub() { return obj.add(2); };
         assertEq(82, callAddWithFn(obj, arg_fn));
         before = getEntryStats(p);
         assertEq(82, callAddWithFn(obj, arg_fn));
-        assertStatsDelta(p, before, 3, 3, 2,
+        int nested_entries = is_ast_mode ? 3 : 2;
+        assertStatsDelta(p, before, nested_entries, nested_entries, 2,
             "nested cross-Program call in side-effecting argument expression");
 %endif
 

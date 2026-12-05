@@ -55,6 +55,8 @@ class ConditionalAccessHolder {
     - dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
     - dbg_conditional_access_set_throws(): makes the check of DbgConditionalAccess raise a C++ exception, as a faulty
       module check could; the variants with the flag are then taken as ones that cannot be called now (qore#8463)
+    - dbg_variant_callable_check_exceptions(): the number of exceptions that escaped a check and that the variant
+      search caught so far (counted by debug builds, which report the first one on stderr)
     - dbg_new_object_call_bound(): whether the call expression that QoreClass::getNewObjectExpression() makes for a
       class and arguments has its constructor variant bound from the arguments' values
 
@@ -102,6 +104,7 @@ class ConditionalAccessTest inherits QUnit::Test {
         DbgConditionalAccess o(1);
         code m = \o.dbg_ca_m();
         int checks = dbg_conditional_access_checks();
+        int exceptions = dbg_variant_callable_check_exceptions();
         dbg_conditional_access_set_throws(True);
         # the check is consulted (and raises) for each call below; the other variant is chosen
         assertEq("auto", o.dbg_ca_m(1));
@@ -114,13 +117,40 @@ class ConditionalAccessTest inherits QUnit::Test {
         # only a variant with the flag matches: it is called, and the module raises its own error
         assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", \o.dbg_ca_m(), ("x", "y"));
         assertThrows("DBG-CONDITIONAL-ACCESS-ERROR", \DbgConditionalAccess::dbg_ca_sm(), ("x", "y"));
+        # every call of the check raised, and the search caught and counted each exception
+        int raised = dbg_variant_callable_check_exceptions() - exceptions;
+        assertGt(0, raised);
+        assertEq(dbg_conditional_access_checks() - checks, raised);
 
         # once the check no longer raises, the variant with the flag is chosen again at the same call sites
         dbg_conditional_access_set_throws(False);
+        exceptions = dbg_variant_callable_check_exceptions();
         assertEq("int", o.dbg_ca_m(1));
         assertEq("int", DbgConditionalAccess::dbg_ca_sm(1));
         assertEq("int", m(1));
         assertEq("string2", o.dbg_ca_m("x", "y"));
+        # and nothing more is counted
+        assertEq(exceptions, dbg_variant_callable_check_exceptions());
+
+        # the first exception of a process is reported on stderr (this process has reported it above), with the
+        # method's name and the exception's message, and no other one: checked in a child process that makes the check
+        # raise several times
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        TmpDir tmp("qore-conditional-access-report-");
+        string script_path = tmp.path + "/report.qr";
+        ConditionalAccessTest::writeFile(script_path, ReportScriptSource);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --enable-debug %s "
+            "2>&1", libqore_dir, libqore_dir, libqore_dir, qore_bin, script_path));
+        *list<*string> counts = (out =~ x/^caught: ([0-9]+) checks: ([0-9]+)$/m);
+        assertTrue(exists counts, "the child's counts: " + out);
+        # every call of the check raised (the object was created before), and each of the 3 calls called it
+        assertEq(counts[1], counts[0], "every call of the check raised, and each was caught: " + out);
+        assertGe(3, counts[0].toInt(), "the check raised in each of the 3 calls: " + out);
+        list<string> reports = select out.split("\n"), $1 =~ /escaped the variant callable check/;
+        assertEq(1, reports.size(), "one report: " + out);
+        assertRegex("DbgConditionalAccess::dbg_ca_m\\(\\)", reports[0], "names the method: " + out);
+        assertRegex("the test makes the check fail", reports[0], "has the exception's message: " + out);
     }
 
     skippedTest() {
@@ -462,6 +492,18 @@ class ConditionalAccessTest inherits QUnit::Test {
     static string callM(object o, int i) {
         return o.dbg_ca_m(i);
     }
+
+    #! a script that makes the check of DbgConditionalAccess raise in 3 method calls (the object is created before)
+    #! and prints the number of caught exceptions and of calls of the check made since
+    const ReportScriptSource = "DbgConditionalAccess o(1);
+int checks = dbg_conditional_access_checks();
+dbg_conditional_access_set_throws(True);
+for (int i = 0; i < 3; ++i) {
+    o.dbg_ca_m(1);
+}
+printf(\"caught: %d checks: %d\\n\", dbg_variant_callable_check_exceptions(),
+    dbg_conditional_access_checks() - checks);
+";
 
     private static writeFile(string path, string text) {
         File f();

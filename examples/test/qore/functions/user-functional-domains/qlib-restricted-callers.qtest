@@ -379,7 +379,7 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
     testLazyAot() {
         string aot_dir = tmp.path + "/aot";
         mkdir(aot_dir);
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         int rc;
         string output = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
             "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", shellQuote(libqore_dir), shellQuote(libqore_dir),

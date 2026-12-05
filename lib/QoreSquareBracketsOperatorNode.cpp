@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -39,7 +40,9 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/LocalVar.h"
 
-QoreString QoreSquareBracketsOperatorNode::op_str("[] operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreSquareBracketsOperatorNode_op_str_storage("[] operator expression");
+QoreString& QoreSquareBracketsOperatorNode::op_str = QoreSquareBracketsOperatorNode_op_str_storage.value;
 
 QoreOperatorNode* QoreSquareBracketsOperatorNode::copyBackground(ExceptionSink* xsink) const {
     QoreSquareBracketsOperatorNode* rv = copyBackgroundExplicit<QoreSquareBracketsOperatorNode>(xsink);

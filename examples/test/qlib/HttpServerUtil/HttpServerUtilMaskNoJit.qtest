@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in a child qore process started without PCRE2 JIT or an execution mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The masking of log data takes time linear in the size of the data, and does not fail on large values, also
+    without PCRE2 JIT, which a process can use only from its start (QORE_PCRE2_NO_JIT is read once): the checks run in
+    a child process started without JIT (mask-no-jit.q), as each of these values took seconds there or raised an
+    error while it took milliseconds with JIT (#8485, #8498)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerUtilMaskNoJitTest
+
+#! the time allowed for each value: they take milliseconds, and some seconds under valgrind, and minutes when quadratic
+const MaxMs = 30000;
+
+public class HttpServerUtilMaskNoJitTest inherits QUnit::Test {
+    constructor() : Test("HttpServerUtilMaskNoJitTest", "1.0") {
+        addTestCase("masking without PCRE2 JIT", \maskNoJit());
+        set_return_value(main());
+    }
+
+    maskNoJit() {
+        # stderr is given with stdout, so that it shows on failure; only the lines of the results are read
+        int rc;
+        string out = backquote("QORE_PCRE2_NO_JIT=1 " + quote(TestInterpreter::qore_interpreter()) + " "
+            + quote(get_script_dir() + "/mask-no-jit.q") + " 2>&1", \rc);
+        assertEq(0, rc, out);
+
+        assertTrue(out =~ /^engine interpreter$/m, "the child runs without PCRE2 JIT: " + out);
+        list<string> lines = select split("\n", out), $1 =~ /\t/;
+        assertEq(6, lines.size(), "one line for each value: " + out);
+        foreach string line in (lines) {
+            list<string> f = split("\t", line);
+            assertEq("ok", f[2], f[0]);
+            assertLt(MaxMs, f[1].toInt(), f[0] + ": milliseconds");
+        }
+    }
+
+    #! Returns a shell-quoted argument
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}

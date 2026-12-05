@@ -75,9 +75,11 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
-        #! the number of requests still to be answered with 429 Too Many Requests
+        #! the number of requests still to be answered with a throttling response
         int rate_limited;
-        #! the Retry-After header of the 429 responses
+        #! the status of the throttling responses: 429 Too Many Requests, or 503 Service Unavailable as ConvertAPI does
+        int throttle_code = 429;
+        #! the Retry-After header of the throttling responses; there is none when it is empty
         string retry_after = "1";
         #! how long a conversion request takes before it is answered, in milliseconds
         int delay_ms;
@@ -95,10 +97,16 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
         }
         if (rate_limited > 0) {
             --rate_limited;
+            hash<auto> throttle_hdr = {"Content-Type": MimeTypeJson};
+            if (retry_after) {
+                throttle_hdr."Retry-After" = retry_after;
+            }
             return <HttpResponseInfo>{
-                "code": 429,
-                "hdr": {"Content-Type": MimeTypeJson, "Retry-After": retry_after},
-                "body": make_json({"Code": 4290, "Message": "Too many requests"}),
+                "code": throttle_code,
+                "hdr": throttle_hdr,
+                "body": make_json(throttle_code == 503
+                    ? {"Code": 503, "Message": "No available conversion PODs. Please retry after a few seconds."}
+                    : {"Code": 4290, "Message": "Too many requests"}),
             };
         }
         int code = 200;
@@ -983,6 +991,63 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
             assertTrue(microseconds(clock_get_monotonic_us()) - start < 15s);
             assertEq(2, handler.requests.size());
             assertEq(("convert/pdf/to/compress", "convert/pdf/to/compress"), (map $1.path, handler.requests));
+        }
+
+        # ConvertAPI throttles requests with HTTP 503 and a Retry-After header, which is treated like HTTP 429: the
+        # request is sent again after that time, also a conversion (a POST request), which is not sent again after a
+        # transport error; the delays are in units of the transport retry delay, which is shortened here
+        {
+            date unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+            DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+            handler.throttle_code = 503;
+            on_exit {
+                DataProviderRetryUtil::setTransportRetryDelayUnit(unit);
+                handler.throttle_code = 429;
+                handler.rate_limited = 0;
+                handler.retry_after = "1";
+            }
+
+            # the conversion is sent again after the time that the server gives, until the server accepts it
+            handler.requests = ();
+            handler.rate_limited = 2;
+            handler.retry_after = "30";
+            hash<auto> result = provider.getChildProviderEx("compress-pdf").doRequest({
+                "url": "https://example.com/a.pdf",
+            });
+            assertEq(binary("%PDF-1.7"), result.Files[0].FileData);
+            assertEq(("POST", "POST", "POST"), (map $1.method, handler.requests));
+            assertEq(("convert/pdf/to/compress", "convert/pdf/to/compress", "convert/pdf/to/compress"),
+                (map $1.path, handler.requests));
+
+            # a time longer than the supported wait raises the error at once, as a retry would come before the server
+            # permits it
+            handler.requests = ();
+            handler.rate_limited = 1;
+            handler.retry_after = "3600";
+            try {
+                provider.getChildProviderEx("compress-pdf").doRequest({"url": "https://example.com/a.pdf"});
+                assertTrue(False, "no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONVERTAPI-API-ERROR", ex.err);
+                assertEq(503, ex.arg.status_code);
+                assertEq(503, ex.arg.body.Code);
+            }
+            assertEq(1, handler.requests.size());
+
+            # a response without the header is waited for the default time, and a request that is still throttled
+            # after the retries raises the error with the server's message
+            handler.requests = ();
+            handler.rate_limited = 10;
+            handler.retry_after = "";
+            try {
+                provider.getChildProviderEx("compress-pdf").doRequest({"url": "https://example.com/a.pdf"});
+                assertTrue(False, "no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONVERTAPI-API-ERROR", ex.err);
+                assertRegex("No available conversion PODs", ex.desc);
+                assertEq(503, ex.arg.status_code);
+            }
+            assertEq(1 + ConvertApiDataProvider::MaxRetries, handler.requests.size());
         }
 
         # an error response is raised as a ConvertAPI error with the response

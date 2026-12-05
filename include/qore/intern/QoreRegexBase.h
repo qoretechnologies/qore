@@ -98,9 +98,9 @@ DLLLOCAL void qore_pcre2_raise_invalid_subject(int rc, pcre2_match_data* md, con
     If the JIT still runs out of stack (@ref PCRE2_ERROR_JIT_STACKLIMIT), the match is transparently
     retried with the interpreter, which uses heap frames bounded by PCRE2's heap limit instead.
 
-    Setting QORE_PCRE2_NO_JIT=1 before the first regex operation forces the interpreter for
-    memory-checking runs (see qore_pcre2_jit_enabled()). This process setting is read once and does not affect
-    Qore's LLVM JIT.
+    PCRE2 JIT is disabled automatically under any Valgrind tool (or when \c QORE_PCRE2_NO_JIT=1 is set), and can be
+    forced on under Valgrind with \c QORE_PCRE2_NO_JIT=0 (see qore_pcre2_jit_enabled()). This process setting is read
+    once before the first regex operation and does not affect Qore's LLVM JIT.
 
     @param code the compiled pattern
     @param subject the subject string

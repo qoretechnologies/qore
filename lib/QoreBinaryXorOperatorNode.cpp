@@ -29,12 +29,15 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
-QoreString QoreBinaryXorOperatorNode::op_str("^ (binary xor) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreBinaryXorOperatorNode_op_str_storage("^ (binary xor) operator expression");
+QoreString& QoreBinaryXorOperatorNode::op_str = QoreBinaryXorOperatorNode_op_str_storage.value;
 
 static void set_binary_xor_analysis_bitwise(QoreParseContext& parse_context,
         const QoreParseAnalysis& left_analysis, const QoreParseAnalysis& right_analysis,

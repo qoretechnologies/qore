@@ -44,7 +44,6 @@ class VarargsReleaseOrderTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
         #! the expected output
@@ -54,7 +53,6 @@ class VarargsReleaseOrderTest inherits QUnit::Test {
     constructor() : QUnit::Test("VarargsReleaseOrderTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         list<string> lines = ();
         for (int i = 0; i < 2; ++i) {
@@ -81,6 +79,7 @@ class VarargsReleaseOrderTest inherits QUnit::Test {
         foreach string opt in (OptLevels) {
             string exe = join_paths(dir.path, "calls" + opt);
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string output = backquote(sprintf("%s %s %s -o %s %s 2>&1", lib_env, qcc_bin, opt, exe, src), \rc);
             assertEq(0, rc, sprintf("qcc %s: exit status (output: %s)", opt, output.substr(-2000)));
             # -b must be the first argument of a compiled program

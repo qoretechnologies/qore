@@ -308,6 +308,8 @@ private:
 
 /**
  * @brief RAII helper to temporarily change location in RuntimeConfig.
+ *
+ * Defined in AbstractStatement.cpp, its only user, where it is inlined (tools/hot-inlining.txt).
  */
 class RuntimeConfigLocationHelper {
 public:

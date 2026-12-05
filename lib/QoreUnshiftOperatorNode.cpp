@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -36,7 +37,9 @@
 
 #include <optional>
 
-QoreString QoreUnshiftOperatorNode::unshift_str("unshift operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreUnshiftOperatorNode_unshift_str_storage("unshift operator expression");
+QoreString& QoreUnshiftOperatorNode::unshift_str = QoreUnshiftOperatorNode_unshift_str_storage.value;
 
 int QoreUnshiftOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     // turn off "return value ignored" flags

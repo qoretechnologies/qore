@@ -541,7 +541,7 @@ public:
 
 #ifdef DEBUG
     //! arms a one-shot debug connection abort on the pool-wide context; see lib/ql_debug.cpp
-    DLLLOCAL void dbgArmConnectionAbort(const char* op_id, int when);
+    DLLLOCAL void dbgArmConnectionAbort(const char* op_id, int when, bool observer_statement);
 
     //! waits until at least \a count threads wait for a free connection; see lib/ql_debug.cpp
     /** @return true if that many threads are waiting, false if the timeout expired first

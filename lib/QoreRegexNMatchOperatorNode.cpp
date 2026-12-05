@@ -29,9 +29,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreRegexNMatchOperatorNode::op_str("regex negative match (!~) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRegexNMatchOperatorNode_op_str_storage(
+    "regex negative match (!~) operator expression");
+QoreString& QoreRegexNMatchOperatorNode::op_str = QoreRegexNMatchOperatorNode_op_str_storage.value;
 
 QoreValue QoreRegexNMatchOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsink) const {
     QoreOperandEvalHolder lh(exp, xsink);

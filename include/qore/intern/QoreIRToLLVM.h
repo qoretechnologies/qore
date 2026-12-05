@@ -197,6 +197,28 @@ public:
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
 
+    //! Makes the cleanup frame of each function of the optimized module an alloca (qore#8380)
+    /** Called on the optimized module before sinkFrameSlotAddresses() and code generation (JIT and AOT, at every
+        optimization level).  Until then the cleanup frame of a function (see finalizeCleanupFrame()) is the result of
+        a call of \c qore.frame.new, given the number of its 8-byte slots: the optimizer does not see an alloca with a
+        user for each slot address, the memset and each helper call given it, which some function passes walk on every
+        run, at a cost that grew with the size of the function (SROA has no limit on the uses it walks).  Each call
+        becomes an alloca of the slots in the entry block, in its place there (the allocas that the inliner moves
+        there come before it, as they did before the frame), and the tail markers that TailCallElim gave the calls
+        because it did not see an alloca are cleared (the calls given the frame and those that can run after it
+        escapes), so that the code is that of the alloca.  The function is then removed from the module.
+        @return false with \a error set if a use of the function is not a call with a constant size, which cannot
+        be lowered: the module must not be compiled to code
+    */
+    DLLLOCAL static bool lowerCleanupFrames(llvm::Module& module, std::string& error);
+
+    //! Returns true if \a module has no cleanup frame left to lower (lowerCleanupFrames())
+    /** Checked before the code generation of a module: a call of \c qore.frame.new that reached it would be an
+        unresolved symbol when the code is linked.  Asserts in a debug build.
+        @return false with \a error set if the module still declares \c qore.frame.new: the module must be refused
+    */
+    DLLLOCAL static bool checkCleanupFramesLowered(const llvm::Module& module, std::string& error);
+
     //! Expands the scalar llvm.fptosi.sat.i64.f64 calls of createFloatToInt() for an x86-64 target
     /** Called on the optimized module before code generation (JIT and AOT).  On x86-64 the saturating conversion
         costs six instructions more than cvttsd2si, which gives 0x8000000000000000 for every value that does not fit
@@ -1075,6 +1097,13 @@ private:
 
     //! Returns the cleanup frame of the function, making it if it has none
     llvm::AllocaInst* getCleanupFrame(llvm::Function* llvm_func);
+    //! Returns the declaration of \c qore.frame.new in \a module, adding it if it has none (qore#8380)
+    /** The function that stands for the cleanup frame of a function from finalizeCleanupFrame() to
+        lowerCleanupFrames(): \c nounwind, \c willreturn, and accessing only memory that the code cannot reach, so that
+        the optimizer keeps its calls and orders nothing around them; never defined, so a call left in the code would
+        be an unresolved symbol (checkCleanupFramesLowered())
+    */
+    DLLLOCAL llvm::Function* getCleanupFrameFunction(llvm::Module& module);
     //! Returns the global that the calls of \a table reference, making it if it has none
     llvm::GlobalVariable* getCleanupFrameTable(llvm::Module& module, CleanupFrameTable& table, const char* name);
     //! Returns true if \a slot can be a slot of the cleanup frame: an alloca of one element of at most 8 bytes in the
@@ -2563,6 +2592,17 @@ private:
     */
     void emitNativeMethodBinding(llvm::Module& module, llvm::Function* llvm_func);
 
+    //! Returns true if the native parameter of a fast entry has a run-time check of the exact type of a boxed argument
+    //! (emitFastEntryNativeTypeGuard()): an int, float or bool parameter that the fast entry takes unboxed
+    bool fastEntryParamHasNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index) const;
+
+    //! Emits the check that a boxed argument has the exact type of the native parameter of a fast entry
+    /** For a parameter for which fastEntryParamHasNativeTypeGuard() is true; a value that does not pass (NOTHING, a
+        value of another type, an int outside of the inline range) takes the runtime path, which binds it (qore#8169)
+    */
+    llvm::Value* emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
+        llvm::Value* boxed);
+
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
             const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Constant* getNothingReturnValue() const;
@@ -3727,7 +3767,47 @@ private:
     llvm::CallInst* emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
             const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
             const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0,
-            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false);
+            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false,
+            bool context_installed = false);
+
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a method of an object, or
+    //! nullptr if the call is made through the runtime (qore#8154)
+    /** The call (a DotEvalMethodDirect whose operand 0 is the receiver and whose operands from 1 are the arguments) takes
+        the fast entry only if the method is a user method (not static, not copy()) of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_operands_need_no_binding(): unwidened, as for a function).  An
+        argument whose boxed value can be NOTHING (fastEntryArgumentNeedsNothingGuard()), such as the implicit argument
+        \c $1 of a map, is taken only by an int, float or bool parameter (fastEntryParamHasNativeTypeGuard()), and the
+        call checks it for the exact type of its parameter when it runs, taking the runtime path, which binds it, for a
+        value that does not have it (qore#8169); \a type_guards, if given, receives the arguments to check.  The class
+        of the receiver is checked when the call runs (emitJitMethodFastEntryOrFallback()).  A call of a method of the
+        current object (a CallMethodDirect or an InvokeMethodDirect, qore#8168) has no receiver operand: its arguments
+        are the operands from \a arg_start 0.
+    */
+    const BatchCalleeInfo* jitMethodFastEntry(const QoreIRInstruction* inst, int nargs, const QoreMethod* method,
+            const QoreClass* qc, const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
+            bool call_gives_args, int arg_start = 1, std::vector<bool>* type_guards = nullptr) const;
+
+    //! Emits the call of the fast entry of a method of an object on a receiver of exactly the class of the call, with
+    //! the runtime call as the fallback (qore#8154)
+    /** The call enters the context of the method first (qore_rt_try_enter_native_method_jit_v1()); a receiver for which it
+        refuses (an override or a subclass, a weak reference, an object being destroyed or deleted, a Program that is
+        sandboxed or has a thread entry handler pending, a parameterized class) takes the fallback, which the caller
+        emits with \a emit_fallback after the arguments that the fast entry took without boxing are stored in the array
+        of the call.  The result has the return kind of the fast entry.  \a receiver is nullptr for a call of a method of
+        the current object (qore#8168), which enters it with qore_rt_try_enter_native_method_self_jit_v1().  The
+        arguments set in \a type_guards (from jitMethodFastEntry()) are checked for the exact type of their native
+        parameters before the context is entered, and the call takes the fallback for one that does not have it
+        (emitFastEntryNativeTypeGuard(), qore#8169).  An argument that can be a deleted object, or a list or hash freed
+        under a weak reference, for a parameter that refuses it (fastEntryArgumentNeedsLiveGuard()) is checked there too,
+        and the call takes the fallback, which raises the parameter's error, for one that is not live
+        (emitFastEntryLiveGuards(), qore#7760).
+    */
+    llvm::Value* emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
+            llvm::Value* receiver, llvm::Function* fast_fn, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs, const std::vector<bool>& type_guards,
+            const std::function<llvm::Value*()>& emit_fallback, std::string& error);
 
     //! Emits a call that AOT-compiled code makes directly to a native entry of user code, with its frame
     /** As emitNativeCall(); the callee is the call target of \a target_slot in this function's context, and the

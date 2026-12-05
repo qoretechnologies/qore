@@ -79,6 +79,7 @@
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/Function.h"
 #include "qore/intern/QoreIRInterpreter.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // Thread-local flag to detect when JIT cleared the stack location for exception safety
 thread_local bool jit_cleared_stack_location = false;
@@ -114,10 +115,11 @@ void qore_llvm_register_all_targets() {
     llvm::InitializeAllAsmParsers();
 }
 
-QoreOnceInit qore_llvm_targets(qore_llvm_register_all_targets);
+static QoreNeverDestroyed<QoreOnceInit> qore_llvm_targets_storage(qore_llvm_register_all_targets);
+QoreOnceInit& qore_llvm_targets = qore_llvm_targets_storage.value;
 //! fork() waits for a thread registering the targets, so that the registry is consistent in the child
-QoreForkStdMutex qore_llvm_targets_fork_handler(qore_llvm_targets.getMutex(), QFLR_LLVM_TARGET_INIT,
-    "llvm_target_init");
+QoreNeverDestroyed<QoreForkStdMutex> qore_llvm_targets_fork_handler(qore_llvm_targets.getMutex(),
+    QFLR_LLVM_TARGET_INIT, "llvm_target_init");
 }
 
 void qore_llvm_initialize_targets() {
@@ -3003,6 +3005,10 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
     QoreIRToLLVM::expandFloatToIntForTarget(*module, llvm::Triple(llvm::sys::getProcessTriple()));
+    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
+    if (!QoreIRToLLVM::lowerCleanupFrames(*module, error)) {
+        return false;
+    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
@@ -3016,6 +3022,11 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
 
     if (bgCheckDetached()) {
         error = "the compile of '" + func_name + "' was detached";
+        return false;
+    }
+
+    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
+    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
         return false;
     }
 
@@ -3779,6 +3790,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
     QoreIRToLLVM::expandFloatToIntForTarget(*module, llvm::Triple(llvm::sys::getProcessTriple()));
+    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
+    if (!QoreIRToLLVM::lowerCleanupFrames(*module, error)) {
+        return false;
+    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
@@ -3792,6 +3807,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
     if (bgCheckDetached()) {
         error = "the compile of '" + root_func_name + "' was detached";
+        return false;
+    }
+
+    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
+    if (!QoreIRToLLVM::checkCleanupFramesLowered(*module, error)) {
         return false;
     }
 

@@ -57,6 +57,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -6309,12 +6310,19 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
 
     // set verification mode
-    if (qs.ssl_verify_mode != SSL_VERIFY_NONE
-            && setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target)) {
-        sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store" : "SSL_CTX_load_verify_locations", true,
-            SslCall::Setup);
-        assert(*xsink);
-        return -1;
+    if (qs.ssl_verify_mode != SSL_VERIFY_NONE) {
+        int rc = setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target);
+        if (rc == VERIFY_HOST_ERROR) {
+            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
+                "as the host that the certificate of the peer must be valid for", mname, qs.client_target.c_str());
+            return -1;
+        }
+        if (rc) {
+            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
+                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
+            assert(*xsink);
+            return -1;
+        }
     }
 
     if (qore_library_options & QLO_MINIMUM_TLS_13) {
@@ -7110,9 +7118,11 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
         SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl, target.c_str())) {
-            // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
-            printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
+        if (!qore_ssl_set1_host(ssl, target.c_str()) && !rc) {
+            // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that earlier
+            // versions take, such as a fully qualified name with its trailing dot); the connection must fail, as
+            // without the expected host any certificate issued by a trusted CA would be accepted (qore#8464)
+            rc = VERIFY_HOST_ERROR;
         }
     }
 
@@ -7622,7 +7632,8 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        fd = ::socket(domain, type, protocol);
+        // never on a standard descriptor number (qore#8533)
+        fd = qore_move_from_standard_descriptor(::socket(domain, type, protocol));
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
@@ -18042,6 +18053,21 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
     return op->continuePoll(xsink);
 }
 
+void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
+    // the first abort can be waiting for this thread
+    if (qore_on_async_io_thread()) {
+        return;
+    }
+#ifdef DEBUG
+    // a test is told here that an abort waits for the aborts of the inner operations that another one took
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ServerAbortWait, self);
+#endif
+    AutoLocker al(lock);
+    while (running) {
+        cond.wait(lock);
+    }
+}
+
 void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
@@ -18067,8 +18093,9 @@ struct QoreDbgPollStepHolds {
 };
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
-    static QoreDbgPollStepHolds holds;
-    return holds;
+    // never destroyed: code run at exit can still poll (qore#8450)
+    static QoreNeverDestroyed<QoreDbgPollStepHolds> holds;
+    return holds.value;
 }
 }
 
@@ -22566,8 +22593,9 @@ struct QoreDbgHttpIdleEntries {
     int64 count = 0;
 
     static QoreDbgHttpIdleEntries& get() {
-        static QoreDbgHttpIdleEntries state;
-        return state;
+        // never destroyed: code run at exit can still use an HTTP connection (qore#8450)
+        static QoreNeverDestroyed<QoreDbgHttpIdleEntries> state;
+        return state.value;
     }
 };
 }
@@ -24221,13 +24249,13 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
             }
         }
     }
-    // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread; so does one that is done, which a wrapping operation can abort later from another
-    // thread (qore#7280)
-    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && !need_reassign) {
+    // a failed operation releases the stream at once, in the thread that holds it; so does one that is done, which a
+    // wrapping operation can abort later from another thread (qore#7280); an abort or a release in another thread
+    // releases the stream for the thread that holds it (qore#8496)
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && claim_tid >= 0) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        input_stream->unassignThreadOf(claim_tid, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -24382,6 +24410,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
         if (input_stream) {
             input_stream->reassignThread(xsink);
             if (*xsink) return nullptr;
+            claim_tid = q_gettid();
         }
     }
 

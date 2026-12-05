@@ -30,9 +30,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
 
-QoreString QoreRegexSubstOperatorNode::op_str("regex subst (=~ s///) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRegexSubstOperatorNode_op_str_storage(
+    "regex subst (=~ s///) operator expression");
+QoreString& QoreRegexSubstOperatorNode::op_str = QoreRegexSubstOperatorNode_op_str_storage.value;
 
 QoreValue QoreRegexSubstOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsink) const {
     // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)

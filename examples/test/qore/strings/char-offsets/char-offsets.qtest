@@ -77,10 +77,7 @@ class CharOffsetsTest inherits QUnit::Test {
     }
 
     private checkQcc(int opt) {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/char-offsets";

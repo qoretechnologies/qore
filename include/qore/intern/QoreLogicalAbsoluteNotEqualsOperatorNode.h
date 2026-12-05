@@ -61,7 +61,7 @@ public:
     }
 
 protected:
-    DLLLOCAL static QoreString logical_absolute_not_equals_str;
+    DLLLOCAL static QoreString& logical_absolute_not_equals_str;
 
     DLLLOCAL virtual bool invertResult() const {
         return true;

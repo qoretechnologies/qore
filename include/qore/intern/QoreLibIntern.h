@@ -1533,6 +1533,24 @@ DLLLOCAL extern QoreClass* QC_PSEUDONOTHING;
 
 DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 
+//! Installs the C locale on the calling thread for the lifetime of the object, where uselocale() is available
+/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread; the C library and MPFR
+    functions that format or parse numbers with the decimal point of the locale use \c '.' while it is installed,
+    whatever locale an embedding application or a module has set (issue 1556, qore#8421).
+*/
+class QoreClassicLocaleHelper {
+public:
+    DLLLOCAL QoreClassicLocaleHelper();
+    DLLLOCAL ~QoreClassicLocaleHelper();
+
+    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
+    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
+
+private:
+    //! the locale of the thread before, as a locale_t, or nullptr if none was installed
+    void* prev = nullptr;
+};
+
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 
@@ -1843,11 +1861,11 @@ DLLLOCAL extern qore_license_t qore_license;
 #endif
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL extern QoreThreadLock lck_localtime;
+DLLLOCAL extern QoreThreadLock& lck_localtime;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL extern QoreThreadLock lck_gmtime;
+DLLLOCAL extern QoreThreadLock& lck_gmtime;
 #endif
 
 DLLLOCAL extern char table64[64];
@@ -1861,6 +1879,8 @@ DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offse
 //! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
 //! (\a url true) for an invalid character
 DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
+//! runtime install prefix (resolved from the loaded libqore image when relocated on Unix; falls back to QORE_INSTALL_PREFIX)
+DLLLOCAL extern const char* qore_install_prefix;
 //! internal size_t-length base64 decoder (avoids int narrowing for large QoreString inputs)
 DLLLOCAL BinaryNode* qore_parse_base64(const char* buf, size_t len, ExceptionSink* xsink);
 //! internal size_t-length base64url decoder (avoids int narrowing for large QoreString inputs)
@@ -1900,6 +1920,136 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
 */
 DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
+//! Reopens each of the standard descriptors 0, 1 and 2 that the process has closed on the null device (qore#8347)
+/** Called when a sandbox manager is given to a Program (Program::setSandboxManager(),
+    QoreProgram::setSandboxManager()): a process with a standard descriptor closed gives its number to the next
+    descriptor that it creates, by any API (a socket, a pipe, a file, a descriptor that a module creates), which would
+    then be a standard stream of the process for every Program and for the programs that the process starts.  The
+    descriptors are checked in ascending order, so that the open of the null device takes the number of the descriptor
+    checked, also when several are closed; a reopened descriptor is not close-on-exec, as a standard descriptor is
+    not.  Other threads can change the descriptor table meanwhile: a descriptor that another thread creates can take
+    the number instead (it is left as it is: a descriptor that may be another thread's is never replaced), and the
+    descriptors are checked again from the first one if the open took another standard descriptor.
+
+    POSIX only: does nothing on Windows.  The startup of the process reopens missing standard descriptors with
+    qore_ensure_standard_fds() (include/qore/intern/qore_stdio.h), which replaces a descriptor with dup2() as no other
+    thread runs then; this function runs while other threads may create descriptors, so it never uses dup2() on a
+    standard descriptor number.
+
+    @param xsink a failure is raised here as \c SANDBOX-STANDARD-DESCRIPTOR-ERROR
+
+    @return 0 if the standard descriptors are open, -1 if one could not be checked, reopened, or made inheritable
+    (with the exception raised); the descriptors reopened before the failure stay open on the null device
+*/
+DLLLOCAL int qore_refill_standard_descriptors(ExceptionSink* xsink);
+
+//! True once a sandbox manager was given to a Program in the process (qore#8533)
+/** Set by qore_refill_standard_descriptors() when it succeeds, and by QoreProgram::setSandboxManager(QoreSandboxManager*)
+    when it sets the manager although the reopening failed; never cleared.  From then on, no socket that the library
+    creates takes a standard descriptor number (qore_move_from_standard_descriptor()).
+*/
+DLLLOCAL extern std::atomic<bool> qore_standard_descriptors_reserved;
+
+//! The part of qore_move_from_standard_descriptor() and qore_qf_private::moveFromStandardDescriptor() for a descriptor
+//! numbered 0, 1 or 2 (qore#8347, qore#8533)
+/** @param fd the descriptor, numbered 0, 1 or 2
+    @param reserved true if the descriptor is moved whenever qore_standard_descriptors_reserved is set, false if it is
+    moved only for code that the rule of the standard I/O objects restricts
+
+    @return see qore_move_from_standard_descriptor()
+*/
+DLLLOCAL int qore_move_from_standard_descriptor_intern(int fd, bool reserved);
+
+//! Moves a socket that the library has just created off the standard descriptor numbers (qore#8533)
+/** A descriptor numbered 0, 1 or 2 that was created while a standard descriptor was closed is a standard stream of the
+    process for every Program and for the programs that the process starts.  Once a sandbox was activated in the
+    process (qore_standard_descriptors_reserved), whatever thread creates it, or when the code that it is created for
+    is restricted by the rule of the standard I/O objects, such a descriptor is duplicated above 2 (close-on-exec) and
+    closed.  The reopening at activation (qore_refill_standard_descriptors()) cannot cover a descriptor that another
+    thread holds on a closed standard number at that moment and closes afterwards, which leaves the number free with
+    the sandbox active; this covers the sockets that the library creates at the time they are created.  The
+    descriptors of Files use qore_qf_private::moveFromStandardDescriptor(), which applies only the second condition.
+
+    The common case costs one comparison.  POSIX only: does nothing on Windows.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (fails closed)
+*/
+DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return qore_move_from_standard_descriptor_intern(fd, true);
+#endif
+}
+
+#ifdef DEBUG
+//! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in
+//! the thread that sets them (debug builds, tests; qore#8347)
+struct QoreDbgStandardRefillPlan {
+    //! the open of the null device fails with ENFILE
+    bool open_fails = false;
+    //! clearing close-on-exec on a reopened descriptor fails with EBADF
+    bool setfd_fails = false;
+    //! the number of checks of a descriptor (fcntl(F_GETFD)) that are interrupted (EINTR) before one is made
+    int getfd_eintr = 0;
+    //! the number of opens of the null device that are interrupted (EINTR) before one is made
+    int open_eintr = 0;
+    //! when this standard descriptor is found closed (once), another thread is simulated before the open: \c race_path
+    //! is opened, which takes the lowest free descriptor, then the standard descriptors in \c race_close_mask (bit n:
+    //! descriptor n) are closed
+    int race_fd = -1;
+    //! the file that the simulated thread opens (its descriptor is left open: it is the other thread's)
+    const char* race_path = nullptr;
+    //! the standard descriptors that the simulated thread closes after its open
+    int race_close_mask = 0;
+    //! set to the descriptor that the simulated thread opened, or -1
+    int race_opened_fd = -1;
+};
+
+//! Sets the plan of qore_refill_standard_descriptors() in this thread (debug builds, tests; qore#8347)
+/** @param plan the plan (borrowed, changed as it is used), or nullptr for none
+
+    @return the previous plan
+*/
+DLLLOCAL QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefillPlan* plan);
+
+//! What the last call of qore_refill_standard_descriptors() in the process found and did with each standard
+//! descriptor (debug builds, tests; qore#8533)
+/** Another thread can open a descriptor on a closed standard number at any time (a library reading a configuration
+    file, for example), which the reopening then leaves to it; a test checks what a standard descriptor refers to
+    afterwards only when the reopening reopened it
+*/
+struct QoreDbgStandardRefillRecord {
+    //! the states of the standard descriptors
+    enum State {
+        //! not checked (an earlier one failed)
+        Unchecked = 0,
+        //! found open (the device and inode of the file are set)
+        Open = 1,
+        //! reopened on the null device
+        Reopened = 2,
+        //! found closed, and not reopened (the reopening failed)
+        Closed = 3,
+    };
+
+    //! the state of each standard descriptor
+    State state[3] = {Unchecked, Unchecked, Unchecked};
+    //! the device of the file of a descriptor found open
+    int64 dev[3] = {0, 0, 0};
+    //! the inode of the file of a descriptor found open
+    int64 ino[3] = {0, 0, 0};
+};
+
+//! Returns the record of the last call of qore_refill_standard_descriptors() in the process (debug builds; qore#8533)
+DLLLOCAL QoreDbgStandardRefillRecord qore_dbg_last_standard_refill();
+#endif
+
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
     about 2 GiB at once; a longer read or write is made in parts of this size
@@ -1935,6 +2085,25 @@ DLLLOCAL bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms);
 
 //! Debug-only: reports that a read or write of the descriptor starts waiting for it (see dbg_fd_wait_notify())
 DLLLOCAL void qore_dbg_fd_wait(int fd);
+
+//! Debug-only: reports that a read of a File starts waiting for its descriptor (see dbg_fd_wait_notify()), and holds
+//! it there if dbg_hold_fd_wait() is armed for the descriptor; on Darwin, a wait for a named pipe has been registered
+//! then (see qore_fifo_wait_register())
+DLLLOCAL void qore_dbg_file_read_wait(int fd);
+
+//! Debug-only: holds a read of a File right after a read of its nonblocking descriptor found no data (EAGAIN), before
+//! it forgets the end of a named pipe recorded before that read and waits, if dbg_hold_fd_wait() is armed for the
+//! descriptor
+DLLLOCAL void qore_dbg_file_read_no_data(int fd);
+
+//! Debug-only: holds a read of a File right after its read of a named pipe returned the end and it noted the sequence
+//! number of that end, before the end is recorded for the other Files of the pipe (qore#8473), if dbg_hold_fd_wait()
+//! is armed for the descriptor
+DLLLOCAL void qore_dbg_file_read_end(int fd);
+
+//! Debug-only: holds a read of lines, characters or binary integers of a File right before its read(2), after it
+//! noted the sequence of the ends of named pipes, if dbg_hold_file_read_start() is armed for the descriptor
+DLLLOCAL void qore_dbg_file_read_start(int fd);
 
 //! Debug-only: called by a read of a File that found its descriptor readable, right before the read (see
 //! dbg_hold_file_read_ready())
@@ -2028,6 +2197,10 @@ DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 //! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
 //! (dbg_object_raised_private_data_lookups(); qore#8116)
 DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
+
+//! the number of exceptions that escaped a variant callable check (QoreClass::setVariantCallableCheck()) and that the
+//! variant search caught, for tests (dbg_variant_callable_check_exceptions(); qore#8463)
+DLLLOCAL extern std::atomic<uint64_t> qore_variant_callable_check_exception_count;
 #endif
 
 //! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests
@@ -3043,7 +3216,7 @@ public:
     DLLLOCAL QoreHashNode* getStringToDomainMap() const;
 };
 
-DLLLOCAL extern ParseOptionMaps pomaps;
+DLLLOCAL extern ParseOptionMaps& pomaps;
 
 //! Returns the QDOM_* bit for a functional domain name as given in a \c [dom=...] attribute list or a module's
 //! \c domains key (the names of the \c DOM_* constants, or the qpp names PROCESS and MODULES; case-insensitive,

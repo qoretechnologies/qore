@@ -38,10 +38,7 @@ class RecursiveCapturedScopesTest inherits QUnit::Test {
     }
 
     private testAot() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string module_dir = make_tmp_dir();
         on_exit remove_tree(module_dir);
         string module_path = module_dir + "/RecursiveCapturedScopes.qmod";

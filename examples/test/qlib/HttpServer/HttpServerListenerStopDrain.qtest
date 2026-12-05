@@ -179,7 +179,7 @@ class HoldTarget inherits HttpAsyncTarget {
 
     #! records each cancel of a request's preparation (see contextFailureTest()), and holds it if cancel_gate is set
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
-        *Counter dc = info.listener.dispatch_counter;
+        *Counter dc = info.listener.getDispatchCounter();
         cancel_counts.push(dc ? dc.getCount() : -1);
         cancel_sock = info.sock;
         prepared_cancels.push(info.hdr.path);
