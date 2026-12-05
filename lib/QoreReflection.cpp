@@ -1324,6 +1324,33 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
     priv = p.release();
 }
 
+QoreReflectionLentCallHelper::QoreReflectionLentCallHelper(const QoreReflectionCaller& caller, QoreProgram* target,
+        ExceptionSink* xsink) {
+    // a call of code of the caller's own Program is not lent; in a process where no Program ever had a restriction,
+    // nothing can be lent to restricted code (see QoreLentProgramInfoHelper)
+    if (!target || target == caller.getProgram() || !qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // the record is decided in the caller's context, as Program::callFunction() decides it, before the call enters
+    // the Program (qore#8670)
+    std::unique_ptr<QoreLentProgramInfoHelper> p;
+    try {
+        p.reset(new QoreLentProgramInfoHelper(target, xsink));
+    } catch (std::bad_alloc&) {
+        // the call is refused: without the record, the Program would answer for the host (fails closed)
+        xsink->outOfMemory();
+        return;
+    }
+    if (*xsink) {
+        return;
+    }
+    priv = p.release();
+}
+
+QoreReflectionLentCallHelper::~QoreReflectionLentCallHelper() {
+    delete static_cast<QoreLentProgramInfoHelper*>(priv);
+}
+
 QoreReflectionCallCheckHelper::~QoreReflectionCallCheckHelper() {
     QoreReflectionCallCheckPriv* p = static_cast<QoreReflectionCallCheckPriv*>(priv);
     if (p->restore_rc) {

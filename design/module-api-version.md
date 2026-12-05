@@ -97,6 +97,11 @@ type has no exception specification (it was `noexcept` in the first #8285 header
 and mangled the setter differently); the change was recorded without an API increment because no released module
 uses the interface, and a module built against those interim headers must be rebuilt.
 
+`QoreReflectionLentCallHelper` (a new opaque class in `qore/QoreReflection.h`, feature macro
+`QORE_HAS_REFLECTION_LENT_CALL_HELPER`) is added under API 2.4 (#8670): the reflection module records a call that runs
+code of another Program as a lent Program call before it enters the Program; no existing declaration or layout
+changes, and a module built with the previous headers does not use it.
+
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
 

@@ -64,6 +64,12 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_call_VoVV_im
         return QoreValue();
     }
     // get read access to program object
+    // a call into another Program is recorded as a lent Program call in the caller's context, before the
+    // Program is entered, as Program::callFunction() records it (qore#8670)
+    QoreReflectionLentCallHelper lent_call(caller, v->pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     QoreExternalProgramContextHelper tch(xsink, v->pgm);
     if (*xsink) {
         return QoreValue();
@@ -109,6 +115,12 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_callArgs_VoC
         return QoreValue();
     }
     // get read access to program object
+    // a call into another Program is recorded as a lent Program call in the caller's context, before the
+    // Program is entered, as Program::callFunction() records it (qore#8670)
+    QoreReflectionLentCallHelper lent_call(caller, v->pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     QoreExternalProgramContextHelper tch(xsink, v->pgm);
     if (*xsink) {
         return QoreValue();

@@ -39,6 +39,12 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_call_VV_impl(L
     // the privileges of the calling code, captured before switching to the class's Program
     QoreReflectionCaller caller;
     // get read access to program object
+    // a call into another Program is recorded as a lent Program call in the caller's context, before the
+    // Program is entered, as Program::callFunction() records it (qore#8670)
+    QoreReflectionLentCallHelper lent_call(caller, m->pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     QoreExternalProgramContextHelper tch(xsink, m->pgm);
     if (*xsink) {
         return QoreValue();
@@ -75,6 +81,12 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_callArgs_C15_s
     // the privileges of the calling code, captured before switching to the class's Program
     QoreReflectionCaller caller;
     // get read access to program object
+    // a call into another Program is recorded as a lent Program call in the caller's context, before the
+    // Program is entered, as Program::callFunction() records it (qore#8670)
+    QoreReflectionLentCallHelper lent_call(caller, m->pgm, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     QoreExternalProgramContextHelper tch(xsink, m->pgm);
     if (*xsink) {
         return QoreValue();
