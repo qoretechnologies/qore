@@ -130,6 +130,7 @@ class ReferenceProgramEntryTest inherits QUnit::Test {
         Counter done(1);
         background sub () {
             on_exit done.dec();
+            on_exit call_function("dbg_release_reference_lvalue_hold");
             int v;
             ReferenceProgramEntryTest::setThroughReference(\v);
         }();
@@ -140,6 +141,8 @@ class ReferenceProgramEntryTest inherits QUnit::Test {
         Counter held_done(1);
         background sub () {
             on_exit held_done.dec();
+            # a thread that is not held disarms the hold, so the wait below cannot wait for it forever
+            on_exit call_function("dbg_release_reference_lvalue_hold");
             int v;
             ReferenceProgramEntryTest::setThroughReference(\v);
         }();
@@ -176,9 +179,7 @@ class ReferenceProgramEntryTest inherits QUnit::Test {
         call_function("dbg_hold_reference_lvalue", Value);
         on_error {
             # a thread that is held is let go
-            if (call_function("dbg_wait_reference_lvalue_held", 0)) {
-                call_function("dbg_continue_reference_lvalue", StepTimeout);
-            }
+            call_function("dbg_release_reference_lvalue_hold");
         }
         int bg_tid = background ReferenceProgramEntryTest::assignThroughReference(p, getter, holder, read_back, tidq,
             result);
