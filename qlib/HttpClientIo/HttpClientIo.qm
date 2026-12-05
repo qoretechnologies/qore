@@ -883,6 +883,54 @@ public namespace HttpClientIo {
         bool redirect_passthru = False;
     }
 
+    #! Returns the TLS options of a connection manager from the TLS options of a client
+    /** The clients that take the TLS options of @ref Qore::HTTPClient "HTTPClient" and of the connection manager
+        (ex: @ref restclientiointro "RestClientIo" and @ref WebSocketClient::WebSocketClient "WebSocketClient") give
+        them to their connection manager with this function:
+        - \c ssl_verify_mode is used if given; else \c ssl_verify_cert, if given, selects
+          @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" (@ref True "True") or
+          @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" (@ref False "False")
+        - a true \c accept_all_certs is passed on
+        - \c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store are passed on
+
+        Options that are not given are not set, so that the manager's defaults apply to them.
+
+        @param opts the client's options
+        @return the TLS options of the connection manager that the client's options give, as a hash with only the
+        members of @ref HttpClientConnectionManagerOptions that the client's options set, to be added to the
+        manager's options
+
+        @par Example:
+        @code{.py}
+hash<HttpClientConnectionManagerOptions> mgr_opts = <HttpClientConnectionManagerOptions>{"protocol": "auto"};
+mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_file": "/etc/pki/ca.pem"});
+# mgr_opts.ssl_verify_mode == SSL_VERIFY_PEER, mgr_opts.ssl_ca_file == "/etc/pki/ca.pem"
+        @endcode
+
+        @since HttpClientIo 1.0
+    */
+    public hash<auto> sub http_client_tls_manager_options(hash<auto> opts) {
+        hash<auto> rv = {};
+        if (exists opts.ssl_verify_mode) {
+            rv.ssl_verify_mode = opts.ssl_verify_mode;
+        } else if (exists opts.ssl_verify_cert) {
+            rv.ssl_verify_mode = opts.ssl_verify_cert.toBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        if (opts.accept_all_certs) {
+            rv.accept_all_certs = opts.accept_all_certs.toBool();
+        }
+        if (opts.ssl_ca_file) {
+            rv.ssl_ca_file = opts.ssl_ca_file;
+        }
+        if (opts.ssl_ca_path) {
+            rv.ssl_ca_path = opts.ssl_ca_path;
+        }
+        if (opts.ssl_trust_store) {
+            rv.ssl_trust_store = opts.ssl_trust_store;
+        }
+        return rv;
+    }
+
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain
     /** A request target may only contain the characters of a URI (RFC 3986, RFC 9112 section 3.2); the following are
         percent-encoded:

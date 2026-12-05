@@ -1,0 +1,206 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain and hostname verification of WebSocket client connections
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# WebSocketClient honors ssl_verify_cert (and ssl_verify_mode), ssl_ca_file, ssl_ca_path and ssl_trust_store, as
+# RestClientIo does; without them, the defaults of the connection manager apply (qoretechnologies/qore#8679)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class WebSocketClientTlsVerificationTest
+
+#! Counts the upgrade requests that reach the server
+class CountingWsHandler inherits WebSocketHandler {
+    private {
+        int hits = 0;
+        Mutex hits_lock();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        {
+            AutoLock al(hits_lock);
+            ++hits;
+        }
+        return WebSocketHandler::handleRequest(cx, hdr, b);
+    }
+
+    int getHits() {
+        AutoLock al(hits_lock);
+        return hits;
+    }
+}
+
+class WebSocketClientTlsVerificationTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        *HttpServer server;
+        CountingWsHandler handler();
+        #! the URL of the listener of each kind: "trusted", "other" and "unknown"
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("WebSocketClientTlsVerificationTest", "1.0", \ARGV) {
+        addTestCase("the TLS options are mapped to the connection manager", \mappingTest());
+        addTestCase("with verification requested, an unknown issuer is refused", \unknownIssuerTest());
+        addTestCase("with verification requested, a certificate for another host name is refused", \otherNameTest());
+        addTestCase("the configured CA and trust store are accepted", \configuredTrustTest());
+        addTestCase("ssl_verify_cert False connects", \optOutTest());
+        addTestCase("without the options, the default is unchanged", \defaultTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("ws-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("ws-tls", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("ws", handler);
+        hash<string, list<string>> certs = {
+            "trusted": (pki.localhost_cert, pki.localhost_key),
+            "other": (pki.other_cert, pki.other_key),
+            "unknown": (TestCertificates::CertPem, TestCertificates::KeyPem),
+        };
+        foreach hash<auto> i in (certs.pairIterator()) {
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+                "cert": new SSLCertificate(i.value[0]), "key": new SSLPrivateKey(i.value[1])}).port;
+            urls{i.key} = sprintf("wss://localhost:%d", port);
+        }
+    }
+
+    globalTearDown() {
+        remove server;
+        remove pki;
+        remove tmp;
+    }
+
+    #! Connects a client; returns the number of upgrade requests that reached the server and the exception, if any
+    list<auto> attempt(string kind, hash<auto> opts) {
+        int before = handler.getHits();
+        *hash<ExceptionInfo> ex;
+        try {
+            WebSocketClient ws(sub (*data msg) {}, {"url": urls{kind}, "connect_timeout": 10s, "timeout": 20s,
+                "max_request_retries": 0} + opts);
+            on_exit ws.disconnect();
+            ws.connect();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        return (handler.getHits() - before, ex);
+    }
+
+    mappingTest() {
+        assertEq({}, http_client_tls_manager_options({}));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": True}));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_NONE}, http_client_tls_manager_options({"ssl_verify_cert": False}));
+        # an explicit mode takes precedence
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": False,
+            "ssl_verify_mode": SSL_VERIFY_PEER}));
+        assertEq({"accept_all_certs": True}, http_client_tls_manager_options({"accept_all_certs": True}));
+        assertEq({}, http_client_tls_manager_options({"accept_all_certs": False}));
+        SSLTrustStore ts = SSLTrustStore::getDefault();
+        assertEq({"ssl_ca_file": "/a.pem", "ssl_ca_path": "/ca", "ssl_trust_store": ts},
+            http_client_tls_manager_options({"ssl_ca_file": "/a.pem", "ssl_ca_path": "/ca", "ssl_trust_store": ts,
+                "url": "https://x.invalid"}));
+    }
+
+    unknownIssuerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> opts in ({"ssl_verify_cert": True}, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file},
+                {"ssl_verify_mode": SSL_VERIFY_PEER}) {
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt("unknown", opts);
+            assertEq(0, hits, sprintf("%y", opts));
+            assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING,
+                sprintf("%y: %s", opts, ex ? tls_error_text(ex) : "connected"));
+        }
+    }
+
+    otherNameTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> opts in ({"ssl_ca_file": pki.ca_file}, {"ssl_trust_store": pki.trustStore()}) {
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt("other", {"ssl_verify_cert": True} + opts);
+            assertEq(0, hits, sprintf("%y", keys opts));
+            assertEq(TlsVerifyHostMismatch, ex ? tls_verify_error(ex) : NOTHING,
+                sprintf("%y: %s", keys opts, ex ? tls_error_text(ex) : "connected"));
+        }
+    }
+
+    configuredTrustTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> opts in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()}) {
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt("trusted", {"ssl_verify_cert": True} + opts);
+            assertTrue(hits > 0, sprintf("%y", keys opts));
+            assertNothing(ex ? tls_error_text(ex) : NOTHING, sprintf("%y", keys opts));
+        }
+        # the system's CA certificates
+        int hits;
+        *hash<ExceptionInfo> ex;
+        (hits, ex) = attempt("trusted", {"ssl_verify_cert": True});
+        assertEq(0, hits, "the system's CA certificates do not trust the test CA");
+        SslCertFileScope scope(pki.ca_file);
+        (hits, ex) = attempt("trusted", {"ssl_verify_cert": True});
+        assertTrue(hits > 0, "SSL_CERT_FILE");
+        assertNothing(ex ? tls_error_text(ex) : NOTHING);
+    }
+
+    optOutTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach string kind in (("unknown", "other")) {
+            int hits;
+            *hash<ExceptionInfo> ex;
+            (hits, ex) = attempt(kind, {"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file});
+            assertTrue(hits > 0, kind);
+            assertNothing(ex ? tls_error_text(ex) : NOTHING, kind);
+        }
+    }
+
+    defaultTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # without verification options, the connection manager's default (no verification) applies, as before
+        int hits;
+        *hash<ExceptionInfo> ex;
+        (hits, ex) = attempt("unknown", {});
+        assertTrue(hits > 0);
+        assertNothing(ex ? tls_error_text(ex) : NOTHING);
+        # CA options alone do not request verification
+        (hits, ex) = attempt("other", {"ssl_ca_file": pki.ca_file});
+        assertTrue(hits > 0);
+        assertNothing(ex ? tls_error_text(ex) : NOTHING);
+    }
+}

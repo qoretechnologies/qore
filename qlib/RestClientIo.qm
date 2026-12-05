@@ -5637,12 +5637,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (exists opts.max_streams_per_connection) {
                 mgr_opts.max_streams_per_connection = opts.max_streams_per_connection;
             }
-            if (exists opts.ssl_verify_mode) {
-                mgr_opts.ssl_verify_mode = opts.ssl_verify_mode;
-            }
-            if (opts.accept_all_certs) {
-                mgr_opts.accept_all_certs = opts.accept_all_certs.toBool();
-            }
+            # the TLS options, with ssl_verify_cert mapped to the verification mode when no mode is given
+            mgr_opts += HttpClientIo::http_client_tls_manager_options(opts);
             if (opts.logger instanceof LoggerInterface) {
                 mgr_opts.logger = cast<LoggerInterface>(opts.logger);
             }
@@ -5666,15 +5662,6 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (opts.allow_get_body) {
                 mgr_opts.allow_get_body = opts.allow_get_body.toBool();
-            }
-            if (opts.ssl_ca_file) {
-                mgr_opts.ssl_ca_file = opts.ssl_ca_file;
-            }
-            if (opts.ssl_ca_path) {
-                mgr_opts.ssl_ca_path = opts.ssl_ca_path;
-            }
-            if (opts.ssl_trust_store) {
-                mgr_opts.ssl_trust_store = opts.ssl_trust_store;
             }
             if (opts.encoding_passthru) {
                 mgr_opts.encoding_passthru = opts.encoding_passthru.toBool();
