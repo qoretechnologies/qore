@@ -579,10 +579,14 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
 endif()
 
-# remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
-foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
-        restrictedbuiltinprobe callsiteprobe
-        tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe pendingprobe moddepbase moddepuser ${_isomod_modules})
+set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
+    restrictedbuiltinprobe callsiteprobe parsesinkprobe
+    tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
+    ancestryprobe pendingprobe moddepbase moddepuser ${_isomod_modules})
+foreach(_cppapi_test_module ${_cppapi_test_modules})
+    # the modules are not linked with libqore (except isomodd), so they get the include directories of its public
+    # headers here (OpenSSL etc.; qore#8642)
+    qore_add_libqore_include_dirs(${_cppapi_test_module})
+    # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()
