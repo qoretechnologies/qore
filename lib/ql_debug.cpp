@@ -47848,6 +47848,17 @@ static QoreValue f_dbg_wait_thread_counter_at_most(const QoreListNode* params, R
         static_cast<int>(timeout_ms));
 }
 
+//! Waits until every native thread reaper that was started has named itself; returns False on timeout (qore#8598)
+static QoreValue f_dbg_wait_thread_reapers_named(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    if (timeout_ms <= 0 || timeout_ms > INT_MAX) {
+        return xsink->raiseException("DBG-ERROR", "dbg_wait_thread_reapers_named(): timeout_ms must be positive; got "
+            "%lld", (long long)timeout_ms);
+    }
+    return qore_dbg_wait_thread_reapers_named(static_cast<int>(timeout_ms));
+}
+
 //! Holds the next thread that is started, before it registers, for up to the given milliseconds or until
 //! dbg_release_thread_start() (qore#6469)
 static QoreValue f_dbg_hold_next_thread_start(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -49143,6 +49154,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_finish_hold", f_dbg_release_thread_finish_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");

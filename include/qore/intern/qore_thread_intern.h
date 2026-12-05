@@ -2302,6 +2302,11 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
     (qore#6433)
 */
 DLLLOCAL bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms);
+//! Waits until every native thread reaper that was started has named itself; returns false on timeout (qore#8598)
+/** The reapers name themselves when they start, so that the library does not name another thread, which opens a
+    file of the thread on Linux
+*/
+DLLLOCAL bool qore_dbg_wait_thread_reapers_named(int timeout_ms);
 //! Holds the next thread that is started, before it registers, for up to \a ms milliseconds or until
 //! qore_dbg_release_thread_start() (qore#6469)
 DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);

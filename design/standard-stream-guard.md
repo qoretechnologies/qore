@@ -173,8 +173,9 @@ and can be disabled.
   of a path, governed by the filesystem policy.
 - The descriptors that the C library and the third-party libraries create inside their own code are not moved
   from standard numbers: the library cannot reach them where they are created.  This covers the files that the C
-  library opens for its own lookups (name resolution, user and group databases, character set conversion, thread
-  naming, the processor count), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
+  library opens for its own lookups (name resolution, user and group databases, character set conversion, the
+  naming of another thread, the processor count; the library names its threads only from the threads themselves,
+  which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
   configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
   example; the vendored line editor of the linenoise module is one).  Such a descriptor can still take a closed
   standard number, and hold it across an activation; the reopening at activation and the host descriptor table rule
