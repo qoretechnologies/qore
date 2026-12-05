@@ -36,6 +36,7 @@ class DataFrameTestChildTest inherits QUnit::Test {
         addTestCase("a process that the command leaves behind holding its output", \grandchildTest());
         addTestCase("the child dies with its parent", \parentDeathTest());
         addTestCase("a time limit that is not positive", \badTimeoutTest());
+        addTestCase("lines that arrive in one read", \readLineTest());
         set_return_value(main());
     }
 
@@ -209,6 +210,30 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
     badTimeoutTest() {
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", 0));
         assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", -1));
+    }
+
+    #! the PID line and the exit status line of a launcher whose command ended at once arrive in one read: the line
+    #! after the first is kept for the next read (the exit status was lost when the caller was slow to read the PID)
+    readLineTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        # the client sends both lines and closes the connection before the server reads anything
+        {
+            Socket client();
+            client.connect("127.0.0.1:" + listener.getPort(), WaitLimit);
+            client.send("token pid=12\ntoken rc=3\n", WaitLimit);
+            client.close();
+        }
+        *Socket s = listener.accept(WaitLimit);
+        assertTrue(exists s, "the connection is accepted");
+        on_exit s.close();
+        string buf = "";
+        date deadline = now_us() + WaitLimit;
+        assertEq("token pid=12", read_line(s, \buf, deadline));
+        assertEq("token rc=3", read_line(s, \buf, deadline), "the second line is not lost");
+        assertEq(NOTHING, read_line(s, \buf, deadline), "the end of the connection");
     }
 
     #! returns the output of the parent, or a note that it is not available within the limit

@@ -135,6 +135,9 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     # the launcher's connection, and its PID
     *Socket conn;
     *int pid;
+    # the data of the launcher's connection after the PID line: a launcher whose command ends at once can send its
+    # exit status before the PID line is read, and both lines then arrive in one read
+    string conn_buf = "";
     # True if the wait for the PID ended at the time limit (the clock is not compared with the deadline: a wait with a
     # limit in whole milliseconds can end just before it)
     bool timed_out;
@@ -147,8 +150,9 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                 break;
             }
             *string line;
+            string buf = "";
             try {
-                line = read_line(s, deadline);
+                line = read_line(s, \buf, deadline);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "SOCKET-TIMEOUT") {
                     rethrow;
@@ -167,6 +171,7 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                     }
                     pid = m[2].toInt();
                     conn = s;
+                    conn_buf = buf;
                     continue;
                 }
             }
@@ -201,7 +206,8 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
             if (rv.done) {
                 # the launcher sent the exit status before it ended, and backquote() returned after that
                 try {
-                    *string line = read_line(conn, now_us() + milliseconds(CleanupTimeout));
+                    *string line = read_line(conn, \conn_buf,
+                        now_us() + milliseconds(CleanupTimeout));
                     if (*list<*string> m = (line =~ x/^(\S+) rc=(-?[0-9]+)$/)) {
                         if (m[0] == token) {
                             rv.rc = m[1].toInt();
@@ -332,19 +338,31 @@ int sub left_ms(date deadline) {
 }
 
 #! reads a line from a socket, without its newline, waiting at most until \a deadline
-/** @return the line, or @ref nothing if the connection ended before a newline
+/** A read can return more than the line, so the data after the line is kept in \a buf, and the next call for the
+    socket takes its line from there first.
+
+    @param s the socket
+    @param buf the data received from the socket and not returned yet; the data after the line returned is left there
+    @param deadline the time until which the call waits for the line
+
+    @return the line, or @ref nothing if the connection ended before a newline
 
     @throw SOCKET-TIMEOUT no newline was received until the deadline
 */
-*string sub read_line(Socket s, date deadline) {
-    string text = "";
+public *string sub read_line(Socket s, reference<string> buf, date deadline) {
     while (True) {
-        int nl = text.find("\n");
+        int nl = buf.find("\n");
         if (nl >= 0) {
-            return text.substr(0, nl);
+            string line = buf.substr(0, nl);
+            splice buf, 0, nl + 1;
+            return line;
+        }
+        # a read that returned the last data and found the end of the connection has closed the socket
+        if (!s.isOpen()) {
+            return;
         }
         try {
-            text += s.recv(0, left_ms(deadline));
+            buf += s.recv(0, left_ms(deadline));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CLOSED") {
                 return;
