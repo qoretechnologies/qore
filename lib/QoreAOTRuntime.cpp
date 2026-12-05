@@ -6643,8 +6643,9 @@ static QoreAOTContext* buildContextFromSlotMap(
             }
             case AOTExprKind::CONST_FLOAT: {
                 const char* sv = reader.readStringRef(ptr);
-                // the text is that of "%.17g" in the C locale (qore#8421)
-                ctx->exprs[i] = toBitsNB(QoreValue(q_strtod(sv ? sv : "0")));
+                // the text is that of q_concat_float_g() with "%.17g" in the C locale (qore#8421); the sign of a
+                // NaN or an infinity is read without the C library, which can drop it (musl: "-nan", qore#8408)
+                ctx->exprs[i] = toBitsNB(QoreValue(q_parse_float_g(sv)));
                 continue;
             }
             case AOTExprKind::CONST_BOOL: {
