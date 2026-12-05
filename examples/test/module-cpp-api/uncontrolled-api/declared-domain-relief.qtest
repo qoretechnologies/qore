@@ -56,8 +56,10 @@ class DeclaredDomainReliefTest inherits QUnit::Test {
         const ExpectedSandboxedOutput = "fn_cf: int
 fn_ref: int
 mod_ret_ref: int
+mod_ret_cached_ref: int
 mod_ret_dyn_ref: int
 mod_ret_method_ref: int
+mod_ret_obj_method_ref: hash
 member_read: 1
 member_write: 5
 caller_cf: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
@@ -67,8 +69,9 @@ caller_ref_to_mod_ret: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; fun
 caller_closure_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 nodom_ret_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 bypath_ret_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
-mod_ret_undeclared_ref: INVALID-FUNCTION-ACCESS: builtin function 'system(string command)'; functional domain: EXTERNAL_PROCESS
+mod_ret_undeclared_ref: INVALID-FUNCTION-ACCESS: builtin function 'get_async_io_logger()'; functional domain: PROCESS_CONTROL
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
+caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
 caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
 ";
 
@@ -77,8 +80,10 @@ caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::Inf
         const ExpectedRestrictedOutput = "fn_cf: int
 fn_ref: int
 mod_ret_ref: int
+mod_ret_cached_ref: int
 mod_ret_dyn_ref: int
 mod_ret_method_ref: int
+mod_ret_obj_method_ref: hash
 member_read: 1
 member_write: 5
 caller_cf: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
@@ -88,13 +93,15 @@ caller_ref_to_mod_ret: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; fun
 caller_closure_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
 nodom_ret_ref: int
 bypath_ret_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
-mod_ret_undeclared_ref: int
+mod_ret_undeclared_ref: nothing
 caller_mod_cls_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::SSLTrustStore::getStoreCount()'; functional domain: EXTERNAL_INFO
+caller_obj_method_ref: INVALID-FUNCTION-ACCESS: builtin method '::Qore::GetOpt::parse3(softlist<auto> arguments)'; functional domain: PROCESS_CONTROL
 caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
-        #! the host (qore#7202): the module code uses its declared domains (qore#8523, qore#8553); the tenant's own call is refused
+        #! the host (qore#7202): the module code uses its declared domains (qore#8523, qore#8553); the tenant's own
+        #! call is refused
         const ExpectedForeignOutput = "fn_cf: int
 fn_ref: int
 mod_ret_ref: int
@@ -107,8 +114,10 @@ own_cf: INVALID-FUNCTION-ACCESS
         const ExpectedUnrestrictedOutput = "fn_cf: int
 fn_ref: int
 mod_ret_ref: int
+mod_ret_cached_ref: int
 mod_ret_dyn_ref: int
 mod_ret_method_ref: int
+mod_ret_obj_method_ref: hash
 member_read: 1
 member_write: 5
 caller_cf: int
@@ -118,8 +127,9 @@ caller_ref_to_mod_ret: int
 caller_closure_ref: int
 nodom_ret_ref: int
 bypath_ret_ref: int
-mod_ret_undeclared_ref: int
+mod_ret_undeclared_ref: nothing
 caller_mod_cls_method_ref: int
+caller_obj_method_ref: hash
 caller_member: 1
 ";
     }
@@ -138,6 +148,7 @@ caller_member: 1
         }
         writeFile(src_dir + "/InfoRelief.qm", moduleCode());
         writeFile(src_dir + "/NoDomRelief.qm", noDomModuleCode());
+        writeFile(src_dir + "/ProcRelief.qm", procModuleCode());
         writeFile(bypath_dir + "/ByPathRelief.qm", byPathModuleCode());
         writeFile(tmp.path + "/cases.q", casesCode());
 
@@ -189,6 +200,9 @@ module InfoRelief {
     author = \"Qore Technologies, s.r.o.\";
     license = \"MIT\";
     domains = \"EXTERNAL_INFO\";
+    init = sub () {
+        InfoRelief::cached_fn_ref = \\Qore::getuid();
+    };
 }
 
 public namespace InfoRelief {
@@ -201,6 +215,12 @@ public string sub fn_cf() {
 public string sub fn_ref() {
     code r = \\Qore::getuid();
     return r().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# a builtin function call reference cached at module load in an unrestricted context (qore#8553)
+our code cached_fn_ref;
+public code sub return_cached_ref() {
+    return cached_fn_ref;
 }
 
 # a builtin function call reference created by module code and returned to its caller (qore#8553)
@@ -222,9 +242,9 @@ public code sub return_method_ref() {
     return \\Qore::SSLTrustStore::getStoreCount();
 }
 
-# a builtin call reference outside the module's declared domains (EXTERNAL_PROCESS not declared)
+# a builtin call reference outside the module's declared domains (PROCESS_CONTROL not declared)
 public code sub return_undeclared_ref() {
-    return \\Qore::system();
+    return \\Qore::get_async_io_logger();
 }
 
 # calls a caller-supplied reference inside module code (must not relieve caller's restrictions)
@@ -283,6 +303,38 @@ public code sub return_fn_ref() {
 ";
     }
 
+    #! a library module declaring PROCESS_CONTROL to test object-method call references on a builtin class
+    private string procModuleCode() {
+        return "%modern
+
+module ProcRelief {
+    version = \"1.0\";
+    desc = \"a module declaring PROCESS_CONTROL for declared-domain-relief.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    domains = \"PROCESS_CONTROL\";
+}
+
+public namespace ProcRelief {
+public class ProcGetOpt inherits Qore::GetOpt {
+    constructor() : GetOpt({}) {
+    }
+}
+
+# a builtin object-method call reference created by module code and returned to its caller (qore#8553)
+public hash<auto> sub return_obj_method_ref() {
+    GetOpt g({});
+    return {\"obj\": g, \"ref\": \\g.parse3()};
+}
+
+# returns an object of a module class inheriting GetOpt for caller-created reference tests
+public ProcGetOpt sub make_getopt() {
+    return new ProcGetOpt();
+}
+}
+";
+    }
+
     #! a module loaded by path (not library code, so its domains header does not relieve caller restrictions)
     private string byPathModuleCode() {
         return "%modern
@@ -303,15 +355,21 @@ public code sub return_fn_ref() {
 ";
     }
 
-    #! the cases, run in a Program restricted with PO_NO_EXTERNAL_INFO | PO_NO_EXTERNAL_PROCESS
+    #! the cases, run in a Program restricted with PO_NO_EXTERNAL_INFO | PO_NO_PROCESS_CONTROL
     private string casesCode() {
         return sprintf("%%requires InfoRelief
 %%requires NoDomRelief
+%%requires ProcRelief
 %%requires %s/ByPathRelief.qm
 auto sub fn_cf() { return InfoRelief::fn_cf(); }
 auto sub fn_ref() { return InfoRelief::fn_ref(); }
 auto sub mod_ret_ref() {
     code r = InfoRelief::return_fn_ref();
+    auto v = r();
+    return v.typeCode() == NT_INT ? \"int\" : v;
+}
+auto sub mod_ret_cached_ref() {
+    code r = InfoRelief::return_cached_ref();
     auto v = r();
     return v.typeCode() == NT_INT ? \"int\" : v;
 }
@@ -324,6 +382,12 @@ auto sub mod_ret_method_ref() {
     code r = InfoRelief::return_method_ref();
     auto v = r();
     return v.typeCode() == NT_INT ? \"int\" : v;
+}
+auto sub mod_ret_obj_method_ref() {
+    hash<auto> h = ProcRelief::return_obj_method_ref();
+    code r = h.ref;
+    auto v = r(());
+    return v.typeCode() == NT_HASH ? \"hash\" : v;
 }
 auto sub member_read() { return InfoRelief::member_read(); }
 auto sub member_write() { return InfoRelief::member_write(); }
@@ -360,13 +424,19 @@ auto sub bypath_ret_ref() {
 }
 auto sub mod_ret_undeclared_ref() {
     code r = InfoRelief::return_undeclared_ref();
-    auto v = r(\"true\");
-    return v.typeCode() == NT_INT ? \"int\" : v;
+    auto v = r();
+    return v.typeCode() == NT_NOTHING ? \"nothing\" : v.type();
 }
 auto sub caller_mod_cls_method_ref() {
     code r = get_call_reference(\"InfoRelief::InfoSubStore::getStoreCount\");
     auto v = r();
     return v.typeCode() == NT_INT ? \"int\" : v;
+}
+auto sub caller_obj_method_ref() {
+    auto g = ProcRelief::make_getopt();
+    code r = \\g.parse3();
+    auto v = r(());
+    return v.typeCode() == NT_HASH ? \"hash\" : v;
 }
 auto sub caller_member() { auto o = InfoRelief::make(); return o.field; }
 ", bypath_dir);
@@ -405,17 +475,18 @@ try {
     printf(\"parse: %%s\\n\", ex_str(ex));
     exit(1);
 }
-foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_dyn_ref\", \"mod_ret_method_ref\",
-        \"member_read\", \"member_write\", \"caller_cf\", \"caller_ref\", \"caller_ref_to_mod_call\",
-        \"caller_ref_to_mod_ret\", \"caller_closure_ref\", \"nodom_ret_ref\", \"bypath_ret_ref\",
-        \"mod_ret_undeclared_ref\", \"caller_mod_cls_method_ref\", \"caller_member\")) {
+foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_ref\", \"mod_ret_dyn_ref\",
+        \"mod_ret_method_ref\", \"mod_ret_obj_method_ref\", \"member_read\", \"member_write\", \"caller_cf\",
+        \"caller_ref\", \"caller_ref_to_mod_call\", \"caller_ref_to_mod_ret\", \"caller_closure_ref\",
+        \"nodom_ret_ref\", \"bypath_ret_ref\", \"mod_ret_undeclared_ref\", \"caller_mod_cls_method_ref\",
+        \"caller_obj_method_ref\", \"caller_member\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {
         printf(\"%%s: %%s\\n\", f, ex_str(ex));
     }
 }
-", restricted ? " | PO_NO_EXTERNAL_INFO | PO_NO_EXTERNAL_PROCESS" : "", sandbox ? "True" : "False", bypath_dir);
+", restricted ? " | PO_NO_EXTERNAL_INFO | PO_NO_PROCESS_CONTROL" : "", sandbox ? "True" : "False", bypath_dir);
     }
 
     #! the driver of the foreign caller case: a restricted tenant's class runs in a Program of the host (qore#7202) and
@@ -499,7 +570,7 @@ printf(\"own_cf: %s\\n\", o.runOwn());
     #! AOT-compiles the library modules with the given optimization level
     private compileModule(string opt) {
         string qcc_bin = TestInterpreter::require_qcc_compiler();
-        foreach string mod in (("InfoRelief", "NoDomRelief")) {
+        foreach string mod in (("InfoRelief", "NoDomRelief", "ProcRelief")) {
             string qmod = qmod_dirs{opt} + "/" + mod + ".qmod";
             if (is_file(qmod)) {
                 continue;

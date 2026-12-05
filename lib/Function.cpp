@@ -5129,8 +5129,10 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     //   !user_dom_code_pgm, qore#8553); requiring caller_code_pgm != nullptr ensures this matches only a call-reference
     //   call (where CodeEvaluationHelper sets user_dom_code_pgm = nullptr while caller_code_pgm is non-null) and not a
     //   direct call with no calling Program (e.g. a foreign thread or QoreProgram::callFunction() from C++).
-    // If restricted code created a reference to a builtin method inherited by a Qore class of run_pgm,
-    // qore_get_entered_builtin_method_denied_domains() still checks vflags against *user_dom_po and refuses it.
+    // A caller-created reference to a builtin method (including a static or instance method inherited by a
+    // Qore class of a module) runs in the caller's Program, so run_pgm is the caller's Program and this relief
+    // does not apply to it; qore_get_entered_builtin_method_denied_domains() provides defence in depth against
+    // *user_dom_po for entered builtin methods.
     if (run_pgm && caller_code_pgm
             && (caller_code_pgm == run_pgm
                 || (!variant->isUser() && user_dom_po && !user_dom_code_pgm))) {
