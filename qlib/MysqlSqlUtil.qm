@@ -446,7 +446,7 @@ public namespace MysqlSqlUtil {
         *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
         if (sstr) {
             schema = sstr;
-            splice nname, 0, schema.size() + 1;
+            splice nname, 0, schema.length() + 1;
             name = nname;
         }
         else {
@@ -776,7 +776,7 @@ string str = col.getRenameSql(t, "new_name");
         string getRenameSql(AbstractTable t, string new_name) {
             # the column definition starts with the name of the column and a space; a quoted name can have spaces
             string sql = getCreateSql(t);
-            splice sql, 0, ddl_name.size() + 1;
+            splice sql, 0, ddl_name.length() + 1;
             return sprintf("alter table %s change %s %s %s", t.getSqlName(), ddl_name, getDdlName(new_name), sql);
         }
 
@@ -1693,7 +1693,7 @@ end";
         private *AbstractFunction getFunctionImpl(string name) {
             *string sm = (name =~ x/^(\w+)\.\w+$/[0]);
             if (sm)
-                splice name, 0, sm.size() + 1;
+                splice name, 0, sm.length() + 1;
             else
                 sm = schema;
             *hash qh = ds.selectRow("select * from information_schema.routines where routine_name = %v and routine_schema = %v", name, sm);
@@ -1885,7 +1885,7 @@ end";
                 return;
             }
             string prefix = "create function " + mysql_get_sql_object_name(sequence_function) + "(";
-            if (sql.lwr().substr(0, prefix.size()) != prefix.lwr()) {
+            if (sql.lwr().substr(0, prefix.length()) != prefix.lwr()) {
                 return;
             }
             throw "MYSQL-SEQUENCE-ERROR", sprintf("cannot create function %y, which emulates sequences: the server "
@@ -2808,7 +2808,7 @@ end";
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
                 schema = sstr;
-                splice nname, 0, schema.size() + 1;
+                splice nname, 0, schema.length() + 1;
                 name = nname;
             }
             else

@@ -2331,7 +2331,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         *string sstr = (name =~ x/^(\w+)\.\w+/)[0];
         if (sstr) {
             schema = sstr;
-            splice name, 0, schema.size() + 1;
+            splice name, 0, schema.length() + 1;
         }
         else
             schema = ds.getUserName();
@@ -2572,7 +2572,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
                 type, name, type, src.substr(0, 50));
 
         # remove the type name from the beginning of the string
-        splice src, 0, type.size() + 1;
+        splice src, 0, type.length() + 1;
 
         checkSource(type, name, \src);
         return src;
@@ -4232,7 +4232,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         if (dbl) {
             # the database link is part of SQL without quotes
             dblink = oracle_check_dblink(dbl.upr());
-            splice nname, nname.size() - (dbl.size() + 1);
+            splice nname, nname.length() - (dbl.length() + 1);
             name = nname;
             setDblinkSchema();
         } else {
@@ -4240,7 +4240,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
                 schema = sstr;
-                splice nname, 0, schema.size() + 1;
+                splice nname, 0, schema.length() + 1;
                 name = nname;
             } else {
                 schema = ds.getUserName();

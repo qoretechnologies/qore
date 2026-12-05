@@ -2647,7 +2647,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         return;
                     }
                     Columns cols = t.describe();
-                    string col = name.substr(alias.size() + 1);
+                    string col = name.substr(alias.length() + 1);
                     if (cols.hasKey(col)) {
                         c = cols{col};
                     }

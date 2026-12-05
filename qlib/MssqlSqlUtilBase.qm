@@ -294,7 +294,7 @@ sub parse_schema_name(string nname, reference<string> schema, reference<string> 
     *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
     if (sstr) {
         schema = sstr;
-        splice nname, 0, schema.size() + 1;
+        splice nname, 0, schema.length() + 1;
         name = nname;
     } else {
         schema = default_schema;

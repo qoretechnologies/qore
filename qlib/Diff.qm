@@ -688,8 +688,8 @@ string result = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
         list<string> old_lines = s1.split("\n");
         list<string> new_lines = s2.split("\n");
         # Track whether each file ends with a newline (split drops trailing empty)
-        bool old_nl = s1.size() > 0 && s1[s1.size() - 1] == "\n";
-        bool new_nl = s2.size() > 0 && s2[s2.size() - 1] == "\n";
+        bool old_nl = s1.size() > 0 && s1[-1] == "\n";
+        bool new_nl = s2.size() > 0 && s2[-1] == "\n";
         int last_old_idx = old_lines.size() - 1;
         int last_new_idx = new_lines.size() - 1;
 
@@ -977,7 +977,7 @@ string result = patch_apply(original, patch);
         list<string> patch_lines = patch.split("\n");
         # Track whether the patched result should end with a newline;
         # default to matching the source unless the patch changes it
-        bool trailing_nl = source.size() > 0 && source[source.size() - 1] == "\n";
+        bool trailing_nl = source.size() > 0 && source[-1] == "\n";
 
         # Parse hunks from the patch
         list<hash<auto>> hunks = ();
@@ -1079,7 +1079,7 @@ string result = patch_apply(original, patch);
         }
 
         string output = result.join("\n");
-        if (trailing_nl && (output.empty() || output[output.size() - 1] != "\n")) {
+        if (trailing_nl && (output.empty() || output[-1] != "\n")) {
             output += "\n";
         }
         return output;

@@ -640,7 +640,7 @@ public namespace DebugProgramControl {
             }
             if (opts.define) {
                 foreach string d in (opts.define) {
-                    int i = bindex(d, "=");
+                    int i = index(d, "=");
                     if (i >= 0) {
                         pgm.define(substr(d, 0, i), substr(d, i+1));
                     } else {

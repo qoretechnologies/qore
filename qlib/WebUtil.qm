@@ -2212,8 +2212,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
-        string prefix = real_root[real_root.size() - 1] == DirSep ? real_root : real_root + DirSep;
-        if (rp == real_root || rp.substr(0, prefix.size()) == prefix) {
+        string prefix = real_root[-1] == DirSep ? real_root : real_root + DirSep;
+        if (rp == real_root || rp.substr(0, prefix.length()) == prefix) {
             return rp;
         }
     }

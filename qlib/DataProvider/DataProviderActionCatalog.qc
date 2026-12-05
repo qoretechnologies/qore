@@ -4979,8 +4979,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static string moduleNameFromPath(string path) {
         string name = basename(path);
         foreach string suffix in ((".qmod", ".qm")) {
-            if (name.size() > suffix.size() && name.substr(-suffix.size()) == suffix) {
-                return name.substr(0, name.size() - suffix.size());
+            if (name.length() > suffix.length() && name.substr(-suffix.length()) == suffix) {
+                return name.substr(0, name.length() - suffix.length());
             }
         }
         return name;

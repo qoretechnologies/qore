@@ -327,7 +327,7 @@ public class DpqlCompletionProvider {
             string sym = info.symbol;
             # Strip trailing () from display symbols (e.g. "substr()" -> "substr")
             if (sym =~ /\(\)$/) {
-                sym = substr(sym, 0, sym.size() - 2);
+                sym = substr(sym, 0, sym.length() - 2);
             }
             name_to_symbol{ename} = sym;
         }
@@ -1714,7 +1714,7 @@ public class DpqlCompletionProvider {
         string lwr_prefix = prefix.lwr();
         foreach hash<auto> tmpl in (DefaultTemplateContexts) {
             # Match against context name (strip leading $ and trailing :)
-            string ctx_name = substr(tmpl.label, 1, tmpl.label.size() - 2);
+            string ctx_name = substr(tmpl.label, 1, tmpl.label.length() - 2);
             if (!prefix || index(ctx_name.lwr(), lwr_prefix) == 0) {
                 items += cast<hash<DpqlCompletionItem>>(tmpl);
             }
@@ -2115,12 +2115,13 @@ public class DpqlCompletionProvider {
 
         # Simple parsing: split by comma, handling quoted strings
         int pos = 0;
-        while (pos < trimmed.size()) {
+        int tlen = trimmed.length();
+        while (pos < tlen) {
             # Skip whitespace
-            while (pos < trimmed.size() && trimmed[pos] =~ /\s/) {
+            while (pos < tlen && trimmed[pos] =~ /\s/) {
                 ++pos;
             }
-            if (pos >= trimmed.size()) break;
+            if (pos >= tlen) break;
 
             string key;
             if (trimmed[pos] == '"' || trimmed[pos] == "'") {
@@ -2128,8 +2129,8 @@ public class DpqlCompletionProvider {
                 string quote_char = trimmed[pos];
                 ++pos;
                 int start = pos;
-                while (pos < trimmed.size() && trimmed[pos] != quote_char) {
-                    if (trimmed[pos] == "\\" && pos + 1 < trimmed.size()) {
+                while (pos < tlen && trimmed[pos] != quote_char) {
+                    if (trimmed[pos] == "\\" && pos + 1 < tlen) {
                         pos += 2;
                     } else {
                         ++pos;
@@ -2137,11 +2138,11 @@ public class DpqlCompletionProvider {
                 }
                 # Unescape the key to match actual field names in schema
                 key = unescapeString(substr(trimmed, start, pos - start));
-                if (pos < trimmed.size()) ++pos;  # Skip closing quote
+                if (pos < tlen) ++pos;  # Skip closing quote
             } else {
                 # Unquoted key
                 int start = pos;
-                while (pos < trimmed.size() && trimmed[pos] !~ /[\s,]/) {
+                while (pos < tlen && trimmed[pos] !~ /[\s,]/) {
                     ++pos;
                 }
                 key = substr(trimmed, start, pos - start);
@@ -2152,7 +2153,7 @@ public class DpqlCompletionProvider {
             }
 
             # Skip to next key (past comma)
-            while (pos < trimmed.size() && trimmed[pos] =~ /[\s,]/) {
+            while (pos < tlen && trimmed[pos] =~ /[\s,]/) {
                 ++pos;
             }
         }
@@ -2324,8 +2325,9 @@ public class DpqlCompletionProvider {
     private string unescapeString(string s) {
         string result = "";
         int i = 0;
-        while (i < s.size()) {
-            if (s[i] == "\\" && i + 1 < s.size()) {
+        int slen = s.length();
+        while (i < slen) {
+            if (s[i] == "\\" && i + 1 < slen) {
                 string next = s[i + 1];
                 switch (next) {
                     case "n": result += "\n"; break;

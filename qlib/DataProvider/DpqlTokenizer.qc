@@ -946,8 +946,8 @@ public class DpqlTokenizer {
             }
             # Strip trailing dots - they are not part of the field name
             # (e.g., "@user." should tokenize as field "@user" followed by dot)
-            while (value.size() > 1 && value[value.size() - 1] == ".") {
-                value = substr(value, 0, value.size() - 1);
+            while (value.length() > 1 && value[-1] == ".") {
+                value = substr(value, 0, value.length() - 1);
                 --pos;
                 --column;
             }

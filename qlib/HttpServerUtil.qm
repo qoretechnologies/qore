@@ -7896,7 +7896,7 @@ public class AbstractUrlHandler inherits HttpServer::AbstractHttpRequestHandler 
     */
     string getRelativePath(string path) {
         if (url_root && path.equalPartialPath(url_root)) {
-            path = path.substr(url_root.size() + 1);
+            path = path.substr(url_root.length() + 1);
         }
         # combine multiple forward slashes
         path =~ s/\/+/\//g;

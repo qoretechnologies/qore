@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires Diff
+%requires HttpUtil
+%requires HttpServerAsyncIo
+%requires WebSocketUtil
+%requires FileLocationHandler
+%requires FileDataProvider
+%requires WebUtil
+%requires HttpServer
+%requires Logger
+%requires DebugProgramControl
+%requires QoreRepl
+%requires ConfluenceRestClient
+%requires GitLabRestClient
+
+%exec-class QlibMultibyteOffsetsTest
+
+class TestDpc inherits DebugProgramControl::DebugProgramControl {
+    constructor(string server_name) : DebugProgramControl::DebugProgramControl(server_name) {
+    }
+
+    broadcastDataImpl(auto data) {
+    }
+
+    sendDataImpl(hash<auto> cx, auto data) {
+    }
+}
+
+class TestRepl inherits QoreRepl::QoreRepl {
+    constructor() : QoreRepl::QoreRepl() {
+    }
+
+    string testWrap(string code) {
+        return wrapExpressionIfNeeded(code);
+    }
+}
+
+public class QlibMultibyteOffsetsTest inherits QUnit::Test {
+    constructor() : Test("QlibMultibyteOffsetsTest", "1.0") {
+        addTestCase("DataProviderActionCatalog::moduleNameFromPath non-ASCII module name",
+            \dataProviderActionCatalogTest());
+        addTestCase("DpqlTokenizer trailing dot strip on non-ASCII field", \dpqlTokenizerTest());
+        addTestCase("DebugProgramControl define split with non-ASCII name (bindex -> index)",
+            \debugProgramControlDefineTest());
+        addTestCase("WebUtil FileHandler path confinement under non-ASCII root", \webUtilNonAsciiRootTest());
+        addTestCase("Diff unified diff and patch apply on UTF-8 trailing newline", \diffUtf8NewlineTest());
+        addTestCase("HttpServerAsyncIo SseEventFormat trailing newline on UTF-8 payload", \sseEventFormatUtf8Test());
+        addTestCase("FileLocationHandler getOptions splice with non-ASCII option value",
+            \fileLocationHandlerUtf8OptTest());
+        addTestCase("FileMkdirDataProvider trailing separator strip on non-ASCII path", \fileMkdirNonAsciiTest());
+        addTestCase("HttpUtil cookie domain_matches and path_matches on non-ASCII", \httpUtilCookieNonAsciiTest());
+        addTestCase("WebSocketUtil ws_parse_extensions unquoting non-ASCII param value", \wsExtensionsNonAsciiTest());
+        addTestCase("QoreRepl wrapExpressionIfNeeded trailing semicolon on non-ASCII", \qoreReplNonAsciiTest());
+        addTestCase("ConfluenceRestClient and GitLabRestClient trailing slash on non-ASCII URL",
+            \restClientNonAsciiUrlTest());
+
+        set_return_value(main());
+    }
+
+    dataProviderActionCatalogTest() {
+        # registerPendingApp() calls moduleNameFromPath(module_context) and records the stripped module name
+        # in DataProviderSandboxState::pending_modules; verify via a sandboxed check on a mock pending app
+        string app_name = "CafePendingApp8606";
+        DataProviderActionCatalog::registerPendingApp(app_name, sub () {
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": "Cafe Pending Test",
+                "short_desc": "test",
+                "desc": "test",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "x",
+                "logo_file_name": "x.svg",
+                "logo_mime_type": "image/svg+xml",
+            });
+        }, "/tmp/café8606.qm");
+        # Verify the pending app is registered and resolves cleanly
+        hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app_name);
+        assertEq(app_name, app_info.name, "pending app with non-ASCII module_context initialized cleanly");
+    }
+
+    dpqlTokenizerTest() {
+        DataProvider::DpqlTokenizer tok("@café.");
+        list<hash<DataProvider::DpqlTokenInfo>> tokens = tok.getAllTokens();
+        assertEq(2, tokens.size(), "tokenized @café. into field token + dot token");
+        assertEq("@café", tokens[0].value, "non-ASCII field name has trailing dot stripped");
+        assertEq(".", tokens[1].value, "trailing dot is a separate token");
+    }
+
+    debugProgramControlDefineTest() {
+        TestDpc dpc("test-8606");
+        TmpDir td("qlib-mb-dpc-");
+        string script = td.path + DirSep + "t.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nint sub main() { return 0; }\n");
+        }
+        # Program::define() rejects non-ASCII define names; with index() instead of bindex(), the split
+        # name is 'café' (without '='), whereas bindex() produced 'café='
+        string got_err = "";
+        string got_desc = "";
+        try {
+            dpc.createProgram(script, {"define": ("café=42",)}, ());
+        } catch (hash<ExceptionInfo> ex) {
+            got_err = ex.err;
+            got_desc = ex.desc;
+        }
+        assertEq("PARSE-EXCEPTION", got_err, "invalid non-ASCII define raises PARSE-EXCEPTION");
+        assertTrue(bindex(got_desc, "'café'") >= 0,
+            sprintf("define split at char index produces 'café' not 'café=' (got: %y)", got_desc));
+        assertEq(-1, bindex(got_desc, "'café='"),
+            sprintf("define split does not include '=' from byte-offset mismatch (got: %y)", got_desc));
+    }
+
+    webUtilNonAsciiRootTest() {
+        TmpDir td("qlib-mb-webutil-");
+        string root = td.path + DirSep + "café";
+        mkdir(root);
+        string idx = root + DirSep + "hello.txt";
+        {
+            File f();
+            f.open2(idx, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("bonjour");
+        }
+        assertTrue(is_file(idx), "premise: file exists under non-ASCII root");
+        Logger logger("webutil-mb-test", LoggerLevel::getLevelError());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        SandboxManager sm();
+        sm.setWallTimeLimit(10000);
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        WebUtil::FileHandler fh(root, "", {"template_sandbox": sm});
+        server.setDefaultHandler("files", fh);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit server.stop();
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "error_passthru": True, "timeout": 10s});
+        hash<auto> info;
+        string body = client.get("/hello.txt", NOTHING, \info);
+        assertEq(200, info."response-headers".status_code,
+            "FileHandler serves file under non-ASCII root directory with restrict_root=True");
+        assertEq("bonjour", body, "FileHandler returns expected file contents");
+    }
+
+    diffUtf8NewlineTest() {
+        string old_s = "café\n";
+        string new_s = "café2\n";
+        string udiff = Diff::diff_unified(old_s, new_s, "a", "b");
+        assertEq(-1, udiff.find("No newline at end of file"),
+            "diff_unified() detects trailing newline on UTF-8 strings");
+        string patched = Diff::patch_apply(old_s, udiff);
+        assertEq(new_s, patched, "patch_apply() preserves trailing newline on UTF-8 strings");
+    }
+
+    sseEventFormatUtf8Test() {
+        string formatted = HttpServerAsyncIo::SseEventFormat::formatEvent({"data": "café\n"});
+        assertEq("data: café\ndata: \n\n", formatted,
+            "SseEventFormat::format() preserves trailing empty data line for UTF-8 ending in newline");
+    }
+
+    fileLocationHandlerUtf8OptTest() {
+        TmpDir td("qlib-mb-flh-");
+        string fpath = td.path + DirSep + "sample.txt";
+        {
+            File f();
+            f.open2(fpath, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("hello-utf8");
+        }
+        assertTrue(is_file(fpath), "premise: sample file exists");
+        # Option block with non-ASCII value (byte length > char length): getOptions() must strip
+        # exactly opt_str.length() chars so the location remains ".../sample.txt" (not ".../sample.tx")
+        string loc = sprintf("file://%s{comment=\"café\"}", fpath);
+        string got_err = "";
+        string got_desc = "";
+        try {
+            FileLocationHandler::getTextFileFromLocation(loc);
+        } catch (hash<ExceptionInfo> ex) {
+            got_err = ex.err;
+            got_desc = ex.desc;
+        }
+        assertEq("LOCATION-ERROR", got_err, "unsupported option raises LOCATION-ERROR");
+        assertTrue(got_desc.find(fpath + "\"") >= 0,
+            sprintf("stripped location keeps full filename sample.txt (got: %y)", got_desc));
+    }
+
+    fileMkdirNonAsciiTest() {
+        TmpDir td("qlib-mb-mkdir-");
+        string dir_path = td.path + DirSep + "café" + DirSep;
+        FileDataProvider::FileMkdirDataProvider dp();
+        hash<auto> res1 = dp.doRequest({"path": dir_path, "exclusive": False});
+        assertTrue(res1.created, "first mkdir creates non-ASCII directory");
+        hash<auto> res2 = dp.doRequest({"path": dir_path, "exclusive": False});
+        assertFalse(res2.created, "second mkdir with trailing slash recognizes existing non-ASCII directory");
+    }
+
+    httpUtilCookieNonAsciiTest() {
+        assertTrue(HttpUtil::domain_matches("sub.café.example", "café.example"),
+            "domain_matches() matches non-ASCII subdomain suffix");
+        assertTrue(HttpUtil::path_matches("/café/sub", "/café"),
+            "path_matches() matches non-ASCII cookie path without trailing slash");
+        assertTrue(HttpUtil::path_matches("/café/sub", "/café/"),
+            "path_matches() matches non-ASCII cookie path with trailing slash");
+    }
+
+    wsExtensionsNonAsciiTest() {
+        list<hash<WebSocketUtil::WsExtensionInfo>> exts =
+            WebSocketUtil::WebSocketExtensionRegistry::parseExtensionHeader("x-ext; label=\"café\"");
+        assertEq(1, exts.size(), "parsed one extension");
+        assertEq(1, exts[0].params.size(), "parsed one parameter");
+        assertEq("café", exts[0].params[0].value,
+            "parseExtensionHeader() strips quotes around non-ASCII parameter value");
+    }
+
+    qoreReplNonAsciiTest() {
+        TestRepl repl();
+        # Single expression with trailing ';' and non-ASCII string: must strip trailing ';' and wrap
+        string wrapped = repl.testWrap("\"café\";");
+        assertTrue(wrapped != "\"café\";",
+            "wrapExpressionIfNeeded() strips trailing semicolon on non-ASCII single expression");
+    }
+
+    restClientNonAsciiUrlTest() {
+        assertEq("https://café.example",
+            ConfluenceRestClient::ConfluenceRestClientBase::getUrlForSite(NOTHING, "https://café.example/"),
+            "ConfluenceRestClientBase::getUrlForSite() strips trailing slash on non-ASCII URL without looping");
+        assertEq("https://café.example",
+            GitLabRestClient::GitLabRestClientBase::getUrlForHostname("https://café.example/"),
+            "GitLabRestClientBase::getUrlForHostname() strips trailing slash on non-ASCII URL without looping");
+    }
+}

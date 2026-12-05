@@ -2657,7 +2657,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         if (src =~ / as /i) {
             *string type = (src =~ x/(stable|volatile|immutable)$/)[0];
             if (type)
-                splice src, -(type.size() + 1);
+                splice src, -(type.length() + 1);
 
             # only a language declaration at the end is moved; "language (.*)$" also matched one before the body
             # when the body is on the same line, and removed the body with it
@@ -6071,7 +6071,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 if (!px)
                     throw "PGSQL-TRIGGER-ERROR", sprintf("cannot find beginning of trigger source: %s",
                         trigger_src);
-                splice trigger_src, px.size(), 0, " or " + row.event_manipulation;
+                splice trigger_src, px.length(), 0, " or " + row.event_manipulation;
                 trigger_sources{row.trigger_name} = trigger_src;
                 continue;
             }

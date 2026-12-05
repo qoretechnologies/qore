@@ -288,7 +288,7 @@ public class RestSchemaHostRouter {
             if (h == s) {
                 return True;
             }
-            if (h.size() > s.size() && h.substr(h.size() - s.size() - 1) == "." + s) {
+            if (h.length() > s.length() && h.substr(h.length() - s.length() - 1) == "." + s) {
                 return True;
             }
         }
