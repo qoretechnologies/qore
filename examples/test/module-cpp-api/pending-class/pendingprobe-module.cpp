@@ -26,6 +26,10 @@
       <tt>bindObjectClass(object o, bool check): int</tt>, <tt>bindSamePath(bool check): int</tt> (another class
       with the path of \c Target), <tt>bindNull(): int</tt>, <tt>createPending(*string path): string</tt>,
       <tt>unboundLifetime(): hash</tt>, <tt>bindConc(): int</tt>, <tt>concBound(): bool</tt>
+    - functions for the uniqueness of a path in its scope: <tt>holdPending(string path, bool scoped): int</tt> (a
+      pending class kept by handle), <tt>refPending(int id): int</tt> (another reference, by its own handle),
+      <tt>releasePending(int id)</tt>, <tt>heldInfo(int id): hash</tt>,
+      <tt>retryBind(int id): hash</tt> (binding after a class built for it was discarded)
 
     Qore Programming Language
 
@@ -826,6 +830,153 @@ QoreValue f_local_checks(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsi
     return h.release();
 }
 
+// --- pending classes held by handle (the uniqueness of a path in its scope) ---------------------------------------
+
+//! the pending classes created by holdPending(), by handle, until releasePending() or the module's cleanup
+std::mutex held_lock;
+std::map<int64, QorePendingClass*> held;
+int64 held_seq = 0;
+
+//! returns the pending class of handle \a id, or nullptr with an exception raised; the caller holds held_lock
+QorePendingClass* find_held(int64 id, ExceptionSink* xsink) {
+    auto i = held.find(id);
+    if (i == held.end()) {
+        xsink->raiseException("PENDING-PROBE-ERROR", "no pending class with handle %lld", (long long)id);
+        return nullptr;
+    }
+    return i->second;
+}
+
+//! holdPending(string path, bool scoped): creates a pending class (scoped: of the calling Program) and keeps the
+//! module's reference to it; returns its handle (the PENDING-CLASS-ERROR of the creation is raised as is)
+QoreValue f_hold_pending(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreStringNode* path = get_param_value(args, 0).get<const QoreStringNode>();
+    bool scoped = get_param_value(args, 1).getAsBool();
+    QorePendingClass* p = scoped ? qore_create_program_pending_class(getProgram(), path->c_str(), xsink)
+        : qore_create_pending_class(path->c_str(), xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    std::lock_guard<std::mutex> al(held_lock);
+    try {
+        held[++held_seq] = p;
+    } catch (...) {
+        p->deref();
+        throw;
+    }
+    return held_seq;
+}
+
+//! refPending(int id): takes another reference of the module to the pending class of handle \a id; returns the handle
+//! of the new reference (released with releasePending())
+QoreValue f_ref_pending(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 id = get_param_value(args, 0).getAsBigInt();
+    std::lock_guard<std::mutex> al(held_lock);
+    QorePendingClass* p = find_held(id, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    p->ref();
+    try {
+        held[++held_seq] = p;
+    } catch (...) {
+        p->deref();
+        throw;
+    }
+    return held_seq;
+}
+
+//! releasePending(int id): releases the module's reference to the pending class of handle \a id
+QoreValue f_release_pending(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 id = get_param_value(args, 0).getAsBigInt();
+    QorePendingClass* p;
+    {
+        std::lock_guard<std::mutex> al(held_lock);
+        p = find_held(id, xsink);
+        if (!p) {
+            return QoreValue();
+        }
+        held.erase(id);
+    }
+    p->deref();
+    return QoreValue();
+}
+
+//! heldInfo(int id): the state of the pending class of handle \a id: bound, program (its Program is the calling
+//! Program), scoped (it is scoped to a Program that has not released it), path
+QoreValue f_held_info(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 id = get_param_value(args, 0).getAsBigInt();
+    std::lock_guard<std::mutex> al(held_lock);
+    QorePendingClass* p = find_held(id, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("bound", p->isBound(), xsink);
+    h->setKeyValue("scoped", p->getProgram() != nullptr, xsink);
+    h->setKeyValue("program", p->getProgram() && p->getProgram() == getProgram(), xsink);
+    h->setKeyValue("path", new QoreStringNode(p->getPath()), xsink);
+    return h.release();
+}
+
+//! the namespace path of a class path (without the leading "::" and the name of the class)
+std::string ns_path_of(const std::string& path) {
+    std::string ns = path.compare(0, 2, "::") ? path : path.substr(2);
+    size_t i = ns.rfind("::");
+    return i == std::string::npos ? std::string() : ns.substr(0, i);
+}
+
+//! retryBind(int id): binds the pending class of handle \a id after a failed attempt to build its class: a first
+//! class with its path (of its Program, or of no Program for a global one) passes checkBind() and is then discarded
+//! without being published (as when the module fails to build the class), then a second class with the same path is
+//! built, validated, published (in the extra namespace of the module, or in a namespace of the Program) and bound;
+//! returns the results
+QoreValue f_retry_bind(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 id = get_param_value(args, 0).getAsBigInt();
+    std::lock_guard<std::mutex> al(held_lock);
+    QorePendingClass* p = find_held(id, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    QoreProgram* pgm = p->getProgram();
+    std::string path = p->getPath();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        QoreClass* first = pgm ? new QoreBuiltinClass(pgm, p->getName(), path.c_str())
+            : new QoreBuiltinClass(p->getName(), path.c_str());
+        // a global class built at run time is created for the calling Program until it is published in a namespace of
+        // no Program: validated as it will be then (will_be_global), as the jni module does
+        h->setKeyValue("first_check", static_cast<int64>(p->checkBind(first, xsink, !pgm)), xsink);
+        // discarded: a class is deleted with the namespace that it is in
+        std::unique_ptr<QoreNamespace> ns(new QoreNamespace("PendingRetryDiscarded"));
+        ns->addSystemClass(first);
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    h->setKeyValue("first_bound", p->isBound(), xsink);
+    QoreClass* second = pgm ? new QoreBuiltinClass(pgm, p->getName(), path.c_str())
+        : new QoreBuiltinClass(p->getName(), path.c_str());
+    int rc = p->checkBind(second, xsink, !pgm);
+    h->setKeyValue("check", static_cast<int64>(rc), xsink);
+    QoreNamespace* ns;
+    if (pgm) {
+        ns = pgm->getRootNS()->findCreateNamespacePathAll(ns_path_of(path).c_str());
+    } else {
+        // the global classes of the retries are published in the extra namespace (PendingProbeExtra::<name>)
+        assert(ns_path_of(path) == "PendingProbeExtra");
+        ns = extra_ns;
+    }
+    ns->addSystemClass(second);
+    if (!rc) {
+        rc = p->bind(second, xsink);
+    }
+    h->setKeyValue("bind", static_cast<int64>(rc), xsink);
+    h->setKeyValue("bound", p->getClass() == typeInfoGetUniqueReturnClass(second->getTypeInfo()), xsink);
+    h->setKeyValue("equal", qore_type_equal(p->getTypeInfo(), second->getTypeInfo()), xsink);
+    return h.release();
+}
+
 static void pendingprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     module_ns = new QoreNamespace("PendingProbe");
 
@@ -935,6 +1086,17 @@ static void pendingprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& 
     module_ns->addBuiltinVariant("localChecks", f_local_checks, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
 
+    module_ns->addBuiltinVariant("holdPending", f_hold_pending, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntOrNothingTypeInfo,
+        2, stringTypeInfo, QORE_PARAM_NO_ARG, "path", boolTypeInfo, QORE_PARAM_NO_ARG, "scoped");
+    module_ns->addBuiltinVariant("refPending", f_ref_pending, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
+    module_ns->addBuiltinVariant("releasePending", f_release_pending, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
+    module_ns->addBuiltinVariant("heldInfo", f_held_info, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
+    module_ns->addBuiltinVariant("retryBind", f_retry_bind, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
+
     qore_register_program_cleanup_callback(local_program_cleanup);
 }
 
@@ -948,6 +1110,10 @@ static void pendingprobe_module_delete() {
         p->deref();
     }
     kept.clear();
+    for (auto& i : held) {
+        i.second->deref();
+    }
+    held.clear();
     delete module_ns;
     module_ns = nullptr;
     delete extra_ns;

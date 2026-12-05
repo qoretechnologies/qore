@@ -38,7 +38,90 @@ class PendingClassScopedTest inherits QUnit::Test {
         addTestCase("binding a class that is not published", \unpublishedTest());
         addTestCase("an import copy of a class that names the types", \importTest());
         addTestCase("an import copy that outlives the class bound", \importRetiredTest());
+        addTestCase("a path is unique in the scope of a Program", \duplicateTest());
+        addTestCase("a path in Programs deleted and created again", \duplicateReloadTest());
         set_return_value(main());
+    }
+
+    #! a path is unique among the pending classes of a Program that are not bound and that the module holds a
+    #! reference to; the same path is free in another Program and in the global scope, and free again in the Program
+    #! once its pending class is bound or released
+    duplicateTest() {
+        string path = "::PendingDup::Target";
+        Program a = PendingScopedTestUtil::newProgram();
+        Program b = PendingScopedTestUtil::newProgram();
+        int a1 = a.callFunction("hold", path);
+        *hash<auto> before;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            before = call_function("dbg_pending_class_counts");
+        }
+        assertThrows("PENDING-CLASS-ERROR", "its Program has a pending class with this path that is not bound yet",
+            \a.callFunction(), ("hold", path));
+        if (before) {
+            # the refused creation made no placeholder class (which would be retired, not freed, when released)
+            hash<auto> after = call_function("dbg_pending_class_counts");
+            assertEq(before.placeholders, after.placeholders);
+            assertEq(before.scoped, after.scoped);
+        }
+        # another reference of the module keeps the path
+        int a1_ref = PendingProbe::refPending(a1);
+        PendingProbe::releasePending(a1_ref);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a.callFunction(), ("hold", path));
+        # the same path in another Program and in the global scope
+        int b1 = b.callFunction("hold", path);
+        int g1 = PendingProbe::holdPending(path, False);
+        assertThrows("PENDING-CLASS-ERROR", "its Program has a pending class with this path that is not bound yet",
+            \b.callFunction(), ("hold", path));
+        assertThrows("PENDING-CLASS-ERROR", "the global scope has a pending class with this path that is not bound "
+            "yet", \PendingProbe::holdPending(), (path, False));
+
+        # released by the module: the path is free in the Program
+        PendingProbe::releasePending(a1);
+        int a2 = a.callFunction("hold", path);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a.callFunction(), ("hold", path));
+
+        # bound, after a class built for it was discarded: the path is free in the Program
+        hash<auto> r = a.callFunction("retry", a2);
+        assertEq(0, r.first_check);
+        assertFalse(r.first_bound);
+        assertEq(0, r.check);
+        assertEq(0, r.bind);
+        assertTrue(r.bound);
+        assertTrue(r.equal);
+        int a3 = a.callFunction("hold", path);
+        hash<auto> i3 = PendingProbe::heldInfo(a3);
+        assertFalse(i3.bound);
+        assertEq(path, i3.path);
+
+        # the module keeps a2 (bound) and a3 (not bound) beyond the deletion of their Program, whose release frees the
+        # path; they are released after the deletion
+        assertTrue(i3.scoped);
+        delete a;
+        # released by the deleted Program: getProgram() returns nullptr
+        assertFalse(PendingProbe::heldInfo(a3).scoped);
+        assertTrue(PendingProbe::heldInfo(a2).bound);
+        Program a4 = PendingScopedTestUtil::newProgram();
+        int a5 = a4.callFunction("hold", path);
+        assertThrows("PENDING-CLASS-ERROR", "not bound yet", \a4.callFunction(), ("hold", path));
+        map PendingProbe::releasePending($1), (a2, a3, a5, b1, g1);
+        delete a4;
+        delete b;
+    }
+
+    #! Programs deleted and created again (which can reuse the address of a deleted one), each creating a pending
+    #! class with the same path that the module releases only after the Program is deleted: the deletion of a Program
+    #! frees its paths
+    duplicateReloadTest() {
+        string path = "::PendingDupReload::Target";
+        list<int> ids = ();
+        on_exit map PendingProbe::releasePending($1), ids;
+        for (int i = 0; i < 50; ++i) {
+            Program p = PendingScopedTestUtil::newProgram();
+            ids += p.callFunction("hold", path);
+            assertThrows("PENDING-CLASS-ERROR", "not bound yet", \p.callFunction(), ("hold", path));
+            delete p;
+        }
+        assertEq(50, ids.size());
     }
 
     scopedTest() {
