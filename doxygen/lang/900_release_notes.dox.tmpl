@@ -3687,10 +3687,6 @@
       remove its own function with the new \c tclist.remove() (\c tclist.pop() removed the most recently added
       function, also of another module); see "Thread Cleanup Functions" in the module development guide of the C++ API
       documentation (<a href="https://github.com/qoretechnologies/qore/issues/8090">issue 8090</a>)
-    - calling @ref FtpPoller::FtpPoller::stop() "FtpPoller::stop()" (or
-      @ref FtpPoller::FtpDelayedPollerDataProvider::stopEvents() "FtpDelayedPollerDataProvider::stopEvents()") while a
-      post-transfer \c DELE or rename is in flight now ends polling quietly without setting the fatal flag or raising an
-      unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8569">issue 8569</a>)
     - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
       when rethrowing a server-defined error (issue #8114)
 

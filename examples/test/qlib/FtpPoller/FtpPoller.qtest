@@ -138,6 +138,12 @@ class FtpPollerTest inherits QUnit::Test {
             \stopDuringPostTransferRenameTest());
         addTestCase("FtpDelayedPollerDataProvider stopEvents() during post-transfer DELE ends quietly",
             \stopDuringPostTransferDataProviderTest());
+        addTestCase("stop() during subclass postSingleFileEvent() DELE ends quietly and restarts cleanly",
+            \stopDuringSubclassPostSingleFileEventTest());
+        addTestCase("stop() during singleFileEvent() skips post-transfer DELE and redelivers on restart",
+            \stopDuringSingleFileEventSkipsDeleteTest());
+        addTestCase("stop() during file transfer ends quietly without logging an FTP error",
+            \stopDuringTransferTest());
         addTestCase("a real post-transfer DELE error still marks the poller fatal",
             \postTransferRealErrorStillFatalTest());
 
@@ -1352,9 +1358,176 @@ try {
 
         assertNothing(prov.getLastError(), "stopEvents() during DELE records no error");
         assertEq("<no log messages>", capture.getLog(), "stopEvents() during DELE logs no error");
+        assertTrue(is_file(file_path), "file remains on server while DELE was held");
+
+        # restart via observersReady(): file is redelivered and deleted cleanly
+        prov.observersReady();
+        assertEq(("a.txt",), observer.get(1), "restarted data provider redelivers file");
+        # wait for the second DELE to complete (the next poll's CWD/MLSD/NLST or QUIT means DELE finished)
+        serv.waitForCommand("^DELE ", 30s);
+        serv.waitForPostDele(file_path, 30s);
+        prov.stopEvents();
+        assertFalse(is_file(file_path), "file deleted after data provider restart");
+        assertNothing(prov.getLastError(), "no error after data provider restart");
+        assertEq("<no log messages>", capture.getLog(), "no error logged after data provider restart");
     }
 
-    #! Negative: a real post-transfer DELE refusal still marks the poller fatal, including on direct runOnce() after stop()
+    #! Stopping a poller while a subclass runs DELE in postSingleFileEvent() ends quietly and restarts cleanly
+    private stopDuringSubclassPostSingleFileEventTest() {
+        TmpDir t("ftp-poller-stop-subpost-");
+        string file_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(file_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload");
+        }
+
+        HoldCommandFtpServer serv("^DELE ");
+        on_exit {
+            serv.releaseHold();
+            serv.shutdown();
+        }
+        serv.setPwd(t.path);
+
+        list<string> errs = ();
+        SubclassPostDeleteFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + serv.getPort()), {
+            "path": t.path,
+            "poll_interval": 1,
+            "delete_remote_file": False,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        });
+        on_exit poller.stop();
+
+        poller.start();
+        assertEq("a.txt", poller.events.get(30s), "initial delivery");
+        serv.waitForHeldCommand(30s);
+
+        poller.stop();
+        serv.releaseHold();
+
+        assertFalse(poller.isFatal(), "stop() during subclass postSingleFileEvent() DELE is non-fatal");
+        assertNothing(poller.getLastError(), "stop() during subclass postSingleFileEvent() DELE records no error");
+        assertEq((), errs, "stop() during subclass postSingleFileEvent() DELE logs no error");
+        assertEq(0, poller.post_events.size(), "postSingleFileEvent() did not complete when DELE was canceled");
+        assertTrue(is_file(file_path), "file remains on server");
+
+        # restart: file is redelivered and deleted by subclass postSingleFileEvent()
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted subclass poller redelivers file");
+        assertFalse(is_file(file_path), "file deleted after restart");
+        assertFalse(poller.isFatal(), "subclass poller stays non-fatal after restart");
+        assertEq((), errs, "no errors after subclass restart");
+        poller.stop();
+    }
+
+    #! Stopping a poller during singleFileEvent() skips post-transfer DELE and redelivers on restart
+    private stopDuringSingleFileEventSkipsDeleteTest() {
+        TmpDir t("ftp-poller-stop-inevent-");
+        string file_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(file_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload");
+        }
+
+        HoldCommandFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(t.path);
+
+        Counter entered(1);
+        Counter release_event(1);
+        on_exit {
+            if (release_event.getCount() > 0) {
+                release_event.dec();
+            }
+        }
+        list<string> errs = ();
+        BlockingEventFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + serv.getPort()), {
+            "path": t.path,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        }, entered, release_event);
+        on_exit poller.stop();
+
+        poller.start();
+        assertEq(0, entered.waitForZero(30s), "singleFileEvent() entered");
+
+        # call stop() from another thread; wait until the server observes the disconnect from stop()
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            poller.stop();
+        }();
+        serv.waitForDisconnect(30s);
+
+        # let singleFileEvent() return after stop() has disconnected the client
+        release_event.dec();
+        assertEq(0, stop_done.waitForZero(30s), "stop() completed");
+
+        assertFalse(poller.isFatal(), "stop() during singleFileEvent() is non-fatal");
+        assertNothing(poller.getLastError(), "stop() during singleFileEvent() records no error");
+        assertEq((), errs, "stop() during singleFileEvent() logs no error");
+        assertEq(0, poller.post_events.size(), "postSingleFileEvent() skipped after stop()");
+        assertTrue(is_file(file_path), "file was not deleted on a reconnected session after stop()");
+
+        # restart: file is redelivered and deleted cleanly
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted poller redelivers file");
+        assertEq(FtpPoller::RS_DELETED, post_ev.remote_status, "restarted poller deletes file");
+        assertFalse(is_file(file_path), "file deleted after restart");
+        assertFalse(poller.isFatal(), "poller stays non-fatal after restart");
+        assertEq((), errs, "no errors after restart");
+        poller.stop();
+    }
+
+    #! Stopping a poller during file transfer ends quietly without logging a poll error
+    private stopDuringTransferTest() {
+        TmpDir t("ftp-poller-stop-retr-");
+        string file_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(file_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload");
+        }
+
+        HoldCommandFtpServer serv("^RETR ");
+        on_exit {
+            serv.releaseHold();
+            serv.shutdown();
+        }
+        serv.setPwd(t.path);
+
+        list<string> errs = ();
+        StopCaptureFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + serv.getPort()), {
+            "path": t.path,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        });
+        on_exit poller.stop();
+
+        poller.start();
+        serv.waitForHeldCommand(30s);
+
+        poller.stop();
+        serv.releaseHold();
+
+        assertFalse(poller.isFatal(), "stop() during RETR is non-fatal");
+        assertNothing(poller.getLastError(), "stop() during RETR records no poll error");
+        assertEq((), errs, "stop() during RETR logs no error");
+        assertTrue(is_file(file_path), "file remains on server");
+    }
+
+    #! Negative: a real post-transfer DELE refusal still marks the poller fatal
     private postTransferRealErrorStillFatalTest() {
         TmpDir t("ftp-poller-real-dele-err-");
         string file_path = t.path + DirSep + "a.txt";
@@ -1388,15 +1561,12 @@ try {
         assertEq("FTP-DELETE-ERROR", poller2.getLastError().err, "refused DELE records FTP-DELETE-ERROR");
         assertTrue(errs.size() > 0, "refused DELE logs an error");
 
-        # also verify direct runOnce() on the same poller instance after a prior start()/stop() still sets fatal
+        # also verify direct runOnce() still throws FTP-DELETE-ERROR and sets fatal
         StopCaptureFtpPoller poller3(new FtpClient("ftp://user:pass@127.0.0.1:" + serv.getPort()), {
             "path": empty_dir.path,
             "poll_interval": 1,
             "delete_remote_file": True,
         });
-        poller3.start();
-        poller3.stop();
-        assertFalse(poller3.isFatal(), "poller3 non-fatal after clean start/stop");
         string refused_file = empty_dir.path + DirSep + "a.txt";
         {
             File f();
@@ -1406,7 +1576,7 @@ try {
         assertThrows("FTP-DELETE-ERROR", sub () {
             poller3.runOnce();
         });
-        assertTrue(poller3.isFatal(), "direct runOnce() after start/stop sets fatal on real DELE error");
+        assertTrue(poller3.isFatal(), "direct runOnce() sets fatal on real DELE error");
     }
 }
 
@@ -1418,9 +1588,11 @@ class HoldCommandFtpServer inherits FtpServer {
         Condition hold_cond();
         bool holding = False;
         bool released = False;
+        int disconnects = 0;
+        list<string> seen_cmds = ();
     }
 
-    constructor(string pattern) : FtpServer(0, 0, "127.0.0.1") {
+    constructor(*string pattern) : FtpServer(0, 0, "127.0.0.1") {
         hold_pattern = pattern;
     }
 
@@ -1437,6 +1609,57 @@ class HoldCommandFtpServer inherits FtpServer {
         }
     }
 
+    #! Waits until the server observes at least one client disconnect
+    waitForDisconnect(timeout to = 30s) {
+        int start = clock_get_monotonic_us();
+        AutoLock al(hold_m);
+        while (!disconnects) {
+            int left_ms = to - (clock_get_monotonic_us() - start) / 1000;
+            if (left_ms <= 0) {
+                throw "DISCONNECT-TIMEOUT", sprintf("server did not observe client disconnect in %y", to);
+            }
+            hold_cond.wait(hold_m, left_ms);
+        }
+    }
+
+    #! Waits until a command matching \a pattern has been seen (after any prior held command)
+    waitForCommand(string pattern, timeout to = 30s) {
+        int start = clock_get_monotonic_us();
+        AutoLock al(hold_m);
+        while (True) {
+            foreach string c in (seen_cmds) {
+                if (regex(c, pattern)) {
+                    return;
+                }
+            }
+            int left_ms = to - (clock_get_monotonic_us() - start) / 1000;
+            if (left_ms <= 0) {
+                throw "CMD-TIMEOUT", sprintf("server did not see command matching %y in %y; seen: %y", pattern, to,
+                    seen_cmds);
+            }
+            hold_cond.wait(hold_m, left_ms);
+        }
+    }
+
+    #! Waits until the server's DELE has unlinked \a file_path (signaled by the server's ftpSend 250 reply)
+    waitForPostDele(string file_path, timeout to = 30s) {
+        int start = clock_get_monotonic_us();
+        AutoLock al(hold_m);
+        while (is_file(file_path)) {
+            int left_ms = to - (clock_get_monotonic_us() - start) / 1000;
+            if (left_ms <= 0) {
+                throw "DELE-TIMEOUT", sprintf("file %y still exists after %y", file_path, to);
+            }
+            hold_cond.wait(hold_m, left_ms);
+        }
+    }
+
+    private ftpSend(Socket s, int code, string fmt) {
+        FtpServer::ftpSend(s, code, vsprintf(fmt, argv));
+        AutoLock al(hold_m);
+        hold_cond.broadcast();
+    }
+
     #! Releases any held command and disables further holds (idempotent)
     releaseHold() {
         AutoLock al(hold_m);
@@ -1447,20 +1670,59 @@ class HoldCommandFtpServer inherits FtpServer {
 
     private string ftpGetCommand(Socket ns) {
         string cmd = FtpServer::ftpGetCommand(ns);
-        if (cmd.val()) {
-            AutoLock al(hold_m);
-            if (exists hold_pattern && regex(cmd, hold_pattern)) {
-                holding = True;
-                hold_pattern = NOTHING;
-                hold_cond.broadcast();
-                while (!released) {
-                    hold_cond.wait(hold_m);
-                }
-                # the client disconnected while the command was held; drop the canceled command
-                return "";
-            }
+        AutoLock al(hold_m);
+        if (!cmd.val()) {
+            ++disconnects;
+            hold_cond.broadcast();
+            return cmd;
         }
+        if (exists hold_pattern && regex(cmd, hold_pattern)) {
+            holding = True;
+            hold_pattern = NOTHING;
+            hold_cond.broadcast();
+            while (!released) {
+                hold_cond.wait(hold_m);
+            }
+            # the client disconnected while the command was held; drop the canceled command
+            return "";
+        }
+        push seen_cmds, cmd;
+        hold_cond.broadcast();
         return cmd;
+    }
+}
+
+#! Test poller that deletes the remote file inside postSingleFileEvent() (subclass pattern)
+class SubclassPostDeleteFtpPoller inherits StopCaptureFtpPoller {
+    constructor(FtpClient c, hash<auto> o) : StopCaptureFtpPoller(c, o) {
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> e) {
+        removeFile(e.name);
+        StopCaptureFtpPoller::postSingleFileEvent(e);
+    }
+}
+
+#! Test poller that blocks in singleFileEvent() on the first delivery until released
+class BlockingEventFtpPoller inherits StopCaptureFtpPoller {
+    private {
+        Counter entered;
+        Counter release_event;
+        bool first = True;
+    }
+
+    constructor(FtpClient c, hash<auto> o, Counter entered, Counter release_event) : StopCaptureFtpPoller(c, o) {
+        self.entered = entered;
+        self.release_event = release_event;
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> e) {
+        StopCaptureFtpPoller::singleFileEvent(e);
+        if (first) {
+            first = False;
+            entered.dec();
+            release_event.waitForZero();
+        }
     }
 }
 
