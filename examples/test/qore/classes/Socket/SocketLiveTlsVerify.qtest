@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../../DnsTestServer.qm
 
 %exec-class SocketLiveTlsVerifyTest
 
@@ -103,6 +104,10 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
             \disableVerifyOnLiveConnectionWithBadCa());
         addTestCase("valid CA verification on live connection succeeds", \validVerifyOnLiveConnection());
         addTestCase("unconnected socket defers CA verification to handshake", \unconnectedSocketDefersCheck());
+        addTestCase("reject callback invoked on live session after failed verification setup",
+            \rejectCallbackOnFailedLiveVerify());
+        addTestCase("uncheckable host name on live connection fails closed (OpenSSL 4)",
+            \uncheckableHostOnLiveConnection());
 
         set_return_value(main());
     }
@@ -158,6 +163,65 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         on_exit {
             listener.close();
             done.waitForZero(15s);
+        }
+
+        client_fn(port);
+    }
+
+    #! Runs a multi-connection dual-stack TLS server (IPv4 + IPv6) for tests resolving \c dual. via DnsTestServer
+    private withDualTlsServer(code client_fn) {
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(GoodCert));
+        listener.setPrivateKey(new SSLPrivateKey(GoodKey));
+        # dual-stack wildcard bind holds the port on both IPv4 and IPv6 so dual. reaches this server on either family
+        if (listener.bind(0, False)) {  # all-interfaces: dual. resolves to both 127.0.0.1 and ::1
+            throw "BIND-ERROR", strerror();
+        }
+        listener.listen(8);
+        int port = listener.getSocketInfo().port;
+
+        Counter done(1);
+        Counter handlers(1);
+        background sub () {
+            on_exit {
+                handlers.dec();
+                done.dec();
+            }
+            while (listener.isOpen()) {
+                *Socket srv;
+                try {
+                    # Accept TCP here and run TLS handshake per-connection so an aborted client handshake
+                    # (e.g. the OpenSSL 4 probe closing before TLS handshake) never terminates the accept loop
+                    srv = listener.accept(10s);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!listener.isOpen()) {
+                        break;
+                    }
+                    continue;
+                }
+                if (!srv) {
+                    continue;
+                }
+                handlers.inc();
+                background sub (Socket s) {
+                    on_exit {
+                        s.close();
+                        handlers.dec();
+                    }
+                    try {
+                        s.upgradeServerToSSL(10s);
+                        s.recv(1, 10s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # Peer closed or handshake aborted cleanly
+                    }
+                }(srv);
+            }
+        }();
+
+        on_exit {
+            listener.close();
+            done.waitForZero(15s);
+            handlers.waitForZero(15s);
         }
 
         client_fn(port);
@@ -239,6 +303,7 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         withTlsServer(sub (int port) {
             Socket sock();
             sock.setSslCaLocations(ca_file);
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
             sock.connectSSL("127.0.0.1:" + port, 10s);
             on_exit sock.close();
             assertTrue(sock.isSecure());
@@ -247,6 +312,7 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
             sock.acceptAllCertificates(False);
             assertEq(SSL_VERIFY_PEER, sock.getSslVerifyMode());
             assertFalse(sock.getAcceptAllCertificates());
+            assertEq(X509_V_OK, sock.verifyPeerCertificate());
         });
     }
 
@@ -258,5 +324,145 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         sock.acceptAllCertificates(False);
         assertEq(SSL_VERIFY_PEER, sock.getSslVerifyMode());
         assertFalse(sock.getAcceptAllCertificates());
+    }
+
+    #! Verifies that the fail-closed verify callback installed after a failed live verification change rejects the peer
+    rejectCallbackOnFailedLiveVerify() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_invoke_ssl_verify_callback() needs a debug build of the library");
+        }
+
+        # 1) setSslVerifyMode(SSL_VERIFY_PEER) failure installs the reject callback; valid CA restores normal callback
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslCaLocations(missing_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            assertThrows("SOCKET-SSL-ERROR", \sock.setSslVerifyMode(), (SSL_VERIFY_PEER,));
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+            # Even with preverify_ok == True, the installed reject callback must return False and set
+            # X509_V_ERR_APPLICATION_VERIFICATION
+            hash<auto> cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+            assertTrue(cb.has_callback);
+            assertFalse(cb.ok);
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, cb.error);
+
+            # Recovery with a valid CA restores the normal verify callback
+            sock.setSslCaLocations(ca_file);
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
+            cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+            assertTrue(cb.has_callback);
+            assertTrue(cb.ok);
+            assertEq(X509_V_OK, cb.error);
+        });
+
+        # 2) acceptAllCertificates(False) failure installs the reject callback; acceptAllCertificates(True) recovers
+        withTlsServer(sub (int port) {
+            Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_PEER);
+            sock.acceptAllCertificates(True);
+            sock.setSslCaLocations(missing_ca_file);
+            sock.connectSSL("127.0.0.1:" + port, 10s);
+            on_exit sock.close();
+            assertTrue(sock.isSecure());
+
+            assertThrows("SOCKET-SSL-ERROR", \sock.acceptAllCertificates(), (False,));
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+            hash<auto> cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+            assertTrue(cb.has_callback);
+            assertFalse(cb.ok);
+            assertEq(X509_V_ERR_APPLICATION_VERIFICATION, cb.error);
+
+            sock.acceptAllCertificates(True);
+            cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+            assertTrue(cb.has_callback);
+            assertTrue(cb.ok);
+            assertEq(X509_V_OK, cb.error);
+        });
+    }
+
+    #! Verifies that an uncheckable host name (trailing-dot \c dual. on OpenSSL 4) fails closed on a live connection
+    uncheckableHostOnLiveConnection() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_cares_set_servers() needs a debug build of the library");
+        }
+        DnsTestServer dns();
+        on_exit dns.stop();
+        string old_servers = call_function("dbg_cares_set_servers", dns.getServer());
+        on_exit call_function("dbg_cares_set_servers", old_servers);
+
+        withDualTlsServer(sub (int port) {
+            # Probe whether this OpenSSL version refuses trailing-dot host name "dual." (OpenSSL 4 refuses it;
+            # OpenSSL < 4 accepts it and fails with hostname mismatch instead)
+            Socket probe();
+            probe.setSslVerifyMode(SSL_VERIFY_PEER);
+            probe.setSslCaLocations(ca_file);
+            *hash<ExceptionInfo> probe_ex;
+            try {
+                probe.connectSSL("dual.:" + port, 10s);
+                probe.close();
+            } catch (hash<ExceptionInfo> ex0) {
+                probe_ex = ex0;
+            }
+            assertEq("SOCKET-SSL-ERROR", probe_ex.err);
+            if (probe_ex.desc !~ /OpenSSL cannot set the host name 'dual\.'/) {
+                testSkip("OpenSSL < 4 accepts trailing-dot host name 'dual.'; live host-name setup failure path "
+                    "requires OpenSSL 4");
+            }
+
+            # 1) Live setSslVerifyMode(SSL_VERIFY_PEER) must raise SOCKET-SSL-ERROR and fail closed
+            {
+                Socket sock();
+                sock.setSslCaLocations(ca_file);
+                sock.connectSSL("dual.:" + port, 10s);
+                on_exit sock.close();
+                assertTrue(sock.isSecure());
+
+                *hash<ExceptionInfo> ex;
+                try {
+                    sock.setSslVerifyMode(SSL_VERIFY_PEER);
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("SOCKET-SSL-ERROR", ex.err);
+                assertRegex("OpenSSL cannot set the host name 'dual\\.'", ex.desc);
+                assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+                hash<auto> cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+                assertTrue(cb.has_callback);
+                assertFalse(cb.ok);
+                assertEq(X509_V_ERR_APPLICATION_VERIFICATION, cb.error);
+            }
+
+            # 2) Live acceptAllCertificates(False) must raise SOCKET-SSL-ERROR and fail closed
+            {
+                Socket sock();
+                sock.setSslVerifyMode(SSL_VERIFY_PEER);
+                sock.acceptAllCertificates(True);
+                sock.setSslCaLocations(ca_file);
+                sock.connectSSL("dual.:" + port, 10s);
+                on_exit sock.close();
+                assertTrue(sock.isSecure());
+
+                *hash<ExceptionInfo> ex;
+                try {
+                    sock.acceptAllCertificates(False);
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("SOCKET-SSL-ERROR", ex.err);
+                assertRegex("OpenSSL cannot set the host name 'dual\\.'", ex.desc);
+                assertEq(X509_V_ERR_APPLICATION_VERIFICATION, sock.verifyPeerCertificate());
+
+                hash<auto> cb = call_function("dbg_socket_invoke_ssl_verify_callback", sock, True);
+                assertTrue(cb.has_callback);
+                assertFalse(cb.ok);
+                assertEq(X509_V_ERR_APPLICATION_VERIFICATION, cb.error);
+            }
+        });
     }
 }

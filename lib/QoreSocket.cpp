@@ -7173,6 +7173,45 @@ int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, in
     return -1;
 }
 
+#ifdef DEBUG
+int SSLSocketHelper::dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error,
+        ExceptionSink* xsink) {
+    SSLSocketReferenceHelper ssrh(this);
+    auto cb = SSL_get_verify_callback(ssl);
+    if (!cb) {
+        has_callback = false;
+        out_error = X509_V_OK;
+        return preverify_ok;
+    }
+    has_callback = true;
+    X509* peer_cert = SSL_get_peer_certificate(ssl);
+    X509_STORE_CTX* x509_ctx = X509_STORE_CTX_new();
+    if (!x509_ctx) {
+        if (peer_cert) {
+            X509_free(peer_cert);
+        }
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_new() failed");
+        return -1;
+    }
+    if (!X509_STORE_CTX_init(x509_ctx, nullptr, peer_cert, nullptr)) {
+        X509_STORE_CTX_free(x509_ctx);
+        if (peer_cert) {
+            X509_free(peer_cert);
+        }
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_init() failed");
+        return -1;
+    }
+    X509_STORE_CTX_set_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx(), ssl);
+    int rv = cb(preverify_ok, x509_ctx);
+    out_error = X509_STORE_CTX_get_error(x509_ctx);
+    X509_STORE_CTX_free(x509_ctx);
+    if (peer_cert) {
+        X509_free(peer_cert);
+    }
+    return rv;
+}
+#endif
+
 bool SSLSocketHelper::captureRemoteCert() const {
     if (!qore_socket_private::current_socket && qs.ssl_capture_remote_cert) {
         qore_socket_private::current_socket = &qs;

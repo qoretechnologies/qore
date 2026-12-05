@@ -101,6 +101,7 @@
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/Http2Session.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/ssl_constants.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QorePseudoMethods.h"
@@ -48666,6 +48667,46 @@ static QoreValue f_dbg_ssl_peek_error(const QoreListNode* params, RuntimeConfig&
     return static_cast<int64>(ERR_peek_error());
 }
 
+#ifdef DEBUG
+//! Debug-only: invokes the installed OpenSSL verify callback on a live TLS Socket (qore#8538)
+static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* params, RuntimeConfig&,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    int preverify_ok = get_param_value(params, 1).getAsBool() ? 1 : 0;
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    bool has_callback = false;
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgInvokeVerifyCallback(preverify_ok, has_callback, verify_error, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("has_callback", has_callback, xsink);
+    h->setKeyValue("ok", rv != 0, xsink);
+    const char* err_code = getSSLCVCode(verify_error);
+    h->setKeyValue("error", err_code ? new QoreStringNode(err_code) : new QoreStringNodeMaker("%d", verify_error),
+        xsink);
+    return h.release();
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
@@ -50358,6 +50399,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_ssl_peek_error", f_dbg_ssl_peek_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
+        boolTypeInfo, QoreValue(true), "preverify_ok");
+#endif
 }
 
 #undef QDOM_DEBUG_HOOK
