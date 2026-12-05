@@ -1036,6 +1036,35 @@ public class DebugCmdLineTest inherits QUnit::Test {
             assertEq(1, (select cmds, $1.cmd == "program/1/thread/4/stop").size(), "thread 4 is requested to stop");
             assertEq(0, (select cmds, $1.cmd =~ /^program\/1\/thread\/3\/stop$/).size());
         }
+
+        # with stopall and threads 3, 4 and 5 stopped, thread 3, which continues first with thread 4, the current
+        # thread, pauses again before thread 5 is resumed: thread 5, which then continues, is requested to stop too
+        {
+            GoRaceCommandLine cl();
+            cl.stopAllThreads = True;
+            cl.answers."program//list" = {"type": DebugResponseType::Response,
+                "result": {"1": {"threads": (3, 4, 5)}}};
+            cl.deliver(event + {"tid": 4});
+            cl.waitForStopRequests();
+            cl.deliver(event + {"tid": 3});
+            cl.deliver(event + {"tid": 5});
+            cl.waitForStopRequests();
+            while (cl.commands.size()) {
+                cl.commands.get();
+            }
+            cl.otherEvent = event + {"tid": 3};
+            cl.goThread({"cmd": "thread/go/run", "tid": 4}, "run");
+            cl.waitForStopRequests();
+            list<hash<auto>> cmds = ();
+            while (cl.commands.size()) {
+                push cmds, cl.commands.get();
+            }
+            # the threads are resumed in the order of their IDs
+            assertEq(("thread/go/run", "thread/go/run", "thread/go/run"),
+                map $1.cmd, (select cmds, $1.cmd =~ /^thread\/go/));
+            assertEq(1, (select cmds, $1.cmd == "program/1/thread/4/stop").size(), "thread 4 is requested to stop");
+            assertEq(1, (select cmds, $1.cmd == "program/1/thread/5/stop").size(), "thread 5 is requested to stop");
+        }
     }
 
     # a command that resumes the current thread while the debugger processes the pause of another thread, which it
