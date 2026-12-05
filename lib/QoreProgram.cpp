@@ -5373,6 +5373,10 @@ typedef std::vector<DbgAttachFrame> DbgAttachFrames;
 */
 class DbgAttachFrameTable {
 public:
+    //! registers the fork handler of the mutex: a child of fork() made while another thread held it can use the table
+    DbgAttachFrameTable() : fork_handler(m, QFLR_LEAF, "debug_attach_frames") {
+    }
+
     //! returns the records of the data, which the thread has recorded (the entry is made if it has none)
     DbgAttachFrames& get(const ThreadLocalProgramData* tlpd) {
         std::lock_guard<std::mutex> g(m);
@@ -5387,13 +5391,16 @@ public:
 
 private:
     std::mutex m;
+    //! a leaf lock, taken only while the table changes, with no other registered lock held by its holders
+    QoreForkStdMutex fork_handler;
     std::unordered_map<const ThreadLocalProgramData*, DbgAttachFrames> frames;
 };
 
-//! the table of the records; never destroyed, as the data of a Program can be deleted when the process exits
+//! the table of the records; never destroyed, as the data of a Program can be deleted when the process exits (qore#8458)
+QoreNeverDestroyed<DbgAttachFrameTable> dbg_attach_frame_table;
+
 DbgAttachFrameTable& dbgAttachFrameTable() {
-    static DbgAttachFrameTable* table = new DbgAttachFrameTable;
-    return *table;
+    return dbg_attach_frame_table.value;
 }
 
 //! returns true if a recorded frame is the location \a loc
