@@ -136,9 +136,11 @@ protected:
     //! the sandboxes whose detached creations the process-shared commit freezes when code that a sandbox
     //! governs is behind the value (deep_publish; qore#8574), referenced, or nullptr
     /** The sandboxes that governed the creating code (detach_ctx) if such code created the value, otherwise those that
-        the builder's provenance records; only the objects that they created detached are frozen.  nullptr if
-        neither is known (a builder whose code is a sandboxed Program's, with no provenance, or no detached build):
-        then no object is frozen, the value is only registered (fails toward registering without freezing)
+        the builder's provenance records, otherwise those that govern the code of the sandboxed Program whose code the
+        builder runs; only the objects that they created detached are frozen, and those that another tenant's sandbox
+        created are only registered.  nullptr if none is known (no detached build, a Program that only its flag
+        sandboxes, or a failed allocation): then a commit whose value holds a detached object of a selected class is
+        refused (fails closed; see QoreSandboxCreatorMatcher)
     */
     QoreSandboxContext* publisher_ctx = nullptr;
     //! true if code that a sandbox governs created a process-shared value: the value is checked in depth when it is
@@ -196,7 +198,15 @@ protected:
 class QoreLazySharedValue : public QoreLazySharedBase {
 public:
     DLLLOCAL QoreLazySharedValue(const ResolvedCallReferenceNode* builder, bool require_shared, ExceptionSink* xsink)
-            : QoreLazySharedBase(builder, require_shared, xsink), entry(std::make_shared<QoreLazySharedEntry>()) {
+            : QoreLazySharedBase(builder, require_shared, xsink) {
+        // allocated after the base constructor, whose references only cleanup() releases: a failed allocation is
+        // raised, and the caller releases the object with deref(), which runs cleanup() (a throw from here would run
+        // only the destructor, which releases none of them)
+        try {
+            entry = std::make_shared<QoreLazySharedEntry>();
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+        }
     }
 
     //! Returns the value, building it the first time

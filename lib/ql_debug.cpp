@@ -47965,6 +47965,15 @@ static QoreValue f_dbg_publication_busy_next(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
+//! Makes the next publication of the thread (SandboxManager::freezePublishedObjects() or the process-shared commit of a
+//! lazy value), if it is governed, fail to resolve its publisher (1) or compare each detached object as one with no
+//! recorded creator (2); the next publication takes it, governed or not; 0 for none (qore#8574)
+static QoreValue f_dbg_publication_resolve_fail_next(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_publication_resolve_fail_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Runs the code with the write lock of the member storage of the object held, the lock that the walk of a publication
 //! takes only if it is free; the lock is released when the code returns, also if it raises an exception (qore#6945)
 /** The code must not use the object; a publication that must see the lock as busy runs in another thread (in the
@@ -49101,6 +49110,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_with_object_storage_locked", f_dbg_with_object_storage_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
         QORE_PARAM_NO_ARG, "c");

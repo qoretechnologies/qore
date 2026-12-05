@@ -187,9 +187,20 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
             }
         }
         // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
-        // calls it (qore#7838)
-        if (!deep_publish && qore_program_is_sandboxed(qore_call_reference_code_program(b))) {
-            deep_publish = true;
+        // calls it (qore#7838); that sandbox decides which objects the commit freezes, as the builder's provenance
+        // does above (qore#8574): a builder created in a detached call records none.  If no manager governs the
+        // Program or its sandbox cannot be resolved, there is no publisher, and a commit that has to decide for a
+        // detached object is refused (fails closed)
+        if (!deep_publish) {
+            const QoreProgram* code_pgm = qore_call_reference_code_program(b);
+            if (qore_program_is_sandboxed(code_pgm)) {
+                deep_publish = true;
+                try {
+                    publisher_ctx = qore_program_sandbox_context(code_pgm);
+                } catch (std::bad_alloc&) {
+                    // no publisher: fails closed (see above)
+                }
+            }
         }
     }
     if (shared) {
@@ -455,8 +466,11 @@ QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
 }
 
 void QoreLazySharedValue::cleanup(ExceptionSink* xsink) {
-    entry->value.discard(xsink);
-    entry->value = QoreValue();
+    // no entry if its allocation failed in the constructor
+    if (entry) {
+        entry->value.discard(xsink);
+        entry->value = QoreValue();
+    }
     QoreLazySharedBase::cleanup(xsink);
 }
 

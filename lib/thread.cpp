@@ -15283,38 +15283,54 @@ QoreSandboxCreatorMatcher::QoreSandboxCreatorMatcher(const QoreSandboxContext* c
             [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), managers.end());
         mode = managers.empty() ? MATCH_ALL : MATCH_MANAGERS;
     } catch (std::bad_alloc&) {
-        // the sandboxes cannot be resolved: matches nothing (fails closed)
+        // the sandboxes cannot be resolved: refuses every creation (fails closed)
         managers.clear();
         mode = MATCH_NONE;
     }
 }
 
-bool QoreSandboxCreatorMatcher::created(const QoreSandboxContext* creation) const {
+QoreSandboxCreatorRelation QoreSandboxCreatorMatcher::match(const QoreSandboxContext* creation) const {
     switch (mode) {
         case MATCH_NONE:
-            return false;
+            return QoreSandboxCreatorRelation::Refuse;
         case MATCH_ALL:
-            return true;
+            return QoreSandboxCreatorRelation::Same;
         case MATCH_MANAGERS:
             break;
     }
-    // an object that no sandbox created
+    // an object with no recorded creator cannot be compared: fails closed
     if (!creation) {
-        return false;
+        return QoreSandboxCreatorRelation::Refuse;
     }
     try {
         scratch.clear();
         qore_add_sandbox_context_managers(*creation, scratch);
     } catch (std::bad_alloc&) {
         // the sandboxes cannot be compared: fails closed
-        return false;
+        return QoreSandboxCreatorRelation::Refuse;
     }
+    // only the creation's managers at the enforcement level of tenant isolation are compared, as the publisher's
+    scratch.erase(std::remove_if(scratch.begin(), scratch.end(),
+        [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), scratch.end());
+    // the publisher's managers among the creation's
+    size_t publisher_in_creation = 0;
     for (const QoreSandboxManager* sm : managers) {
-        if (std::find(scratch.begin(), scratch.end(), sm) == scratch.end()) {
-            return false;
+        if (std::find(scratch.begin(), scratch.end(), sm) != scratch.end()) {
+            ++publisher_in_creation;
         }
     }
-    return true;
+    // the publisher's sandbox, or one nested in it, created the object (the owner rules decide the same way)
+    if (publisher_in_creation == managers.size()) {
+        return QoreSandboxCreatorRelation::Same;
+    }
+    // no sandbox in common: another tenant's object (or one that no tenant-isolation sandbox created)
+    if (!publisher_in_creation) {
+        return QoreSandboxCreatorRelation::Other;
+    }
+    // some sandboxes in common only, also where the publisher runs in a sandbox nested in the creator's: the managers
+    // cannot tell a sandbox that the creating tenant's own code nests (which must not keep its objects from being
+    // frozen) from other code that composes its sandbox with the creator's (which must not freeze them); fails closed
+    return QoreSandboxCreatorRelation::Refuse;
 }
 
 bool qore_caller_created_object(const QoreObject& obj) {

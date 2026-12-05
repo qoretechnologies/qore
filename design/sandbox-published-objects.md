@@ -78,15 +78,39 @@ Publication mode of `QoreDetachedValueCheck`:
   `qore_object_private::detached_creator`, not the owner: host code that a detached call runs creates objects that no
   sandbox owns. It is the context that the creation would have recorded without the detached call (the sandboxes of
   the call's caller); a copy marked as created detached takes the copying code's sandboxes if a sandbox governs it,
-  else the source's. `QorePublication::publisherCreated()` compares it with the publisher's sandboxes
-  (`QoreSandboxCreatorMatcher`, which resolves the publisher's managers once per publication and compares as
-  `qore_sandbox_current_code_created()` compares an owner): those of the calling code, captured once per publication,
-  or for a lazy value's commit (run in the `get()` of any caller) the `publisher_ctx` of `QoreLazySharedBase` (the
-  creator's `detach_ctx`, else the builder's provenance). An object that a sandbox owns must also be owned by the
-  publisher's (a copy that the publisher made of another tenant's object keeps that tenant as its owner). Only managers
-  at `QSEL_TENANT_ISOLATION` decide, as for the owner rules: a publisher that only code-safety sandboxes govern freezes
-  every detached object that it reaches, and tenants that share one `SandboxManager` are one tenant. A missing creator
-  or publisher, or a failed allocation, registers without freezing.
+  else the source's. `QorePublication::publisherRelation()` compares it with the publisher's sandboxes
+  (`QoreSandboxCreatorMatcher::match()`, which resolves the publisher's managers once per publication): those of the
+  calling code, captured once per publication, or for a lazy value's commit (run in the `get()` of any caller) the
+  `publisher_ctx` of `QoreLazySharedBase` (the creator's `detach_ctx`, else the builder's provenance, else the sandbox
+  that governs the code of the sandboxed Program whose code the builder runs, `qore_program_sandbox_context()`). Only
+  managers at `QSEL_TENANT_ISOLATION` decide, as for the owner rules; with P the publisher's and C the creation's, the
+  result (`QoreSandboxCreatorRelation`) is:
+  - `Same` (frozen): P is a subset of C (the publisher's sandbox, or one nested in it, created the object, as the owner
+    rules decide); a publisher that only code-safety sandboxes govern freezes every detached object that it reaches,
+    and tenants that share one `SandboxManager` are one tenant
+  - `Other` (registered, not frozen): P and C share no manager (another tenant's object, or one that no
+    tenant-isolation sandbox created); this is the host-object rule, and it leaves the same exposure as for a host
+    object: another tenant's restricted code can change such an object in the registry
+  - `Refuse` (decision code 9, `SANDBOX-REGISTRATION-ERROR`; nothing is shared, the objects reached stay registered,
+    and those of a governed publication stay pending): P and C share only some managers, no creator is recorded, the
+    publisher is missing or cannot be resolved (a failed allocation, or code of a Program that is sandboxed but that
+    no manager governs: one whose manager was removed, a module of such a Program, or one whose creator sandbox is
+    not attached yet), or a failed allocation while comparing. Overlap includes C being a strict
+    subset of P: the publisher runs in a sandbox nested in the creator's. The managers cannot tell a sandbox that
+    the creating tenant's own code nests (a `Program` with a manager of its own, `callGovernedComposed()`), which must
+    not keep the tenant's objects from being frozen, from another tenant's code that composes the creator's sandbox
+    with its own (`callGovernedComposed()` with the creator's `Program`), which must not freeze them, so both are
+    refused. A governed publication fails closed rather than registering an object of its own tenant without the
+    freeze; a refusal fails only the publication of the code that attempts it (a value that reaches an object that
+    it cannot decide for is not published by that code), except that a publisher that cannot be resolved is refused
+    for another tenant's detached objects too (fails closed). The code of a `Program` that a tenant's code
+    creates with no manager of its own is not such a publisher: it publishes as the tenant that created it, which
+    freezes the tenant's detached objects and only registers another tenant's (`governed: a Program that a tenant
+    creates with no manager` in `sandbox-published-objects.qtest`), also as the builder of a lazy value that the
+    host creates (`qore_program_sandbox_context()` resolves the sandbox of the Program's creator)
+
+  An object that a sandbox owns is compared as its owner too (a copy that the publisher made of another tenant's
+  object keeps that tenant as its owner): `Refuse` if either is, else `Other` if either is, else `Same`.
   The selection of a lazy value is governed whenever its builder is governed code's (`deep_publish` in
   `QoreLazyShared`: a closure or call reference with the provenance of a sandbox, or a function of a sandboxed
   Program), not only when governed code created the value: the builder decides what the value holds. A value that

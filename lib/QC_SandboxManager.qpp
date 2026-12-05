@@ -3082,9 +3082,19 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
       delete, copy or serialize it (see @ref sandbox_shared_objects); code that no sandbox governs changes it as
       before.  An object of any other class (a logger, a controller, a client) is registered, but not marked as shared.
       Code that a trusted (governed) sandbox governs freezes only the objects that its own sandbox created in
-      callDetached() (or a copy that its code made of an object): an object of the host, or one that another tenant's
-      sandbox created, that its value reaches is registered, but not frozen, so that such code cannot take away the
-      changes that other code makes to an object that the host or another tenant gave it.  The contents of a
+      callDetached() (or a copy that its code made of an object), or that a sandbox nested in its own created: an
+      object of the host, or one that another tenant's sandbox created (one with no sandbox at the enforcement level
+      of tenant isolation in common), that its value reaches is registered, but not frozen, so that such code cannot
+      take away the changes that other code makes to an object that the host or another tenant gave it.  A detached
+      object of a selected class whose creator cannot be compared with the publishing code's sandbox refuses the
+      publication with \c SANDBOX-REGISTRATION-ERROR: one with no recorded creator, publishing code whose sandbox
+      cannot be resolved (a failed allocation, or code of a %Program that is sandboxed but that no sandbox manager
+      governs, such as one whose manager was removed), or a creator that shares
+      only some of its sandboxes with the publishing code's, which includes publishing code that runs in a sandbox
+      nested in the creator's (a %Program with a manager of its own, or callGovernedComposed()); nothing is marked as
+      shared, and the objects that the walk reached stay registered.  The code of a %Program that a tenant's code
+      creates with no sandbox manager of its own publishes as that tenant.
+      The contents of a
       @ref Qore::Thread::Queue "Queue" are channel data, not part of the published graph: they are neither registered
       nor frozen (code that a sandbox governs has them checked as checkProcessWideRegistrationOf() checks them)
 

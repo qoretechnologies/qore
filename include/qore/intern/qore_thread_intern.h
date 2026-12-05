@@ -3365,6 +3365,17 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
+/** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
+    the sandbox of the code that created it, see qore_program_private::getSandboxManagerRef()), as the provenance of
+    an object that the code creates would record it, without the sandboxes of a caller; it captures no budgets.  For
+    the publisher of a lazy value whose builder records no provenance but runs the code of a sandboxed Program
+    (qore#8574).  The caller owns the reference returned.
+
+    @throw std::bad_alloc the context or a composition of the managers could not be allocated
+*/
+DLLLOCAL QoreSandboxContext* qore_program_sandbox_context(const QoreProgram* pgm);
+
 //! Returns the restriction epoch of the process (qore#7303)
 /** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
     Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not

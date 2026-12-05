@@ -183,8 +183,8 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     only the objects that its sandbox created detached are frozen (qore#8574), not an object of the host or of
     another sandbox that the value holds
     @param creator with \a governed_creator: the sandboxes that governed the creation of the lazy value (the context
-    that its build is detached from), which decide which detached creations are its sandbox's; nullptr: no object is
-    frozen (fails toward registering without freezing)
+    that its build is detached from), or of its builder, which decide which detached creations are its sandbox's;
+    nullptr: a selected detached object refuses the commit (fails closed; see QoreSandboxCreatorMatcher)
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink);
@@ -219,28 +219,53 @@ DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values,
     code is sandboxed.
 */
 DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
-//! Decides for many objects whether the code that the sandboxes recorded in a context govern created them, as
-//! qore_sandbox_current_code_created() decides it for the current code (qore#8574)
+//! How the creation of an object relates to the sandboxes of a publisher (qore#8574; see
+//! QoreSandboxCreatorMatcher::match())
+enum class QoreSandboxCreatorRelation : unsigned char {
+    //! the publisher's sandbox created the object: the publication freezes it
+    Same,
+    //! the sandbox of another tenant, or no sandbox, created the object: the publication registers it, but does not
+    //! freeze it
+    Other,
+    //! the creation cannot be compared with the publisher, or the creator shares only some of the publisher's
+    //! sandboxes (also where the publisher runs in a sandbox nested in the creator's): the publication is refused
+    //! (fails closed)
+    Refuse,
+};
+
+//! Decides for many objects whether the code that the sandboxes recorded in a context govern created them, for the
+//! publisher of a governed publication (qore#8574)
 /** For a context captured earlier: the publisher of a governed publication (its detached creations, see
     qore_object_private::detached_creator), or the creator of a process-shared lazy value, whose value is published in
     the get() of any caller.  The managers of the context at the enforcement level of tenant isolation are resolved
     once; the caller keeps the context referenced while the matcher is used, which keeps them alive.  Fails closed:
-    no context, a context that no manager governs, or a failed allocation matches nothing; a context that only
-    code-safety sandboxes govern matches every creation (such code owns every object, as for the owner rules).  Not
-    thread-safe: used by one thread at a time.
+    no context, a context that no manager governs, or a failed allocation refuses every creation; a context that
+    only code-safety sandboxes govern created every object (such code owns every object, as for the owner rules).
+    Not thread-safe: used by one thread at a time.
 */
 class QoreSandboxCreatorMatcher {
 public:
-    //! Resolves the managers of \a code (nullptr: matches nothing); never throws
+    //! Resolves the managers of \a code (nullptr: refuses every creation); never throws
     DLLLOCAL explicit QoreSandboxCreatorMatcher(const QoreSandboxContext* code);
 
-    //! Returns true if the code that the context governs created an object whose recorded creation context is
-    //! \a creation (nullptr: an object that no sandbox created, matched only by a context that matches every
-    //! creation); never throws (a failed allocation does not match)
-    DLLLOCAL bool created(const QoreSandboxContext* creation) const;
+    //! Returns how an object whose recorded creation context is \a creation relates to the publisher; never throws
+    /** The managers at the enforcement level of tenant isolation of the publisher (P) and of the creation (C) are
+        compared:
+        - QoreSandboxCreatorRelation::Same: the publisher's managers are all among the creation's (the publisher's
+          sandbox, or one that it encloses, created the object, as the owner rules decide); a publisher that only
+          code-safety sandboxes govern created every object
+        - QoreSandboxCreatorRelation::Other: the two share no manager (another tenant's object, or one that no
+          tenant-isolation sandbox created)
+        - QoreSandboxCreatorRelation::Refuse: they share some managers only, also where the creation's are all among
+          the publisher's (the publisher runs in a sandbox nested in the creator's: the managers cannot tell a
+          sandbox that the creating tenant's code nests, which must not keep the object from being frozen, from
+          another tenant's code that composes its sandbox with the creator's, which must not freeze it), \a creation
+          is nullptr (an object with no recorded creator), the publisher cannot be resolved, or a failed allocation
+    */
+    DLLLOCAL QoreSandboxCreatorRelation match(const QoreSandboxContext* creation) const;
 
 private:
-    //! no match, every creation, or the creations whose managers include all of \c managers
+    //! refuses everything, every creation is the publisher's, or the managers are compared
     enum Mode : unsigned char {
         MATCH_NONE,
         MATCH_ALL,

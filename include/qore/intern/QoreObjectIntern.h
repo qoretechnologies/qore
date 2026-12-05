@@ -253,6 +253,10 @@ DLLLOCAL void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReference
 //! Makes the \a n-th try-lock of the next publication of the thread (qore_freeze_published_objects()) report the lock
 //! as held by another thread; 0 for none (DEBUG builds; qore#6945)
 DLLLOCAL void qore_dbg_publication_busy_next(int n);
+//! Makes the next publication of the thread (qore_freeze_published_objects() or the process-shared commit of a lazy
+//! value), if it is governed, fail to resolve its publisher (\a what 1) or compare each detached object as one with no
+//! recorded creator (\a what 2); 0 for none; the next publication takes it, governed or not (DEBUG builds; qore#8574)
+DLLLOCAL void qore_dbg_publication_resolve_fail_next(int what);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for

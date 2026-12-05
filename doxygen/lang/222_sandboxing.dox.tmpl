@@ -1752,6 +1752,25 @@ authenticate();
       and also under objects of classes that are not selected), gets the shared mark.  Objects of other classes
       (loggers, controllers, clients) are registered, but not marked as shared.  The classes are compared by class
       ID: a class of another %Program with the same name and declaration is not selected
+    - when code that a trusted (governed) sandbox governs publishes the value (or the value of a
+      @ref Qore::Thread::LazySharedValue "LazySharedValue" whose creator or builder is such code is committed), only
+      the objects of a selected class that its own tenant created in
+      @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" (or in the lazy value's detached
+      build) get the shared mark: those that its own sandbox or a sandbox nested in it created.  An object of the
+      host, or one that another tenant's sandbox created, is registered, but not marked as shared, so that one tenant
+      cannot freeze an object that the host or another tenant uses; a registry that stores such an object should
+      therefore not rely on it being frozen, as restricted code of another tenant can still change it.  A detached
+      object whose creator cannot be compared with the publisher refuses the publication
+      (\c SANDBOX-REGISTRATION-ERROR): one with no recorded creator, a publisher whose sandbox cannot be resolved (a
+      failed allocation, or code of a %Program that is sandboxed but that no sandbox manager governs, such as one whose
+      manager was removed), or a creator that shares only some of its
+      sandboxes with the publisher's, which includes publishing code that runs in a sandbox nested in the creator's
+      (a %Program with a sandbox manager of its own, or
+      @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()"): such code is
+      either the creating tenant's, whose objects must be frozen, or code that composes another tenant's sandbox with
+      its own, which must not freeze them.  The code of a %Program that a tenant's code creates with no sandbox
+      manager of its own publishes as that tenant.  The objects of a refused publication stay registered, and none is
+      marked as shared
 
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
     a sandbox (also an object of a library class that restricted code created, see @ref sandbox_provenance), an object
