@@ -5349,43 +5349,55 @@ void ThreadLocalProgramData::dbgAttach(ExceptionSink* xsink) {
     }
 }
 
-void ThreadLocalProgramData::dbgRecordAttachFrames() {
-    dbgDropAttachFrames(0);
-    QoreProgram* pgm = getProgram();
-    // a frame runs in the Program that was current when the frame above it was pushed, and the top frame in the
-    // thread's current Program
-    QoreProgram* frame_pgm = ::getProgram();
-    for (const QoreStackLocation* loc = get_runtime_stack_location(); loc; loc = loc->getNext()) {
-        if (frame_pgm == pgm && loc->getCallType() == CT_USER) {
-            // a location of native code is tagged, so that a frame pushed later at its address is not taken for it
-            if (const StatementBlock* block = qore_rt_native_frame_block(loc, true)) {
-                dbg_attach_frames.push_back({loc, block, true});
-            } else if (dynamic_cast<const CodeEvaluationHelper*>(loc)) {
-                // the call of a function, which runs as native code, in the IR interpreter or in the AST
-                // interpreter; the latter two make their own exit events
-                dbg_attach_frames.push_back({loc, nullptr, false});
-            }
-        }
-        frame_pgm = loc->getProgram();
+namespace {
+//! A frame of the Program's code that was running when the debugger attached (issue #6602)
+/** In an anonymous namespace, with the table of the records below: the std::vector of it has internal linkage, so
+    libqore exports no instance of it (qore#8604).
+*/
+struct DbgAttachFrame {
+    //! the frame's call stack location
+    const QoreStackLocation* loc;
+    //! the frame's block, if known (a location of native code: a native entry or a direct native call)
+    const StatementBlock* block;
+    //! true for a location of native code, which is tagged (qore_rt_native_frame_tagged()), else the location of a
+    //! call (CodeEvaluationHelper)
+    bool native_loc;
+};
+
+typedef std::vector<DbgAttachFrame> DbgAttachFrames;
+
+//! The records of the frames that were running when the debugger attached, by the thread-local data of a Program
+/** The vector of an entry is read and written only by the thread that runs with its data, and has a stable address
+    until the entry is removed (the nodes of an unordered_map keep theirs when the table grows), so the mutex guards
+    only the table.
+*/
+class DbgAttachFrameTable {
+public:
+    //! returns the records of the data, which the thread has recorded (the entry is made if it has none)
+    DbgAttachFrames& get(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        return frames[tlpd];
     }
-    if (!dbg_attach_frames.empty()) {
-        std::reverse(dbg_attach_frames.begin(), dbg_attach_frames.end());
-        // the thread's count of the records of all Programs, which the native returns of any Program keep requested
-        dbg_frame_count = qore_jit_debug_frame_count();
-        dbg_frame_count->fetch_add(static_cast<int>(dbg_attach_frames.size()), std::memory_order_relaxed);
-        qore_jit_request_debug_frame_return();
+
+    //! removes the entry of the data
+    void remove(const ThreadLocalProgramData* tlpd) noexcept {
+        std::lock_guard<std::mutex> g(m);
+        frames.erase(tlpd);
     }
+
+private:
+    std::mutex m;
+    std::unordered_map<const ThreadLocalProgramData*, DbgAttachFrames> frames;
+};
+
+//! the table of the records; never destroyed, as the data of a Program can be deleted when the process exits
+DbgAttachFrameTable& dbgAttachFrameTable() {
+    static DbgAttachFrameTable* table = new DbgAttachFrameTable;
+    return *table;
 }
 
-void ThreadLocalProgramData::dbgDropAttachFrames(size_t keep) {
-    if (dbg_attach_frames.size() > keep) {
-        assert(dbg_frame_count);
-        dbg_frame_count->fetch_sub(static_cast<int>(dbg_attach_frames.size() - keep), std::memory_order_relaxed);
-        dbg_attach_frames.resize(keep);
-    }
-}
-
-bool ThreadLocalProgramData::dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc) {
+//! returns true if a recorded frame is the location \a loc
+bool dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc) {
     if (frame.loc != loc) {
         return false;
     }
@@ -5394,13 +5406,71 @@ bool ThreadLocalProgramData::dbgIsAttachFrame(const DbgAttachFrame& frame, const
     return frame.native_loc ? qore_rt_native_frame_tagged(loc)
         : dynamic_cast<const CodeEvaluationHelper*>(loc) != nullptr;
 }
+} // anonymous namespace
+
+void ThreadLocalProgramData::dbgRecordAttachFrames() {
+    dbgDropAttachFrames(0);
+    QoreProgram* pgm = getProgram();
+    DbgAttachFrames recorded;
+    // a frame runs in the Program that was current when the frame above it was pushed, and the top frame in the
+    // thread's current Program
+    QoreProgram* frame_pgm = ::getProgram();
+    for (const QoreStackLocation* loc = get_runtime_stack_location(); loc; loc = loc->getNext()) {
+        if (frame_pgm == pgm && loc->getCallType() == CT_USER) {
+            // a location of native code is tagged, so that a frame pushed later at its address is not taken for it
+            if (const StatementBlock* block = qore_rt_native_frame_block(loc, true)) {
+                recorded.push_back({loc, block, true});
+            } else if (dynamic_cast<const CodeEvaluationHelper*>(loc)) {
+                // the call of a function, which runs as native code, in the IR interpreter or in the AST
+                // interpreter; the latter two make their own exit events
+                recorded.push_back({loc, nullptr, false});
+            }
+        }
+        frame_pgm = loc->getProgram();
+    }
+    if (!recorded.empty()) {
+        std::reverse(recorded.begin(), recorded.end());
+        // the entry is made before the thread's count changes, so that nothing is left to undo if it cannot be made
+        DbgAttachFrames& frames = dbgAttachFrameTable().get(this);
+        dbg_attach_frames_registered = true;
+        frames = std::move(recorded);
+        dbg_attach_frame_count = frames.size();
+        // the thread's count of the records of all Programs, which the native returns of any Program keep requested
+        dbg_frame_count = qore_jit_debug_frame_count();
+        dbg_frame_count->fetch_add(static_cast<int>(dbg_attach_frame_count), std::memory_order_relaxed);
+        qore_jit_request_debug_frame_return();
+    }
+}
+
+void ThreadLocalProgramData::dbgDropAttachFrames(size_t keep) {
+    if (dbg_attach_frame_count > keep) {
+        assert(dbg_frame_count);
+        assert(dbg_attach_frames_registered);
+        dbg_frame_count->fetch_sub(static_cast<int>(dbg_attach_frame_count - keep), std::memory_order_relaxed);
+        dbgAttachFrameTable().get(this).resize(keep);
+        dbg_attach_frame_count = keep;
+    }
+}
+
+void ThreadLocalProgramData::dbgReleaseAttachFrames() {
+    dbgDropAttachFrames(0);
+    if (dbg_attach_frames_registered) {
+        dbgAttachFrameTable().remove(this);
+        dbg_attach_frames_registered = false;
+    }
+}
 
 size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
     // the innermost recorded frame still on the call stack; the recorded frames inside it have returned
     size_t live = 0;
+    if (!dbg_attach_frame_count) {
+        return 0;
+    }
+    // the records stay at their address while this function runs: the entry is removed only with the data
+    DbgAttachFrames& frames = dbgAttachFrameTable().get(this);
     for (const QoreStackLocation* loc = get_runtime_stack_location(); loc && !live; loc = loc->getNext()) {
-        for (size_t i = dbg_attach_frames.size(); i; --i) {
-            if (dbgIsAttachFrame(dbg_attach_frames[i - 1], loc)) {
+        for (size_t i = frames.size(); i; --i) {
+            if (dbgIsAttachFrame(frames[i - 1], loc)) {
                 live = i;
                 break;
             }
@@ -5409,9 +5479,9 @@ size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
     // a frame that left the call stack without its exit event ended with an exception: it makes its exit event with
     // no value now, innermost first, as the AST and IR interpreters make it when the exception leaves the frame; a
     // call whose block is not known (a function called through the call path that ran as native code) makes none
-    while (dbg_attach_frames.size() > live) {
-        const StatementBlock* block = dbg_attach_frames.back().block;
-        dbgDropAttachFrames(dbg_attach_frames.size() - 1);
+    while (frames.size() > live) {
+        const StatementBlock* block = frames.back().block;
+        dbgDropAttachFrames(frames.size() - 1);
         if (block) {
             QoreValue rv;
             dbgFunctionExitIntern(block, rv, xsink);
@@ -5422,7 +5492,7 @@ size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
 
 void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, const StatementBlock* block,
         const QoreValue& val, ExceptionSink* xsink) {
-    if (dbg_attach_frames.empty()) {
+    if (!dbg_attach_frame_count) {
         return;
     }
     // a debugger that detached, or is detaching, gets no more events: the records are dropped, so that the native
@@ -5432,9 +5502,9 @@ void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, 
         return;
     }
     size_t live = dbgFlushReturnedFrames(xsink);
-    if (live && dbgIsAttachFrame(dbg_attach_frames.back(), top)) {
+    if (live && dbgIsAttachFrame(dbgAttachFrameTable().get(this).back(), top)) {
         if (!block) {
-            block = dbg_attach_frames.back().block;
+            block = dbgAttachFrameTable().get(this).back().block;
         }
         dbgDropAttachFrames(live - 1);
         if (block) {
@@ -5601,12 +5671,12 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
 }
 
 void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, QoreValue& returnValue, ExceptionSink* xsink) {
-    if (!dbg_attach_frames.empty() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+    if (dbg_attach_frame_count && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
         // the exit events of the frames that were running when the debugger attached and ended with an exception
         // since, which are inside this one; a frame of the AST or IR interpreter that was running then makes its own
         // exit event now, also with an exception pending: its record is removed (#6602)
         size_t live = dbgFlushReturnedFrames(xsink);
-        if (live && dbgIsAttachFrame(dbg_attach_frames.back(), get_runtime_stack_location())) {
+        if (live && dbgIsAttachFrame(dbgAttachFrameTable().get(this).back(), get_runtime_stack_location())) {
             dbgDropAttachFrames(live - 1);
         }
     }
@@ -5672,7 +5742,7 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
         checkAttach(xsink);
         // the exit events of the frames that were running when the debugger attached and ended with an exception
         // before this one was raised (#6602)
-        if (!dbg_attach_frames.empty()) {
+        if (dbg_attach_frame_count) {
             ExceptionSink frame_xsink;
             dbgFlushReturnedFrames(&frame_xsink);
             xsink->assimilate(frame_xsink);
