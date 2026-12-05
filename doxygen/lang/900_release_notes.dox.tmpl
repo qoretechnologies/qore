@@ -3524,6 +3524,11 @@
       made them wait for those programs to end as well
       (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>)
 
+    - security fix: added C++ API descriptor-backed streams (\c QoreFdStreambuf, \c QoreFdIStream, \c QoreFdOStream in
+      \c qore/QoreFdStreambuf.h) and updated the \c dataframe and \c astparser modules to use them so opened files never
+      take a closed standard descriptor number 0-2
+      (<a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()

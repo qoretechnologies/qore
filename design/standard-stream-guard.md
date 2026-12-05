@@ -183,10 +183,9 @@ and can be disabled.
   which opens no file: qore#8598), the files and sockets of dynamic loading, TLS libraries, the resolver library's own
   configuration reads, the JIT compiler, and the libraries that binary modules use (a database client library, for
   example; the vendored line editor of the linenoise module is one).  The files that the dataframe module (CSV
-  reading and writing) and the astparser module (reading a source file, writing a tree) open with the C++ standard
-  library's file streams (`std::ifstream`, `std::ofstream`) are in this class as well, as the descriptor of such a
-  stream can be neither reached nor moved; they are left for a planned change that opens them with a moved
-  descriptor.  Such a descriptor can still take a closed
+  reading and writing) and the astparser module (reading a source file, writing a tree) open use `QoreFdIStream` and
+  `QoreFdOStream` (`include/qore/QoreFdStreambuf.h`, qore#8639), which open with `O_CLOEXEC` and move descriptors off
+  0-2 via `q_move_from_standard_descriptor()`.  Such a descriptor from an external library can still take a closed
   standard number, and hold it across an activation; the reopening at activation and the host descriptor table rule
   cover them.
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the

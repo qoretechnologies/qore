@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - astparser source/tree file descriptors moved off closed standard descriptor numbers
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../../../examples/test/TestSocketDir.qm
+%requires ../../../examples/test/TestInterpreter.qm
+%requires astparser
+%requires cppapiuser
+
+%exec-class AstParserStdDescriptorTest
+
+class AstParserStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("AstParserStdDescriptorTest", "1.0") {
+        addTestCase("AstParser::parseFile moves descriptor off closed fd 1", \parseFileTest());
+        addTestCase("AstTree::printTree moves descriptor off closed fd 1", \printTreeTest());
+        addTestCase("AstParser file I/O leaves stdout going to its own target", \stdoutTargetTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode, *reference<string> captured_stdout) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string stdout_file = dir.path + "/stdout.txt";
+        string args = sprintf("'%s/astparser-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string redir = run_case == "stdout-target"
+            ? sprintf("</dev/null >'%s' 2>/dev/null", stdout_file)
+            : "</dev/null >/dev/null 2>&1";
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s %s",
+            TestInterpreter::qore_interpreter(), mode, args, redir);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        if (run_case == "stdout-target" && is_file(stdout_file)) {
+            captured_stdout = ReadOnlyFile::readTextFile(stdout_file);
+        }
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    parseFileTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("parse-no-sandbox", mode);
+            assertEq("1", r1.parsed, "parse-no-sandbox/" + mode + ": parsed");
+            assertEq("closed", r1.stdout_after, "parse-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "parse-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("parse-sandbox", mode);
+            assertEq("1", r2.parsed, "parse-sandbox/" + mode + ": parsed");
+            assertEq("null", r2.stdout_after, "parse-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "parse-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    printTreeTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("print-no-sandbox", mode);
+            assertEq("1", r1.tree_nonempty, "print-no-sandbox/" + mode + ": tree written");
+            assertEq("closed", r1.stdout_after, "print-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "print-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("print-sandbox", mode);
+            assertEq("1", r2.tree_nonempty, "print-sandbox/" + mode + ": tree written");
+            assertEq("null", r2.stdout_after, "print-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "print-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    stdoutTargetTest() {
+        foreach string mode in (Modes) {
+            string captured = "";
+            hash<string, string> r = runChild("stdout-target", mode, \captured);
+            assertEq("1", r.parsed, "stdout-target/" + mode + ": parsed");
+            assertEq("1", r.tree_nonempty, "stdout-target/" + mode + ": tree written");
+            assertEq("AST_STDOUT_OK\n", captured, "stdout-target/" + mode + ": stdout went to its own target");
+        }
+    }
+}

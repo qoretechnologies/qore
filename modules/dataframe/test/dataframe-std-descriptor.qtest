@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - dataframe CSV file descriptors moved off closed standard descriptor numbers
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../../../examples/test/TestSocketDir.qm
+%requires ../../../examples/test/TestInterpreter.qm
+%requires dataframe
+%requires cppapiuser
+
+%exec-class DataFrameStdDescriptorTest
+
+class DataFrameStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("DataFrameStdDescriptorTest", "1.0") {
+        addTestCase("DataFrame::readCSV moves descriptor off closed fd 1", \readCsvTest());
+        addTestCase("DataFrame::writeCSV moves descriptor off closed fd 1", \writeCsvTest());
+        addTestCase("DataFrame CSV I/O leaves stdout going to its own target", \stdoutTargetTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode, *reference<string> captured_stdout) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string stdout_file = dir.path + "/stdout.txt";
+        string args = sprintf("'%s/dataframe-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string redir = run_case == "stdout-target"
+            ? sprintf("</dev/null >'%s' 2>/dev/null", stdout_file)
+            : "</dev/null >/dev/null 2>&1";
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s %s",
+            TestInterpreter::qore_interpreter(), mode, args, redir);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        if (run_case == "stdout-target" && is_file(stdout_file)) {
+            captured_stdout = ReadOnlyFile::readTextFile(stdout_file);
+        }
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    readCsvTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("read-no-sandbox", mode);
+            assertEq("2", r1.rows, "read-no-sandbox/" + mode + ": rows");
+            assertEq("closed", r1.stdout_after, "read-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("read-sandbox", mode);
+            assertEq("2", r2.rows, "read-sandbox/" + mode + ": rows");
+            assertEq("null", r2.stdout_after, "read-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "read-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    writeCsvTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("write-no-sandbox", mode);
+            assertEq("1", r1.written_ok, "write-no-sandbox/" + mode + ": CSV written");
+            assertEq("closed", r1.stdout_after, "write-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "write-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("write-sandbox", mode);
+            assertEq("1", r2.written_ok, "write-sandbox/" + mode + ": CSV written");
+            assertEq("null", r2.stdout_after, "write-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "write-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    stdoutTargetTest() {
+        foreach string mode in (Modes) {
+            string captured = "";
+            hash<string, string> r = runChild("stdout-target", mode, \captured);
+            assertEq("2", r.rows, "stdout-target/" + mode + ": rows");
+            assertEq("1", r.out_exists, "stdout-target/" + mode + ": out CSV created");
+            assertEq("DF_STDOUT_OK\n", captured, "stdout-target/" + mode + ": stdout went to its own target");
+        }
+    }
+}

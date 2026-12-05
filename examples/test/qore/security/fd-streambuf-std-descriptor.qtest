@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - QoreFdStreambuf/QoreFdIStream/QoreFdOStream POSIX descriptor handling and standard descriptor guard
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestSocketDir.qm
+%requires ../../TestInterpreter.qm
+%requires cppapiuser
+
+%exec-class FdStreambufStdDescriptorTest
+
+class FdStreambufStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("FdStreambufStdDescriptorTest", "1.0") {
+        addTestCase("QoreFdIStream/QoreFdOStream move off closed fd 1 without sandbox", \noSandboxTest());
+        addTestCase("QoreFdIStream/QoreFdOStream move off closed fd 1 and heal to /dev/null with sandbox",
+            \sandboxedTest());
+        addTestCase("QoreFdIStream/QoreFdOStream leave stdout going to its own target", \stdoutTargetTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode, *reference<string> captured_stdout) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string stdout_file = dir.path + "/stdout.txt";
+        string args = sprintf("'%s/fd-streambuf-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string redir = run_case == "stdout-target"
+            ? sprintf("</dev/null >'%s' 2>/dev/null", stdout_file)
+            : "</dev/null >/dev/null 2>&1";
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s %s",
+            TestInterpreter::qore_interpreter(), mode, args, redir);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        if (run_case == "stdout-target" && is_file(stdout_file)) {
+            captured_stdout = ReadOnlyFile::readTextFile(stdout_file);
+        }
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    noSandboxTest() {
+        foreach string mode in (Modes) {
+            string label = "no-sandbox/" + mode;
+            hash<string, string> r = runChild("no-sandbox", mode);
+            assertGt(2, r.write_fd.toInt(), label + ": write_fd > 2");
+            assertGt(2, r.read_fd.toInt(), label + ": read_fd > 2");
+            assertEq("1", r.write_ok, label + ": write_ok");
+            assertEq("1", r.putback_ok, label + ": putback_ok");
+            assertEq("1", r.content_eq, label + ": round-trip content matches");
+            assertEq("0", r.missing_open, label + ": missing file not open");
+            assertEq(string(ENOENT), r.missing_errno, label + ": missing file errno is ENOENT");
+            assertEq("closed", r.stdout_after, label + ": fd 1 stays closed without sandbox");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(2, r.moves_delta.toInt(), label + ": both open calls moved off fd 1");
+            }
+        }
+    }
+
+    sandboxedTest() {
+        foreach string mode in (Modes) {
+            string label = "sandboxed/" + mode;
+            hash<string, string> r = runChild("sandboxed", mode);
+            assertGt(2, r.write_fd.toInt(), label + ": write_fd > 2");
+            assertGt(2, r.read_fd.toInt(), label + ": read_fd > 2");
+            assertEq("1", r.write_ok, label + ": write_ok");
+            assertEq("1", r.putback_ok, label + ": putback_ok");
+            assertEq("1", r.content_eq, label + ": round-trip content matches");
+            assertEq("0", r.missing_open, label + ": missing file not open");
+            assertEq(string(ENOENT), r.missing_errno, label + ": missing file errno is ENOENT");
+            assertEq("null", r.stdout_after, label + ": fd 1 healed to /dev/null with sandbox");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r.moves_delta.toInt(), label + ": descriptor moved off fd 1");
+            }
+        }
+    }
+
+    stdoutTargetTest() {
+        foreach string mode in (Modes) {
+            string label = "stdout-target/" + mode;
+            string captured = "";
+            hash<string, string> r = runChild("stdout-target", mode, \captured);
+            assertGt(2, r.write_fd.toInt(), label + ": write_fd > 2");
+            assertGt(2, r.read_fd.toInt(), label + ": read_fd > 2");
+            assertEq("1", r.content_eq, label + ": round-trip content matches");
+            assertEq("STDOUT_MARKER_OK\n", captured, label + ": stdout went to its own target");
+        }
+    }
+}

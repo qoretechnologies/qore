@@ -20,7 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
+#include <qore/QoreFdStreambuf.h>
 #include <limits>
 #include <locale>
 #include <string>
@@ -138,7 +138,7 @@ static size_t formatCsvDate(char (&buf)[CsvDateBufSize], int64_t micros) {
 //! duration in seconds, as pivot() labels it (ex: \c "PT90S", \c "PT1.5S", \c "-PT0.000001S") (qore#8502)
 /** The text is formatted in a buffer on the stack, so that no memory is allocated for a cell.
 */
-static void writeCsvDate(std::ofstream& file, int64_t micros, bool duration) {
+static void writeCsvDate(std::ostream& file, int64_t micros, bool duration) {
     if (duration) {
         char buf[DataFrameDurationBufSize];
         file.write(buf, dataFrameFormatDuration(buf, micros));
@@ -715,11 +715,11 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         return nullptr;
     }
 
-    // Open file
-    std::ifstream file(path);
+    // Open file without taking a closed standard descriptor (qore#8639)
+    QoreFdIStream file(path.c_str());
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s': %s", path.c_str(), strerror(errno));
+            "cannot open file '%s': %s", path.c_str(), strerror(file.getErrno()));
         return nullptr;
     }
 
@@ -906,7 +906,7 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
 /** @param only_field true if the field is the only field of its row: an empty field is then quoted, as readCSV()
     skips an empty line (qore#8491)
 */
-static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
+static void writeCsvText(std::ostream& file, const std::string& s, char sep, bool only_field) {
     if (s.find(sep) != std::string::npos
             || s.find('"') != std::string::npos
             || s.find('\n') != std::string::npos) {
@@ -929,7 +929,7 @@ static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bo
 //! Writes the text of a UTF-8 string in the default encoding of the CSV file
 /** @return 0 for success, -1 if a DATAFRAME-ENCODING-ERROR exception was raised
 */
-static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, bool only_field,
+static int writeCsvUtf8Text(std::ostream& file, const std::string& utf8, char sep, bool only_field,
         ExceptionSink* xsink) {
     if (QCS_DEFAULT == QCS_UTF8) {
         writeCsvText(file, utf8, sep, only_field);
@@ -981,7 +981,7 @@ static int checkCsvAutoValue(QoreValue v, const std::string& col, ExceptionSink*
 
     @return 0 for success, -1 if an exception was raised
 */
-static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool only_field, const std::string& col,
+static int writeCsvAutoValue(std::ostream& file, QoreValue v, char sep, bool only_field, const std::string& col,
         ExceptionSink* xsink) {
     switch (v.getType()) {
         case NT_NOTHING:
@@ -1067,13 +1067,13 @@ void QoreDataFrame::writeCSV(const std::string& path,
         }
     }
 
-    std::ofstream file(path);
+    QoreFdOStream file(path.c_str());
     // numbers are written in the classic locale: a global C++ locale that an embedding application or a module has
     // set with std::locale::global() must not change their decimal point or group their digits (qore#8471)
     file.imbue(std::locale::classic());
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s' for writing: %s", path.c_str(), strerror(errno));
+            "cannot open file '%s' for writing: %s", path.c_str(), strerror(file.getErrno()));
         return;
     }
 

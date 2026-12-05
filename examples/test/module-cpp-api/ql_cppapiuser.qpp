@@ -26,6 +26,7 @@
 
 #include "cppapiuser-module.h"
 #include <qore/OutputStream.h>
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreSocketObject.h>
@@ -3447,6 +3448,66 @@ nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool 
     } else {
         program->parseDisableParseOptions(QoreParseOptions(po));
     }
+}
+
+//! Exercises QoreFdStreambuf / QoreFdIStream / QoreFdOStream while standard descriptors may be closed (qore#8639)
+hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    int write_fd = -1;
+    int read_fd = -1;
+    bool write_ok = false;
+    bool putback_ok = false;
+    std::string read_back;
+
+    {
+        QoreFdOStream ofs(path->c_str());
+        if (!ofs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ofs.getErrno(),
+                "cannot open '%s' for writing", path->c_str());
+            return QoreValue();
+        }
+        write_fd = ofs.getFd();
+        // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
+        ofs << content->c_str();
+        ofs.close();
+        write_ok = static_cast<bool>(ofs);
+    }
+
+    {
+        QoreFdIStream ifs(path->c_str());
+        if (!ifs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ifs.getErrno(),
+                "cannot open '%s' for reading", path->c_str());
+            return QoreValue();
+        }
+        read_fd = ifs.getFd();
+        if (content->size() > 0) {
+            int first = ifs.get();
+            ifs.unget();
+            int again = ifs.get();
+            putback_ok = (first == again);
+            ifs.unget();
+        } else {
+            putback_ok = true;
+        }
+        read_back.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        ifs.close();
+    }
+
+    // verify error path on non-existent file records errno and leaves buffer closed
+    std::string missing = std::string(path->c_str()) + ".nonexistent.8639";
+    QoreFdIStream missing_ifs(missing.c_str());
+    bool missing_open = missing_ifs.is_open();
+    int missing_errno = missing_ifs.getErrno();
+
+    rv->setKeyValue("write_fd", static_cast<int64>(write_fd), xsink);
+    rv->setKeyValue("read_fd", static_cast<int64>(read_fd), xsink);
+    rv->setKeyValue("write_ok", write_ok, xsink);
+    rv->setKeyValue("putback_ok", putback_ok, xsink);
+    rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
+    rv->setKeyValue("missing_open", missing_open, xsink);
+    rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
+    return rv.release();
 }
 
 ///@}
