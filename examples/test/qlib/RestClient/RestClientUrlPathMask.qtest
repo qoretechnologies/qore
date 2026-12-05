@@ -48,6 +48,14 @@ class CapturePathHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             push paths, hdr.path;
         }
+        if (hdr.path =~ /\/redir-ok(\?|$)/) {
+            string target = replace(hdr.path, "/redir-ok", "/ok");
+            return makeResponse(302, "", {"Location": target});
+        }
+        if (hdr.path =~ /\/redir-fail(\?|$)/) {
+            string target = replace(hdr.path, "/redir-fail", "/fail");
+            return makeResponse(302, "", {"Location": target});
+        }
         if (hdr.path =~ /\/fail(\?|$)/) {
             return makeResponse(404, '{"error": "not found"}', {"Content-Type": "application/json"});
         }
@@ -68,9 +76,9 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
     }
 
     constructor() : Test("RestClientUrlPathMaskTest", "1.0") {
-        addTestCase("RestClient::setUrlPathMask masks 404 error URL while sending real path",
+        addTestCase("RestClient::setUrlPathMask masks logs, errors, and request-uri while sending real path",
             \restClientMaskTest());
-        addTestCase("RestClientIo::setUrlPathMask masks DEBUG logs and 404 request_path while sending real path",
+        addTestCase("RestClientIo::setUrlPathMask masks logs, errors, redirects, SSE errors, and copyWithUrl",
             \restClientIoMaskTest());
         addTestCase("Throwing mask callback fails closed to /<masked>",
             \failClosedCallbackTest());
@@ -95,10 +103,22 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
     restClientMaskTest() {
         string sec = "rc-secret-seg-" + get_random_string(10);
         string base_path = sprintf("/links/%s/api/v1", sec);
-        RestClient rc({"url": sprintf("http://127.0.0.1:%d%s", port, base_path)});
+        CaptureLogAppender appender();
+        appender.open();
+        Logger logger("rc-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+
+        RestClient rc({
+            "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+            "logger": logger,
+        });
         rc.setUrlPathMask(string sub (string p) {
             return replace(p, sec, "<masked>");
         });
+
+        # Direct maskDiagnosticRequestUri checks
+        assertEq("GET /links/<masked>/api/v1/ok HTTP/1.1",
+            rc.maskDiagnosticRequestUri(sprintf("GET /links/%s/api/v1/ok HTTP/1.1", sec)));
 
         # Successful request sends real secret path on the wire
         hash<auto> resp = rc.get("ok");
@@ -106,7 +126,7 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         list<string> seen = handler.getPaths();
         assertTrue(seen[seen.size() - 1].find(sec) >= 0, "RestClient sent real secret path on the wire");
 
-        # Failed request (404) masks secret path in (REST URL ...) rethrow
+        # Failed request (404) masks secret path in (REST URL ...) rethrow and ERROR/DEBUG logs
         string err_text = "";
         try {
             rc.get("fail");
@@ -116,6 +136,15 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         }
         assertEq(-1, err_text.find(sec), "RestClient 404 exception must not contain secret path");
         assertTrue(err_text.find("<masked>") >= 0, "RestClient 404 exception contains masked path");
+
+        # Verify ALL RestClient logs (DEBUG + ERROR) contain <masked> and never the secret
+        list<string> logs = appender.getMessages();
+        assertGt(0, logs.size(), "premise: RestClient logger captured DEBUG/ERROR messages");
+        string all_logs = logs.join("\n");
+        assertTrue(all_logs.find("RestClient sent:") >= 0, "premise: RestClient sent log captured");
+        assertTrue(all_logs.find("sending \"GET\": path:") >= 0, "premise: RestClient sending DEBUG log captured");
+        assertEq(-1, all_logs.find(sec), "RestClient DEBUG/ERROR logs must not contain secret path");
+        assertTrue(all_logs.find("<masked>") >= 0, "RestClient DEBUG/ERROR logs contain <masked>");
     }
 
     restClientIoMaskTest() {
@@ -140,6 +169,26 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         list<string> seen = handler.getPaths();
         assertTrue(seen[seen.size() - 1].find(sec) >= 0, "RestClientIo sent real secret path on the wire");
 
+        # Redirect (success): redirects list and effective_url must be masked
+        hash<RestClient::RestResponseInfo> redir_resp = rcio.restGet("redir-ok");
+        assertEq(200, redir_resp.status_code);
+        assertGt(0, redir_resp.redirects.size(), "premise: redirect was followed");
+        assertEq(-1, sprintf("%y", redir_resp).find(sec),
+            "RestClientIo redirect success response must not contain secret");
+        assertTrue(sprintf("%y", redir_resp.redirects).find("<masked>") >= 0,
+            "RestClientIo redirect list contains <masked>");
+
+        # Redirect (failure 404): ex.arg.redirects must be masked
+        string redir_err = "";
+        try {
+            rcio.restGet("redir-fail");
+            assertTrue(False, "redirect to 404 must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            redir_err = sprintf("%y", ex);
+            assertGt(0, ex.arg.redirects.size(), "premise: error response includes redirects");
+        }
+        assertEq(-1, redir_err.find(sec), "RestClientIo redirect 404 exception must not contain secret");
+
         # Failed request (404) masks ex.arg.request_path and DEBUG logs
         string err_text = "";
         try {
@@ -154,12 +203,40 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         }
         assertEq(-1, err_text.find(sec), "RestClientIo 404 exception must not contain secret");
 
+        # Non-SSE response via restSseReader() (throwNotEventStream) masks request_path, effective_url, redirects
+        string sse_err = "";
+        try {
+            rcio.restSseReader("GET", "redir-ok");
+            assertTrue(False, "non-SSE response must throw REST-RESPONSE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            sse_err = sprintf("%y", ex);
+        }
+        assertEq(-1, sse_err.find(sec), "RestClientIo non-SSE REST-RESPONSE-ERROR must not contain secret");
+        assertTrue(sse_err.find("<masked>") >= 0, "RestClientIo non-SSE REST-RESPONSE-ERROR contains <masked>");
+
+        # copyWithUrl() propagates url_path_mask
+        RestClientIo::RestClientIo rcio_copy = cast<RestClientIo::RestClientIo>(
+            rcio.copyWithUrl(sprintf("http://127.0.0.1:%d%s", port, base_path)));
+        string copy_err = "";
+        try {
+            rcio_copy.restGet("fail");
+            assertTrue(False, "copyWithUrl 404 must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            copy_err = sprintf("%y", ex);
+        }
+        assertEq(-1, copy_err.find(sec), "copyWithUrl 404 exception must not contain secret");
+        assertTrue(copy_err.find("<masked>") >= 0, "copyWithUrl 404 exception contains <masked>");
+
         list<string> logs = appender.getMessages();
-        list<string> rcio_logs = (select logs, $1 =~ /^RestClientIo:/);
-        assertGt(0, rcio_logs.size(), "premise: RestClientIo DEBUG logger captured messages");
-        string all_rcio_logs = rcio_logs.join("\n");
-        assertEq(-1, all_rcio_logs.find(sec), "RestClientIo DEBUG logs must not contain secret path");
-        assertTrue(all_rcio_logs.find("<masked>") >= 0, "RestClientIo DEBUG logs contain <masked>");
+        assertGt(0, logs.size(), "premise: RestClientIo and HttpClientIo DEBUG logger captured messages");
+        string all_logs = logs.join("\n");
+        assertTrue(all_logs.find("RestClientIo:") >= 0, "premise: RestClientIo DEBUG logs captured");
+        assertTrue(all_logs.find("HttpClientConnectionManager:") >= 0,
+            "premise: HttpClientConnectionManager DEBUG logs captured");
+        assertEq(-1, all_logs.find(sec),
+            "ALL RestClientIo and HttpClientIo DEBUG logs must not contain secret path");
+        assertTrue(all_logs.find("<masked>") >= 0, "DEBUG logs contain <masked>");
     }
 
     failClosedCallbackTest() {

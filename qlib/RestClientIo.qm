@@ -226,6 +226,54 @@ resp = rc.restGet("/api/data");
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
+    #! Internal logger wrapper that masks secret URL path segments in formatted log messages
+    class RestClientUrlMaskingLogger inherits Logger::LoggerWrapper {
+        private {
+            code<string(string)> mask_fn;
+        }
+
+        constructor(Logger::LoggerInterface target, code<string(string)> mask_fn) : LoggerWrapper(target) {
+            self.mask_fn = mask_fn;
+        }
+
+        private string formatAndMask(string message, *softlist<auto> args) {
+            string formatted = args ? vsprintf(message, args) : message;
+            try {
+                return mask_fn(formatted);
+            } catch () {
+                return "<masked>";
+            }
+        }
+
+        log(Qore::Logger::LoggerLevel level, string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                target.log(level, "%s", formatAndMask(message, argv));
+            }
+        }
+
+        log(int level, string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                target.log(level, "%s", formatAndMask(message, argv));
+            }
+        }
+
+        logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                target.log(level, "%s", formatAndMask(message, args));
+            }
+        }
+
+        logArgs(int level, string message, *softlist<auto> args) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                target.log(level, "%s", formatAndMask(message, args));
+            }
+        }
+    }
+
     #! Shared lifetime owner for an internally created connection manager
     /** The manager can retain internal event resources that defer its own destructor, so a
         separate owner closes it deterministically when the last related
@@ -1823,6 +1871,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             # the options of the copy are the original's: it has the same owner, whoever made the copy (qore#7861)
             copy.setOwnerProgramId(owner_pgm_id);
+            # propagate any configured URL path mask to the copy (qore#8630)
+            *code<string(string)> mask;
+            {
+                AutoReadLock al(config_lock);
+                mask = url_path_mask;
+            }
+            if (mask) {
+                copy.setUrlPathMask(mask);
+            }
             return copy;
         }
 
@@ -4267,8 +4324,13 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         setUrlPathMask(*code<string(string)> mask) {
-            AutoWriteLock al(config_lock);
-            url_path_mask = mask;
+            {
+                AutoWriteLock al(config_lock);
+                url_path_mask = mask;
+            }
+            if (mgr_owner && logger) {
+                mgr.setLogger(mask ? new RestClientUrlMaskingLogger(logger, \maskDiagnosticPath()) : logger);
+            }
         }
 
         #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
@@ -4450,7 +4512,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                         "protocol": raw.protocol,
                         "status_message": raw.status_message,
                         "effective_url": raw.effective_url.val() ? maskDiagnosticUrl(raw.effective_url) : raw.effective_url,
-                        "redirects": raw.redirects,
+                        "redirects": maskDiagnosticRedirects(raw.redirects),
                     };
             }
 
@@ -4467,7 +4529,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 "protocol": raw.protocol,
                 "status_message": raw.status_message,
                 "effective_url": raw.effective_url.val() ? maskDiagnosticUrl(raw.effective_url) : raw.effective_url,
-                "redirects": raw.redirects,
+                "redirects": maskDiagnosticRedirects(raw.redirects),
             };
         }
 
@@ -4587,7 +4649,50 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @throw REST-RESPONSE-ERROR always
         */
-        private static throwNotEventStream(hash<auto> raw_response, string content_type, *data body, string method,
+        #! Masks sensitive URL path segments in a list of redirect hops
+        private *list<hash<HttpRedirectInfo>> maskDiagnosticRedirects(*list<hash<HttpRedirectInfo>> redirects) {
+            if (!redirects) {
+                return redirects;
+            }
+            *code<string(string)> mask;
+            {
+                AutoReadLock al(config_lock);
+                mask = url_path_mask;
+            }
+            if (!mask) {
+                return redirects;
+            }
+            list<hash<HttpRedirectInfo>> rv = ();
+            foreach hash<HttpRedirectInfo> rd in (redirects) {
+                hash<HttpRedirectInfo> mrd = rd;
+                if (mrd.request_url.val()) {
+                    mrd.request_url = maskDiagnosticUrl(mrd.request_url);
+                }
+                if (mrd.target_url.val()) {
+                    mrd.target_url = maskDiagnosticUrl(mrd.target_url);
+                }
+                if (mrd.location.val()) {
+                    mrd.location = mrd.location =~ /:\/\//
+                        ? maskDiagnosticUrl(mrd.location) : maskDiagnosticPath(mrd.location);
+                }
+                if (mrd.headers) {
+                    hash<auto> mhdr = {};
+                    foreach hash<auto> hi in (mrd.headers.pairIterator()) {
+                        if (hi.key.lwr() == "location" && hi.value.typeCode() == NT_STRING && hi.value.val()) {
+                            mhdr{hi.key} = hi.value =~ /:\/\//
+                                ? maskDiagnosticUrl(hi.value) : maskDiagnosticPath(hi.value);
+                        } else {
+                            mhdr{hi.key} = hi.value;
+                        }
+                    }
+                    mrd.headers = mhdr;
+                }
+                push rv, mrd;
+            }
+            return rv;
+        }
+
+        private throwNotEventStream(hash<auto> raw_response, string content_type, *data body, string method,
                 string path, *hash<auto> request_headers, *data request_body, *hash<string, bool> extra) {
             throw "REST-RESPONSE-ERROR",
                 sprintf("HTTP %d response with Content-Type %y received; expected an event stream "
@@ -4599,13 +4704,14 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "content_type": content_type,
                     "response_body_raw": body,
                     "request_method": method,
-                    "request_path": path,
+                    "request_path": maskDiagnosticPath(path),
                     "request_headers": RestClientIo::redactHeaders(request_headers, extra),
                     "request_body": request_body,
                     "protocol": raw_response.protocol,
                     "status_message": raw_response.status_message,
-                    "effective_url": raw_response.effective_url,
-                    "redirects": raw_response.redirects,
+                    "effective_url": raw_response.effective_url.val()
+                        ? maskDiagnosticUrl(raw_response.effective_url) : raw_response.effective_url,
+                    "redirects": maskDiagnosticRedirects(raw_response.redirects),
                 };
         }
 

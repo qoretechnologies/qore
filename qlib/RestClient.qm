@@ -220,6 +220,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref restclient_service_tls)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
+    - added @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
+      @ref RestClient::RestClient::maskDiagnosticPath() "RestClient::maskDiagnosticPath()",
+      @ref RestClient::RestClient::maskDiagnosticUrl() "RestClient::maskDiagnosticUrl()", and
+      @ref RestClient::RestClient::maskDiagnosticRequestUri() "RestClient::maskDiagnosticRequestUri()" to allow
+      callers and subclasses to mask sensitive URL path segments in diagnostic logs, error messages, and response
+      metadata (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -2822,6 +2828,25 @@ rest.addSensitiveHeaders("Qorus-Token");
         return masked.substr(0, path_start) + maskDiagnosticPath(masked.substr(path_start));
     }
 
+    #! Masks sensitive URL path segments in an HTTP request-line string (such as \c "GET /path HTTP/1.1")
+    /** @param req_uri the HTTP request-line string from \c info."request-uri"
+
+        @return the request-line string with its request target masked if a URL path mask is configured
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticRequestUri(string req_uri) {
+        if (!url_path_mask || !req_uri.val()) {
+            return req_uri;
+        }
+        *list<string> m = (req_uri =~ x/^([A-Z]+ )(\S+)( .*)$/);
+        if (m) {
+            string target = m[1] =~ /:\/\// ? maskDiagnosticUrl(m[1]) : maskDiagnosticPath(m[1]);
+            return m[0] + target + m[2];
+        }
+        return maskDiagnosticPath(req_uri);
+    }
+
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
     /** @param hdr the headers
 
@@ -4831,7 +4856,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
             maskDiagnosticUrl(real_url ?? url), $1.err, $1.desc,
-            info."request-uri".val() ? maskDiagnosticPath(info."request-uri") : info."request-uri",
+            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw", sensitive_headers), info."response-body");
 
@@ -5126,14 +5151,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         "hdr": hdr - shdr,
                     });
                     if (isDebugEnabled()) {
-                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
-                            RestDiagnostics::headers(hdr, sensitive_headers));
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
+                            body.size(), RestDiagnostics::headers(hdr, sensitive_headers));
                     }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
                 signRequest(m, path, body, \hdr);
                 if (isDebugEnabled()) {
-                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
                         RestDiagnostics::headers(hdr, sensitive_headers));
                 }
                 h = max_response_bytes
@@ -5142,7 +5167,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding
-                debug("RestClient sent: %y received: %y (%y: %s bytes%s)", info."request-uri", info."response-uri",
+                debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
+                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                    info."response-uri",
                     (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
                     h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
                 if (!h.headers."content-type".val() && assume_content_type.val()) {
@@ -5160,7 +5187,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("RestClient sent: %y received: %y err: %s: %s", info."request-uri", info."response-uri", ex.err,
+                error("RestClient sent: %y received: %y err: %s: %s",
+                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                    info."response-uri", ex.err,
                     RestDiagnostics::redact(ex.desc, hdr, sensitive_headers));
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
@@ -7911,7 +7940,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             if (state == SPS_OAUTH2_GET_TOKEN || state == SPS_OAUTH2_REFRESH_TOKEN) {
@@ -7939,7 +7970,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             if (state == SPS_REST_PING) {
@@ -7960,8 +7993,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 if ((resp."code" / 100) == 2) {
                     AbstractRestSchemaValidator validator = rc.getValidator();
-                    on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, resp.info{"request-uri",
-                        "response-uri"});
+                    on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, {
+                        "request-uri": resp.info."request-uri".val()
+                            ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                        "response-uri": resp.info."response-uri",
+                    });
                     # remove any excess info from the body content type
                     resp.info."body-content-type" =~ s/;.*//;
                     #hash<RestResponseClientInfo> info =
@@ -7994,7 +8030,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             checkOtherStates();
@@ -8051,8 +8089,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         path = rc.prepareToSendTarget(method, ping_target, \request_body, \headers);
 
         string http_version = real_opts.http_version ?? "auto";
-        rc.debug("RestConnecton ping: start ping: %s %y path: %y http_version: %y hdr: %y", method, rc.getSafeURL(),
-            path, http_version, rc.getSafeHeaders(headers));
+        rc.debug("RestConnecton ping: start ping: %s %y path: %y http_version: %y hdr: %y", method,
+            rc.maskDiagnosticUrl(rc.getSafeURL()), rc.maskDiagnosticPath(path), http_version,
+            rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
         poller = rc.startPollSendRecv(method, path, request_body, headers);
     }
@@ -8346,7 +8385,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     private doStartSendRequest() {
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
-        rc.debug("RestRequestPollOperation: sending %s %s", method, path);
+        rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
         poller = rc.startPollSendRecv(method, path, body, hdr);
     }
 
