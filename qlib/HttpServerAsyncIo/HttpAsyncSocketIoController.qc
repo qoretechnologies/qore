@@ -11455,14 +11455,17 @@ class HttpTaskHandoff {
     #! was deleted, before or during the call (qore#8600)
     /** The target belongs to the application, which can delete it at any time, also in another thread between the
         check that it is a value and the call, or during the call, whose access of the deleted object then raises
-        \c OBJECT-ALREADY-DELETED.  A deleted target has no dispatch context to restore and no preparation to cancel:
-        the caller goes on without it.  Any other exception, and \c OBJECT-ALREADY-DELETED while the target is still a
-        value (raised for another object), is raised.
+        \c OBJECT-ALREADY-DELETED.  A deleted target has no dispatch context to save or restore and no preparation to
+        cancel: the caller goes on without it.  Any other exception, and \c OBJECT-ALREADY-DELETED while the target is
+        still a value (raised for another object), is raised.
 
         Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target whose task or request
         can outlive it is made with it: HttpAsyncSocketIoController::abortMultiplexedRequest(),
         HttpAsyncSocketIoController::runDispatchBody(), HttpAsyncSocketIoController::runHandlerBody() and
-        runAbortedItem().
+        runAbortedItem(); so is the saveDispatchContext() call of runAbortedItem().  The saves of a task's run are not:
+        a target deleted in the save of HttpAsyncSocketIoController::runDispatchBody() is handled there, as a refused
+        request (qore#8091), and the exception of the save of HttpAsyncSocketIoController::runHandlerBody() is handled
+        by the pool's task error callback, which runs the body of a deleted target (runForTaskError(), qore#8116).
 
         @param target the target; a deleted one is no value (qore#7760)
         @param call the call of the target's method
@@ -11559,8 +11562,9 @@ class HttpTaskHandoff {
         "HttpAsyncTarget::cancelPreparedHttpRequest()"), and the drainer of a WebSocket connection processes no
         frame.  A body that is called runs as the runner would run it, with the pool's active count and the target's
         dispatch context, but without the controller; if the target's saveDispatchContext() raises an exception, it
-        runs without the context (runWithoutContext()), and the exception is raised when it has run.  An exception
-        of the body is raised.  As in the runner, the work item (the target, the body and what they hold) is released
+        runs without the context (runWithoutContext()), and the exception is raised when it has run (a target that
+        was deleted has no context, and raises none: see callTarget()).  An exception of the body is raised.  As in
+        the runner, the work item (the target, the body and what they hold) is released
         before the pool's active count drops (runAbortedItem()).
 
         Also called by the pool's task cancel callback (HttpHandlerPool::cancelTask()) for a task that the pool
@@ -11626,17 +11630,19 @@ class HttpTaskHandoff {
             # dropped (qore#8088): released here, inside the pool's active count, without being called
             return;
         }
-        # a target that was deleted meanwhile is no value: it has no dispatch context to save
-        if (!target) {
-            runWithoutContext(remove body, kind);
-            return;
-        }
         auto save;
+        bool saved;
         try {
-            save = target.saveDispatchContext();
+            saved = callTarget(target, sub () { save = target.saveDispatchContext(); });
         } catch (hash<ExceptionInfo> ex) {
             runWithoutContext(remove body, kind);
             rethrow;
+        }
+        if (!saved) {
+            # a target that was deleted, before the item ran or during the save, has no dispatch context to save (see
+            # callTarget()), and is no error, as for the save of a task's run (qore#8116)
+            runWithoutContext(remove body, kind);
+            return;
         }
         on_exit {
             running_dispatch = NOTHING;
