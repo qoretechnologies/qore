@@ -1680,6 +1680,30 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 #endif
 }
 
+#ifndef _Q_WINDOWS
+int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
+#ifdef HAVE_PIPE2
+    return pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0));
+#else
+    if (pipe(fds)) {
+        return -1;
+    }
+    for (int fd : fds) {
+        int fl;
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0
+            || (nonblock && ((fl = fcntl(fd, F_GETFL)) < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0))) {
+            int err = errno;
+            ::close(fds[0]);
+            ::close(fds[1]);
+            errno = err;
+            return -1;
+        }
+    }
+    return 0;
+#endif
+}
+#endif
+
 std::atomic<bool> qore_standard_descriptors_reserved{false};
 
 int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {

@@ -417,7 +417,9 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #ifdef QORE_BACKQUOTE_POSIX_SPAWN
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
+        // hold the read below until it ends (qore#8567)
+        if (qore_pipe_cloexec(pipefd, false)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
@@ -556,7 +558,9 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #if !defined(QORE_BACKQUOTE_POSIX_SPAWN) && defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL)
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
+        // hold the read below until it ends (qore#8567)
+        if (qore_pipe_cloexec(pipefd, false)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }

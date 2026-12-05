@@ -1988,6 +1988,20 @@ DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
 #endif
 }
 
+#ifndef _Q_WINDOWS
+//! Creates a pipe whose ends are close-on-exec, so that the programs that the process starts do not inherit them
+//! (qore#8567)
+/** With \c pipe2() the flags are set when the pipe is created.  Where the system has no \c pipe2() (macOS), they are
+    set right after \c pipe(), and a program that another thread starts in between can still inherit the ends.
+
+    @param fds the read end and the write end
+    @param nonblock true if both ends are made non-blocking as well
+
+    @return 0 on success; -1 with errno set and no descriptor open on failure
+*/
+DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
+#endif
+
 #ifdef DEBUG
 //! The faults and the concurrent changes of the descriptor table that qore_refill_standard_descriptors() meets in
 //! the thread that sets them (debug builds, tests; qore#8347)
