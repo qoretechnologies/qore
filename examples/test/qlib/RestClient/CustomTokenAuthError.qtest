@@ -1,5 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -20,20 +22,36 @@ class MockTokenAuthHandler inherits AbstractHttpRequestHandler {
         int status_code = 401;
         string content_type = MimeTypeJson;
         string response_body = make_json({"message": "Invalid credentials from server"});
+        hash<auto> extra_headers = {};
+        #! When > 0, token hits strictly after this count return 200 with a valid token so a recursion regression
+        #! fails fast instead of hanging or exhausting the stack
+        int succeed_after_hits = 0;
+        string succeed_location = "body-direct";
         int token_hits = 0;
+        int api_hits = 0;
     }
 
-    configure(int code, string ct, string body) {
+    configure(int code, string ct, string body, *hash<auto> hdrs, int fail_fast_after = 0,
+            string loc = "body-direct") {
         AutoLock al(m);
         status_code = code;
         content_type = ct;
         response_body = body;
+        extra_headers = hdrs ?? {};
+        succeed_after_hits = fail_fast_after;
+        succeed_location = loc;
         token_hits = 0;
+        api_hits = 0;
     }
 
     int getTokenHits() {
         AutoLock al(m);
         return token_hits;
+    }
+
+    int getApiHits() {
+        AutoLock al(m);
+        return api_hits;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -45,16 +63,35 @@ class MockTokenAuthHandler inherits AbstractHttpRequestHandler {
             int code;
             string ct;
             string rbody;
+            hash<auto> rhdr;
+            bool fast_ok = False;
+            string loc;
             {
                 AutoLock al(m);
                 ++token_hits;
-                code = status_code;
-                ct = content_type;
-                rbody = response_body;
+                if (succeed_after_hits > 0 && token_hits > succeed_after_hits) {
+                    fast_ok = True;
+                    loc = succeed_location;
+                } else {
+                    code = status_code;
+                    ct = content_type;
+                    rbody = response_body;
+                    rhdr = extra_headers;
+                }
             }
-            return makeResponse(code, rbody, {"Content-Type": ct});
+            if (fast_ok) {
+                if (loc == "body-plain") {
+                    return makeResponse(200, "valid-token-42", {"Content-Type": MimeTypeText});
+                }
+                return makeResponse(200, make_json("valid-token-42"), {"Content-Type": MimeTypeJson});
+            }
+            return makeResponse(code, rbody, {"Content-Type": ct} + rhdr);
         }
         if (path == "/api/ping") {
+            {
+                AutoLock al(m);
+                ++api_hits;
+            }
             if (hdr.authorization == "Bearer valid-token-42") {
                 return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
             }
@@ -64,7 +101,7 @@ class MockTokenAuthHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Verifies that failed custom token requests do not recurse and preserve server status/message (qore#8637)
+#! Verifies that failed custom token requests do not recurse, redact sensitive headers, and preserve server error shape (qore#8637)
 public class CustomTokenAuthErrorTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -75,8 +112,12 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
     constructor() : Test("CustomTokenAuthError", "1.0") {
         addTestCase("sync and async body-direct 401 do not recurse and preserve JSON message", \bodyDirect401Test());
         addTestCase("sync and async body-plain 401 do not recurse and preserve text body", \bodyPlain401Test());
+        addTestCase("async decodes JSON only for JSON Content-Type and matches sync arg shape", \contentTypeDecodingTest());
+        addTestCase("sync and async 401 token errors redact Set-Cookie and X-Auth-Token everywhere", \headerRedactionTest());
         addTestCase("sync and async 403 preserve status code and JSON message", \status403Test());
-        addTestCase("recovery after 401 and concurrent 401 requests stay clean", \recoveryAndConcurrencyTest());
+        addTestCase("401 refresh and pre-expiry refresh paths do not recurse on token 401", \refreshPaths401Test());
+        addTestCase("shared-client concurrency, per-thread concurrency, and recovery after 401",
+            \recoveryAndConcurrencyTest());
         set_return_value(main());
     }
 
@@ -109,10 +150,36 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         };
     }
 
-    bodyDirect401Test() {
-        handler.configure(401, MimeTypeJson, make_json({"message": "Invalid credentials from server"}));
+    #! Recursively checks that @p secret does not appear in any string key or value of @p val
+    private assertNotInValue(string secret, auto val, string label) {
+        switch (val.typeCode()) {
+            case NT_STRING:
+                assertEq(-1, val.find(secret), sprintf("%s must not leak %y (got: %y)", label, secret, val));
+                break;
+            case NT_BINARY:
+                assertEq(-1, val.toString("UTF-8").find(secret),
+                    sprintf("%s (binary) must not leak %y", label, secret));
+                break;
+            case NT_HASH:
+                foreach hash<auto> pair in (val.pairIterator()) {
+                    assertNotInValue(secret, pair.key, label + ".key");
+                    assertNotInValue(secret, pair.value, label + "." + pair.key);
+                }
+                break;
+            case NT_LIST:
+                for (int i = 0; i < val.size(); ++i) {
+                    assertNotInValue(secret, val[i], sprintf("%s[%d]", label, i));
+                }
+                break;
+        }
+    }
 
-        # Sync RestClient: must fail once without STACK-LIMIT-EXCEEDED and preserve status + body.message
+    bodyDirect401Test() {
+        string raw_json = make_json({"message": "Invalid credentials from server"});
+        # Return 200 on hit #2 so a recursion regression fails fast instead of hanging/exhausting the stack
+        handler.configure(401, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
+
+        # Sync RestClient: must fail once without recursing and preserve status + decoded JSON message
         bool sync_threw = False;
         try {
             RestClient rc(makeOpts("body-direct"));
@@ -127,8 +194,8 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         assertTrue(sync_threw, "sync client must throw on 401 token response");
         assertEq(1, handler.getTokenHits(), "sync client must hit token endpoint exactly once (no auth retry)");
 
-        # Async RestClientIo: must fail once and preserve status_code + decoded body + message in desc
-        handler.configure(401, MimeTypeJson, make_json({"message": "Invalid credentials from server"}));
+        # Async RestClientIo: must fail once and match sync/RestResponseInfo arg shape
+        handler.configure(401, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
         bool async_threw = False;
         try {
             RestClientIo rcio(makeOpts("body-direct"));
@@ -137,9 +204,10 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
             async_threw = True;
             assertEq("REST-TOKEN-ERROR", ex.err);
             assertEq(401, ex.arg.status_code, "async preserves HTTP 401 status_code");
-            assertEq("Invalid credentials from server", ex.arg.body.message, "async preserves server JSON message");
+            assertRegex("^application/json", ex.arg.content_type, "async preserves content_type");
+            assertEq(raw_json, ex.arg.body, "async ex.arg.body holds raw body string");
             assertEq("Invalid credentials from server", ex.arg.deserialized_body.message,
-                "async sets deserialized_body");
+                "async sets deserialized_body for JSON Content-Type");
             assertRegex("Invalid credentials from server", ex.desc, "async desc includes server message");
         }
         assertTrue(async_threw, "async client must throw on 401 token response");
@@ -147,7 +215,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
     }
 
     bodyPlain401Test() {
-        handler.configure(401, MimeTypeText, "Token endpoint refused login");
+        handler.configure(401, MimeTypeText, "Token endpoint refused login", NOTHING, 1, "body-plain");
 
         bool sync_threw = False;
         try {
@@ -162,7 +230,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         assertTrue(sync_threw);
         assertEq(1, handler.getTokenHits());
 
-        handler.configure(401, MimeTypeText, "Token endpoint refused login");
+        handler.configure(401, MimeTypeText, "Token endpoint refused login", NOTHING, 1, "body-plain");
         bool async_threw = False;
         try {
             RestClientIo rcio(makeOpts("body-plain"));
@@ -171,15 +239,100 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
             async_threw = True;
             assertEq("REST-TOKEN-ERROR", ex.err);
             assertEq(401, ex.arg.status_code);
-            assertRegex("Token endpoint refused login", string(ex.arg.deserialized_body ?? ex.arg.body));
+            assertRegex("^text/plain", ex.arg.content_type);
+            assertEq("Token endpoint refused login", ex.arg.body);
+            assertFalse(ex.arg.hasKey("deserialized_body"),
+                "async omits deserialized_body for non-JSON Content-Type");
             assertRegex("Token endpoint refused login", ex.desc);
         }
         assertTrue(async_threw);
         assertEq(1, handler.getTokenHits());
     }
 
+    contentTypeDecodingTest() {
+        # JSON-looking body with text/plain Content-Type must NOT be JSON-decoded on async path
+        string json_looking = make_json({"message": "Looks like JSON but is text/plain"});
+        handler.configure(401, MimeTypeText, json_looking, NOTHING, 1, "body-direct");
+        bool threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+            assertRegex("^text/plain", ex.arg.content_type);
+            assertEq(json_looking, ex.arg.body, "raw body is preserved as string");
+            assertFalse(ex.arg.hasKey("deserialized_body"),
+                "text/plain body must not be JSON-decoded into deserialized_body");
+        }
+        assertTrue(threw);
+
+        # application/problem+json; charset=utf-8 IS JSON and must be decoded
+        string problem_json = make_json({"message": "Problem JSON auth error"});
+        handler.configure(401, "application/problem+json; charset=utf-8", problem_json, NOTHING, 1, "body-direct");
+        threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
+            assertEq("application/problem+json; charset=utf-8", ex.arg.content_type);
+            assertEq(problem_json, ex.arg.body);
+            assertEq("Problem JSON auth error", ex.arg.deserialized_body.message);
+        }
+        assertTrue(threw);
+    }
+
+    headerRedactionTest() {
+        string cookie_secret = "session=super-secret-cookie-98765; HttpOnly";
+        string auth_secret = "x-auth-secret-token-54321";
+        hash<auto> secret_hdrs = {
+            "Set-Cookie": cookie_secret,
+            "X-Auth-Token": auth_secret,
+        };
+        string raw_json = make_json({"message": "Bad credentials"});
+
+        # Sync path: neither Set-Cookie nor X-Auth-Token may appear anywhere in the exception
+        handler.configure(401, MimeTypeJson, raw_json, secret_hdrs, 1, "body-direct");
+        bool sync_threw = False;
+        try {
+            RestClient rc(makeOpts("body-direct"));
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            sync_threw = True;
+            assertEq(401, ex.arg.status_code);
+            assertNotInValue(cookie_secret, ex.desc, "sync ex.desc");
+            assertNotInValue(auth_secret, ex.desc, "sync ex.desc");
+            assertNotInValue(cookie_secret, ex.arg, "sync ex.arg");
+            assertNotInValue(auth_secret, ex.arg, "sync ex.arg");
+        }
+        assertTrue(sync_threw, "sync client must throw on 401 with sensitive headers");
+
+        # Async path: neither Set-Cookie nor X-Auth-Token may appear anywhere in the exception
+        handler.configure(401, MimeTypeJson, raw_json, secret_hdrs, 1, "body-direct");
+        bool async_threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            async_threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+            assertNotInValue(cookie_secret, ex.desc, "async ex.desc");
+            assertNotInValue(auth_secret, ex.desc, "async ex.desc");
+            assertNotInValue(cookie_secret, ex.arg, "async ex.arg");
+            assertNotInValue(auth_secret, ex.arg, "async ex.arg");
+            assertEq("<redacted>", ex.arg.headers."set-cookie", "async Set-Cookie header is redacted");
+            assertEq("<redacted>", ex.arg.headers."x-auth-token", "async X-Auth-Token header is redacted");
+        }
+        assertTrue(async_threw, "async client must throw on 401 with sensitive headers");
+    }
+
     status403Test() {
-        handler.configure(403, MimeTypeJson, make_json({"message": "Two-Factor Authentication required"}));
+        string raw_json = make_json({"message": "Two-Factor Authentication required"});
+        handler.configure(403, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
 
         bool sync_threw = False;
         try {
@@ -193,14 +346,16 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         assertTrue(sync_threw);
         assertEq(1, handler.getTokenHits());
 
-        handler.configure(403, MimeTypeJson, make_json({"message": "Two-Factor Authentication required"}));
+        handler.configure(403, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
         bool async_threw = False;
         try {
             RestClientIo rcio(makeOpts("body-direct"));
             rcio.restGet("/api/ping");
         } catch (hash<ExceptionInfo> ex) {
             async_threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
             assertEq(403, ex.arg.status_code);
+            assertEq(raw_json, ex.arg.body);
             assertEq("Two-Factor Authentication required", ex.arg.deserialized_body.message);
             assertRegex("Two-Factor Authentication required", ex.desc);
         }
@@ -208,39 +363,129 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         assertEq(1, handler.getTokenHits());
     }
 
+    refreshPaths401Test() {
+        string raw_json = make_json({"message": "Refresh token endpoint returned 401"});
+
+        # 1. Normal request gets 401 -> client refreshes -> token endpoint returns 401 (sync)
+        handler.configure(401, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
+        bool sync_threw = False;
+        try {
+            RestClient rc(makeOpts("body-direct") + {"token": "revoked-token"});
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            sync_threw = True;
+            assertNeq("STACK-LIMIT-EXCEEDED", ex.err, "sync 401-triggered refresh must not recurse");
+            assertEq(401, ex.arg.status_code);
+            assertEq("Refresh token endpoint returned 401", ex.arg.deserialized_body.message);
+        }
+        assertTrue(sync_threw);
+        assertEq(1, handler.getApiHits(), "premise: sync /api/ping returned 401 before refresh");
+        assertEq(1, handler.getTokenHits(), "sync 401-triggered refresh hits token endpoint once");
+
+        # 2. Normal request gets 401 -> client refreshes -> token endpoint returns 401 (async)
+        # RestClientIo catches refresh failure and raises the original 401 REST-RESPONSE-ERROR without recursing
+        handler.configure(401, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
+        bool async_threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct") + {"token": "revoked-token"});
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            async_threw = True;
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+        }
+        assertTrue(async_threw);
+        assertEq(1, handler.getApiHits(), "premise: async /api/ping returned 401 before refresh");
+        assertEq(1, handler.getTokenHits(), "async 401-triggered refresh hits token endpoint once");
+
+        # 3. Pre-expiry refresh path whose token request gets a 401 (sync)
+        handler.configure(401, MimeTypeJson, raw_json, NOTHING, 1, "body-direct");
+        bool pre_exp_threw = False;
+        try {
+            RestClient rc(makeOpts("body-direct"));
+            rc.setToken("Bearer", "expiring-token", NOTHING, now_us() - 10s);
+            assertTrue(rc.requiresRefresh(), "premise: client is in pre-expiry refresh window");
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            pre_exp_threw = True;
+            assertNeq("STACK-LIMIT-EXCEEDED", ex.err, "sync pre-expiry refresh must not recurse");
+            assertEq(401, ex.arg.status_code);
+            assertEq("Refresh token endpoint returned 401", ex.arg.deserialized_body.message);
+        }
+        assertTrue(pre_exp_threw);
+        assertEq(0, handler.getApiHits(), "premise: pre-expiry refresh ran before /api/ping");
+        assertEq(1, handler.getTokenHits(), "sync pre-expiry refresh hits token endpoint once");
+    }
+
     recoveryAndConcurrencyTest() {
-        # Concurrent 401s on separate threads must each get the real server message with no spurious guard error
-        handler.configure(401, MimeTypeJson, make_json({"message": "Concurrent 401 message"}));
-        Queue q();
-        list<int> tids = ();
+        # 1. Shared single RestClient across 4 threads (catches a shared per-object guard flag)
+        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-client 401 message"}));
+        RestClient shared_rc(makeOpts("body-direct"), True);
+        Queue q_shared();
+        list<int> shared_tids = ();
         for (int i = 0; i < 4; ++i) {
-            tids += background sub () {
+            shared_tids += background sub () {
                 try {
-                    RestClient rc(makeOpts("body-direct"));
-                    rc.get("/api/ping");
-                    q.push({"ok": True});
+                    shared_rc.get("/api/ping");
+                    q_shared.push({"ok": True});
                 } catch (hash<ExceptionInfo> ex) {
-                    q.push({"err": ex.err, "status": ex.arg.status_code, "msg": ex.arg.deserialized_body.message});
+                    q_shared.push({
+                        "err": ex.err,
+                        "status": ex.arg.status_code,
+                        "msg": ex.arg.deserialized_body.message,
+                    });
                 }
             }();
         }
-        on_exit map thread_join($1), tids;
-        for (int i = 0; i < 4; ++i) {
-            hash<auto> r = q.get(30s);
-            assertNeq("STACK-LIMIT-EXCEEDED", r.err);
-            assertEq(401, r.status);
-            assertEq("Concurrent 401 message", r.msg);
+        {
+            on_exit map thread_join($1), shared_tids;
+            for (int i = 0; i < 4; ++i) {
+                hash<auto> r = q_shared.get(30s);
+                assertFalse(r.ok ?? False, "shared client thread must receive error");
+                assertNeq("STACK-LIMIT-EXCEEDED", r.err);
+                assertEq(401, r.status);
+                assertEq("Shared-client 401 message", r.msg);
+            }
         }
-        assertEq(4, handler.getTokenHits());
+        assertEq(4, handler.getTokenHits(), "each shared-client thread hit token endpoint once");
 
-        # Recovery: once server returns 200 with a valid token, both sync and async succeed
+        # 2. Shared single RestClientIo across 4 threads
+        handler.configure(401, MimeTypeJson, make_json({"message": "Shared-async 401 message"}));
+        RestClientIo shared_rcio(makeOpts("body-direct") + {"skip_login": True});
+        Queue q_async();
+        list<int> async_tids = ();
+        for (int i = 0; i < 4; ++i) {
+            async_tids += background sub () {
+                try {
+                    shared_rcio.restGet("/api/ping");
+                    q_async.push({"ok": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    q_async.push({
+                        "err": ex.err,
+                        "status": ex.arg.status_code,
+                        "msg": ex.arg.deserialized_body.message,
+                    });
+                }
+            }();
+        }
+        {
+            on_exit map thread_join($1), async_tids;
+            for (int i = 0; i < 4; ++i) {
+                hash<auto> r = q_async.get(30s);
+                assertFalse(r.ok ?? False, "shared async client thread must receive error");
+                assertEq("REST-TOKEN-ERROR", r.err);
+                assertEq(401, r.status);
+                assertEq("Shared-async 401 message", r.msg);
+            }
+        }
+        assertEq(4, handler.getTokenHits(), "each shared-async thread hit token endpoint once");
+
+        # 3. Recovery: once server returns 200 with a valid token, both shared clients succeed
         handler.configure(200, MimeTypeJson, make_json("valid-token-42"));
-        RestClient rc(makeOpts("body-direct"));
-        assertTrue(rc.get("/api/ping").body.ok);
+        assertTrue(shared_rc.get("/api/ping").body.ok, "shared sync client recovers after 401");
 
-        RestClientIo rcio(makeOpts("body-direct"));
-        hash<RestClient::RestResponseInfo> resp = rcio.restGet("/api/ping");
+        hash<RestClient::RestResponseInfo> resp = shared_rcio.restGet("/api/ping");
         assertEq(200, resp.status_code);
-        assertTrue(resp.body.ok);
+        assertTrue(resp.body.ok, "shared async client recovers after 401");
     }
 }

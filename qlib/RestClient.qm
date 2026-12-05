@@ -177,6 +177,8 @@ printf("%Y\n", ans.body);
 
 
     @section restclientv2_7 RestClient v2.7
+    - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
+      path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
