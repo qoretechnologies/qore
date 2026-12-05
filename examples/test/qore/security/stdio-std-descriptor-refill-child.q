@@ -72,7 +72,7 @@ Socket sub transient_listener() {
 
 #! creates a descriptor with the given API in the transient context and returns the object that holds it, or the
 #! error code
-auto sub transient_case(string api, *Socket listener, string dir) {
+auto sub transient_case(string api, *Socket listener, string dir, *code<nothing()> on_poll_wait) {
     try {
         switch (api) {
             case \"socket\": return open_case(api);
@@ -99,9 +99,19 @@ auto sub transient_case(string api, *Socket listener, string dir) {
                 Kept += s;
                 return s;
             }
-            case \"poll-accept\": {
+            case \"poll-accept\":
+            case \"poll-accept-late\": {
                 SocketPollOperation op = listener.startPollAccept();
-                op.continuePoll();
+                bool signaled = False;
+                while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+                    if (!signaled && on_poll_wait) {
+                        signaled = True;
+                        on_poll_wait();
+                    }
+                    if (!Socket::poll((pi,), 5s)) {
+                        throw \"POLL-ACCEPT-TIMEOUT\", \"timed out waiting for poll-accept\";
+                    }
+                }
                 Socket s = op.getOutput();
                 Kept += s;
                 return s;
@@ -398,11 +408,41 @@ try {
         # created by the case can take the number
         *Socket listener;
         *Socket client;
+        *Queue late_connect_go;
+        *Queue late_connect_done;
+        *code<nothing()> on_poll_wait;
         if (transient_api =~ /accept|connect/) {
             listener = p.callFunction("transient_listener");
-            if (transient_api =~ /accept/) {
+            if (transient_api == "poll-accept-late") {
+                # Connect only after the first continuePoll() returns a poll request, deterministically exercising
+                # multi-step poll-accept (qore#8655)
+                late_connect_go = new Queue();
+                late_connect_done = new Queue();
+                int lport = listener.getSocketInfo().port;
+                background sub () {
+                    try {
+                        late_connect_go.get();
+                        Socket c();
+                        c.connect(sprintf("127.0.0.1:%d", lport));
+                        late_connect_done.push("connected");
+                        # hold the client socket open until the case finishes
+                        late_connect_go.get();
+                    } catch (hash<ExceptionInfo> ex) {
+                        late_connect_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+                on_poll_wait = sub () {
+                    late_connect_go.push(True);
+                };
+            } else if (transient_api =~ /accept/) {
                 client = new Socket();
                 client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port));
+            }
+        }
+        on_exit {
+            if (late_connect_go) {
+                late_connect_go.push(True);
+                late_connect_go.push(True);
             }
         }
         # the thread closes its descriptor with the sandbox active
@@ -424,8 +464,11 @@ try {
                 break;
             }
             default:
-                v = p.callFunction("transient_case", transient_api, listener, dirname(out_path));
+                v = p.callFunction("transient_case", transient_api, listener, dirname(out_path), on_poll_wait);
                 break;
+        }
+        if (late_connect_done && v instanceof Socket) {
+            late_connect_done.get(5s);
         }
         held += v;
         lines += sprintf("pgm %s %s", transient_api, descriptors(v));

@@ -59,8 +59,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
         #! the APIs that the code of the Program (or the host: "host-socket") creates a descriptor with in the transient
         #! context
-        const TransientApis = ("socket", "udp-socket", "unix-socket", "connect", "accept", "poll-accept", "pipe",
-            "file", "host-socket");
+        const TransientApis = ("socket", "udp-socket", "unix-socket", "connect", "accept", "poll-accept",
+            "poll-accept-late", "pipe", "file", "host-socket");
     }
 
     constructor() : QUnit::Test("StdioStdDescriptorRefillTest", "1.0") {
