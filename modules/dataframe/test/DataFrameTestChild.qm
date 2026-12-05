@@ -70,9 +70,9 @@ public hashdecl ChildResult {
     The thread of backquote() returns when every process that holds the output pipe has ended, which the kill of the
     group ensures; it is joined with a time limit in every case before the function returns or throws an exception.
     A process that made a session of its own and holds the pipe is out of reach of the kill: if the thread does not
-    end within the limit, it is cancelled, which makes backquote() kill its child and return, so that the thread
-    ends and the calling process can exit (it waits for its threads).  The function writes no file, and does not
-    depend on a module (such as \c process) that a build may not have.
+    end within the limit, it is cancelled, which makes backquote() return, so that the thread ends and the calling
+    process can exit (it waits for its threads); that process itself is not ended.  The function writes no
+    file, and does not depend on a module (such as \c process) that a build may not have.
 
     @param setup shell commands to run before the command, joined with \c &&, ex: \c "ulimit -f 64 && trap '' XFSZ";
     may be empty
@@ -135,11 +135,15 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     # the launcher's connection, and its PID
     *Socket conn;
     *int pid;
+    # True if the wait for the PID ended at the time limit (the clock is not compared with the deadline: a wait with a
+    # limit in whole milliseconds can end just before it)
+    bool timed_out;
     try {
         # the PID, or the end of backquote() without a launcher
         while (!pid) {
             *Socket s = listener.accept(left_ms(deadline));
             if (!s) {
+                timed_out = True;
                 break;
             }
             *string line;
@@ -152,6 +156,7 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                 # the line did not arrive within the time limit: the PID is not known; the launcher, if this is its
                 # connection, kills its group when the connection is closed
                 s.close();
+                timed_out = True;
                 break;
             }
             if (*list<*string> m = (line =~ x/^(\S+) (pid=([0-9]+)|end)$/)) {
@@ -217,7 +222,7 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
                     rethrow;
                 }
             }
-            string desc = now_us() >= deadline
+            string desc = timed_out
                 ? sprintf("the launcher of the child process did not send its PID within %d ms", timeout_ms)
                 : "the child process ended before its launcher sent its PID";
             if (res.typeCode() == NT_STRING) {
@@ -241,7 +246,14 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     listener.close();
     if (running.waitForZero(CleanupTimeout)) {
         # a process out of reach holds the output: the cancellation makes backquote() kill its child and return
-        cancel_thread(tid);
+        # the thread may have ended just now; its ID is cancelled only while it has not, and an error of the
+        # cancellation does not replace the error of the call
+        if (running.getCount()) {
+            try {
+                cancel_thread(tid);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
         string desc = sprintf("the thread of the child process did not end within %y", milliseconds(CleanupTimeout));
         if (running.waitForZero(CleanupTimeout)) {
             desc += " and did not end after it was cancelled";

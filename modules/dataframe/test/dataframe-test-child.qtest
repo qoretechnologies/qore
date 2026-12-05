@@ -72,7 +72,7 @@ class DataFrameTestChildTest inherits QUnit::Test {
             assertEq(-1, res.rc, "no exit status");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATAFRAME-TEST-CHILD-ERROR", ex.err);
-            assertRegex("did not send its PID within 3000 ms", ex.desc);
+            assertRegex("^the launcher of the child process did not send its PID within 3000 ms", ex.desc);
         }
         assertTrue(writersEnded(rw, fifo), "every process of the command has ended");
     }
@@ -90,7 +90,7 @@ class DataFrameTestChildTest inherits QUnit::Test {
             assertFalse(res.done, "the command is killed");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATAFRAME-TEST-CHILD-ERROR", ex.err);
-            assertRegex("did not send its PID within 1 ms", ex.desc);
+            assertRegex("^the launcher of the child process did not send its PID within 1 ms", ex.desc);
         }
         assertTrue(writersEnded(rw, fifo), "every process of the command has ended");
     }
