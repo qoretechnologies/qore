@@ -88,8 +88,10 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     DFNS.addSystemClass(initGroupedDataFrameClass(DFNS));
 
 #ifdef DEBUG
+    // Debug-only test hook that mutates process-wide state; restricted to QDOM_PROCESS | QDOM_UNCONTROLLED_API
+    // (matching QDOM_DEBUG_HOOK in lib/ql_debug.cpp) so sandboxed / locked-down Programs cannot reach it (qore#8522)
     DFNS.addBuiltinVariant("dbg_csv_set_pass1_hook", QoreDataFrameNS::f_dbg_csv_set_pass1_hook, QCF_NO_FLAGS,
-        QDOM_DEFAULT, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cb");
+        QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cb");
 #endif
 
     registerDataFramePluginTypes(ctx, xsink);

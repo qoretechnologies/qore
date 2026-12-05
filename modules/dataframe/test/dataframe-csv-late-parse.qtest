@@ -74,24 +74,29 @@ class DataFrameCsvLateParseTest inherits QUnit::Test {
         assertEq((7, 9223372036854775807, -9223372036854775807 - 1, NOTHING, 0, -42),
             readLater(writeColumn("1", valid), "int64", valid.size()));
 
-        # float or int64-overflow after row 100 widens int64 -> float64
+        # float after row 100 widens int64 -> float64 when all ints are within +/-2^53
         list<string> floats = (
             "1.5",
             "1e3",
-            "9223372036854775808",
-            "-9223372036854775809",
-            "99999999999999999999999",
             "NA",
             "-42",
         );
         list<auto> fl = readLater(writeColumn("1", floats), "float64", floats.size());
         assertEq(1.5, fl[0]);
         assertEq(1000.0, fl[1]);
-        assertTrue(fl[2] > 9e18);
-        assertTrue(fl[3] < -9e18);
-        assertTrue(fl[4] > 9e22);
-        assertEq(NOTHING, fl[5]);
-        assertEq(-42.0, fl[6]);
+        assertEq(NOTHING, fl[2]);
+        assertEq(-42.0, fl[3]);
+
+        # int64-overflowing integers after row 100 widen int64 -> string instead of losing precision in float64
+        list<string> overflow_ints = (
+            "9223372036854775808",
+            "-9223372036854775809",
+            "99999999999999999999999",
+            "NA",
+            "-42",
+        );
+        assertEq(("9223372036854775808", "-9223372036854775809", "99999999999999999999999", NOTHING, "-42"),
+            readLater(writeColumn("1", overflow_ints), "string", overflow_ints.size()));
 
         # non-numeric text after row 100 widens int64 -> string preserving all values
         list<string> mixed = ("abc", "7", "9223372036854775808", "1.5", "2026-12-04T15:30:00Z", "NA", "0");

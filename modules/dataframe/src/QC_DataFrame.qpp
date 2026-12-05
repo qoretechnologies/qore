@@ -1371,9 +1371,9 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     A date without a time (\c 2026-12-04), a timestamp without a time zone (\c 2026-12-04T15:30:00) and any other
     form of a date or a duration is therefore a string, and a single non-null field anywhere in the column that does
     not match widens the column so that no data is silently dropped: an integer column widens to float64 when a
-    later field is a float or outside the range of an int64, provided every integer in the column is within
-    \c +/-2^53 (9007199254740992, the largest integer exactly representable in IEEE 754 binary64); if any integer in
-    the column exceeds \c +/-2^53, mixing with a float widens the column to string instead of losing precision.  Any
+    later field is a float, provided every integer in the column is within \c +/-2^53 (9007199254740992, the largest
+    integer exactly representable in IEEE 754 binary64); any integer outside the range of an int64, or any column
+    mixing a float with an integer exceeding \c +/-2^53, widens to string instead of losing precision.  Any
     other mismatch — including an out-of-range float (ex: \c 1e999), a malformed timestamp or duration, or a single
     stray non-null token (ex: \c "-", \c "?") in a numeric column — widens the column to string, preserving every
     field's original text; set the \c null_string option if a custom placeholder should be treated as null instead.
@@ -1393,8 +1393,8 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     \c separator / \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-IO-ERROR.
 
     @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
-    early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), raw data bytes
-    are buffered once in memory during inference and re-parsed in the second pass.
+    early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), the entire pipe
+    input (up to \c max_rows) is fully buffered in memory during inference and re-parsed in the second pass.
 
     @par Example:
     @code{.py}
