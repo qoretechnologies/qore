@@ -1,0 +1,450 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DpqlSandboxDenials.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires reflection
+
+%exec-class DpqlSandboxDenialsTest
+
+#! Tests that DpqlActionSession preserves typed sandbox/policy denials (qore#8594)
+public class DpqlSandboxDenialsTest inherits QUnit::Test {
+    public {
+        const FixtureModuleSource = "
+%modern
+%requires DataProvider
+
+module DpqlDenialFixture {
+    version = \"1.0\";
+    desc = \"Synthetic exception fixture for DpqlSandboxDenials.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace DpqlDenialFixture {
+    public class State {
+        public {
+            static auto ctor_err;
+            static string ctor_desc = \"synthetic callback detail\";
+            static auto child_err;
+            static string child_desc = \"synthetic child traversal detail\";
+        }
+
+        static reset() {
+            remove ctor_err;
+            ctor_desc = \"synthetic callback detail\";
+            remove child_err;
+            child_desc = \"synthetic child traversal detail\";
+        }
+
+        static set(auto ce, *string cd, auto che, *string chd) {
+            reset();
+            if (exists ce) {
+                ctor_err = ce;
+            }
+            if (exists cd) {
+                ctor_desc = cd;
+            }
+            if (exists che) {
+                child_err = che;
+            }
+            if (exists chd) {
+                child_desc = chd;
+            }
+        }
+    }
+
+    public class ChildProvider inherits DataProvider::AbstractDataProvider {
+        string getName() {
+            return \"child\";
+        }
+
+        private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+            return {
+                \"id\": new QoreDataField(\"id\", \"ID\", AbstractDataProviderType::get(IntType)),
+            };
+        }
+
+        private hash<DataProviderInfo> getStaticInfoImpl() {
+            return <DataProviderInfo>{
+                \"type\": \"DpqlDenialFixture::ChildProvider\",
+                \"has_record\": True,
+                \"supports_read\": True,
+            };
+        }
+    }
+
+    public class Provider inherits DataProvider::AbstractDataProvider {
+        constructor(*hash<auto> options) {
+            if (State::ctor_err) {
+                throw State::ctor_err, State::ctor_desc;
+            }
+        }
+
+        string getName() {
+            return \"dpql-denial-fixture\";
+        }
+
+        private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+            return {
+                \"id\": new QoreDataField(\"id\", \"ID\", AbstractDataProviderType::get(IntType)),
+            };
+        }
+
+        private *list<string> getChildProviderNamesImpl() {
+            return (\"child\",);
+        }
+
+        private *AbstractDataProvider getChildProviderImpl(string name) {
+            if (name == \"child\") {
+                if (State::child_err) {
+                    throw State::child_err, State::child_desc;
+                }
+                return new ChildProvider();
+            }
+        }
+
+        private hash<DataProviderInfo> getStaticInfoImpl() {
+            return <DataProviderInfo>{
+                \"type\": \"DpqlDenialFixture::Provider\",
+                \"has_record\": True,
+                \"supports_read\": True,
+                \"supports_children\": True,
+                \"children_can_support_records\": True,
+            };
+        }
+    }
+}
+";
+    }
+
+    private {
+        TmpDir tmp;
+        string fixture_mod_path;
+        string app_name;
+        *string prev_index_dir;
+    }
+
+    constructor() : Test("DpqlSandboxDenialsTest", "1.0") {
+        app_name = sprintf("dpql-sandbox-denials-%d", getpid());
+
+        addTestCase("feature constant and DataProvider version", \featureConstantTest());
+        addTestCase("healthy app action control succeeds", \healthyControlTest());
+        addTestCase("constructor FILESYSTEM-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("FILESYSTEM-ACCESS-DENIED",));
+        addTestCase("constructor NETWORK-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("NETWORK-ACCESS-DENIED",));
+        addTestCase("constructor APP-SANDBOX-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("APP-SANDBOX-ACCESS-DENIED",));
+        addTestCase("constructor DATASOURCE-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("DATASOURCE-ACCESS-DENIED",));
+        addTestCase("constructor PROCESS-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("PROCESS-ACCESS-DENIED",));
+        addTestCase("constructor ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("ACCESS-DENIED",));
+        addTestCase("constructor SANDBOX-OBJECT-ACCESS-ERROR preserved",
+            \ctorDenialTest(), ("SANDBOX-OBJECT-ACCESS-ERROR",));
+        addTestCase("constructor SANDBOX-ACCESS-ERROR preserved",
+            \ctorDenialTest(), ("SANDBOX-ACCESS-ERROR",));
+        addTestCase("constructor DB-SANDBOX-ERROR preserved",
+            \ctorDenialTest(), ("DB-SANDBOX-ERROR",));
+        addTestCase("constructor PERMISSION-DENIED preserved",
+            \ctorDenialTest(), ("PERMISSION-DENIED",));
+        addTestCase("constructor SANDBOX-REGISTRATION-ERROR preserved",
+            \ctorDenialTest(), ("SANDBOX-REGISTRATION-ERROR",));
+        addTestCase("constructor DATA-PROVIDER-REGISTRATION-DENIED preserved",
+            \ctorDenialTest(), ("DATA-PROVIDER-REGISTRATION-DENIED",));
+        addTestCase("constructor custom *-ACCESS-DENIED preserved",
+            \ctorDenialTest(), ("CUSTOM-POLICY-ACCESS-DENIED",));
+        addTestCase("constructor ordinary error wrapped in CONTEXT-ERROR", \ctorOrdinaryErrorTest());
+        addTestCase("constructor non-string error wrapped in CONTEXT-ERROR", \ctorNonStringErrorTest());
+        addTestCase("child traversal sandbox denials preserved", \childTraversalDenialsTest());
+        addTestCase("child traversal ordinary error wrapped in CONTEXT-ERROR", \childTraversalOrdinaryErrorTest());
+        addTestCase("sandboxed caller APP-SANDBOX-ACCESS-DENIED preserved end-to-end", \realSandboxDenialTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-dpql-sandbox-denials-");
+        string empty_index = tmp.path + "/empty-index";
+        mkdir(empty_index);
+        prev_index_dir = ENV.QORE_PROVIDER_INDEX_DIR;
+        setenv("QORE_PROVIDER_INDEX_DIR", empty_index);
+
+        fixture_mod_path = tmp.path + "/DpqlDenialFixture.qm";
+        File f();
+        f.open2(fixture_mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(FixtureModuleSource);
+        f.close();
+        load_module(fixture_mod_path);
+
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app_name,
+            "display_name": "DPQL Sandbox Denials Fixture",
+            "short_desc": "Fixture app for qore#8594",
+            "desc": "Fixture app for qore#8594",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app_name,
+            "action": "inspect",
+            "path": "/",
+            "display_name": "Inspect",
+            "short_desc": "Inspect root",
+            "desc": "Inspect root",
+            "action_code": DPAT_API,
+            "cls": "DpqlDenialFixture::Provider",
+            "cls_mod": fixture_mod_path,
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app_name,
+            "action": "inspect-child",
+            "path": "/child",
+            "display_name": "Inspect Child",
+            "short_desc": "Inspect child",
+            "desc": "Inspect child",
+            "action_code": DPAT_API,
+            "cls": "DpqlDenialFixture::Provider",
+            "cls_mod": fixture_mod_path,
+        });
+    }
+
+    globalTearDown() {
+        DataProviderActionCatalog::deregisterDynamicApp(app_name);
+        if (exists prev_index_dir) {
+            setenv("QORE_PROVIDER_INDEX_DIR", prev_index_dir);
+        } else {
+            unsetenv("QORE_PROVIDER_INDEX_DIR");
+        }
+        delete tmp;
+    }
+
+    private setFixtureState(auto ctor_err, *string ctor_desc, auto child_err, *string child_desc) {
+        Class state_cls = Class::forName("DpqlDenialFixture::State");
+        state_cls.getStaticMethod("set").call(ctor_err, ctor_desc, child_err, child_desc);
+    }
+
+    private resetFixtureState() {
+        Class state_cls = Class::forName("DpqlDenialFixture::State");
+        state_cls.getStaticMethod("reset").call();
+    }
+
+    private hash<ExceptionInfo> expectException(code fn) {
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("expected exception was not thrown");
+        throw "UNREACHABLE";
+    }
+
+    featureConstantTest() {
+        # Verify module version bumped to 3.14
+        hash<auto> mod_info = get_module_hash().DataProvider;
+        assertEq("3.14", mod_info.version);
+
+        # Verify DataProvider::DpqlPreservesSandboxDenials exists and is True via reflection
+        Constant c = Constant::forName("DataProvider::DpqlPreservesSandboxDenials");
+        assertEq(True, c.getValue());
+
+        # Verify direct compile-time access in a Program
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse("
+%requires DataProvider
+bool sub check_const() {
+    return DataProvider::DpqlPreservesSandboxDenials;
+}
+", "feature-const-check");
+        assertEq(True, p.callFunction("check_const"));
+    }
+
+    healthyControlTest() {
+        resetFixtureState();
+        on_exit resetFixtureState();
+
+        DpqlActionSession session();
+        hash<auto> rv = session.handleAction("dpql-set-context", {
+            "provider": "@" + app_name + "/inspect",
+        });
+        assertEq("@" + app_name + "/inspect", rv.provider);
+        assertTrue(rv.fields.hasKey("id"));
+
+        hash<auto> rv_child = session.handleAction("dpql-set-context", {
+            "provider": "@" + app_name + "/inspect-child",
+        });
+        assertEq("@" + app_name + "/inspect-child", rv_child.provider);
+        assertTrue(rv_child.fields.hasKey("id"));
+    }
+
+    ctorDenialTest(string code) {
+        setFixtureState(code, "synthetic callback detail for " + code);
+        on_exit resetFixtureState();
+
+        DpqlActionSession session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {
+                "provider": "@" + app_name + "/inspect",
+            });
+        });
+        assertEq(code, ex.err);
+        assertEq("synthetic callback detail for " + code, ex.desc);
+    }
+
+    ctorOrdinaryErrorTest() {
+        setFixtureState("ORDINARY-ERROR", "synthetic ordinary detail");
+        on_exit resetFixtureState();
+
+        DpqlActionSession session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {
+                "provider": "@" + app_name + "/inspect",
+            });
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("error acquiring data provider", ex.desc);
+        assertRegex("ORDINARY-ERROR: synthetic ordinary detail", ex.desc);
+    }
+
+    ctorNonStringErrorTest() {
+        setFixtureState(123, "non-string error detail");
+        on_exit resetFixtureState();
+
+        DpqlActionSession session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {
+                "provider": "@" + app_name + "/inspect",
+            });
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("error acquiring data provider", ex.desc);
+        assertRegex("123: non-string error detail", ex.desc);
+    }
+
+    childTraversalDenialsTest() {
+        foreach string code in (("FILESYSTEM-ACCESS-DENIED", "NETWORK-ACCESS-DENIED",
+                "APP-SANDBOX-ACCESS-DENIED", "SANDBOX-OBJECT-ACCESS-ERROR")) {
+            setFixtureState(NOTHING, NOTHING, code, "child denial for " + code);
+            on_exit resetFixtureState();
+
+            DpqlActionSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {
+                    "provider": "@" + app_name + "/inspect-child",
+                });
+            });
+            assertEq(code, ex.err);
+            assertEq("child denial for " + code, ex.desc);
+        }
+    }
+
+    childTraversalOrdinaryErrorTest() {
+        setFixtureState(NOTHING, NOTHING, "ORDINARY-CHILD-ERROR", "child ordinary detail");
+        on_exit resetFixtureState();
+
+        DpqlActionSession session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {
+                "provider": "@" + app_name + "/inspect-child",
+            });
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("error acquiring data provider", ex.desc);
+        assertRegex("ORDINARY-CHILD-ERROR: child ordinary detail", ex.desc);
+    }
+
+    realSandboxDenialTest() {
+        # Register an app whose external I/O is NOT sandbox-aware, then invoke dpql-set-context from a
+        # restricted sandbox: DataProviderActionCatalog::checkActionSandboxAccess() raises APP-SANDBOX-ACCESS-DENIED
+        # and DpqlActionSession must let it pass through unchanged (not wrapped in CONTEXT-ERROR).
+        string restricted_app = sprintf("dpql-restricted-app-%d", getpid());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": restricted_app,
+            "display_name": "DPQL Restricted App",
+            "short_desc": "Restricted app for qore#8594",
+            "desc": "Restricted app for qore#8594",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "restricted.svg",
+            "external_io": True,
+            "sandbox_aware": False,
+            "dynamic": True,
+        });
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(restricted_app);
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": restricted_app,
+            "action": "inspect",
+            "path": "/",
+            "display_name": "Inspect",
+            "short_desc": "Inspect",
+            "desc": "Inspect",
+            "action_code": DPAT_API,
+            "cls": "DpqlDenialFixture::Provider",
+            "cls_mod": fixture_mod_path,
+        });
+
+        # Precondition: outside a sandbox, the action succeeds
+        resetFixtureState();
+        {
+            DpqlActionSession trusted_session();
+            hash<auto> ok = trusted_session.handleAction("dpql-set-context", {
+                "provider": "@" + restricted_app + "/inspect",
+            });
+            assertEq("@" + restricted_app + "/inspect", ok.provider);
+        }
+
+        # Inside a restricted sandbox, APP-SANDBOX-ACCESS-DENIED must propagate unchanged
+        SandboxManager sm();
+        Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_PROCESS);
+        sp.setSandboxManager(sm);
+        sp.parse("
+%requires DataProvider
+hash<auto> sub run_set_context(string spec) {
+    DpqlActionSession session();
+    try {
+        session.handleAction(\"dpql-set-context\", {\"provider\": spec});
+        return {\"threw\": False};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"threw\": True, \"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+", "sandboxed-dpql-check");
+        hash<auto> res = sp.callFunction("run_set_context", "@" + restricted_app + "/inspect");
+        assertTrue(res.threw);
+        assertEq("APP-SANDBOX-ACCESS-DENIED", res.err);
+        assertRegex(restricted_app, res.desc);
+        assertTrue(res.desc !~ /^error acquiring data provider/, "description must not be wrapped in CONTEXT-ERROR");
+    }
+}
