@@ -585,6 +585,32 @@ h";
                 "patch nl: old no nl, new has nl");
         }
 
+        # Trailing blank lines and empty-result roundtrips (issue #8622)
+        {
+            assertEq("y\n\n", patch_apply("x\n\n", diff_unified("x\n\n", "y\n\n")),
+                "patch trailing blank line: single trailing blank line preserved");
+            assertEq("y\n\n\n", patch_apply("x\n\n\n", diff_unified("x\n\n\n", "y\n\n\n")),
+                "patch trailing blank line: multiple trailing blank lines preserved");
+            assertEq("a\nb\n\n", patch_apply("a\nb\n", diff_unified("a\nb\n", "a\nb\n\n")),
+                "patch trailing blank line: insert trailing blank line");
+            assertEq("a\nb\n", patch_apply("a\nb\n\n", diff_unified("a\nb\n\n", "a\nb\n")),
+                "patch trailing blank line: delete trailing blank line");
+            assertEq("\n", patch_apply("a\n", diff_unified("a\n", "\n")),
+                "patch trailing blank line: single blank line result");
+            assertEq("\n\n", patch_apply("a\n", diff_unified("a\n", "\n\n")),
+                "patch trailing blank line: two blank lines result");
+            assertEq("", patch_apply("a\n", diff_unified("a\n", "")),
+                "patch trailing blank line: delete all lines yields empty string");
+            assertEq("\n", patch_apply("", diff_unified("", "\n")),
+                "patch trailing blank line: insert single blank line into empty source");
+            assertEq("y\n\n", patch_apply("", diff_unified("", "y\n\n")),
+                "patch trailing blank line: insert text with trailing blank line into empty source");
+            assertEq("LINE1\nline2\nline3\nline4\nline5\n\n",
+                patch_apply("line1\nline2\nline3\nline4\nline5\n\n",
+                    diff_unified("line1\nline2\nline3\nline4\nline5\n\n", "LINE1\nline2\nline3\nline4\nline5\n\n")),
+                "patch trailing blank line: preserved when trailing blank line is outside last hunk");
+        }
+
         # Large roundtrip
         {
             string s1 = "";
