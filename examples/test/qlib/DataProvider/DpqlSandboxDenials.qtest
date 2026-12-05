@@ -230,6 +230,8 @@ public namespace DpqlDenialFixture {
         addTestCase("get_connection sandbox denials preserved and ordinary error wrapped", \getConnectionGuardTest());
         addTestCase("ConnectionSchemeCache::getSchemeEx sandbox denials preserved and ordinary error wrapped",
             \getSchemeExGuardTest());
+        addTestCase("non-string exception err values are wrapped as CONTEXT-ERROR by typeCode guard",
+            \nonStringErrorGuardTest());
         addTestCase("sandboxed caller APP-SANDBOX-ACCESS-DENIED preserved end-to-end", \realSandboxDenialTest());
 
         set_return_value(main());
@@ -481,6 +483,31 @@ bool sub check_const() {
             assertEq("CONTEXT-ERROR", ex.err);
             assertRegex("unable to resolve connection \"c1\"", ex.desc);
             assertRegex("CONNECTION-ERROR: unknown connection c1", ex.desc);
+        }
+    }
+
+    nonStringErrorGuardTest() {
+        on_exit resetFixtureState();
+
+        # Without the `err.typeCode() != NT_STRING` guard in isSandboxDenialError(), a list err such as
+        # ("SANDBOX-ERROR",) performs a hash slice on DpqlSandboxDenialErrorCodes (returning a truthy hash
+        # {"SANDBOX-ERROR": True}) and would be mistakenly rethrown instead of wrapped as CONTEXT-ERROR.
+        list<auto> non_string_errs = (
+            ("SANDBOX-ERROR",),
+            42,
+            {"code": "SANDBOX-ERROR"},
+        );
+        foreach auto bad_err in (non_string_errs) {
+            setFixtureState(bad_err, "non-string err", NOTHING, NOTHING);
+            DpqlActionSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {
+                    "provider": "@" + app_name + "/inspect",
+                });
+            });
+            assertEq("CONTEXT-ERROR", ex.err,
+                sprintf("non-string err %y (type %s) must be wrapped in CONTEXT-ERROR", bad_err, bad_err.type()));
+            assertRegex("non-string err", ex.desc);
         }
     }
 

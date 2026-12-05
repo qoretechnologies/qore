@@ -1875,8 +1875,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
       \c APP-SANDBOX-ACCESS-DENIED) with their original code and description during app-action provider resolution
       and child-provider traversal, while ordinary failures still raise \c CONTEXT-ERROR; added
-      @ref DataProvider::DpqlPreservesSandboxDenials "DataProvider::DpqlPreservesSandboxDenials" so callers can
-      detect this contract
+      @ref DataProvider::DpqlPreservesSandboxDenials "DataProvider::DpqlPreservesSandboxDenials" and
+      @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
+      detect and inspect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
