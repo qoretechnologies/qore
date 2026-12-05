@@ -693,7 +693,9 @@ struct DataWatchAddGate {
     int released = 0;
 };
 
-DataWatchAddGate dw_add_gate;
+// never destroyed, as a thread can still be at the gate when the library's statics are destroyed (qore#8450)
+QoreNeverDestroyed<DataWatchAddGate> dw_add_gate_storage;
+DataWatchAddGate& dw_add_gate = dw_add_gate_storage.value;
 }
 
 void qore_dbg_arm_data_watch_add_gate() {
