@@ -40114,11 +40114,13 @@ static QoreValue f_dbg_force_finalize_cancel(const QoreListNode* params, Runtime
     function name is given, only the compile of that function (the root function of the batch) stops.
 
     The hold belongs to the calling Program.  When that Program is torn down, a hold that has not fired is disarmed,
-    and a compile held there is let go by the next teardown that would wait for it; the stop of the compiler at the
-    end of the process lets a held compile go as well, so that a hold left by a test cannot keep the process from
-    ending (qore#8597).  A test that holds a compile of another Program and deletes that Program lets the compile go
-    itself (dbg_continue_bg_compile()), or the teardown waits for it; dbg_cancel_bg_compile_hold() disarms the holds
-    that a test armed and did not use, for example in an \c on_exit block.
+    and a compile held there is let go by a Program teardown or dbg_wait_bg_compile_idle() that waits for it, also one
+    that waits already; the stop of the compiler at the end of the process lets a held compile go as well, so that a
+    hold left by a test cannot keep the process from ending (qore#8597).  A thread that waits for the compile lock,
+    which the held compile keeps, does not let it go.  A test that holds a compile of another Program and deletes
+    that Program lets the compile go itself (dbg_continue_bg_compile()), or the teardown waits for it;
+    dbg_cancel_bg_compile_hold() disarms the holds that a test armed and did not use, for example in an \c on_exit
+    block.
 
     @throw DBG-ARGUMENT-ERROR the point is unknown, or a hold is armed there already
 */

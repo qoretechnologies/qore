@@ -4454,9 +4454,12 @@ void QoreJIT::dbgTeardownBgCompileHolds(const QoreProgram* pgm) {
         }
     }
     if (dbg_bg_held >= 0 && dbg_bg_held_pgm == pgm) {
-        // the compile stays held, as a test can still let it go; the next teardown that would wait for it does
+        // the compile stays held, as a test can still let it go; the next wait for it lets it go
         dbg_bg_held_pgm = nullptr;
         dbg_bg_held_orphaned = true;
+        // a wait that started while the Program lived lets it go now (dbgReleaseOrphanedBgCompileHold()): it is
+        // woken, as the held compile notifies nothing until it is let go
+        bg_queue_empty_cv.notify_all();
     }
 }
 
@@ -5021,9 +5024,13 @@ void QoreJIT::waitForBgCompileQueue() {
     // Wait for all pending AND in-progress compilations to complete.
     // Both queue must be empty AND all active work must be done.
     std::unique_lock<std::mutex> lock(bg_queue_mutex);
-    bg_queue_empty_cv.wait(lock, [this]() {
-        return bg_compile_queue.empty() && bg_active_work.load(std::memory_order_acquire) == 0;
-    });
+    while (!bg_compile_queue.empty() || bg_active_work.load(std::memory_order_acquire) != 0) {
+#ifdef DEBUG
+        // a compile held by a hold whose Program is gone would be waited for for ever (qore#8597)
+        dbgReleaseOrphanedBgCompileHold(false);
+#endif
+        bg_queue_empty_cv.wait(lock);
+    }
 }
 
 bool QoreJIT::workReferencesPgm(const BgCompileWork& work, const QoreProgram* pgm) {
