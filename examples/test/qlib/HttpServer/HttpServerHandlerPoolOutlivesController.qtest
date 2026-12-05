@@ -775,10 +775,11 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             }
         }
         assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
-        # the request on /abortreq is made five times: by the case of qore#7996 (deletedInAbortCancelTest()), by
-        # deletedInFailedSaveTest(), by http2SaveFailureTest() and by the two cases of
-        # deletedTargetInAbortCancelTest() (qore#8600)
-        assertEq(5, abort_req_errors, "the error of the request on /abortreq is raised five times: " + err);
+        # the request on /abortreq raises its error three times: in the case of qore#7996 (deletedInAbortCancelTest()),
+        # in deletedInFailedSaveTest() and in http2SaveFailureTest(); the two cases of deletedTargetInAbortCancelTest()
+        # (qore#8600) raise none, as their target is deleted: a failed save of a deleted target is no error of the
+        # task (qore#8091)
+        assertEq(3, abort_req_errors, "the error of the request on /abortreq is raised three times: " + err);
         # the dispatch contexts that the multiplexed cases make fail (qore#7011): one per case
         assertEq(4, fail_save_errors, "the error of each failed dispatch context is raised once: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
