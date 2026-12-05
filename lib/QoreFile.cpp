@@ -42,6 +42,7 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cerrno>
 #include <chrono>
@@ -64,6 +65,10 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
+#ifndef _Q_WINDOWS
+#include <pthread.h>
+#endif
 
 #ifdef DEBUG
 std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook{nullptr};
@@ -1790,25 +1795,111 @@ int q_move_from_standard_descriptor_intern(int fd) {
 #ifdef DEBUG
 //! debug builds: true to create pipes as a system without pipe2() does (qore#8540 fu1)
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
+std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
+std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
 #endif
 
+namespace {
+//! the close-on-exec window of the pipes (qore#8595): see QoreCloexecWindowSpawnHelper and QFLR_CLOEXEC_WINDOW
+/** A POSIX read-write lock with static initialization: nothing is allocated, and it is never destroyed (it can be used
+    while the static objects of the process are destroyed)
+*/
+pthread_rwlock_t qore_cloexec_window = PTHREAD_RWLOCK_INITIALIZER;
+static_assert(std::is_trivially_destructible_v<pthread_rwlock_t>);
+
+//! takes the window exclusively; called by fork() (the fork handler) and the library's program starts
+void q_cloexec_window_lock_exclusive() noexcept {
+#ifdef DEBUG
+    if (!pthread_rwlock_trywrlock(&qore_cloexec_window)) {
+        return;
+    }
+    void (*hook)(bool) = qore_dbg_cloexec_window_wait_hook.load(std::memory_order_acquire);
+    if (hook) {
+        hook(true);
+    }
+#endif
+    // fails only for a thread that holds the window itself, which no caller does
+    pthread_rwlock_wrlock(&qore_cloexec_window);
+#ifdef DEBUG
+    if (hook) {
+        hook(false);
+    }
+#endif
+}
+
+//! the fork handler of the window: fork() waits until no pipe is in its window, so that the child never has the end of
+//! a pipe that is not close-on-exec yet
+class QoreCloexecWindowForkHandler : public QoreForkHandler {
+public:
+    QoreCloexecWindowForkHandler() : QoreForkHandler(QFLR_CLOEXEC_WINDOW, "cloexec_window") {
+    }
+
+    void prepare() noexcept override {
+        q_cloexec_window_lock_exclusive();
+    }
+
+    void parent() noexcept override {
+        pthread_rwlock_unlock(&qore_cloexec_window);
+    }
+
+    void child() noexcept override {
+        // the child has only this thread, which holds the window exclusively: no shared holder exists, and the lock
+        // is initialized again for the child's own threads
+        pthread_rwlock_unlock(&qore_cloexec_window);
+        pthread_rwlock_destroy(&qore_cloexec_window);
+        pthread_rwlock_init(&qore_cloexec_window, nullptr);
+    }
+};
+
+QoreCloexecWindowForkHandler qore_cloexec_window_fork_handler;
+}
+
+QoreCloexecWindowSpawnHelper::QoreCloexecWindowSpawnHelper() noexcept {
+    q_cloexec_window_lock_exclusive();
+}
+
+QoreCloexecWindowSpawnHelper::~QoreCloexecWindowSpawnHelper() noexcept {
+    pthread_rwlock_unlock(&qore_cloexec_window);
+}
+
 //! creates a pipe and then makes its ends close-on-exec (and non-blocking), for a system without pipe2()
+/** The window between pipe() and fcntl() is held shared (qore#8595): fork() and the library's own program starts wait
+    for it, so that no program that they start inherits an end.  A leaf: nothing is allocated, no exception is raised
+    and no other lock is taken while it is held, and its holder waits for nothing.
+*/
 static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
-    if (pipe(fds)) {
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; no pipe is created
+        errno = lrc;
         return -1;
     }
-    for (int fd : fds) {
-        int fl;
-        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0
-            || (nonblock && ((fl = fcntl(fd, F_GETFL)) < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0))) {
-            int err = errno;
-            ::close(fds[0]);
-            ::close(fds[1]);
-            errno = err;
-            return -1;
+    int rc = 0;
+    if (pipe(fds)) {
+        rc = -1;
+    } else {
+#ifdef DEBUG
+        if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+            hook(fds);
+        }
+#endif
+        for (int fd : fds) {
+            int fl;
+            if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0
+                || (nonblock && ((fl = fcntl(fd, F_GETFL)) < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0))) {
+                int err = errno;
+                ::close(fds[0]);
+                ::close(fds[1]);
+                errno = err;
+                rc = -1;
+                break;
+            }
         }
     }
-    return 0;
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return rc;
 }
 
 //! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has

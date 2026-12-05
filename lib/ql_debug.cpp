@@ -30056,6 +30056,193 @@ static QoreValue f_dbg_pipe_cloexec(const QoreListNode* params, RuntimeConfig& r
 }
 #endif
 
+#ifndef _Q_WINDOWS
+namespace {
+//! the state of dbg_cloexec_window_check() (qore#8595)
+struct DbgCloexecWindowState {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the thread whose pipe is held in its close-on-exec window
+    std::thread::id holder;
+    //! true once the holder's pipe is in its window
+    bool entered = false;
+    //! true to let the holder's pipe leave its window
+    bool release = false;
+    //! the number of threads that started waiting for the window exclusively
+    int waiting = 0;
+    //! true once the program of the other thread was started and has ended
+    bool started = false;
+    //! true once the holder has created its pipe, or failed to
+    bool done = false;
+};
+
+//! the state of the running check, or nullptr
+std::atomic<DbgCloexecWindowState*> dbg_cloexec_window_state{nullptr};
+
+//! holds the pipe of the holder thread in its close-on-exec window until it is released
+void dbg_cloexec_window_hold(const int* fds) {
+    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
+    if (!s) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(s->m);
+    if (std::this_thread::get_id() != s->holder) {
+        return;
+    }
+    s->entered = true;
+    s->cv.notify_all();
+    s->cv.wait(l, [s] () { return s->release; });
+}
+
+//! counts the threads that start waiting for the window exclusively
+void dbg_cloexec_window_waiting(bool waiting) {
+    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
+    if (!s || !waiting) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(s->m);
+    ++s->waiting;
+    s->cv.notify_all();
+}
+
+//! starts a shell that lists its descriptors in \a path, with fork() and execl() (\a method \c "fork") or as the
+//! library starts programs (\c "spawn": posix_spawn() with the window held), and waits for it; returns 0 or an errno
+//! value
+int dbg_cloexec_window_list_fds(const std::string& method, const std::string& path) {
+    std::string cmd = "ls /dev/fd > '" + path + "'";
+    pid_t pid;
+    if (method == "fork") {
+        pid = fork();
+        if (!pid) {
+            execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        if (pid < 0) {
+            return errno;
+        }
+    } else {
+        const char* argv[] = {"sh", "-c", cmd.c_str(), nullptr};
+        int rc;
+        {
+            QoreEnvironmentReadLock env_lock;
+            QoreCloexecWindowSpawnHelper cloexec_window;
+            rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, const_cast<char* const*>(argv), dbg_environ());
+        }
+        if (rc) {
+            return rc;
+        }
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return errno;
+        }
+    }
+    return 0;
+}
+}
+
+//! Starts a program while another thread holds a pipe in its close-on-exec window (qore#8595)
+/** The pipe is created with qore_pipe_cloexec() as on a system without pipe2() (macOS before 27); a debug hook holds
+    it between pipe() and fcntl(), with the window held shared.  Another thread then starts a shell that lists its
+    descriptors in the file \c during in \a dir, with \a method \c "fork" (fork() and execl(): the fork handler waits
+    for the window) or \c "spawn" (posix_spawn() as the library starts programs, with the window held exclusively);
+    once that thread waits for the window, the pipe is released, and the shell is started after the ends are
+    close-on-exec.  The same shell started before lists its descriptors in \c before.  Returns a hash with \c entered
+    (the pipe was held in its window) and \c waited (the other thread waited for the window); no thread that holds
+    the window waits for anything that the starting thread holds, so the start cannot deadlock.
+*/
+static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper dir_arg(get_param_value(params, 0));
+    QoreStringDataHelper method_arg(get_param_value(params, 1));
+    std::string dir(dir_arg ? dir_arg.c_str() : "");
+    std::string method(method_arg ? method_arg.c_str() : "");
+    if (method != "fork" && method != "spawn") {
+        return xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "unknown method '%s'", method.c_str());
+    }
+    if (int err = dbg_cloexec_window_list_fds(method, dir + "/before")) {
+        return xsink->raiseErrnoException("DBG-CLOEXEC-WINDOW-ERROR", err, "cannot start the listing");
+    }
+    DbgCloexecWindowState s;
+    bool old_fallback = qore_dbg_pipe2_fallback.exchange(true);
+    dbg_cloexec_window_state.store(&s, std::memory_order_release);
+    qore_dbg_cloexec_window_hook.store(dbg_cloexec_window_hold, std::memory_order_release);
+    qore_dbg_cloexec_window_wait_hook.store(dbg_cloexec_window_waiting, std::memory_order_release);
+    int fds[2] = {-1, -1};
+    int list_err = 0;
+    bool entered = false;
+    bool waited = false;
+    std::thread holder;
+    std::thread starter;
+    try {
+        holder = std::thread([&s, &fds] () {
+            {
+                std::lock_guard<std::mutex> l(s.m);
+                s.holder = std::this_thread::get_id();
+            }
+            int f[2];
+            if (!qore_pipe_cloexec(f, false)) {
+                fds[0] = f[0];
+                fds[1] = f[1];
+            }
+            // the holder is done also if the pipe could not be created
+            std::lock_guard<std::mutex> l(s.m);
+            s.done = true;
+            s.cv.notify_all();
+        });
+        {
+            std::unique_lock<std::mutex> l(s.m);
+            s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.entered || s.done; });
+            entered = s.entered;
+        }
+        starter = std::thread([&s, &method, &dir, &list_err] () {
+            list_err = dbg_cloexec_window_list_fds(method, dir + "/during");
+            std::lock_guard<std::mutex> l(s.m);
+            s.started = true;
+            s.cv.notify_all();
+        });
+        {
+            // the bound only ends a failed check: the starting thread waits for the window, or starts the program
+            std::unique_lock<std::mutex> l(s.m);
+            s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.waiting > 0 || s.started; });
+            waited = s.waiting > 0 && !s.started;
+            s.release = true;
+            s.cv.notify_all();
+        }
+    } catch (const std::system_error& e) {
+        std::lock_guard<std::mutex> l(s.m);
+        s.release = true;
+        s.cv.notify_all();
+        xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "cannot start a thread: %s", e.what());
+    }
+    if (holder.joinable()) {
+        holder.join();
+    }
+    if (starter.joinable()) {
+        starter.join();
+    }
+    qore_dbg_cloexec_window_hook.store(nullptr, std::memory_order_release);
+    qore_dbg_cloexec_window_wait_hook.store(nullptr, std::memory_order_release);
+    dbg_cloexec_window_state.store(nullptr, std::memory_order_release);
+    qore_dbg_pipe2_fallback.store(old_fallback);
+    for (int fd : fds) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (list_err) {
+        return xsink->raiseErrnoException("DBG-CLOEXEC-WINDOW-ERROR", list_err, "cannot start the listing");
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("entered", entered, xsink);
+    rv->setKeyValue("waited", waited, xsink);
+    return rv.release();
+}
+#endif
+
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -50209,6 +50396,8 @@ void init_debug_functions(QoreNamespace& qns) {
 #ifndef _Q_WINDOWS
     qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_cloexec_window_check", f_dbg_cloexec_window_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "dir", stringTypeInfo, QORE_PARAM_NO_ARG, "method");
     qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif

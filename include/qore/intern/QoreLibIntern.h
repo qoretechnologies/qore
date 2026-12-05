@@ -2023,10 +2023,11 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 //! Creates a pipe whose ends are close-on-exec, so that the programs that the process starts do not inherit them
 //! (qore#8567), and that never takes a standard descriptor number (qore#8540)
 /** With \c pipe2() the flags are set when the pipe is created.  Where the running system has no \c pipe2() (macOS
-    before 27: it is checked at run time, as the build host can have it), they are set right after \c pipe(), and a
-    program that another thread starts in between can still inherit the ends.  The
-    ends are moved off the standard descriptor numbers as with qore_move_internal_descriptor(): the pipes that it
-    creates are the library's own.
+    before 27: it is checked at run time, as the build host can have it), they are set right after \c pipe(), within
+    the close-on-exec window, which fork() and the library's own program starts wait for (qore#8595, see
+    QoreCloexecWindowSpawnHelper); a program that other code starts with posix_spawn(), vfork() or system() in
+    between can still inherit the ends.  The ends are moved off the standard descriptor numbers as with
+    qore_move_internal_descriptor(): the pipes that it creates are the library's own.
 
     @param fds the read end and the write end
     @param nonblock true if both ends are made non-blocking as well
@@ -2035,10 +2036,34 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
 
+//! Holds the close-on-exec window of the pipes exclusively while the library starts a program (qore#8595)
+/** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
+    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  fork()
+    waits for the window through a fork handler; the library's posix_spawn() and exec() calls, which run no fork
+    handler, hold this helper around the call, after the environment lock (see QFLR_CLOEXEC_WINDOW).  The programs
+    that other code starts with posix_spawn(), vfork() or the C library's system() cannot wait for it.
+*/
+class QoreCloexecWindowSpawnHelper {
+public:
+    DLLLOCAL QoreCloexecWindowSpawnHelper() noexcept;
+    DLLLOCAL ~QoreCloexecWindowSpawnHelper() noexcept;
+
+    QoreCloexecWindowSpawnHelper(const QoreCloexecWindowSpawnHelper&) = delete;
+    QoreCloexecWindowSpawnHelper& operator=(const QoreCloexecWindowSpawnHelper&) = delete;
+};
+
 #ifdef DEBUG
 //! debug builds, tests: true to make qore_pipe_cloexec() create pipes as on a system without pipe2() (pipe() and then
 //! fcntl()), as on macOS before 27 (qore#8540)
 DLLLOCAL extern std::atomic<bool> qore_dbg_pipe2_fallback;
+
+//! debug builds, tests: called with the ends of a pipe inside the close-on-exec window, before they are made
+//! close-on-exec (qore#8595); it must not take a lock that a thread starting a program can hold
+DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook;
+
+//! debug builds, tests: called when a thread starts waiting for the close-on-exec window exclusively (fork() or a
+//! program start of the library) and when it has it (qore#8595)
+DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
 #endif
 #endif
 

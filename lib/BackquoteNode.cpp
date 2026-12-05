@@ -475,6 +475,8 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
                 const char* argv[] = {"sh", "-c", cmd, nullptr};
                 // the child gets a copy of the environment: it must not change while it is copied
                 QoreEnvironmentReadLock env_lock;
+                // no pipe of another thread is in its close-on-exec window while the command is started (qore#8595)
+                QoreCloexecWindowSpawnHelper cloexec_window;
                 spawn_rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, const_cast<char* const*>(argv), environ);
             }
         }

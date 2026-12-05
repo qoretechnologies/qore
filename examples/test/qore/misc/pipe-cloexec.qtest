@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
+%requires FsUtil
 
 %exec-class PipeCloexecTest
 
@@ -27,6 +28,7 @@ class PipeCloexecTest inherits QUnit::Test {
     constructor() : QUnit::Test("PipeCloexecTest", "1.0") {
         addTestCase("the flags of the ends of a pipe", \flagsTest());
         addTestCase("backquote() with and without pipe2()", \backquoteTest());
+        addTestCase("a program started while a pipe is in its close-on-exec window", \windowTest());
         set_return_value(main());
     }
 
@@ -89,6 +91,32 @@ class PipeCloexecTest inherits QUnit::Test {
             }
             assertEq("done\n", result.get(), label + ": the command ended");
             assertEq(before, during, label + ": the second command inherited no descriptor of the first one");
+        }
+    }
+
+    #! a program that another thread starts while a pipe is between pipe() and the fcntl() calls (a system without
+    #! pipe2(), as macOS before 27) inherits no end of it: fork() (its fork handler) and the library's program starts
+    #! wait until the ends are close-on-exec (qore#8595)
+    /** A debug hook holds the pipe in its window; the other thread starts a shell that lists its descriptors, with
+        fork() and execl() (as code outside the library does) or as the library starts programs, and the pipe is
+        released once that thread waits; the thread that holds the pipe waits for nothing that the starting thread
+        holds, so the start cannot deadlock
+    */
+    windowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        foreach string method in (("fork", "spawn")) {
+            TmpDir dir();
+            hash<auto> h = call_function("dbg_cloexec_window_check", dir.path, method);
+            assertTrue(h.entered, method + ": the pipe was held in its close-on-exec window");
+            list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+            list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+            assertEq(before, during, method + ": the program inherited no end of the pipe");
+            assertTrue(h.waited, method + ": the program start waited for the window");
         }
     }
 

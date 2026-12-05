@@ -87,6 +87,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
 | 1600 | the creation of the secret key of the keyed hashes (`hash_process_key`, qore#7750): taken when the key is first needed, under any lock above (an insert into a hash can need it); the random bytes are read before it is taken, so its holder only stores the key | ACQUIRE | — |
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
@@ -115,7 +116,8 @@ builds.
   thread holding one of them while it waits for the environment lock would deadlock with the forking thread, so it
   is not allowed either (an assertion in debug builds; see `SystemEnvironment`). Process creation with `fork()`
   needs no hold, since the handlers hold the lock while the process is copied; `posix_spawn()` runs no handlers, so
-  its callers hold a `QoreEnvironmentReadLock` (the environment change lock, which `fork()` does not wait for).
+  its callers hold a `QoreEnvironmentReadLock` (the environment change lock, which `fork()` does not wait for), and
+  then a `QoreCloexecWindowSpawnHelper`, as does `exec()` (see "The close-on-exec window of pipes").
 - No lock that the prepare handlers wait for (`ACQUIRE`, the registry, and the locks of modules registered with
   `qore_register_fork_handler()` in that mode) may be held across a call that can wait for the lock of the dynamic
   linker: `dlopen()`, `dlclose()`, and every library function that can call them. On macOS, `fork()` takes that lock
@@ -141,6 +143,35 @@ builds.
 - A recursive lock must not be created during static initialization: the recursive mutex attributes are only
   initialized by `qore_init()`, and a `QoreRecursiveThreadLock` created before is not recursive. Locks that a handler
   needs before their first use are created in `qore_init()` (`qore_aot_runtime_init_once()`).
+
+### The close-on-exec window of pipes
+
+Where the running system has no `pipe2()` (macOS before 27; qore#8540 fu1 checks it at run time),
+`qore_pipe_cloexec()` creates a pipe with `pipe()` and makes its ends close-on-exec with `fcntl()` afterwards. A
+program started in between would inherit the ends: a command of `backquote()` that keeps the write end makes the
+`backquote()` of another thread wait until it ends (qore#8567, qore#8595). The window between the two calls is
+held shared on a POSIX read-write lock of rank 1550 (`qore_cloexec_window`, statically initialized and never
+destroyed), and the starts of programs take it exclusively:
+
+- `fork()`, made by any code in the process, through the prepare handler of the lock (`pthread_atfork()`), so that
+  the child never has an end that is not close-on-exec yet;
+- the library's own `posix_spawn()` calls (`backquote()`, `system()`) and `exec()`, which run no fork handler, with a
+  `QoreCloexecWindowSpawnHelper` taken after the environment lock (1500), as the rank order requires.
+
+It cannot deadlock: the shared holder holds it only between `pipe()` and `fcntl()`, takes no other lock, allocates
+nothing, raises no exception and waits for nothing, so a forking thread that waits for it with the locks of lower
+ranks held is never waited for by its holder; a thread that creates a pipe while it holds a lock of a lower rank (the
+thread list, for the wakeup pipe of the systems that have neither eventfd nor kqueue) takes the window after it, in
+rank order. The exclusive holders take it last (after the environment lock) and hold it only across the start of
+the program. The child initializes it again (the forking thread holds it exclusively there, and no shared holder
+exists). `qore/misc/pipe-cloexec.qtest` holds a pipe in its window with a debug hook while another thread calls
+`fork()` or starts a program as the library does, and checks that the start waits, that it ends once the pipe is
+released, and that the program inherits no end (`dbg_cloexec_window_check()`, with the path of a system without
+`pipe2()` forced by `dbg_pipe2_fallback()`).
+
+The other pipes and wakeup descriptors of the library are not in such a window: eventfd on Linux, and kqueues on
+macOS (the event notifiers, qore#8568, and the notification of the threads that wait on named pipes, qore#8595),
+which no program that the process starts inherits.
 
 ### The dynamic linker
 
@@ -520,5 +551,9 @@ Besides the locks:
   static that another thread was initializing, for the statics that do not read the environment, and the per-object
   once flags of IR lowering).
 - Process-wide locks of modules that do not register fork handlers (the in-tree modules do; see "Module locks").
+- On systems without `pipe2()` (macOS before 27), a program that other code starts with `posix_spawn()`, `vfork()` or
+  the C library's `system()` while a pipe of the library is in its close-on-exec window: these run no fork handler
+  and do not take the window, so such a program can inherit the ends of that pipe (see "The close-on-exec window of
+  pipes"). The AOT compiler's link step runs its command with the C library's `system()` as well.
 - A child should still execute a command or exit soon after `fork()` in a multithreaded program, as the
   documentation of `fork()` says.
