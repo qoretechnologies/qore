@@ -174,6 +174,11 @@
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
+- `run_tests.sh` also passes `--fair-sched=yes` (`VALGRIND_OPTS`), and a manual run needs it too: Valgrind runs one
+  thread at a time, and its default scheduler lets a thread that can run keep the CPU for as long as it wants, so the
+  background LLVM compile of `--exec-mode=jit` starved the threads a test waits for, and waits of 5 s failed that a
+  native run completes in a millisecond (`qore/classes/Socket/close-while-resolving.qtest`, qore#8575).  A test does
+  not hold the compile or lengthen a wait for valgrind: the fair scheduler covers every test with a short wait.
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `valgrind qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
   set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter
