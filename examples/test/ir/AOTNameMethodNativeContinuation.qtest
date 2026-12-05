@@ -62,11 +62,32 @@ class S inherits B {
 class W inherits B {
     int next(softint v) { return v + 4; }
 }
+# a body with an on_exit statement publishes no native entry: its admission is cleared after a few calls
+class T inherits B {
+    int next(int v) { on_exit plus(v); return plus(v); }
+}
+int sub plus(int v) { return v + 5; }
+# a body that raises an exception (100 / 0) and bodies whose results are not small values
+class Z inherits B {
+    int next(int v) { return 100 / v; }
+    float fnext(float v) { return v * 1e300; }
+}
+class L inherits B {
+    int next(int v) { return v * 4096; }
+    float fnext(float v) { return -v; }
+}
 int sub icall(*B r, int v) { return r.next(v); }
+int sub tcall(*B r, int v) { return r.next(v); }
+int sub zcall(*B r, int v) { return r.next(v); }
+int sub lcall(*B r, int v) { return r.next(v); }
+float sub lfcall(*B r, float v) { return r.fnext(v); }
 float sub fcall(*B r, float v) { return r.fnext(v); }
 int sub dcall(auto r, int v) { return r.next(v); }
 int sub count() {
     return Option::HAVE_LIBRARY_DEBUGGING ? call_function(\"dbg_get_aot_native_method_continuation_count\") : 0;
+}
+int sub cleared() {
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function(\"dbg_get_aot_native_method_admissions_cleared\") : 0;
 }
 list<B> objs = (new B(), new D());
 int c0 = count();
@@ -92,12 +113,53 @@ for (int i = 0; i < 40; ++i) {
     st += icall(s, i) + icall(w, i);
 }
 int c4 = count();
+int x4 = cleared();
+int tt = 0;
+T tobj();
+for (int i = 0; i < 40; ++i) {
+    tt += tcall(tobj, i);
+}
+int c5 = count();
+int x5 = cleared();
+Z z();
+int zt = 0;
+for (int i = 1; i <= 10; ++i) {
+    zt += zcall(z, i);
+}
+string zerr;
+try {
+    zcall(z, 0);
+} catch (hash<ExceptionInfo> ex) {
+    zerr = sprintf(\"%s %s:%d %s:%d\", ex.err, ex.callstack[0].function, ex.callstack[0].line,
+        ex.callstack[1].function, ex.callstack[1].line);
+}
+int c6 = count();
+L l();
+int big;
+for (int i = 0; i < 4; ++i) {
+    big = lcall(l, (1 << 50) + i);
+}
+list<float> fl = ();
+foreach float f in ((1e300, -0.0, 1e300 * 1e300, -(1e300 * 1e300))) {
+    fl += lfcall(l, f);
+    fl += lfcall(z, f);
+}
+int c7 = count();
 printf(\"%d %y %d %d\\n\", t, ft, dt, st);
-printf(\"%d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3);
+printf(\"%d %d %d %d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3, c5 - c4, c6 - c5, c7 - c6);
+printf(\"%d %d\\n\", x4, x5 - x4);
+printf(\"%d %d %s\\n\", tt, zt, zerr);
+printf(\"%d %y\\n\", big, fl);
 ";
 
         #! the output of the count script's results line
         const CountResults = "840 1180.0 840 1840\n";
+
+        #! the output of the count script's last two lines: the results of T, Z (with the exception that a continued
+        #! body raises, its function and line and those of its caller) and L (an int result beyond 48 bits, and
+        #! float results that are not finite, or -0.0)
+        const CountMoreResults = "980 291 DIVISION-BY-ZERO Z::next:35 zcall:85\n"
+            "4611686018427400192 [-1e+300, .inf, 0.0, -0.0, -.inf, .inf, .inf, -.inf]\n";
     }
 
     constructor() : QUnit::Test("AOT native continuations of methods dispatched by name", "1.0", \ARGV) {
@@ -189,7 +251,9 @@ printf(\"%d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3);
         foreach string mode in (ExecModeHarness::ExecModes) {
             string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env(), quote(qore_bin), mode,
                 quote(script)));
-            assertEq(CountResults, out.split("\n")[0] + "\n", mode);
+            list<string> lines = out.split("\n");
+            assertEq(CountResults, lines[0] + "\n", mode);
+            assertEq(CountMoreResults, lines[3] + "\n" + lines[4] + "\n", mode);
         }
         foreach string level in (("-O0", "-O3")) {
             string exe = dir.path + "/count";
@@ -203,14 +267,16 @@ printf(\"%d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3);
                 assertEq(0, r.rc, label + ": exit status: " + r.out);
                 list<string> lines = r.stdout.split("\n");
                 assertEq(CountResults, lines[0] + "\n", label);
+                assertEq(CountMoreResults, lines[3] + "\n" + lines[4] + "\n", label);
                 # the calls of a debug build count the calls that took the continuation
                 if (!Option::HAVE_LIBRARY_DEBUGGING) {
                     continue;
                 }
-                *list<*string> m = (lines[1] =~ x/^(\d+) (\d+) (\d+) (\d+)$/);
-                assertEq(4, m ? m.size() : 0, label + ": the counts: " + r.out);
+                *list<*string> m = (lines[1] =~ x/^(\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$/);
+                assertEq(7, m ? m.size() : 0, label + ": the counts: " + r.out);
                 if (runtime) {
-                    assertEq(("0", "0", "0", "0"), m, label + ": no continuation when disabled");
+                    assertEq(("0", "0", "0", "0", "0", "0", "0"), m, label + ": no continuation when disabled");
+                    assertEq("0 0", lines[2], label + ": no admission cleared when disabled");
                     continue;
                 }
                 # the first call of each class fills the cache through the runtime, and runs the body, which
@@ -221,6 +287,15 @@ printf(\"%d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3);
                 assertEq("38", m[2], label + ": int calls through an untyped receiver");
                 # a body that uses self publishes no native entry; an override of another signature is not admitted
                 assertEq("0", m[3], label + ": no continuation for S::next() and W::next()");
+                # a body that publishes no native entry: its admission is cleared after a few calls, so that the
+                # call site stops looking for it
+                assertEq("0", m[4], label + ": no continuation for T::next()");
+                # each call of Z::next() but the first, the one that raises the exception included
+                assertEq("10", m[5], label + ": Z::next() calls");
+                # three of each four calls of L::next(), L::fnext() and Z::fnext()
+                assertEq("9", m[6], label + ": L and Z calls with results that are not small values");
+                # the admissions that calls cleared: S::next() (which uses self) once in its group, T::next() once
+                assertEq("1 1", lines[2], label + ": the admissions cleared");
             }
         }
     }

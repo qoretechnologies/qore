@@ -293,9 +293,20 @@ struct QoreAOTMethodDispatchCacheEntry {
         an argument of exactly that type, whose body is AOT code that can take a fast call, and a key whose caller
         and object Program are the method's own; nullptr otherwise.  The facts are static ones of the variant and the
         key: whether the body published its native entry, a debugger, the sandbox and the object's state are checked
-        on every call (qore_rt_try_method_int_unary_v1()).
+        on every call (qore_rt_try_method_int_unary_v1()).  Cleared (once, by whoever exchanges it to nullptr, which
+        then decrements QoreAOTMethodDispatchCache::native_scalar_entries) when the body can never take the call:
+        it publishes no native entry (QoreAOTMethodDispatchCacheEntry::NativeScalarMissLimit misses), or uses self
+        or argv, and when the entry is replaced in its cache.
     */
-    const UserVariantBase* native_scalar_uvb = nullptr;
+    mutable std::atomic<const UserVariantBase*> native_scalar_uvb{nullptr};
+    //! the calls that found no native entry of the admitted body (see native_scalar_uvb)
+    mutable std::atomic<uint32_t> native_scalar_misses{0};
+
+    //! the misses after which the admission of a body that published no native entry is cleared
+    /** The body's first call publishes its entry (qore_rt_bind_method_int_unary_v1()), and the runtime calls the
+        body after each miss: a body that has published none after this many calls publishes none
+    */
+    static constexpr uint32_t NativeScalarMissLimit = 4;
 };
 
 //! Bounded polymorphic cache owned by one AOT call target.
@@ -305,6 +316,11 @@ struct QoreAOTMethodDispatchCache {
     std::mutex write_mutex;
     std::vector<std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>>
         owned_entries;
+    //! the entries in the slots whose admission (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb) is set
+    /** A hint read without the read section: a call site whose cache has none tries no native unary continuation
+        (qore_rt_try_method_int_unary_v1()), so that a call that cannot take one costs the check only
+    */
+    std::atomic<uint32_t> native_scalar_entries{0};
 
     QoreAOTMethodDispatchCache() {
         for (auto& entry : entries) {

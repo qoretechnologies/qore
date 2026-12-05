@@ -15901,6 +15901,17 @@ static thread_local int64 aot_native_method_continuation_count = 0;
 int64 qore_rt_dbg_aot_native_method_continuation_count() {
     return aot_native_method_continuation_count;
 }
+
+//! the number of admissions of AOT method dispatch cache entries to the native unary continuation that calls cleared
+//! because the body can never take the call (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb), in all threads
+static std::atomic<int64> aot_native_method_admissions_cleared{0};
+
+//! returns the number of admissions to the native unary continuation that calls cleared in all threads
+//! (dbg_get_aot_native_method_admissions_cleared()); for the tests that check that a call site that cannot take the
+//! continuation stops looking for it
+int64 qore_rt_dbg_aot_native_method_admissions_cleared() {
+    return aot_native_method_admissions_cleared.load(std::memory_order_relaxed);
+}
 #endif
 #endif
 #ifdef DEBUG
@@ -28255,7 +28266,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->arg_types = arg_types;
     entry->arg_states = arg_states;
     entry->nargs = static_cast<uint8_t>(nargs);
-    entry->native_scalar_uvb = qore_rt_get_aot_native_scalar_method_admission(*entry);
+    entry->native_scalar_uvb.store(qore_rt_get_aot_native_scalar_method_admission(*entry), std::memory_order_relaxed);
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
     // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
     // would leave the cache's lock held in the child
@@ -28278,6 +28289,9 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
             if (!current) {
                 const QoreAOTMethodDispatchCacheEntry* stored = entry.get();
                 cache->owned_entries.push_back(std::move(entry));
+                if (stored->native_scalar_uvb.load(std::memory_order_relaxed)) {
+                    cache->native_scalar_entries.fetch_add(1, std::memory_order_relaxed);
+                }
                 slot.store(stored, std::memory_order_release);
                 return;
             }
@@ -28297,6 +28311,13 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
                 [[maybe_unused]] const QoreAOTMethodDispatchCacheEntry* released = i->release();
                 assert(released == current);
                 *i = std::move(entry);
+                if (stored->native_scalar_uvb.load(std::memory_order_relaxed)) {
+                    cache->native_scalar_entries.fetch_add(1, std::memory_order_relaxed);
+                }
+                // the admission of the entry replaced leaves the count once: a call may clear it as well
+                if (current->native_scalar_uvb.exchange(nullptr, std::memory_order_relaxed)) {
+                    cache->native_scalar_entries.fetch_sub(1, std::memory_order_relaxed);
+                }
                 slot.store(stored, std::memory_order_release);
                 replaced = current;
                 break;
@@ -28742,8 +28763,13 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
     // a target without a cache has not dispatched a call by name yet (the cache is created by the first such call,
     // and never for a call with explicit type arguments)
     QoreAOTMethodDispatchCache* cache = target.method_dispatch_cache.load(std::memory_order_acquire);
+    // a cache with no admitted entry: the call cannot take the continuation (a hint: a stale value only makes the call
+    // look for an entry, or miss once)
+    if (!cache || !cache->native_scalar_entries.load(std::memory_order_relaxed) || target.is_pseudo) {
+        return 0;
+    }
     QoreValue base = fromBits(base_bits);
-    if (!cache || target.is_pseudo || base.getType() != NT_OBJECT) {
+    if (base.getType() != NT_OBJECT) {
         return 0;
     }
     QoreObject* object = base.get<QoreObject>();
@@ -28771,6 +28797,8 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
     const QoreMethod* method = nullptr;
     const AbstractQoreFunctionVariant* variant = nullptr;
     const UserVariantBase* uvb = nullptr;
+    // whether the body can never take the call: the entry's admission is then cleared in the read section
+    bool clear_admission = false;
     {
         // only the method, the variant and the body leave the read section (see
         // qore_rt_find_aot_method_dispatch_cache_entry())
@@ -28781,14 +28809,49 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
         for (auto& cache_slot : cache->entries) {
             const QoreAOTMethodDispatchCacheEntry* entry = cache_slot.load(std::memory_order_acquire);
             // an admitted entry has one argument of a state of 0 and the same caller and object Program
-            if (entry && entry->native_scalar_uvb && entry->receiver_class == receiver_class
+            const UserVariantBase* entry_uvb = entry ? entry->native_scalar_uvb.load(std::memory_order_relaxed)
+                : nullptr;
+            if (entry_uvb && entry->receiver_class == receiver_class
                     && entry->receiver_type_info == receiver_type_info && entry->class_ctx == class_ctx
                     && entry->caller_program_id == program_id && entry->arg_types[0] == arg_type
                     && entry->dispatch_epoch == dispatch_epoch && entry->parse_options == thread_ctx.parse_options) {
                 assert(entry->nargs == 1 && !entry->arg_states[0] && entry->object_program_id == program_id);
-                method = entry->method;
-                variant = entry->variant;
-                uvb = entry->native_scalar_uvb;
+                // the body's context and native entry are checked in the read section, which keeps the entry
+                // alive for the clearing of its admission
+                QoreAOTContext* body_ctx = entry_uvb->getCachedAOTContext();
+                if (!body_ctx) {
+                    break;
+                }
+                // a body that uses self or argv publishes no native entry (qore_rt_bind_method_int_unary_v1())
+                if (body_ctx->uses_self || body_ctx->uses_argv) {
+                    clear_admission = true;
+                } else {
+                    bool published;
+                    if constexpr (floating) {
+                        published = body_ctx->native_float_unary_method_entry.load(std::memory_order_relaxed);
+                    } else {
+                        published = body_ctx->native_int_unary_method_entry.load(std::memory_order_relaxed);
+                    }
+                    if (published) {
+                        method = entry->method;
+                        variant = entry->variant;
+                        uvb = entry_uvb;
+                    } else if (entry->native_scalar_misses.fetch_add(1, std::memory_order_relaxed) + 1
+                            >= QoreAOTMethodDispatchCacheEntry::NativeScalarMissLimit) {
+                        clear_admission = true;
+                    }
+                }
+                // the admission leaves the cache's count once: a replacement of the entry may clear it as well
+                if (clear_admission) {
+                    const UserVariantBase* expected = entry_uvb;
+                    if (entry->native_scalar_uvb.compare_exchange_strong(expected, nullptr,
+                            std::memory_order_relaxed)) {
+                        cache->native_scalar_entries.fetch_sub(1, std::memory_order_relaxed);
+#ifdef DEBUG
+                        aot_native_method_admissions_cleared.fetch_add(1, std::memory_order_relaxed);
+#endif
+                    }
+                }
                 break;
             }
         }
@@ -28796,21 +28859,16 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
     if (!uvb || qore_rt_debugger_attached(uvb)) {
         return 0;
     }
-    // the native entry that the body published (qore_rt_bind_method_int_unary_v1()); a body that uses self or argv
-    // publishes none
+    // the native entry that the body published (qore_rt_bind_method_int_unary_v1()), which is never unpublished
     QoreAOTContext* aot_ctx = uvb->getCachedAOTContext();
-    if (!aot_ctx || aot_ctx->uses_self || aot_ctx->uses_argv) {
-        return 0;
-    }
+    assert(aot_ctx && !aot_ctx->uses_self && !aot_ctx->uses_argv);
     T (*entry)(T, QoreAOTContext*, ExceptionSink*);
     if constexpr (floating) {
         entry = aot_ctx->native_float_unary_method_entry.load(std::memory_order_acquire);
     } else {
         entry = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
     }
-    if (!entry) {
-        return 0;
-    }
+    assert(entry);
     // the object's state, its class, the Program and its thread entry handlers are checked here
     QoreRtNativeMethodContextHolder context;
     if (!context.enter(pgm, method, object, variant->getMethodVariantBase(), uvb, receiver_type_info, xsink)) {

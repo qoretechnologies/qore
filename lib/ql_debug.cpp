@@ -32193,6 +32193,15 @@ static QoreValue f_dbg_get_aot_native_method_continuation_count(const QoreListNo
     return qore_rt_dbg_aot_native_method_continuation_count();
 }
 
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_admissions_cleared();
+
+//! Debug-only: returns the number of admissions of AOT method dispatch cache entries to the native unary continuation
+//! that calls cleared, in all threads, because the method's body can never take the call (#5578 step 5a-5)
+static QoreValue f_dbg_get_aot_native_method_admissions_cleared(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_aot_native_method_admissions_cleared();
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
@@ -47897,6 +47906,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_aot_native_method_continuation_count",
         f_dbg_get_aot_native_method_continuation_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_aot_native_method_admissions_cleared",
+        f_dbg_get_aot_native_method_admissions_cleared, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
