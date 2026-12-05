@@ -108,8 +108,9 @@ bool QoreFdStreambuf::open(const char* path, int flags, mode_t mode) {
     }
 
     int acc = flags & O_ACCMODE;
-    if (acc == O_RDWR) {
-        // single-direction stream: O_RDWR would desynchronize get and put buffers on one descriptor
+    if (acc != O_RDONLY && acc != O_WRONLY) {
+        // single-direction stream: accept only O_RDONLY or O_WRONLY (reject O_RDWR and invalid access modes such as
+        // O_WRONLY | O_RDWR) before open(2) so nothing is created or truncated
         priv->last_errno = EINVAL;
         errno = EINVAL;
         return false;
@@ -357,6 +358,13 @@ QoreFdOStream::QoreFdOStream(const std::string& path, int flags, mode_t mode) : 
 QoreFdOStream::~QoreFdOStream() = default;
 
 void QoreFdOStream::open(const char* path, int flags, mode_t mode) {
+    if ((flags & O_ACCMODE) != O_WRONLY) {
+        // refuse any access mode other than O_WRONLY (e.g. O_RDONLY, O_RDWR, O_WRONLY|O_RDWR) before ::open() so
+        // O_CREAT|O_TRUNC cannot create or truncate the target
+        buf.open(path, (flags & ~O_ACCMODE) | O_RDWR, mode);
+        setstate(std::ios_base::failbit);
+        return;
+    }
     if (buf.open(path, flags, mode)) {
         clear();
     } else {

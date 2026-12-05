@@ -26,6 +26,11 @@
 #include <string>
 #include <vector>
 
+#include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 #if defined(QORE_DF_HAVE_USELOCALE) && defined(__APPLE__)
 // newlocale() and uselocale() are declared here on Darwin
 #include <xlocale.h>
@@ -1077,6 +1082,34 @@ void QoreDataFrame::writeCSV(const std::string& path,
         return;
     }
 
+    // Record whether the opened descriptor is a regular file so error cleanup never removes a device node, FIFO,
+    // or a file concurrently replaced at the same path (qore#8639).
+    struct stat open_st{};
+    bool is_regular = false;
+#ifndef _WIN32
+    if (::fstat(file.getFd(), &open_st) == 0 && S_ISREG(open_st.st_mode)) {
+        is_regular = true;
+    }
+#else
+    if (::fstat(file.getFd(), &open_st) == 0 && ((open_st.st_mode & _S_IFMT) == _S_IFREG)) {
+        is_regular = true;
+    }
+#endif
+    auto removeIfSameRegularFile = [&]() {
+        if (!is_regular) {
+            return;
+        }
+#ifndef _WIN32
+        struct stat cur_st{};
+        if (::lstat(path.c_str(), &cur_st) == 0 && S_ISREG(cur_st.st_mode)
+                && cur_st.st_dev == open_st.st_dev && cur_st.st_ino == open_st.st_ino) {
+            ::unlink(path.c_str());
+        }
+#else
+        std::remove(path.c_str());
+#endif
+    };
+
     // Write header
     for (size_t c = 0; c < columns.size(); ++c) {
         if (c > 0) {
@@ -1119,7 +1152,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
                         // no partial file is left; the encoding of a string is not checked before the file is
                         // opened, as that would convert every string twice
                         file.close();
-                        std::remove(path.c_str());
+                        removeIfSameRegularFile();
                         return;
                     }
                     break;
@@ -1135,7 +1168,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
                     if (writeCsvAutoValue(file, cd.auto_data[r], sep, only_field, columns[c].name, xsink)) {
                         // no partial file is left (an encoding error)
                         file.close();
-                        std::remove(path.c_str());
+                        removeIfSameRegularFile();
                         return;
                     }
                     break;
@@ -1147,7 +1180,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
     file.close();
     if (!file) {
         int err = file.getErrno();
-        std::remove(path.c_str());
+        removeIfSameRegularFile();
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "error writing CSV file '%s': %s", path.c_str(),
             err ? std::strerror(err) : "I/O error");

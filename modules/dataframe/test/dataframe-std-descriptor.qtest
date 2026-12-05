@@ -60,7 +60,8 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
     readCsvTest() {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("read-no-sandbox", mode);
-            assertEq("2", r1.rows, "read-no-sandbox/" + mode + ": read 2 rows");
+            assertEq("4000", r1.rows, "read-no-sandbox/" + mode + ": read 4000 rows from FIFO");
+            assertEq("closed", r1.fd1_during, "read-no-sandbox/" + mode + ": fd 1 stays closed while readCSV holds FIFO open");
             assertEq("closed", r1.stdout_after, "read-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
@@ -78,7 +79,8 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
     writeCsvTest() {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("write-no-sandbox", mode);
-            assertEq("1", r1.written_ok, "write-no-sandbox/" + mode + ": CSV written");
+            assertEq("1", r1.written_ok, "write-no-sandbox/" + mode + ": CSV written to FIFO");
+            assertEq("closed", r1.fd1_during, "write-no-sandbox/" + mode + ": fd 1 stays closed while writeCSV holds FIFO open");
             assertEq("closed", r1.stdout_after, "write-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "write-no-sandbox/" + mode + ": moved off fd 1");
@@ -128,6 +130,9 @@ class DataFrameStdDescriptorTest inherits QUnit::Test {
         assertEq("DATAFRAME-IO-ERROR", r.read_err, "missing CSV raises DATAFRAME-IO-ERROR");
         if (is_dev("/dev/full")) {
             assertEq("DATAFRAME-IO-ERROR", r.devfull_err, "writeCSV to /dev/full raises DATAFRAME-IO-ERROR");
+            assertEq("1", r.devfull_still_exists, "writeCSV error on /dev/full does not remove /dev/full");
         }
+        assertEq("DATAFRAME-IO-ERROR", r.fifo_err, "writeCSV to closed-reader FIFO raises DATAFRAME-IO-ERROR");
+        assertEq("1", r.fifo_still_exists, "writeCSV error on FIFO does not remove the FIFO");
     }
 }

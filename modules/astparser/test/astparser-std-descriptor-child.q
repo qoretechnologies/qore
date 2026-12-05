@@ -66,39 +66,142 @@ try {
             Program pgm(PO_NEW_STYLE);
             pgm.setSandboxManager(sm);
             pgm.parse("sub noop() {}", "activate");
-        }
-        close_stdout();
-        *int before = Option::HAVE_LIBRARY_DEBUGGING
-            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-        *AstTree t = p.parseFile(src_path);
-        *int after = Option::HAVE_LIBRARY_DEBUGGING
-            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-        push lines, sprintf("parsed %d", exists t ? 1 : 0);
-        push lines, sprintf("stdout_after %s", fd_is(1));
-        if (exists before && exists after) {
-            push lines, sprintf("moves_delta %d", after - before);
+            close_stdout();
+            *int before = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            *AstTree t = p.parseFile(src_path);
+            *int after = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            push lines, sprintf("parsed %d", exists t ? 1 : 0);
+            push lines, sprintf("stdout_after %s", fd_is(1));
+            if (exists before && exists after) {
+                push lines, sprintf("moves_delta %d", after - before);
+            }
+        } else {
+            # Release-observable check: open the FIFO O_RDWR BEFORE closing fd 1 so our harness fd is >= 3.
+            string fifo = dir + "/parse.fifo";
+            if (mkfifo(fifo, 0600)) {
+                throw "MKFIFO-ERROR", strerror();
+            }
+            File wf();
+            wf.open2(fifo, O_RDWR);
+            close_stdout();
+            *int before = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            Counter done(1);
+            *AstTree t;
+            string bg_err = "";
+            background sub () {
+                on_exit done.dec();
+                try {
+                    t = p.parseFile(fifo);
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_err = ex.err + ": " + ex.desc;
+                }
+            }();
+            wf.write("int sub add(int a, int b) { return a + b; }\n");
+            string comment_chunk = strmul("# 0123456789abcdef0123456789abcdef0123456789abcdef\n", 100);
+            for (int i = 0; i < 35; ++i) {
+                wf.write(comment_chunk);
+            }
+            string fd1_during = fd_is(1);
+            wf.close();
+            done.waitForZero();
+            if (bg_err.val()) {
+                throw "PARSE-FILE-ERROR", bg_err;
+            }
+            *int after = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            push lines, sprintf("parsed %d", exists t ? 1 : 0);
+            push lines, sprintf("fd1_during %s", fd1_during);
+            push lines, sprintf("stdout_after %s", fd_is(1));
+            if (exists before && exists after) {
+                push lines, sprintf("moves_delta %d", after - before);
+            }
         }
     } else if (run_case == "print-no-sandbox" || run_case == "print-sandbox") {
         AstParser p();
-        *AstTree t = p.parseFile(src_path);
         if (run_case == "print-sandbox") {
+            *AstTree t = p.parseFile(src_path);
             SandboxManager sm();
             sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
             Program pgm(PO_NEW_STYLE);
             pgm.setSandboxManager(sm);
             pgm.parse("sub noop() {}", "activate");
-        }
-        close_stdout();
-        *int before = Option::HAVE_LIBRARY_DEBUGGING
-            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-        t.printTree(tree_path);
-        *int after = Option::HAVE_LIBRARY_DEBUGGING
-            ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
-        string tree_txt = ReadOnlyFile::readTextFile(tree_path);
-        push lines, sprintf("tree_nonempty %d", tree_txt.val() ? 1 : 0);
-        push lines, sprintf("stdout_after %s", fd_is(1));
-        if (exists before && exists after) {
-            push lines, sprintf("moves_delta %d", after - before);
+            close_stdout();
+            *int before = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            t.printTree(tree_path);
+            *int after = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            string tree_txt = ReadOnlyFile::readTextFile(tree_path);
+            push lines, sprintf("tree_nonempty %d", tree_txt.val() ? 1 : 0);
+            push lines, sprintf("stdout_after %s", fd_is(1));
+            if (exists before && exists after) {
+                push lines, sprintf("moves_delta %d", after - before);
+            }
+        } else {
+            # Release-observable check: parse a source whose printTree() output exceeds 128 KiB and write to a FIFO
+            # so printTree() holds its descriptor open while we probe fd 1 after reading the first byte.
+            string big_src = dir + "/big.q";
+            {
+                File sf();
+                sf.open2(big_src, O_CREAT | O_WRONLY | O_TRUNC);
+                for (int i = 0; i < 200; ++i) {
+                    sf.write(sprintf("int sub f_%d(int a, int b) { int c = a + b; return c * 2; }\n", i));
+                }
+            }
+            *AstTree t = p.parseFile(big_src);
+            string ref_tree = dir + "/ref_tree.txt";
+            t.printTree(ref_tree);
+            int expected_size = hstat(ref_tree).size;
+            string fifo = dir + "/print.fifo";
+            if (mkfifo(fifo, 0600)) {
+                throw "MKFIFO-ERROR", strerror();
+            }
+            # Open the FIFO O_RDWR BEFORE closing fd 1 so our harness fd is >= 3.
+            File rf();
+            rf.open2(fifo, O_RDWR);
+            close_stdout();
+            *int before = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            Counter done(1);
+            string bg_err = "";
+            background sub () {
+                on_exit done.dec();
+                try {
+                    t.printTree(fifo);
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_err = ex.err + ": " + ex.desc;
+                }
+            }();
+            *binary first = rf.readBinary(1);
+            string fd1_during = fd_is(1);
+            int total = first.size();
+            while (total < expected_size) {
+                int want = expected_size - total;
+                if (want > 16384) {
+                    want = 16384;
+                }
+                *binary b = rf.readBinary(want);
+                if (!b.size()) {
+                    break;
+                }
+                total += b.size();
+            }
+            done.waitForZero();
+            rf.close();
+            if (bg_err.val()) {
+                throw "PRINT-TREE-ERROR", bg_err;
+            }
+            *int after = Option::HAVE_LIBRARY_DEBUGGING
+                ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+            push lines, sprintf("tree_nonempty %d", total > 100000 ? 1 : 0);
+            push lines, sprintf("fd1_during %s", fd1_during);
+            push lines, sprintf("stdout_after %s", fd_is(1));
+            if (exists before && exists after) {
+                push lines, sprintf("moves_delta %d", after - before);
+            }
         }
     } else if (run_case == "error-paths") {
         AstParser p();

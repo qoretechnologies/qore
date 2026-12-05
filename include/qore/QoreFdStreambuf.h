@@ -53,7 +53,10 @@
       0, 1, or 2 was closed in the process (qore#8540, qore#8639).
 
     Limitations:
-    - Single-direction only: open() accepts O_RDONLY or O_WRONLY and rejects O_RDWR with EINVAL.
+    - Single-direction only: QoreFdStreambuf::open() accepts only O_RDONLY or O_WRONLY (rejecting O_RDWR and
+      invalid access modes with EINVAL); QoreFdIStream always opens with O_RDONLY, and QoreFdOStream::open()
+      accepts only O_WRONLY (rejecting O_RDONLY, O_RDWR, and O_WRONLY | O_RDWR with EINVAL without creating or
+      truncating the target).
     - Seeking is not supported: seekoff() and seekpos() are not overridden (tellg() / tellp() return -1).
     - Non-copyable and non-movable.
     - The destructor calls close() (noexcept); write/flush errors during destruction are swallowed.
@@ -77,8 +80,9 @@ public:
 
     //! Opens a file with O_CLOEXEC and moves the descriptor off 0-2 via q_move_from_standard_descriptor()
     /** @param path filesystem path to open (must not be nullptr)
-        @param flags open(2) flags; must specify O_RDONLY or O_WRONLY (O_RDWR is rejected with EINVAL);
-        O_CLOEXEC (POSIX) and _O_BINARY (Windows) are added automatically
+        @param flags open(2) flags; must have access mode (flags & O_ACCMODE) equal to O_RDONLY or O_WRONLY
+        (O_RDWR and invalid access modes are rejected with EINVAL); O_CLOEXEC (POSIX) and _O_BINARY (Windows)
+        are added automatically
         @param mode file creation mode used when O_CREAT is set (default 0666)
 
         @return true on success, false on failure (getErrno() holds the errno)
@@ -191,10 +195,10 @@ public:
     QoreFdOStream(QoreFdOStream&&) = delete;
     QoreFdOStream& operator=(QoreFdOStream&&) = delete;
 
-    //! Opens the file for writing; sets failbit on failure (O_RDWR is rejected with EINVAL)
+    //! Opens the file for writing; sets failbit on failure (access mode must be O_WRONLY; others fail with EINVAL)
     void open(const char* path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
 
-    //! Opens the file for writing; sets failbit on failure (O_RDWR is rejected with EINVAL)
+    //! Opens the file for writing; sets failbit on failure (access mode must be O_WRONLY; others fail with EINVAL)
     void open(const std::string& path, int flags = O_WRONLY | O_CREAT | O_TRUNC, mode_t mode = 0666);
 
     //! Flushes and closes the stream; sets failbit if flushing or closing fails

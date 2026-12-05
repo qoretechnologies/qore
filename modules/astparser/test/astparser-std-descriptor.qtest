@@ -60,6 +60,7 @@ class AstParserStdDescriptorTest inherits QUnit::Test {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("parse-no-sandbox", mode);
             assertEq("1", r1.parsed, "parse-no-sandbox/" + mode + ": parsed");
+            assertEq("closed", r1.fd1_during, "parse-no-sandbox/" + mode + ": fd 1 stays closed while parseFile holds FIFO open");
             assertEq("closed", r1.stdout_after, "parse-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "parse-no-sandbox/" + mode + ": moved off fd 1");
@@ -78,6 +79,7 @@ class AstParserStdDescriptorTest inherits QUnit::Test {
         foreach string mode in (Modes) {
             hash<string, string> r1 = runChild("print-no-sandbox", mode);
             assertEq("1", r1.tree_nonempty, "print-no-sandbox/" + mode + ": tree written");
+            assertEq("closed", r1.fd1_during, "print-no-sandbox/" + mode + ": fd 1 stays closed while printTree holds FIFO open");
             assertEq("closed", r1.stdout_after, "print-no-sandbox/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "print-no-sandbox/" + mode + ": moved off fd 1");

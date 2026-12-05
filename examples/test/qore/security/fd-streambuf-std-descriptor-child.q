@@ -72,8 +72,9 @@ try {
         push lines, sprintf("write_ok %d", r.write_ok ? 1 : 0);
         push lines, sprintf("putback_ok %d", r.putback_ok ? 1 : 0);
         push lines, sprintf("content_eq %d", r.content == payload ? 1 : 0);
-        push lines, sprintf("rdwr_open %d", r.rdwr_open ? 1 : 0);
-        push lines, sprintf("rdwr_errno %d", r.rdwr_errno);
+        push lines, sprintf("bad_flags_all_rejected %d", r.bad_flags_all_rejected ? 1 : 0);
+        push lines, sprintf("bad_flags_none_created %d", r.bad_flags_none_created ? 1 : 0);
+        push lines, sprintf("bad_flags_content_unchanged %d", r.bad_flags_content_unchanged ? 1 : 0);
         push lines, sprintf("missing_open %d", r.missing_open ? 1 : 0);
         push lines, sprintf("missing_errno %d", r.missing_errno);
         push lines, sprintf("stdout_after %s", fd_is(1));

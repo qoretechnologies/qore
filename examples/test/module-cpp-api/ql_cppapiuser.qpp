@@ -3521,14 +3521,53 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         ifs.close();
     }
 
-    // verify O_RDWR is rejected with EINVAL and leaves the file untouched
-    bool rdwr_open = false;
-    int rdwr_errno = 0;
-    {
-        QoreFdOStream rdwr(path->c_str(), O_RDWR);
-        rdwr_open = rdwr.is_open();
-        rdwr_errno = rdwr.getErrno();
+    // verify all non-O_WRONLY access modes are rejected with EINVAL without creating or truncating files (qore#8639)
+    const int bad_ostream_flags[] = {
+        O_RDWR,
+        O_RDONLY | O_CREAT | O_TRUNC,
+        O_CREAT | O_TRUNC,
+        O_WRONLY | O_RDWR,
+    };
+    bool bad_flags_all_rejected = true;
+    bool bad_flags_none_created = true;
+    std::string bad_new = std::string(path->c_str()) + ".badflags.8639";
+    for (int bf : bad_ostream_flags) {
+        // existing file: must not open, errno == EINVAL
+        {
+            QoreFdOStream bad_existing(path->c_str(), bf);
+            if (bad_existing.is_open() || bad_existing.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+        }
+        // non-existent file: must not open, errno == EINVAL, and file must not be created
+        {
+            QoreFdOStream bad_create(bad_new.c_str(), bf | O_CREAT | O_TRUNC);
+            if (bad_create.is_open() || bad_create.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+            struct stat st{};
+            if (::stat(bad_new.c_str(), &st) == 0) {
+                bad_flags_none_created = false;
+            }
+        }
     }
+    // verify QoreFdStreambuf::open() directly rejects O_RDWR and O_WRONLY | O_RDWR
+    for (int bf : {O_RDWR, O_WRONLY | O_RDWR}) {
+        QoreFdStreambuf sb;
+        if (sb.open(path->c_str(), bf) || sb.is_open() || sb.getErrno() != EINVAL) {
+            bad_flags_all_rejected = false;
+        }
+    }
+    // re-read existing file to verify none of the rejected opens truncated or modified it
+    std::string after_bad_flags;
+    {
+        QoreFdIStream verify_ifs(path->c_str());
+        if (verify_ifs.is_open()) {
+            after_bad_flags.assign((std::istreambuf_iterator<char>(verify_ifs)), std::istreambuf_iterator<char>());
+            verify_ifs.close();
+        }
+    }
+    bool bad_flags_content_unchanged = (after_bad_flags == read_back);
 
     // verify error path on non-existent file records errno and leaves buffer closed
     std::string missing = std::string(path->c_str()) + ".nonexistent.8639";
@@ -3545,8 +3584,9 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     rv->setKeyValue("write_ok", write_ok, xsink);
     rv->setKeyValue("putback_ok", putback_ok, xsink);
     rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
-    rv->setKeyValue("rdwr_open", rdwr_open, xsink);
-    rv->setKeyValue("rdwr_errno", static_cast<int64>(rdwr_errno), xsink);
+    rv->setKeyValue("bad_flags_all_rejected", bad_flags_all_rejected, xsink);
+    rv->setKeyValue("bad_flags_none_created", bad_flags_none_created, xsink);
+    rv->setKeyValue("bad_flags_content_unchanged", bad_flags_content_unchanged, xsink);
     rv->setKeyValue("missing_open", missing_open, xsink);
     rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
     return rv.release();

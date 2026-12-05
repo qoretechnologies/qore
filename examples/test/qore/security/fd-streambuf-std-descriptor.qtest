@@ -68,13 +68,14 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");
-            assertEq("0", r.rdwr_open, label + ": O_RDWR rejected");
-            assertEq(string(EINVAL), r.rdwr_errno, label + ": O_RDWR errno is EINVAL");
+            assertEq("1", r.bad_flags_all_rejected, label + ": all invalid access modes rejected with EINVAL");
+            assertEq("1", r.bad_flags_none_created, label + ": rejected opens create no files");
+            assertEq("1", r.bad_flags_content_unchanged, label + ": rejected opens leave existing file unchanged");
             assertEq("0", r.missing_open, label + ": missing file not open");
             assertEq(string(ENOENT), r.missing_errno, label + ": missing file errno is ENOENT");
             assertEq("closed", r.stdout_after, label + ": fd 1 stays closed without sandbox");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                assertEq(2, r.moves_delta.toInt(), label + ": both open calls moved off fd 1");
+                assertEq(3, r.moves_delta.toInt(), label + ": all three valid open calls moved off fd 1");
             }
         }
     }
@@ -91,8 +92,9 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");
-            assertEq("0", r.rdwr_open, label + ": O_RDWR rejected");
-            assertEq(string(EINVAL), r.rdwr_errno, label + ": O_RDWR errno is EINVAL");
+            assertEq("1", r.bad_flags_all_rejected, label + ": all invalid access modes rejected with EINVAL");
+            assertEq("1", r.bad_flags_none_created, label + ": rejected opens create no files");
+            assertEq("1", r.bad_flags_content_unchanged, label + ": rejected opens leave existing file unchanged");
             assertEq("0", r.missing_open, label + ": missing file not open");
             assertEq(string(ENOENT), r.missing_errno, label + ": missing file errno is ENOENT");
             assertEq("null", r.stdout_after, label + ": fd 1 healed to /dev/null with sandbox");
