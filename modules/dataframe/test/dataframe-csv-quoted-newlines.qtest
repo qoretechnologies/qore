@@ -28,6 +28,12 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
         addTestCase("quoted newlines across 100-row sample/stream boundary", \sampleStreamBoundaryTest());
         addTestCase("skip_rows, max_rows, header=False, custom sep/quote", \optionsWithQuotedNewlinesTest());
         addTestCase("unterminated quote raises DATAFRAME-IO-ERROR with line and record", \unterminatedQuoteTest());
+        addTestCase("UTF-8 BOM stripped at offset 0", \utf8BomTest());
+        addTestCase("text after closing quote raises DATAFRAME-IO-ERROR", \textAfterClosingQuoteTest());
+        addTestCase("invalid separator and quote_char options", \invalidOptionsTest());
+        addTestCase("edge cases: quoted-empty, leading space, no trailing LF, empty/header-only, read error",
+            \edgeCasesAndReadErrorTest());
+        addTestCase("thread cancellation during header and huge record", \cancelDuringHeaderAndHugeRecordTest());
         set_return_value(main());
     }
 
@@ -269,5 +275,215 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
         assertThrows("DATAFRAME-IO-ERROR", "starting at line 103 \\(record 103\\)",
             \DataFrame::DataFrame::readCSV(), (p_r2,),
             "unterminated quote in Phase 2 reports line 103 (record 103)");
+    }
+
+    private utf8BomTest() {
+        # UTF-8 BOM before quoted header must be stripped so quotes are recognized (qore#8507)
+        binary bom = <efbbbf>;
+        string p1 = nextPath("bom-quoted-hdr");
+        {
+            File f();
+            f.open2(p1, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(bom + binary("\"a\",b\n1,2\n"));
+            f.close();
+        }
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(("a", "b"), r1.columnNames(), "UTF-8 BOM stripped before quoted header");
+        assertEq(("int64", "int64"), r1.dtypes(), "UTF-8 BOM file dtypes");
+        assertEq((1,), r1.getColumn("a"));
+        assertEq((2,), r1.getColumn("b"));
+
+        # UTF-8 BOM with header=False must not pollute first numeric value
+        string p2 = nextPath("bom-nohdr");
+        {
+            File f();
+            f.open2(p2, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(bom + binary("10,20\n30,40\n"));
+            f.close();
+        }
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2, <DataFrame::CsvOptions>{"header": False});
+        assertEq(("int64", "int64"), r2.dtypes(), "UTF-8 BOM stripped with header=False");
+        assertEq((10, 30), r2.getColumn("col_0"));
+
+        # Non-BOM 0xEF sequence (U+FFFD = EF BF BD) must NOT be stripped
+        string p3 = nextPath("non-bom-ef");
+        {
+            File f();
+            f.open2(p3, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(<efbfbd> + binary(",b\n1,2\n"));
+            f.close();
+        }
+        DataFrame::DataFrame r3 = DataFrame::DataFrame::readCSV(p3);
+        assertEq(<efbfbd>, binary(r3.columnNames()[0]), "non-BOM 0xEF prefix preserved verbatim");
+    }
+
+    private textAfterClosingQuoteTest() {
+        string p1 = nextPath("after-quote-hdr");
+        writeRaw(p1, "\"ab\"c,d\n1,2\n");
+        assertThrows("DATAFRAME-IO-ERROR", "after closing quote",
+            \DataFrame::DataFrame::readCSV(), (p1,),
+            "text after closing quote in header raises DATAFRAME-IO-ERROR");
+
+        string p2 = nextPath("after-quote-row");
+        writeRaw(p2, "a,b\n\"ab\"c,2\n");
+        assertThrows("DATAFRAME-IO-ERROR", "after closing quote",
+            \DataFrame::DataFrame::readCSV(), (p2,),
+            "text after closing quote in data row raises DATAFRAME-IO-ERROR");
+    }
+
+    private invalidOptionsTest() {
+        string p = nextPath("invalid-opts");
+        writeRaw(p, "a,b\n1,2\n");
+        assertThrows("DATAFRAME-IO-ERROR", "separator.*quote_char",
+            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\"", "quote_char": "\""}),
+            "separator == quote_char rejected");
+        assertThrows("DATAFRAME-IO-ERROR", "separator",
+            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\n"}),
+            "LF separator rejected");
+        assertThrows("DATAFRAME-IO-ERROR", "separator",
+            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"separator": "\r"}),
+            "CR separator rejected");
+        assertThrows("DATAFRAME-IO-ERROR", "quote_char",
+            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"quote_char": "\n"}),
+            "LF quote_char rejected");
+        assertThrows("DATAFRAME-IO-ERROR", "quote_char",
+            \DataFrame::DataFrame::readCSV(), (p, <DataFrame::CsvOptions>{"quote_char": "\r"}),
+            "CR quote_char rejected");
+    }
+
+    private edgeCasesAndReadErrorTest() {
+        # Quoted-empty ("") as a field and as the sole field of a row
+        string p1 = nextPath("quoted-empty");
+        writeRaw(p1, "a,b\n\"\",1\n2,\"\"\n");
+        DataFrame::DataFrame r1 = DataFrame::DataFrame::readCSV(p1);
+        assertEq(2, r1.numRows(), "quoted-empty multi-col row count");
+        assertEq((NOTHING, 2), r1.getColumn("a"), "quoted-empty in col a is null");
+        assertEq((1, NOTHING), r1.getColumn("b"), "quoted-empty in col b is null");
+
+        string p1b = nextPath("quoted-empty-single");
+        writeRaw(p1b, "s\n\"\"\nhello\n\"\"\n");
+        DataFrame::DataFrame r1b = DataFrame::DataFrame::readCSV(p1b);
+        assertEq(3, r1b.numRows(), "quoted-empty sole field is not skipped as blank line");
+        assertEq((NOTHING, "hello", NOTHING), r1b.getColumn("s"));
+
+        # Leading space before a quote: per RFC 4180, quotes are literal when not at field start
+        string p2 = nextPath("leading-space-quote");
+        writeRaw(p2, "a,b\n \"x\",1\n");
+        DataFrame::DataFrame r2 = DataFrame::DataFrame::readCSV(p2);
+        assertEq((" \"x\"",), r2.getColumn("a"), "leading space before quote keeps quotes literal");
+
+        # No trailing newline on the last record (including quoted newline inside it)
+        string p3 = nextPath("no-trailing-nl");
+        writeRaw(p3, "a,b\n1,\"x\ny\"");
+        DataFrame::DataFrame r3 = DataFrame::DataFrame::readCSV(p3);
+        assertEq(1, r3.numRows(), "no trailing newline preserves final record");
+        assertEq(("x\ny",), r3.getColumn("b"));
+
+        # Empty file (0 bytes) and header-only file
+        string p4 = nextPath("empty");
+        writeRaw(p4, "");
+        assertEq(0, DataFrame::DataFrame::readCSV(p4).numRows(), "empty file gives 0 rows");
+        string p5 = nextPath("header-only");
+        writeRaw(p5, "a,b\n");
+        assertEq(0, DataFrame::DataFrame::readCSV(p5).numRows(), "header-only file gives 0 rows");
+
+        # Read error: reading a directory triggers EISDIR on read()
+        assertThrows("DATAFRAME-IO-ERROR", "error reading CSV file",
+            \DataFrame::DataFrame::readCSV(), (tmp.path,),
+            "reading a directory raises DATAFRAME-IO-ERROR on read error");
+    }
+
+    private cancelDuringHeaderAndHugeRecordTest() {
+        # Case 1: cancel during header read on a FIFO (deterministically after >64 KiB written)
+        {
+            string fifo = tmp.path + DirSep + sprintf("cancel-hdr-%d.fifo", ++seq);
+            mkfifo(fifo, 0600);
+            Queue res();
+            Counter started(1);
+            int reader_tid = background sub () {
+                started.dec();
+                try {
+                    auto _df = DataFrame::DataFrame::readCSV(fifo);
+                    res.push("UNEXPECTED_OK");
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push(ex.err);
+                }
+            }();
+            started.waitForZero(5s);
+            Counter writer_done(1);
+            Counter chunk_sent(1);
+            background sub () {
+                on_exit writer_done.dec();
+                try {
+                    File f();
+                    f.open2(fifo, O_WRONLY);
+                    # Write 256 KiB (exceeds Linux 64 KiB pipe buffer, so reader must have consumed chunks)
+                    string chunk = strmul("h", 65536);
+                    f.write("\"");
+                    for (int i = 0; i < 4; ++i) {
+                        f.write(chunk);
+                    }
+                    chunk_sent.dec();
+                    # Keep feeding chunks until reader cancels and closes pipe (EPIPE)
+                    for (int i = 0; i < 200; ++i) {
+                        f.write(chunk);
+                    }
+                    f.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (chunk_sent.getCount()) {
+                        chunk_sent.dec();
+                    }
+                }
+            }();
+            chunk_sent.waitForZero(10s);
+            cancel_thread(reader_tid);
+            assertEq("THREAD-CANCELLED", res.get(10s), "readCSV() cancelled cleanly during header");
+            writer_done.waitForZero(10s);
+        }
+
+        # Case 2: cancel during a huge quoted data record on a FIFO
+        {
+            string fifo = tmp.path + DirSep + sprintf("cancel-rec-%d.fifo", ++seq);
+            mkfifo(fifo, 0600);
+            Queue res();
+            Counter started(1);
+            int reader_tid = background sub () {
+                started.dec();
+                try {
+                    auto _df = DataFrame::DataFrame::readCSV(fifo);
+                    res.push("UNEXPECTED_OK");
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push(ex.err);
+                }
+            }();
+            started.waitForZero(5s);
+            Counter writer_done(1);
+            Counter chunk_sent(1);
+            background sub () {
+                on_exit writer_done.dec();
+                try {
+                    File f();
+                    f.open2(fifo, O_WRONLY);
+                    f.write("a,b\n1,\"");
+                    string chunk = strmul("x", 65536);
+                    for (int i = 0; i < 4; ++i) {
+                        f.write(chunk);
+                    }
+                    chunk_sent.dec();
+                    for (int i = 0; i < 200; ++i) {
+                        f.write(chunk);
+                    }
+                    f.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (chunk_sent.getCount()) {
+                        chunk_sent.dec();
+                    }
+                }
+            }();
+            chunk_sent.waitForZero(10s);
+            cancel_thread(reader_tid);
+            assertEq("THREAD-CANCELLED", res.get(10s), "readCSV() cancelled cleanly during huge record");
+            writer_done.waitForZero(10s);
+        }
     }
 }

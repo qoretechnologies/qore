@@ -345,6 +345,8 @@ namespace {
 class CsvRecordReader {
 public:
     static constexpr size_t BufSize = 65536;
+    //! Maximum single CSV field size (64 MiB) to bound memory on unterminated quotes or malformed streams (qore#8507)
+    static constexpr size_t MaxFieldSize = 64 * 1024 * 1024;
 
     CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
             : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
@@ -364,6 +366,45 @@ public:
     //! Starts capturing all subsequent consumed raw bytes into \a out (for non-seekable Pass 1)
     void startCapture(std::string* out) {
         capture = out;
+    }
+
+    //! Strips a UTF-8 BOM (EF BB BF) at offset 0 if present (qore#8507)
+    /** @return true on success, false if a read error or cancellation occurred (\a *xsink is set)
+    */
+    bool skipUtf8Bom(ExceptionSink* xsink) {
+        assert(total_consumed == 0 && pos == 0);
+        while (len < 3 && stream && !eof) {
+            if (qore_check_cancel(xsink, "reading CSV file")) {
+                eof = true;
+                return false;
+            }
+            errno = 0;
+            stream->read(buf.get() + len, static_cast<std::streamsize>(BufSize - len));
+            int saved_errno = errno;
+            std::streamsize n = stream->gcount();
+            if (n > 0) {
+                len += static_cast<size_t>(n);
+                continue;
+            }
+            if (stream->bad()) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "error reading CSV file '%s': %s", path.c_str(),
+                    saved_errno ? strerror(saved_errno) : "I/O error");
+                eof = true;
+                return false;
+            }
+            eof = true;
+            break;
+        }
+        if (len >= 3
+                && static_cast<unsigned char>(buf_ptr[0]) == 0xEF
+                && static_cast<unsigned char>(buf_ptr[1]) == 0xBB
+                && static_cast<unsigned char>(buf_ptr[2]) == 0xBF) {
+            consumeChar();
+            consumeChar();
+            consumeChar();
+        }
+        return true;
     }
 
     //! Reads one CSV record into \a fields.
@@ -406,7 +447,21 @@ public:
         std::string field;
         bool in_quote = false;
         bool at_field_start = true;
+        bool after_quote = false;
         int64_t quote_start_line = line_num;
+        auto appendFieldChar = [&](char ch) -> bool {
+            if (field.size() >= MaxFieldSize) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "CSV field exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
+                    MaxFieldSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                return false;
+            }
+            if (!stream && !((field.size() + 1) & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
+                return false;
+            }
+            field += ch;
+            return true;
+        };
         while (true) {
             if (!nextChar(c, xsink)) {
                 if (*xsink) {
@@ -428,32 +483,44 @@ public:
                     if (peekChar(next, xsink)) {
                         if (next == quote) {
                             consumeChar();
-                            field += quote;
+                            if (!appendFieldChar(quote)) {
+                                return false;
+                            }
                         } else {
                             in_quote = false;
+                            after_quote = true;
                         }
                     } else if (*xsink) {
                         return false;
                     } else {
                         in_quote = false;
+                        after_quote = true;
                     }
                 } else if (c == '\n') {
-                    field += c;
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
                     ++line_num;
                 } else if (c == '\r') {
-                    field += c;
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
                     char next;
                     if (peekChar(next, xsink)) {
                         if (next == '\n') {
                             consumeChar();
-                            field += '\n';
+                            if (!appendFieldChar('\n')) {
+                                return false;
+                            }
                         }
                     } else if (*xsink) {
                         return false;
                     }
                     ++line_num;
                 } else {
-                    field += c;
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
                 }
             } else {
                 if (c == quote && at_field_start) {
@@ -464,6 +531,7 @@ public:
                     fields.push_back(std::move(field));
                     field.clear();
                     at_field_start = true;
+                    after_quote = false;
                 } else if (c == '\n') {
                     ++line_num;
                     fields.push_back(std::move(field));
@@ -480,8 +548,15 @@ public:
                     ++line_num;
                     fields.push_back(std::move(field));
                     return true;
+                } else if (after_quote) {
+                    xsink->raiseException("DATAFRAME-IO-ERROR",
+                        "unexpected character after closing quote in CSV file '%s' at line " QLLD " (record " QLLD ")",
+                        path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                    return false;
                 } else {
-                    field += c;
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
                     at_field_start = false;
                 }
             }
@@ -493,7 +568,13 @@ private:
         if (!stream || eof) {
             return false;
         }
+        if (qore_check_cancel(xsink, "reading CSV file")) {
+            eof = true;
+            return false;
+        }
+        errno = 0;
         stream->read(buf.get(), static_cast<std::streamsize>(BufSize));
+        int saved_errno = errno;
         std::streamsize n = stream->gcount();
         if (n > 0) {
             pos = 0;
@@ -502,7 +583,8 @@ private:
         }
         if (stream->bad()) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
-                "error reading CSV file '%s': %s", path.c_str(), strerror(errno));
+                "error reading CSV file '%s': %s", path.c_str(),
+                saved_errno ? strerror(saved_errno) : "I/O error");
             eof = true;
             return false;
         }
@@ -942,6 +1024,19 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
     }
 
+    if (sep == '\r' || sep == '\n') {
+        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator cannot be CR or LF");
+        return nullptr;
+    }
+    if (quote_char == '\r' || quote_char == '\n') {
+        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV quote_char cannot be CR or LF");
+        return nullptr;
+    }
+    if (sep == quote_char) {
+        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator and quote_char must be different");
+        return nullptr;
+    }
+
     // the file is read on behalf of the calling program, so its sandbox must allow it
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !smh->checkFilesystemAccess(path.c_str(), QSEC_READ, xsink)) {
@@ -960,6 +1055,9 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     bool seekable = (file.tellg() != std::streampos(-1));
 
     CsvRecordReader reader(file, path, sep, quote_char);
+    if (!reader.skipUtf8Bom(xsink)) {
+        return nullptr;
+    }
     std::vector<std::string> tmp_fields;
     bool is_empty = false;
 
