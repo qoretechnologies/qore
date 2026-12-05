@@ -272,10 +272,17 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
             hash<string, int> us;
             foreach string c in ("e", "é") {
                 string target = sprintf("/%s?", c) + (map sprintf("p%d=v%s%d&code=x", $1, c, $1), xrange(n)).join("&");
-                date start = now_us();
-                string masked = mask_sensitive_url_query_values(target);
-                us{c} = get_duration_microseconds(now_us() - start);
-                assertEq(target.size() - n + n * "<masked>".size(), masked.size(), sprintf("%s: %d parameters", c, n));
+                # the shortest of a few runs of the smaller size, so that a pause of the host does not count
+                for (int i = 0; i < (n < 100000 ? 3 : 1); ++i) {
+                    date start = now_us();
+                    string masked = mask_sensitive_url_query_values(target);
+                    int t = get_duration_microseconds(now_us() - start);
+                    if (!us.hasKey(c) || t < us{c}) {
+                        us{c} = t;
+                    }
+                    assertEq(target.size() - n + n * "<masked>".size(), masked.size(),
+                        sprintf("%s: %d parameters", c, n));
+                }
             }
             assertTrue(us."é" <= 10 * us.e + 250000, sprintf("%d parameters: %d us for a target that is not ASCII, "
                 "%d us for an ASCII one", n, us."é", us.e));
@@ -321,19 +328,28 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         # a masking that cannot be read masks every value: a mode that is not a string, one that is not a mode, and
         # prepared names that are not a hash of names
         foreach hash<auto> mask in ({"mode": ("x",)}, {"mode": "bogus"}, {"mode": "MaskAll"},
-                {"mode": "name-masked", "cmp_names": "x"}) {
+                {"mode": "name-masked", "names": {"x": 1}}) {
             cx.query_log_mask = mask;
             assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", http_mask_value(cx).orig_path,
                 sprintf("%y", mask));
             assertEq("{code: \"<masked>\", page: \"<masked>\"}", (new TestHandler()).getMaskedArgsLogString(cx,
                 {"code": "c", "page": "2"}), sprintf("%y", mask));
         }
-        # the prepared names of the masking are used
-        cx.query_log_mask = (new HttpQueryLogMask(HttpQueryLogMasking::NameMasked, "tenant_ref")).getInfo();
-        assertEq({"tenant_ref": True}, cx.query_log_mask.cmp_names);
-        assertEq("cb?code=<masked>&page=2&tenant_ref=<masked>", http_mask_value(cx).orig_path);
-        assertEq("{tenant_ref: \"<masked>\", page: \"2\"}", (new TestHandler()).getMaskedArgsLogString(cx,
-            {"tenant_ref": "t", "page": "2"}));
+        # the names of the masking that a server gives always apply, also a name that a handler adds to it
+        cx.query_log_mask = (new HttpQueryLogMask(HttpQueryLogMasking::NameMasked, "page")).getInfo();
+        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=t", http_mask_value(cx).orig_path);
+        cx.query_log_mask.names += "Tenant-Ref";
+        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", http_mask_value(cx).orig_path);
+        assertEq("{tenant_ref: \"<masked>\", page: \"<masked>\", x: \"1\"}",
+            (new TestHandler()).getMaskedArgsLogString(cx, {"tenant_ref": "t", "page": "2", "x": "1"}));
+        # other keys of the masking do not change its names
+        foreach auto other in ({}, {"tenant_ref": False}, {"Tenant-Ref": True}, {"page": True}) {
+            cx.query_log_mask = {"mode": "name-masked", "names": ("tenant_ref",), "cmp_names": other};
+            assertEq("cb?code=<masked>&page=2&tenant_ref=<masked>", http_mask_value(cx).orig_path,
+                sprintf("%y", other));
+            assertEq("{tenant_ref: \"<masked>\", page: \"2\"}", (new TestHandler()).getMaskedArgsLogString(cx,
+                {"tenant_ref": "t", "page": "2"}), sprintf("%y", other));
+        }
         # the handler's maskValue() too
         cx.query_log_mask = {"mode": "mask-all"};
         assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", (new TestHandler()).maskValue(cx).orig_path);

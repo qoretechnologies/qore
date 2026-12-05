@@ -1841,13 +1841,11 @@ public hashdecl HttpQueryLogMaskInfo {
     /** Compared as in @ref http_is_sensitive_query_param(): without regard to case, and with \c "-" and \c "_" taken
         as the same character
     */
-    list<string> names = ();
-
-    #! The added names in the form in which they are compared, prepared once by @ref HttpQueryLogMask
-    /** The masking that a server gives in a request context has them, so that they are not prepared again for each
-        message that masks with it; when not set, they are prepared from \c names
+    /** These names always apply: a name that a handler adds to the masking in its request context is masked in
+        the messages that mask with that context, such as with @ref http_mask_value() or
+        @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()"
     */
-    *hash<string, bool> cmp_names;
+    list<string> names = ();
 }
 
 #! The names of the query parameters whose values HTTP server logs mask by default
@@ -1907,9 +1905,8 @@ string sub http_query_param_cmp_name(string name) {
     if (!name.isEncodingValid()) {
         name = force_encoding(name, "ISO-8859-1");
     }
-    name = name.lwr();
-    name =~ s/-/_/g;
-    return name;
+    # no regular expression: this runs for each added name of each message masked with a request context
+    return replace(name.lwr(), "-", "_");
 }
 
 # returns the names given in the form in which they are compared, as the keys of a hash
@@ -1936,10 +1933,11 @@ HttpQueryLogMasking sub http_query_log_masking_from_context(auto mode) {
     }
 }
 
-# returns the added names of the masking in a request context in the form in which they are compared: as the
-# masking prepared them, or prepared from its names
+# returns the added names of the masking in a request context in the form in which they are compared; they are
+# prepared from its names, which always apply, whatever else the masking has; preparing a name takes no regular
+# expression
 *hash<string, bool> sub http_query_log_mask_context_names(hash<auto> mask) {
-    return exists mask.cmp_names ? cast<hash<string, bool>>(mask.cmp_names) : http_query_param_cmp_names(mask.names);
+    return http_query_param_cmp_names(mask.names);
 }
 
 # returns True if a query parameter name is sensitive; see http_is_sensitive_query_param()
@@ -2096,7 +2094,6 @@ public class HttpQueryLogMask {
         info = <HttpQueryLogMaskInfo>{
             "mode": mode,
             "names": names ?? (),
-            "cmp_names": cmp_names,
         };
     }
 
@@ -2104,10 +2101,8 @@ public class HttpQueryLogMask {
     /** @param info the masking mode and the names added to the defaults
     */
     constructor(hash<HttpQueryLogMaskInfo> info) {
-        # the names are prepared here, whatever the hash gives
         cmp_names = http_query_param_cmp_names(info.names);
         self.info = info;
-        self.info.cmp_names = cmp_names;
     }
 
     #! returns the masking mode and the names added to the defaults
@@ -2590,6 +2585,9 @@ logger.debug("request args: %y", http_mask_value(args));
       \c raw_path or \c masked_path (as in a request header or context hash, where \c url.path is one too), is also
       processed with @ref mask_sensitive_url_query_values() with \a query_mode and \a query_names, as its query can
       carry credentials; this applies to a key with such a name at any depth
+    - in a hash with a \c query_log_mask key (a request context; see @ref httpserverutil_request_context), its
+      masking applies to the request targets in the hash where it is stricter: its mode if it masks every value, and
+      its \c names, which always apply; a masking that cannot be read masks every query value
     - strings are processed with @ref http_mask_data(), as they can be serialized data; one that cannot be processed
       is replaced by a message giving its size
     - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
