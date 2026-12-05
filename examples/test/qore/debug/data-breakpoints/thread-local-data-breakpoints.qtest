@@ -909,6 +909,10 @@ sub set_held(Queue q) {
         }
         call_function("dbg_release_data_breakpoint_add_gate", 2);
         assertRegex("^DATA-BREAKPOINT-ERROR: the program was removed from the debugger", added.get(60000));
+        # the value is not released again, neither by the removal of the data breakpoint nor at the end of the thread
+        # that held it
+        go.push(1);
+        assertTrue(thread_join(vtid, 30s));
         assertEq(0, destroyed.size(), "the value was not released again");
     }
 }
