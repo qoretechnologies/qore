@@ -1391,8 +1391,9 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     parsing; a field is quoted only when the quote character appears at the start of the field; doubled quote
     characters inside a quoted field represent a literal quote character, and embedded LF, CR, and CRLF line breaks
     are preserved verbatim.  Unquoted records may end with LF, CRLF, or bare CR.  Unexpected characters after a
-    closing quote, an unterminated quoted field at end-of-file, a single field exceeding 64 MiB, or invalid
-    \c separator / \c quote_char options (equal to each other, CR, or LF) raise \c DATAFRAME-IO-ERROR.
+    closing quote, an unterminated quoted field at end-of-file or a single field exceeding 64 MiB raise
+    \c DATAFRAME-IO-ERROR; invalid \c separator / \c quote_char options (equal to each other, CR, or LF) raise
+    \c DATAFRAME-OPTION-ERROR before the file is opened.
 
     @note For regular (seekable) files, readCSV() reads the input twice (inference uses O(columns) memory and exits
     early once all columns widen to string).  For non-seekable inputs (pipes, FIFOs, \c /dev/stdin), the entire pipe
