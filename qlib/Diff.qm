@@ -1058,6 +1058,10 @@ string result = patch_apply(original, patch);
             }
         }
 
+        # Record whether the last hunk reached the end of the source before
+        # copying any remaining lines
+        bool last_hunk_at_eof = src_pos >= src_lines.size();
+
         # Copy remaining lines after the last hunk
         while (src_pos < src_lines.size()) {
             push result, src_lines[src_pos];
@@ -1067,7 +1071,7 @@ string result = patch_apply(original, patch);
         # Determine trailing newline from the patch:
         # If no source lines remain after the last hunk, the trailing newline
         # is determined by the patch's "\ No newline at end of file" markers
-        if (src_pos >= src_lines.size() && hunks) {
+        if (last_hunk_at_eof && hunks) {
             hash<auto> last_hunk = hunks[hunks.size() - 1];
             # Find the last insert or context op to check its no_nl flag
             for (int j = last_hunk.ops.size() - 1; j >= 0; --j) {
