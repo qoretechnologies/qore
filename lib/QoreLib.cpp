@@ -3612,8 +3612,9 @@ bool q_path_is_readable(const char* path) {
     if ((rc = stat(path, &sbuf)))
         return false;
 
+    // the descriptors of the checks never take a standard descriptor number (qore#8540)
     if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-        DIR* dp = opendir(path);
+        DIR* dp = qore_opendir_internal(path);
         if (dp != NULL) {
             closedir(dp);
             return true;
@@ -3621,7 +3622,7 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    rc = open(path, O_RDONLY);
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;

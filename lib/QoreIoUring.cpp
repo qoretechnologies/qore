@@ -47,7 +47,8 @@ std::atomic<unsigned> QoreIoUring::debug_active_count{0};
 
 QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
     // Create eventfd for epoll integration
-    event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    event_fd = qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (event_fd < 0) {
         xsink->raiseErrnoException("IO-URING-ERROR", errno,
             "failed to create eventfd for io_uring");
@@ -56,6 +57,19 @@ QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
 
     // Initialize io_uring
     int rv = io_uring_queue_init(queue_depth, &ring, 0);
+    // the ring's descriptor is never on a standard descriptor number either (qore#8540); liburing cannot give a ring
+    // another descriptor, so a ring on a standard number is kept while another one is set up, which then takes a
+    // higher number, and is released afterwards (each kept ring holds a standard number, so at most three are kept)
+    struct io_uring kept[3];
+    int nkept = 0;
+    while (!rv && static_cast<unsigned>(ring.ring_fd) <= 2u) {
+        assert(nkept < 3);
+        kept[nkept++] = ring;
+        rv = io_uring_queue_init(queue_depth, &ring, 0);
+    }
+    for (int i = 0; i < nkept; ++i) {
+        io_uring_queue_exit(&kept[i]);
+    }
     if (rv < 0) {
         ::close(event_fd);
         event_fd = -1;

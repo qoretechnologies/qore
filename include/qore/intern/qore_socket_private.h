@@ -3518,9 +3518,9 @@ public:
         } else
 #endif
 #ifdef SOCK_CLOEXEC
-        inert = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
 #else
-        inert = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM, 0));
 #endif
         if (inert < 0) {
             inertFallback(fd, "no inert socket");

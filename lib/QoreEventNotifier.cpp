@@ -115,7 +115,8 @@ QoreEventNotifier::QoreEventNotifier(ExceptionSink* xsink) {
     // Linux: use eventfd for efficient signaling
     // EFD_NONBLOCK: non-blocking reads
     // EFD_CLOEXEC: close on exec (security best practice)
-    int nfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    int nfd = qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (nfd < 0) {
         xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "eventfd() failed");
         return;
@@ -132,7 +133,8 @@ QoreEventNotifier::QoreEventNotifier(ExceptionSink* xsink) {
     // the notifier's own kqueue with an EVFILT_USER event, which is polled when the notifier is not bound to the
     // kqueue of an event loop: unlike the ends of a pipe, which macOS can only make close-on-exec after it has created
     // them, a kqueue is never inherited by the programs that another thread starts meanwhile (qore#8568)
-    int kq = kqueue();
+    // never on a standard descriptor number (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
     if (kq < 0) {
         xsink->raiseErrnoException("EVENT-NOTIFIER-ERROR", errno, "kqueue() failed");
         return;

@@ -101,6 +101,9 @@ public:
     */
     DLLLOCAL int getEventFd() const { return event_fd; }
 
+    //! Returns the descriptor of the ring (tests; qore#8540)
+    DLLLOCAL int getRingFd() const { return ring.ring_fd; }
+
     //! Submit an async read operation
     /** @param fd file descriptor to read from
         @param offset file offset to read at

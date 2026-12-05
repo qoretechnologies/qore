@@ -29967,6 +29967,46 @@ static QoreValue f_dbg_event_notifier_inherit_check(const QoreListNode* params, 
 }
 #endif
 
+//! Returns the last move of a standard descriptor that the library made in this thread, and resets it (qore#8540)
+/** Returns a hash with \c count (the number of moves since the last call), \c from (the standard descriptor that the
+    last move freed, -1 if none) and \c to (the descriptor above 2 that it was moved to, -1 if the move failed or none)
+*/
+static QoreValue f_dbg_std_descriptor_move_last(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreDbgStdMoveRecord rec = qore_dbg_std_move_take();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("count", static_cast<int64>(rec.count), xsink);
+    rv->setKeyValue("from", rec.from, xsink);
+    rv->setKeyValue("to", rec.to, xsink);
+    return rv.release();
+}
+
+//! Creates the descriptors that the library creates for itself in an object, and returns their numbers (qore#8540)
+/** \a what is \c "event-loop": the descriptors of a new event loop of the async I/O controller (its epoll or kqueue
+    descriptor, and the eventfd and the ring of its io_uring, if it has one); the object is destroyed before the
+    function returns
+*/
+static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper what(get_param_value(params, 0));
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+#if defined(DARWIN) || defined(__linux__)
+    if (what && !strcmp(what.c_str(), "event-loop")) {
+        QoreEventLoop loop(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(loop.getEventFd(), xsink);
+#if defined(__linux__) && defined(HAVE_IO_URING)
+        if (QoreIoUring* u = loop.getIoUring()) {
+            rv->push(u->getEventFd(), xsink);
+            rv->push(u->getRingFd(), xsink);
+        }
+#endif
+        return rv.release();
+    }
+#endif
+    return xsink->raiseException("DBG-INTERNAL-DESCRIPTORS-ERROR", "unknown object %s", what ? what.c_str() : "");
+}
+
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -50117,6 +50157,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_event_notifier_inherit_check", f_dbg_event_notifier_inherit_check, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "dir");
 #endif
+    qns.addBuiltinVariant("dbg_std_descriptor_move_last", f_dbg_std_descriptor_move_last, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_internal_descriptors", f_dbg_internal_descriptors, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_standard_refill_set_manager", f_dbg_standard_refill_set_manager, QCF_NO_FLAGS,

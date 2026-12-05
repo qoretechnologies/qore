@@ -230,17 +230,10 @@ struct QoreFifoNotifyPipe {
         // none, or one that a child's fork handler has closed (see generation)
         read_fd = -1;
         write_fd = -1;
+        // non-blocking and close-on-exec, never on a standard descriptor number (qore#8540)
         int fds[2];
-        if (pipe(fds)) {
+        if (qore_pipe_cloexec(fds, true)) {
             return false;
-        }
-        for (int i = 0; i < 2; ++i) {
-            int fl = fcntl(fds[i], F_GETFL);
-            if (fl == -1 || fcntl(fds[i], F_SETFL, fl | O_NONBLOCK) == -1 || fcntl(fds[i], F_SETFD, FD_CLOEXEC) == -1) {
-                ::close(fds[0]);
-                ::close(fds[1]);
-                return false;
-            }
         }
         {
             std::lock_guard<std::mutex> lock(fifo_end_read_lock());

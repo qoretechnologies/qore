@@ -1,0 +1,206 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - descriptor numbering of the descriptors that the library creates for itself (eventfd, kqueue, pipes, epoll, io_uring, the resolver's and QUIC sockets), process spawning with a closed standard descriptor, and the null device put on a free standard descriptor
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode, started with standard descriptors closed
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestSocketDir.qm
+%requires ../../TestInterpreter.qm
+# the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+
+%exec-class StdioStdDescriptorInternalTest
+
+#! The descriptors that the library creates for itself never take a standard descriptor number (qore#8540)
+/** A descriptor numbered 0, 1 or 2 is a standard stream of the process.  The descriptors that the library creates for
+    its own use (wakeup channels, event notifiers, event loops, the pipes of commands, the files that it reads while it
+    loads a time zone or a module or checks a path for a sandbox) and the descriptors that binary modules create for
+    themselves with q_move_from_standard_descriptor() are moved above 2 when a standard descriptor is closed, whether a
+    sandbox was activated or not: such a descriptor can neither become a standard stream nor hold a closed standard
+    number across the activation of a sandbox and free it afterwards.
+
+    The cases run in child processes whose standard descriptors are /dev/null and whose native code closes descriptor
+    1, in each execution mode.
+*/
+class StdioStdDescriptorInternalTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the child processes
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the cases whose checks need a debug build of the library
+        const DebugCases = {
+            "event-loop": True,
+            "tz": True,
+            "policy-pin": True,
+            "module": True,
+            "cares": True,
+        };
+    }
+
+    constructor() : QUnit::Test("StdioStdDescriptorInternalTest", "1.0") {
+        addTestCase("long-lived descriptors of the library", \longLivedTest());
+        addTestCase("the pipe of a command", \backquoteTest());
+        addTestCase("descriptors that the library opens and closes", \transientTest());
+        addTestCase("a descriptor held across the activation of a sandbox", \enablerTest());
+        addTestCase("the resolver's socket", \caresTest());
+        addTestCase("the socket of a QUIC connection migration", \quicMigrationTest());
+        addTestCase("the module API", \moduleApiTest());
+        set_return_value(main());
+    }
+
+    #! runs the child with the given case in the given mode and returns its results, or nothing if the case was skipped
+    private *hash<string, string> runChild(string run_case, string mode) {
+        if (DebugCases{run_case} && !Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # a short directory: no case may depend on the length of TMPDIR
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        # the standard descriptors are /dev/null (the child closes descriptor 1): no case can reach a terminal
+        # the QUIC case has a child of its own, which loads the HTTP/3 modules
+        string args = run_case == "quic-migration"
+            ? sprintf("'%s/stdio-std-descriptor-internal-quic.q' '%s'", get_script_dir(), out)
+            : sprintf("'%s/stdio-std-descriptor-internal-child.q' '%s' %s '%s'", get_script_dir(), out, run_case,
+                dir.path);
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            TestInterpreter::qore_interpreter(), mode, args);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": the child ended");
+        hash<string, string> rv;
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: the child reported a result line: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": the child reported");
+        assertFalse(rv.hasKey("error"), sprintf("%s: the child had no error: %y", label, rv.error));
+        return rv;
+    }
+
+    #! asserts that each descriptor in \a value (space-separated) is above the standard descriptors
+    private assertNotStandard(string label, *string value) {
+        assertTrue(value =~ /^[0-9]+( [0-9]+)*$/, sprintf("%s: descriptors were created: %y", label, value));
+        if (!value) {
+            return;
+        }
+        foreach string fd in (value.split(" ")) {
+            assertGt(2, fd.toInt(), sprintf("%s: descriptor %s is not a standard descriptor", label, fd));
+        }
+    }
+
+    #! the wakeup channel of a thread, an EventNotifier and an event loop of the async I/O controller
+    longLivedTest() {
+        foreach string run_case in (("wakeup", "notifier", "event-loop")) {
+            foreach string mode in (Modes) {
+                string label = sprintf("%s/%s", run_case, mode);
+                *hash<string, string> r = runChild(run_case, mode);
+                if (!r) {
+                    continue;
+                }
+                assertNotStandard(label, r.fds);
+                # no sandbox was activated: the standard descriptor that native code closed stays closed
+                assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+            }
+        }
+    }
+
+    #! the read end of the pipe of a command on descriptor 1 would be closed in the child by the descriptor actions
+    #! that put the write end on its standard output, and the command would have no output
+    backquoteTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("backquote/%s", mode);
+            *hash<string, string> r = runChild("backquote", mode);
+            assertEq("\"x\"", r.output, label + ": the command's output is read");
+            assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+        }
+    }
+
+    #! the files that the library reads while it loads a time zone or a module, and the descriptors with which it checks
+    #! a path for the policy of a sandbox (debug builds: the record of the last move in the thread)
+    transientTest() {
+        foreach string run_case in (("tz", "policy-pin", "module")) {
+            foreach string mode in (Modes) {
+                string label = sprintf("%s/%s", run_case, mode);
+                *hash<string, string> r = runChild(run_case, mode);
+                if (!r) {
+                    continue;
+                }
+                assertGt(0, r."move-count".toInt(), sprintf("%s: a descriptor was moved: %y", label, r));
+                assertEq("1", r."move-from", label + ": the descriptor was created on descriptor 1");
+                assertGt(2, r."move-to".toInt(), label + ": the descriptor was moved above 2");
+                if (run_case == "policy-pin") {
+                    assertEq("DIRECTORY", r.stat, label + ": the path was checked");
+                } else {
+                    assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+                }
+            }
+        }
+    }
+
+    #! a descriptor of the library that another thread holds across the activation of a sandbox: it is not on the closed
+    #! descriptor 1, which the activation therefore opens on the null device, and which stays open when the thread
+    #! destroys its descriptor with the sandbox active
+    enablerTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("enabler/%s", mode);
+            *hash<string, string> r = runChild("enabler", mode);
+            assertNotStandard(label, r.fds);
+            assertEq("closed", r.holder, label + ": the thread destroyed its descriptor with the sandbox active");
+            assertEq("null", r.stdout, label + ": descriptor 1 is the null device");
+        }
+    }
+
+    #! the socket that the resolver sends a query on (debug builds: a local DNS server)
+    caresTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("cares/%s", mode);
+            *hash<string, string> r = runChild("cares", mode);
+            if (!r) {
+                continue;
+            }
+            assertNotStandard(label, r.fds);
+        }
+    }
+
+    #! the socket that a QUIC connection migrates to
+    quicMigrationTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("quic-migration/%s", mode);
+            *hash<string, string> r = runChild("quic-migration", mode);
+            assertEq("200", r.status, label + ": the request before the migration was answered");
+            assertEq("done", r.migration, label + ": the connection migrated");
+            assertNotStandard(label, r.fds);
+        }
+    }
+
+    #! a binary module moves its own descriptor with q_move_from_standard_descriptor(); the move fails closed
+    moduleApiTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("module-api/%s", mode);
+            *hash<string, string> r = runChild("module-api", mode);
+            assertNotStandard(label, r.fds);
+            assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+
+            label = sprintf("module-api-fail/%s", mode);
+            r = runChild("module-api-fail", mode);
+            assertEq("-1", r.rc, label + ": the move fails");
+            # F_DUPFD fails with EINVAL when its minimum is not below the limit of descriptors
+            assertEq("EINVAL", r.errno, label + ": the error of the duplication");
+            assertEq("closed", r.original, label + ": the descriptor is closed");
+            assertEq("closed", r.stdout, label + ": descriptor 1 stays closed");
+        }
+    }
+}

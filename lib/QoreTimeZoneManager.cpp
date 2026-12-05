@@ -1270,7 +1270,7 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
     // a FIFO or a device does not block the open
     int fd;
     do {
-        fd = open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        fd = qore_move_internal_descriptor(open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         printd(0, "ERROR: cannot open localtime file %s: %s\n", fnamestr.c_str(), strerror(errno));
@@ -2508,7 +2508,7 @@ static bool dir_folds_case(int dirfd, const std::string& comp) {
 static bool find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
     int fd;
     do {
-        fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        fd = qore_move_internal_descriptor(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return false;
@@ -2647,7 +2647,7 @@ static int open_region_file(const std::string& root, const char* region, std::st
     {
         int fd;
         do {
-            fd = open(real_root_str.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(open(real_root_str.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd < 0) {
             return -1;
@@ -2703,7 +2703,7 @@ static int open_region_file(const std::string& root, const char* region, std::st
         int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (last ? O_NONBLOCK : O_DIRECTORY);
         int fd;
         do {
-            fd = openat(dirs.top(), comp.c_str(), flags);
+            fd = qore_move_internal_descriptor(openat(dirs.top(), comp.c_str(), flags));
         } while (fd < 0 && errno == EINTR);
         if (fd >= 0) {
             // the descriptor is owned by dirs or returned before anything that can fail (std::bad_alloc) is done
@@ -3312,7 +3312,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
     // device does not block the open
     int fd;
     do {
-        fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        fd = qore_move_internal_descriptor(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         if (charge) {

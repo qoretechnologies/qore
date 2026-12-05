@@ -38,6 +38,8 @@
 #include <string>
 #include <vector>
 #include <type_traits>
+#include <cstdio>
+#include <dirent.h>
 
 class MethodVariantBase;
 class RuntimeConfig;
@@ -1988,11 +1990,41 @@ DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
 #endif
 }
 
+//! Moves a descriptor that the library has just created for its own use off the standard descriptor numbers
+//! (qore#8540)
+/** The descriptors that the library creates for itself (wakeup channels, event notifiers and loops, the pipes of
+    commands, the resolver's sockets, and the files and directories that it opens and closes again while it works) are
+    never meant to be standard streams, so a descriptor numbered 0, 1 or 2 is moved above 2 whether a sandbox was
+    activated in the process or not (q_move_from_standard_descriptor_intern(): duplicated close-on-exec, and the
+    original released).  Such a descriptor therefore neither becomes a standard stream of the process nor holds a
+    closed standard number across the activation of a sandbox (qore_refill_standard_descriptors() leaves an open
+    descriptor to its thread, which would free the number with the sandbox active when it closes it).
+
+    The common case costs one comparison.  POSIX only: does nothing on Windows.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (fails closed)
+*/
+DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return q_move_from_standard_descriptor_intern(fd);
+#endif
+}
+
 #ifndef _Q_WINDOWS
 //! Creates a pipe whose ends are close-on-exec, so that the programs that the process starts do not inherit them
-//! (qore#8567)
+//! (qore#8567), and that never takes a standard descriptor number (qore#8540)
 /** With \c pipe2() the flags are set when the pipe is created.  Where the system has no \c pipe2() (macOS), they are
-    set right after \c pipe(), and a program that another thread starts in between can still inherit the ends.
+    set right after \c pipe(), and a program that another thread starts in between can still inherit the ends.  The
+    ends are moved off the standard descriptor numbers as with qore_move_internal_descriptor(): the pipes that it
+    creates are the library's own.
 
     @param fds the read end and the write end
     @param nonblock true if both ends are made non-blocking as well
@@ -2000,6 +2032,52 @@ DLLLOCAL inline int qore_move_from_standard_descriptor(int fd) {
     @return 0 on success; -1 with errno set and no descriptor open on failure
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
+#endif
+
+//! Opens a stream on a file that the library reads or writes for itself, never on a standard descriptor number
+//! (qore#8540)
+/** As \c fopen() with \a mode (\c "r", \c "rb", \c "re", \c "w", \c "wb"; the stream's descriptor is always
+    close-on-exec), with the descriptor moved as with qore_move_internal_descriptor() before the stream is created
+    (POSIX; on Windows \c fopen()).
+
+    @return the stream, or nullptr with errno set
+*/
+DLLLOCAL FILE* qore_fopen_internal(const char* path, const char* mode);
+
+//! Opens a directory stream that the library reads for itself, never on a standard descriptor number (qore#8540)
+/** As \c opendir(), with the descriptor of the directory moved as with qore_move_internal_descriptor() before the
+    stream is created (POSIX; on Windows \c opendir()).
+
+    @return the stream, or nullptr with errno set
+*/
+DLLLOCAL DIR* qore_opendir_internal(const char* path);
+
+//! Reads a whole file that the library reads for itself, opened with qore_fopen_internal() (qore#8540)
+/** The C++ streams of the standard library open files with descriptors that cannot be moved, so the library reads
+    files with this function instead of \c std::ifstream.
+
+    @param path the file
+    @param contents the contents of the file (replaced)
+
+    @return true if the file was read, false if it could not be opened or read (errno set)
+
+    @throw std::bad_alloc the contents could not be allocated (the file is closed)
+*/
+DLLLOCAL bool qore_read_file_internal(const char* path, std::string& contents);
+
+#ifdef DEBUG
+//! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
+struct QoreDbgStdMoveRecord {
+    //! the number of moves
+    unsigned count = 0;
+    //! the standard descriptor that the last move freed, or -1
+    int from = -1;
+    //! the descriptor that the last move gave, or -1 if it failed
+    int to = -1;
+};
+
+//! Returns the moves of standard descriptors made in this thread since the last call, and resets the record
+DLLLOCAL QoreDbgStdMoveRecord qore_dbg_std_move_take();
 #endif
 
 #ifdef DEBUG

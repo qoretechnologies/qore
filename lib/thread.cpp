@@ -943,7 +943,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
 */
 static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     std::string cmdline;
-    FILE* f = fopen("/proc/cmdline", "re");
+    FILE* f = qore_fopen_internal("/proc/cmdline", "re");
     if (f) {
         ON_BLOCK_EXIT(fclose, f);
         char buf[1024];
@@ -1299,7 +1299,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
     QoreStackMapping m;
     bool have_mapping = false;
     {
-        FILE* f = fopen("/proc/self/maps", "re");
+        FILE* f = qore_fopen_internal("/proc/self/maps", "re");
         if (f) {
             ON_BLOCK_EXIT(fclose, f);
             have_mapping = !q_find_stack_mapping(f, pos, m);
@@ -3546,7 +3546,7 @@ static constexpr uintptr_t QORE_CANCEL_WAKEUP_IDENT = 1;
 static std::map<int, int> qore_cancel_wakeup_pipe_map;
 #endif
 
-#ifndef __linux__
+#ifdef DARWIN
 static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
     int fdflags = fcntl(fd, F_GETFD);
     if (fdflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0) {
@@ -3565,8 +3565,9 @@ static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
 //! creates a wakeup channel and returns the descriptor to poll, or -1 with errno set; thread_list.lck is held
 static int qore_cancel_wakeup_create() {
 #ifdef DARWIN
-    // a kqueue is never inherited over fork(); close-on-exec covers exec()
-    int kq = kqueue();
+    // a kqueue is never inherited over fork(); close-on-exec covers exec(); never on a standard descriptor number
+    // (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
     if (kq < 0) {
         return -1;
     }
@@ -3580,17 +3581,13 @@ static int qore_cancel_wakeup_create() {
     }
     return kq;
 #elif defined(__linux__)
-    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    return qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 #else
+    // close-on-exec when it is created where the system has pipe2() (qore#8568), never on a standard descriptor
+    // number (qore#8540)
     int fds[2];
-    if (pipe(fds)) {
-        return -1;
-    }
-    if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {
-        int err = errno;
-        close(fds[0]);
-        close(fds[1]);
-        errno = err;
+    if (qore_pipe_cloexec(fds, true)) {
         return -1;
     }
     try {

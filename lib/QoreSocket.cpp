@@ -51,7 +51,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <fstream>
+#include <sstream>
 #include <qore/Qore.h>
 #include <qore/QoreSocket.h>
 #include <qore/QoreSocketObject.h>
@@ -7326,10 +7326,13 @@ static bool qore_is_localhost_name(const std::string& name) {
 */
 static void qore_hosts_file_addresses(const std::string& path, const std::string& name,
         std::vector<QoreHostsFileAddress>& addrs) {
-    std::ifstream f(path);
-    if (!f) {
+    // read with a descriptor that never takes a standard descriptor number: this runs on the async I/O threads,
+    // whatever code started the lookup (qore#8540)
+    std::string contents;
+    if (!qore_read_file_internal(path.c_str(), contents)) {
         return;
     }
+    std::istringstream f(contents);
     static constexpr char blanks[] = " \t\r\v\f";
     std::string line;
     while (std::getline(f, line)) {
@@ -7632,8 +7635,9 @@ ares_socket_t QoreCaresSockets::asocket(int domain, int type, int protocol, void
     } else
 #endif
     {
-        // never on a standard descriptor number (qore#8533)
-        fd = qore_move_from_standard_descriptor(::socket(domain, type, protocol));
+        // never on a standard descriptor number, whether a sandbox was activated or not: the resolver's socket is the
+        // library's own (qore#8533, qore#8540)
+        fd = qore_move_internal_descriptor(::socket(domain, type, protocol));
     }
     if (fd < 0) {
         return ARES_SOCKET_BAD;
@@ -15321,7 +15325,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         // the socket file is opened without following a link (O_PATH opens no file)
         int fd;
         do {
-            fd = openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd < 0) {
             int e = errno;

@@ -1552,7 +1552,7 @@ static int truncate_open_file(int fd, int flags) {
     }
     int wfd;
     do {
-        wfd = ::open(canon.c_str(), O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        wfd = qore_move_internal_descriptor(::open(canon.c_str(), O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
     } while (wfd < 0 && errno == EINTR);
     if (wfd < 0) {
         return -1;
@@ -1680,10 +1680,72 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 #endif
 }
 
+std::atomic<bool> qore_standard_descriptors_reserved{false};
+
+#ifdef DEBUG
+//! the moves of standard descriptors made in this thread since the last call of qore_dbg_std_move_take() (qore#8540)
+static thread_local QoreDbgStdMoveRecord qore_dbg_std_move_record;
+
+QoreDbgStdMoveRecord qore_dbg_std_move_take() {
+    QoreDbgStdMoveRecord rv = qore_dbg_std_move_record;
+    qore_dbg_std_move_record = QoreDbgStdMoveRecord();
+    return rv;
+}
+#endif
+
+#ifndef _Q_WINDOWS
+//! duplicates a descriptor numbered 0, 1 or 2 above 2 (close-on-exec) and closes it (qore#8533, qore#8540)
+/** @return the duplicate, or -1 with errno set and \a fd closed (fails closed)
+*/
+static int q_std_move_dup(int fd) {
+    assert(fd >= 0 && fd <= 2);
+    int nfd = -1;
+#ifdef F_DUPFD_CLOEXEC
+    nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (nfd < 0 && errno == EINVAL)
+#endif
+    {
+        // a system without F_DUPFD_CLOEXEC
+        nfd = fcntl(fd, F_DUPFD, 3);
+        if (nfd >= 0 && fcntl(nfd, F_SETFD, FD_CLOEXEC) < 0) {
+            int err = errno;
+            ::close(nfd);
+            errno = err;
+            nfd = -1;
+        }
+    }
+    int err = errno;
+#ifdef DEBUG
+    ++qore_dbg_std_move_record.count;
+    qore_dbg_std_move_record.from = fd;
+    qore_dbg_std_move_record.to = nfd;
+#endif
+    ::close(fd);
+    if (nfd < 0) {
+        errno = err;
+    }
+    return nfd;
+}
+#endif
+
+int q_move_from_standard_descriptor_intern(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    // a descriptor above 2 or a negative number is returned as it is
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return q_std_move_dup(fd);
+#endif
+}
+
 #ifndef _Q_WINDOWS
 int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
 #ifdef HAVE_PIPE2
-    return pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0));
+    if (pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0))) {
+        return -1;
+    }
 #else
     if (pipe(fds)) {
         return -1;
@@ -1699,12 +1761,93 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
             return -1;
         }
     }
-    return 0;
 #endif
+    // the ends are the library's own: never on a standard descriptor number (qore#8540)
+    for (int i = 0; i < 2; ++i) {
+        int nfd = qore_move_internal_descriptor(fds[i]);
+        if (nfd < 0) {
+            int err = errno;
+            // the end that failed is closed already
+            ::close(fds[1 - i]);
+            errno = err;
+            return -1;
+        }
+        fds[i] = nfd;
+    }
+    return 0;
 }
 #endif
 
-std::atomic<bool> qore_standard_descriptors_reserved{false};
+FILE* qore_fopen_internal(const char* path, const char* mode) {
+#ifdef _Q_WINDOWS
+    return fopen(path, mode);
+#else
+    int flags;
+    switch (*mode) {
+        case 'r': flags = O_RDONLY; break;
+        case 'w': flags = O_WRONLY | O_CREAT | O_TRUNC; break;
+        default:
+            errno = EINVAL;
+            return nullptr;
+    }
+    int fd;
+    do {
+        fd = ::open(path, flags | O_CLOEXEC, 0666);
+    } while (fd < 0 && errno == EINTR);
+    fd = qore_move_internal_descriptor(fd);
+    if (fd < 0) {
+        return nullptr;
+    }
+    // the stream's mode without "e", which fdopen() does not need: the descriptor is close-on-exec already
+    FILE* f = fdopen(fd, *mode == 'r' ? "r" : "w");
+    if (!f) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+    }
+    return f;
+#endif
+}
+
+DIR* qore_opendir_internal(const char* path) {
+#ifdef _Q_WINDOWS
+    return opendir(path);
+#else
+    int fd;
+    do {
+        fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    fd = qore_move_internal_descriptor(fd);
+    if (fd < 0) {
+        return nullptr;
+    }
+    DIR* d = fdopendir(fd);
+    if (!d) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+    }
+    return d;
+#endif
+}
+
+bool qore_read_file_internal(const char* path, std::string& contents) {
+    contents.clear();
+    std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path, "rb"), fclose);
+    if (!f) {
+        return false;
+    }
+    char buf[8192];
+    while (true) {
+        size_t n = fread(buf, 1, sizeof(buf), f.get());
+        if (n) {
+            contents.append(buf, n);
+        }
+        if (n < sizeof(buf)) {
+            return !ferror(f.get());
+        }
+    }
+}
 
 int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {
 #ifdef _Q_WINDOWS
@@ -1723,27 +1866,7 @@ int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {
             return fd;
         }
     }
-    int nfd = -1;
-#ifdef F_DUPFD_CLOEXEC
-    nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-    if (nfd < 0 && errno == EINVAL)
-#endif
-    {
-        // a system without F_DUPFD_CLOEXEC
-        nfd = fcntl(fd, F_DUPFD, 3);
-        if (nfd >= 0 && fcntl(nfd, F_SETFD, FD_CLOEXEC) < 0) {
-            int err = errno;
-            ::close(nfd);
-            errno = err;
-            nfd = -1;
-        }
-    }
-    int err = errno;
-    ::close(fd);
-    if (nfd < 0) {
-        errno = err;
-    }
-    return nfd;
+    return q_std_move_dup(fd);
 #endif
 }
 

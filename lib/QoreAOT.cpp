@@ -1172,7 +1172,7 @@ static void qoreAotReportParseDiagnostics(ExceptionSink& sink, bool warnings) {
                 auto i = sources.find(d.file);
                 if (i == sources.end()) {
                     std::string text;
-                    if (FILE* f = fopen(d.file.c_str(), "r")) {
+                    if (FILE* f = qore_fopen_internal(d.file.c_str(), "r")) {
                         char buf[4096];
                         size_t n;
                         while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
@@ -1576,7 +1576,6 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
 
 #include <cstdlib>
 #include <dlfcn.h>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -2525,18 +2524,12 @@ static uint64_t computeSourceHash(const char* label) {
     if (!label) {
         return 0;
     }
-    std::ifstream f(label, std::ios::binary | std::ios::ate);
-    if (!f.is_open()) {
+    // never on a standard descriptor number (qore#8540)
+    std::string src;
+    if (!qore_read_file_internal(label, src) || src.empty()) {
         return 0;
     }
-    auto sz = f.tellg();
-    if (sz <= 0) {
-        return 0;
-    }
-    std::vector<char> src(static_cast<size_t>(sz));
-    f.seekg(0);
-    f.read(src.data(), sz);
-    return XXH64(src.data(), static_cast<size_t>(sz), 0);
+    return XXH64(src.data(), src.size(), 0);
 }
 
 //! True when a preloaded AOT fragment was compiled from a different version of its source file.
@@ -25824,7 +25817,7 @@ private:
         }
         if (val.rfind("fifo:", 0) == 0) {
             std::string path = val.substr(5);
-            int fd = open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+            int fd = qore_move_internal_descriptor(open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC));
             if (fd >= 0) {
                 rfd = wfd = fd;
                 own_fd = true;
@@ -25850,19 +25843,13 @@ private:
 class AOTBatchWakeup {
 public:
     AOTBatchWakeup() {
+        // non-blocking and close-on-exec, never on a standard descriptor number (qore#8540)
         int p[2];
-        if (pipe(p)) {
+        if (qore_pipe_cloexec(p, true)) {
             return;
         }
         fds[0] = p[0];
         fds[1] = p[1];
-        for (int fd : p) {
-            int fl = fcntl(fd, F_GETFL);
-            if (fl == -1 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1 || fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) {
-                closeFds();
-                return;
-            }
-        }
     }
     ~AOTBatchWakeup() {
         closeFds();
@@ -26562,7 +26549,7 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         }
         if (macho && all) {
             std::string gf = out_o + ".globals." + std::to_string(getpid());
-            FILE* gfp = fopen(gf.c_str(), "w");
+            FILE* gfp = qore_fopen_internal(gf.c_str(), "w");
             if (!gfp) {
                 all = false;
                 error = "cannot write AOT split global-symbol list '"
@@ -26612,7 +26599,7 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         }
         if (!to_localize.empty()) {
             std::string lf = out_o + ".loc." + std::to_string(getpid());
-            FILE* lfp = fopen(lf.c_str(), "w");
+            FILE* lfp = qore_fopen_internal(lf.c_str(), "w");
             if (lfp) {
                 std::vector<std::string> direct_localize;
                 bool cancelled = false;
@@ -27114,17 +27101,19 @@ static AOTLinkConfig loadAOTLinkConfig() {
         // Try auto-detected libqore directory first (covers both dev and installed)
         std::string libdir = getLibqoreDir();
         conf_path = libdir + "/aot-link.conf";
-        if (!std::ifstream(conf_path).good()) {
+        if (access(conf_path.c_str(), R_OK)) {
             // Installed builds: config is in LIBDIR/qore/
             conf_path = libdir + "/qore/aot-link.conf";
         }
     }
 
-    std::ifstream f(conf_path);
-    if (!f.is_open()) {
+    // never on a standard descriptor number (qore#8540)
+    std::string contents;
+    if (!qore_read_file_internal(conf_path.c_str(), contents)) {
         printd(2, "AOT: link config not found at '%s' — using defaults\n", conf_path.c_str());
         return config;
     }
+    std::istringstream f(contents);
 
     std::string line;
     while (std::getline(f, line)) {
@@ -27227,8 +27216,8 @@ static bool linkExecutable(const std::string& obj_path, const std::string& exe_p
         // Check for static libqore
         std::string static_lib = libqore_dir + "/libqore_static.a";
         {
-            std::ifstream f(static_lib);
-            if (!f.good()) {
+            // checked without opening it, so that no descriptor is created (qore#8540)
+            if (access(static_lib.c_str(), R_OK)) {
                 error = "static libqore not found at " + static_lib
                     + " (build with -DBUILD_STATIC_LIBQORE=ON)";
                 return false;
@@ -30226,7 +30215,7 @@ static std::string createAOTModuleVersionScript(const std::string& so_path, std:
         return {};
     }
     std::string path = so_path + ".exports." + std::to_string(getpid());
-    FILE* fp = fopen(path.c_str(), "w");
+    FILE* fp = qore_fopen_internal(path.c_str(), "w");
     if (!fp) {
         error = "failed to create AOT module export map '" + path + "': " + strerror(errno);
         return {};
@@ -31542,7 +31531,7 @@ static std::string escapeMakeDepPath(const std::string& path) {
 static bool writeDepfileAtomic(const std::string& depfile_path,
         const std::string& content, std::string& error) {
     std::string tmp_path = depfile_path + ".tmp." + std::to_string(getpid());
-    FILE* f = fopen(tmp_path.c_str(), "w");
+    FILE* f = qore_fopen_internal(tmp_path.c_str(), "w");
     if (!f) {
         error = "cannot open depfile '" + tmp_path + "' for writing: " + strerror(errno);
         return false;
