@@ -2824,6 +2824,12 @@ public:
         }
     }
 
+    //! Returns true if the variable is bound
+    /** false if binding it failed: MEMORY-ALLOCATION-ERROR is in the sink then (qore#8470) */
+    DLLLOCAL explicit operator bool() const {
+        return selfid != nullptr;
+    }
+
     DLLLOCAL ~ClosureSelfDefaultHelper() {
         if (selfid) {
             selfid->uninstantiateSelf();
@@ -2872,7 +2878,7 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
         if (const LocalVar* selfid = ClosureSelfDefaultHelper::getSelfId(closure)) {
             closure_self_var.emplace(selfid, obj, xsink);
             // MEMORY-ALLOCATION-ERROR if self could not be instantiated (qore#8470)
-            if (*xsink) {
+            if (!*closure_self_var) {
                 return QoreValue();
             }
         }
@@ -11435,20 +11441,6 @@ static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_call_argv(LocalVar* argvid
         return -1;
     }
     return 0;
-}
-
-//! Executes the AST body of a call (qore#8470)
-/** The block of the body instantiates its locals before its first statement: memory that it cannot allocate for them
-    raises MEMORY-ALLOCATION-ERROR in the call's frame, as a statement raises it (AbstractStatement::exec()), so that
-    the call releases what it holds (its gate, argv) as on any exception of the body
-*/
-static QORE_INTERN_ALWAYS_INLINE QoreValue qore_exec_call_body(StatementBlock* statements, ExceptionSink* xsink) {
-    try {
-        return statements->exec(xsink);
-    } catch (const std::bad_alloc&) {
-        qore_raise_allocation_failure(xsink, "the call of a function");
-        return QoreValue();
-    }
 }
 
 template <typename Completion>

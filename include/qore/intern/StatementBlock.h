@@ -36,6 +36,7 @@
 #include "qore/intern/ParseWarnOptions.h"
 #include "qore/intern/QoreNativeParseInfo.h"
 #include "qore/intern/AbstractStatement.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include <qore/safe_dslist>
 
 #include <atomic>
@@ -417,6 +418,22 @@ protected:
 
     DLLLOCAL StatementBlock(qore_program_private_base* p);
 };
+
+//! Executes the AST body of a call (qore#8470)
+/** The block of the body instantiates its locals before its first statement: memory that it cannot allocate for them
+    raises MEMORY-ALLOCATION-ERROR in the call's frame, as a statement raises it (AbstractStatement::exec()), so that
+    the call releases what it holds (its gate, parameters, argv, self, its runtime options and location) as on any
+    exception of the body; used by every path that runs a body in the AST interpreter: UserVariantBase::evalTiered()
+    and the fast calls, deoptimization retries and AST branches of JIT and AOT code (JITRuntime.cpp)
+*/
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_exec_call_body(StatementBlock* statements, ExceptionSink* xsink) {
+    try {
+        return statements->exec(xsink);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the call of a function");
+        return QoreValue();
+    }
+}
 
 class TopLevelStatementBlock : public StatementBlock {
 public:
