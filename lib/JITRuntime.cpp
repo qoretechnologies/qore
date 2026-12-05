@@ -28738,9 +28738,15 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         // can hold it; before, every replaced entry was kept until the process ended, and as entries are keyed by
         // Program IDs, which are never reused, and destroying a class makes all of them stale, every Program created
         // and destroyed added an entry for each call target reached (qore#7459)
-        // replaces the entry in \a slot, which is retired
+        // after the constructor, which sets every slot to nullptr, the slots are written only here, under write_mutex:
+        // a slot goes from nullptr to an entry that is in owned_entries (pushed before the slot is stored), and from an
+        // entry to another, swapped in owned_entries before the slot is stored; so every slot that is set holds an
+        // owned entry, and a slot never becomes empty again (qore#8534 fu1)
+        // replaces the entry in \a slot, which is retired; returns false (and replaces nothing) only if \a current is
+        // not owned, which the invariant above excludes: the caller then adds no entry, so that no later step runs on
+        // a broken cache
         auto replace = [&](std::atomic<const QoreAOTMethodDispatchCacheEntry*>& slot,
-                const QoreAOTMethodDispatchCacheEntry* current) {
+                const QoreAOTMethodDispatchCacheEntry* current) -> bool {
             auto i = std::find_if(cache->owned_entries.begin(), cache->owned_entries.end(),
                 [current](const std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>& owned) {
                     return owned.get() == current;
@@ -28748,7 +28754,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
             if (i == cache->owned_entries.end()) {
                 // not possible: every entry in a slot is owned
                 assert(false);
-                return;
+                return false;
             }
             // allocated before the slot is replaced: the replaced entry must not be freed at once
             retirement.emplace();
@@ -28765,6 +28771,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
             }
             slot.store(stored, std::memory_order_release);
             replaced = current;
+            return true;
         };
         for (auto& slot : cache->entries) {
             const QoreAOTMethodDispatchCacheEntry* current =
@@ -28779,15 +28786,21 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
                 return;
             }
             if (current->dispatch_epoch != dispatch_epoch) {
-                replace(slot, current);
+                if (!replace(slot, current)) {
+                    return;
+                }
                 break;
             }
         }
         // no slot is free or stale: the entry of the class that the IR interpreter's call site runs inline, whose
-        // calls do not read the cache while the site runs on the IR tier, makes room (qore#8534)
-        if (!replaced && entry && inline_class) {
+        // calls do not read the cache while the site runs on the IR tier, makes room (qore#8534).  This is reached
+        // only when the loop above saw every slot set (an empty slot returns; a stale one is replaced, or returns),
+        // and a set slot never becomes empty (see replace()), so every slot is set here
+        if (!replaced && inline_class) {
+            assert(entry);
             for (auto& slot : cache->entries) {
                 const QoreAOTMethodDispatchCacheEntry* current = slot.load(std::memory_order_relaxed);
+                assert(current);
                 if (current->receiver_class == inline_class && current->found) {
                     replace(slot, current);
                     break;
