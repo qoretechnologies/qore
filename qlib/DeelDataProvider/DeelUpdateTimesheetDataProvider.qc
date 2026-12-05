@@ -39,7 +39,7 @@ public class DeelUpdateTimesheetRequestDataType inherits HashDataType {
             },
             "quantity": {
                 "type": NumberOrNothingType,
-                "display_name": "Hours (Quantity)",
+                "display_name": "Hours (quantity)",
                 "short_desc": "The updated number of hours",
                 "desc": "The new number of hours worked for this timesheet entry",
                 "example_value": 8.0,

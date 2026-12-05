@@ -318,6 +318,12 @@ echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 # the job's suites run to their ends and the job ends with the summary of the failing ones (see ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
+# run_tests.sh -v (one line per test case) when the job asks for it (QORE_CI_RUN_TESTS_VERBOSE=1: the nightly
+# security job, ci-nightly-security.sh)
+RUN_TESTS_ARGS=""
+if [ "${QORE_CI_RUN_TESTS_VERBOSE:-}" = "1" ]; then
+    RUN_TESTS_ARGS="-v"
+fi
 # the root helper through which run_tests.sh captures the native call stacks of the processes of a test that exceeds
 # its time limit (see ci-stack-capture.sh): the tests run as qore, whose debugger yama's ptrace_scope may not let attach
 . "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"
@@ -337,7 +343,7 @@ qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     LIBQORE_BINARY="${LIBQORE_BINARY}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
     QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
-    ./run_tests.sh
+    ./run_tests.sh ${RUN_TESTS_ARGS}
 # the tests of the CMake build helpers with the Ninja generator, in the one job that sets QORE_CI_NINJA_CMAKE_HELPERS:
 # the tests use the generator that CMake chooses, the Makefile generator in the other jobs, so the Ninja paths of the
 # helpers are tested only here (qore#8175); a missing ninja fails the suite rather than testing the Makefile

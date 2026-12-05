@@ -376,7 +376,7 @@
           "message": "Gemini 대화 기록입니다. 각 항목은 `role`(`user` / `model`) 및 `parts`(`{text: \"...\"}`, `{inlineData: {mimeType, data}}` 또는 `{functionCall: ...}` / `{functionResponse: ...}` 파트의 목록)을 포함하는 해시입니다."
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "시스템 지침"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -388,7 +388,7 @@
           "message": "선택적 시스템 지침 블록: `{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "생성 구성"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "함수 호출 도구: `{functionDeclarations: ({name, description, parameters},)}` 목록"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
+          "source": "Tool config",
           "message": "도구 구성"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "도구 선택 정책: `{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "안전 설정"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -436,7 +436,7 @@
           "message": "카테고리별 안전 필터 임계값입니다. `{category: HARM_CATEGORY_*, threshold: BLOCK_*}` 목록입니다."
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "캐시된 콘텐츠"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {

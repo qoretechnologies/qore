@@ -129,19 +129,19 @@ public class QdrantClusterInfoResponseDataType inherits DataProvider::HashDataTy
             },
             "raft_info": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Raft Info",
+                "display_name": "Raft info",
                 "short_desc": "Raft consensus info",
                 "desc": "Information about the Raft consensus state including term, commit, and leader",
             },
             "consensus_thread_status": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Consensus Thread Status",
+                "display_name": "Consensus thread status",
                 "short_desc": "Consensus thread status",
                 "desc": "Status information about the consensus thread",
             },
             "message_send_failures": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Message Send Failures",
+                "display_name": "Message send failures",
                 "short_desc": "Message send failures",
                 "desc": "Information about message send failures between peers",
             },

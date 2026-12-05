@@ -13,12 +13,58 @@
 %requires DebugMcpServer
 %requires McpClient
 %requires ../../qore/debug/ClosingDebugServer.qm
+%requires WebSocketClient
 
 %try-module process >= 2.2
 %define NoProcess
 %endtry
 
 %exec-class DebugMcpServerTest
+
+#! A session attached to a debug server whose callback for the end of the connection waits at a gate (qore#8542)
+/** The client releases its connection before it calls the callback, so while the callback waits, a command is sent
+    after the connection ended and before the session knows it
+*/
+class GatedRemoteSession inherits DebugMcpRemoteSession {
+    public {
+        #! reaches zero when the callback for the end of the connection is called
+        Counter closing(1);
+        #! reaches zero when the session has processed the end of the connection
+        Counter ended(1);
+    }
+
+    private {
+        #! the callback for the end of the connection waits until it reaches zero; see openGate()
+        Counter gate(1);
+        #! True once the gate is open
+        bool open;
+    }
+
+    #! a wait for an answer that does not end ends with an error, so the test fails instead of hanging
+    constructor(string url) : DebugMcpRemoteSession(url, NOTHING, NOTHING, 60s) {
+        # the client of the session, with the callback that waits at the gate
+        wsc = new WebSocketClient(\gatedEvent(), {"url": self.url});
+    }
+
+    #! Lets the callback for the end of the connection continue; can be called more than once
+    openGate() {
+        if (!open) {
+            open = True;
+            gate.dec();
+        }
+    }
+
+    private gatedEvent(*data msg) {
+        if (!exists msg) {
+            closing.dec();
+            gate.waitForZero();
+        }
+        wscEvent(msg);
+        if (!exists msg) {
+            ended.dec();
+        }
+    }
+}
 
 public class DebugMcpServerTest inherits QUnit::Test {
     private {
@@ -83,6 +129,18 @@ public class DebugMcpServerTest inherits QUnit::Test {
             "h.a = r;\n"                                                    # 11
             "printf(\"r: %d\\n\", r);\n";                                   # 12
 
+        #! the program of the test of data breakpoints of thread_local variables; the comments are the line numbers
+        const DataBreakpointThreadLocalProgram = "%modern\n"               # 1
+            "thread_local *int t;\n"                                        # 2
+            "sub work() {\n"                                                # 3
+            "    t = 1;\n"                                                  # 4
+            "    t = 2;\n"                                                  # 5
+            "    int n = 1;\n"                                              # 6
+            "    n++;\n"                                                    # 7
+            "}\n"                                                           # 8
+            "work();\n"                                                     # 9
+            "printf(\"t: %d\\n\", t);\n";                                   # 10
+
         #! the time that a tool waits for a pause of a running thread: only a limit for a failure, as the thread pauses
         #! at its next statement, however long that takes on a machine under load
         const PauseBound = 60000;
@@ -99,6 +157,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
             \remoteClosedBeforeWelcomeTest());
         addTestCase("an attached session: the connection ends without an answer to a command",
             \remoteClosedBeforeAnswerTest());
+        addTestCase("an attached session: the connection ends before a command is sent",
+            \remoteClosedBeforeSendTest());
         addTestCase("tools of the server", \toolListTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
@@ -110,6 +170,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("attaching to a debug server", \attachTest());
         addTestCase("the usage of qdbg-mcp", \usageTest());
         addTestCase("data breakpoints", \dataBreakpointTest());
+        addTestCase("data breakpoints of thread_local variables", \dataBreakpointThreadLocalTest());
         set_return_value(main());
     }
 
@@ -238,6 +299,32 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertTrue(server.finish(), "the session connected to the server");
     }
 
+    # a command that is sent after the connection ended, before the session knows it, fails as a command after the
+    # session knows it (qore#8542)
+    remoteClosedBeforeSendTest() {
+        # the server answers the first command and then closes the connection
+        ClosingDebugServer server(True, True);
+        on_exit server.finish();
+        GatedRemoteSession remote(sprintf("127.0.0.1:%d", server.getPort()));
+        on_exit remote.close();
+        # run first: the callback for the end of the connection must not wait when the session is closed
+        on_exit remote.openGate();
+        hash<auto> report = remote.connect();
+        assertEq("closing-server", report.server);
+        # the client released the connection and calls the callback for its end, which waits at the gate; the time is
+        # only a limit for a failure
+        assertEq(0, remote.closing.waitForZero(60s), "the connection ended");
+        # the command fails when it is sent
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "before the command \"session/get\" was sent$", \remote.doCommandImpl(), {"cmd": "session/get"});
+        # once the session knows that the connection ended, a command fails before it is sent
+        remote.openGate();
+        assertEq(0, remote.ended.waitForZero(60s), "the session processed the end of the connection");
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the "
+            "connection$", \remote.doCommandImpl(), {"cmd": "session/get"});
+        assertTrue(server.finish(), "the session connected to the server");
+    }
+
 %ifdef NoProcess
     toolListTest() {
         testSkip("no process module 2.2 or later");
@@ -280,6 +367,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
     }
 
     dataBreakpointTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    dataBreakpointThreadLocalTest() {
         testSkip("no process module 2.2 or later");
     }
 %else
@@ -986,6 +1077,55 @@ public class DebugMcpServerTest inherits QUnit::Test {
 
         r = call(c, "qore_debug_continue");
         assertEq("r: 6\n", r.programOutput);
+        assertTrue(r.state.programEnded);
+        call(c, "qore_debug_terminate");
+    }
+
+    #! A data breakpoint of a thread_local variable set while a thread is paused: the snapshot of the value of that
+    #! thread is taken then, and the thread pauses when it changes its value (qore#5565)
+    dataBreakpointThreadLocalTest() {
+        TmpDir tmp("qore-dmcp-test-");
+        string path = writeProgram(tmp.path, DataBreakpointThreadLocalProgram);
+        hash<auto> s = startServer(tmp.path);
+        on_exit s.process.terminate();
+        McpClient::McpClient c = s.client;
+
+        hash<auto> r = call(c, "qore_debug_launch", {"script": path});
+        assertTrue(r.ok);
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 4"});
+        int bkpt = r.breakpoint;
+        r = call(c, "qore_debug_continue");
+        assertEq(4, (select r.events, $1.reason == "breakpoint")[0].line);
+
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "t"});
+        assertTrue(r.ok, r.error);
+        int t = r.dataBreakpoint;
+        assertEq("t", r.description);
+        assertFalse(r.local);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": bkpt});
+        assertTrue(r.ok, r.error);
+
+        # t = 1 pauses before t = 2, and t = 2 before the next statement
+        r = call(c, "qore_debug_continue");
+        hash<auto> stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(5, stop.line);
+        assertEq((t,), map $1.id, stop.dataBreakpoints);
+        assertEq("1", stop.dataBreakpoints[0].new.value);
+        r = call(c, "qore_debug_continue");
+        stop = (select r.events, $1.reason == "data breakpoint")[0];
+        assertEq(6, stop.line);
+        assertEq("1", stop.dataBreakpoints[0].old.value);
+        assertEq("2", stop.dataBreakpoints[0].new.value);
+
+        r = call(c, "qore_debug_command", {"command": "watch list"});
+        assertTrue(r.ok, r.error);
+        assertRegex(sprintf("%d: t \\(thread_local variable of program [0-9]+, the value of each thread; enabled", t),
+            r.text);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": t});
+        assertTrue(r.ok, r.error);
+
+        r = call(c, "qore_debug_continue");
+        assertEq("t: 2\n", r.programOutput);
         assertTrue(r.state.programEnded);
         call(c, "qore_debug_terminate");
     }

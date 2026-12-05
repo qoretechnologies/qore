@@ -364,7 +364,7 @@
           "message": "Nom de l'index dans lequel rechercher"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfbm9faW5kaWNlcw.display_name": {
-          "source": "Allow No Indices?",
+          "source": "Allow no indices?",
           "message": "Autoriser l'absence d'index ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfbm9faW5kaWNlcw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Si `false` (`true` par défaut), la requête renvoie une erreur si une expression générique, un alias d'index ou une valeur `_all` cible uniquement des index manquants ou fermés. Ce comportement s'applique même si la requête cible d'autres index ouverts. Par exemple, une requête ciblant `foo*,bar*` renvoie une erreur si un index commence par `foo` mais qu'aucun index ne commence par `bar`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfcGFydGlhbF9zZWFyY2hfcmVzdWx0cw.display_name": {
-          "source": "Allow Partial Results?",
+          "source": "Allow partial results?",
           "message": "Autoriser les résultats partiels ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfcGFydGlhbF9zZWFyY2hfcmVzdWx0cw.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Analyseur à utiliser pour la chaîne de requête.\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `q` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YW5hbHl6ZV93aWxkY2FyZA.display_name": {
-          "source": "Analyze Wildcard?",
+          "source": "Analyze wildcard?",
           "message": "Analyser les caractères génériques ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YW5hbHl6ZV93aWxkY2FyZA.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Si `true` (`false` par défaut), les requêtes avec caractères génériques et préfixes sont analysées.\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `q` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YmF0Y2hlZF9yZWR1Y2Vfc2l6ZQ.display_name": {
-          "source": "Batched Reduce Size",
+          "source": "Batched reduce size",
           "message": "Taille de réduction par lots"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YmF0Y2hlZF9yZWR1Y2Vfc2l6ZQ.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Nombre de résultats de shards (`512` par défaut) qui doivent être réduits en une seule fois sur le nœud coordinateur. Cette valeur doit être utilisée comme mécanisme de protection pour réduire la surcharge mémoire par requête de recherche si le nombre potentiel de shards dans la requête peut être important"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.Y2NzX21pbmltaXplX3JvdW5kdHJpcHM.display_name": {
-          "source": "CCS Minimize Roundtrips?",
+          "source": "CCS minimize roundtrips?",
           "message": "Minimiser les allers-retours CCS ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.Y2NzX21pbmltaXplX3JvdW5kdHJpcHM.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Si `true` (valeur par défaut), les allers-retours réseau entre le nœud coordinateur et les clusters distants sont minimisés lors de l'exécution de requêtes de recherche entre clusters (CCS)"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGVmYXVsdF9vcGVyYXRvcg.display_name": {
-          "source": "Default Operator",
+          "source": "Default operator",
           "message": "Opérateur par défaut"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGVmYXVsdF9vcGVyYXRvcg.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Opérateur par défaut pour la requête de chaîne de requête : `AND` ou `OR`\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `q` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGY.display_name": {
-          "source": "Default Field",
+          "source": "Default field",
           "message": "Champ par défaut"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGY.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Champ à utiliser par défaut lorsqu'aucun préfixe de champ n'est fourni dans la chaîne de requête.\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `q` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRzX3F1ZXJ5.display_name": {
-          "source": "Doc Value Fields Query",
+          "source": "Doc value fields query",
           "message": "Requête de champs Doc Value"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRzX3F1ZXJ5.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Liste séparée par des virgules de champs à renvoyer sous forme de représentation docvalue d'un champ pour chaque résultat"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwYW5kX3dpbGRjYXJkcw.display_name": {
-          "source": "Expand Wildcards",
+          "source": "Expand wildcards",
           "message": "Développer les caractères génériques"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwYW5kX3dpbGRjYXJkcw.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Type d'index que les modèles de caractères génériques peuvent faire correspondre. Si la requête peut cibler des flux de données, cet argument détermine si les expressions génériques correspondent aux flux de données masqués. Prend en charge les valeurs séparées par des virgules, telles que open,hidden. Les valeurs valides sont :\n- `all` : fait correspondre n'importe quel flux de données ou index, y compris ceux qui sont masqués\n- `open` : (valeur par défaut) fait correspondre les index ouverts et non masqués. Fait également correspondre tout flux de données non masqué\n- `closed` : fait correspondre les index fermés et non masqués. Fait également correspondre tout flux de données non masqué. Les flux de données ne peuvent pas être fermés\n- `hidden` : fait correspondre les flux de données masqués et les index masqués. Doit être combiné avec `open`, `closed`, ou les deux\n- `none` : les modèles avec caractères génériques ne sont pas acceptés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwbGFpbl9xdWVyeQ.display_name": {
-          "source": "Explain Query?",
+          "source": "Explain query?",
           "message": "Expliquer la requête ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwbGFpbl9xdWVyeQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Décalage de document initial. Doit être non négatif et vaut 0 par défaut.\n\nPar défaut, vous ne pouvez pas paginer sur plus de 10 000 résultats en utilisant les paramètres from et size. Pour parcourir davantage de résultats, utilisez le paramètre `search_after`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3Rocm90dGxlZA.display_name": {
-          "source": "Ignore Throttled?",
+          "source": "Ignore throttled?",
           "message": "Ignorer les index gelés ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3Rocm90dGxlZA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Si `true` (valeur par défaut), les index concrets, développés ou aliasés seront ignorés lorsqu'ils sont gelés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3VuYXZhaWxhYmxl.display_name": {
-          "source": "Ignore Unavailable?",
+          "source": "Ignore unavailable?",
           "message": "Ignorer les indisponibles ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3VuYXZhaWxhYmxl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Si `true` (`false` par défaut), les échecs de requête liés au format (comme la fourniture de texte pour un champ numérique) dans la chaîne de requête seront ignorés.\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `q` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWF4X2NvbmN1cnJlbnRfc2hhcmRfcmVxdWVzdHM.display_name": {
-          "source": "Max Concurrent Shards",
+          "source": "Max concurrent shards",
           "message": "Partitions simultanées max."
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWF4X2NvbmN1cnJlbnRfc2hhcmRfcmVxdWVzdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Définit le nombre de requêtes de partition simultanées par nœud que cette recherche exécute simultanément (par défaut `5`). Cette valeur doit être utilisée pour limiter l'impact de la recherche sur le cluster afin de limiter le nombre de requêtes de partition simultanées"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cHJlX2ZpbHRlcl9zaGFyZF9zaXpl.display_name": {
-          "source": "Pre-filter Shard Size",
+          "source": "Pre-filter shard size",
           "message": "Taille de partition de préfiltrage"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cHJlX2ZpbHRlcl9zaGFyZF9zaXpl.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Nœuds et partitions utilisés pour la recherche. Par défaut, OpenSearch effectue une sélection parmi les nœuds et partitions éligibles à l'aide de la sélection adaptative de réplica, en tenant compte de la prise en compte de l'allocation.\n\nValeurs valides pour preference :\n- `_only_local` : Exécute la recherche uniquement sur les partitions du nœud local\n- `_local` : Si possible, exécute la recherche sur les partitions du nœud local. Sinon, sélectionne les partitions selon la méthode par défaut\n- `_only_nodes:<node-id>,<node-id>` : Exécute la recherche uniquement sur les ID de nœuds spécifiés. Si des partitions appropriées existent sur plusieurs nœuds sélectionnés, utilise les partitions de ces nœuds selon la méthode par défaut. Si aucun des nœuds spécifiés n'est disponible, sélectionne les partitions de n'importe quel nœud disponible selon la méthode par défaut\n- `_prefer_nodes:<node-id>,<node-id>` : Si possible, exécute la recherche sur les ID de nœuds spécifiés. Sinon, sélectionne les partitions selon la méthode par défaut.\n- `_shards:<shard>,<shard>` : Exécute la recherche uniquement sur les partitions spécifiées. Vous pouvez combiner cette valeur avec d'autres valeurs de préférence. Toutefois, la valeur `_shards` doit être placée en premier. Par exemple : `_shards:2,3|_local`\n- `<custom-string>` : Toute chaîne ne commençant pas par `_`. Si l'état du cluster et les partitions sélectionnées ne changent pas, les recherches utilisant la même valeur `<custom-string>` sont acheminées vers les mêmes partitions dans le même ordre"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cQ.display_name": {
-          "source": "Query String",
+          "source": "Query string",
           "message": "Chaîne de requête"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Requête dans la syntaxe de chaîne de requête Lucene.\n\nVous pouvez utiliser le paramètre `q` pour exécuter une recherche par paramètre de requête. Les recherches par paramètre de requête ne prennent pas en charge l'intégralité du Query DSL OpenSearch mais sont pratiques pour les tests.\n\nLe paramètre `q` remplace le paramètre de requête dans le corps de la requête"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Mettre la requête en cache ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Si `true`, la mise en cache des résultats de recherche est activée pour les requêtes où size est `0`. Reprend par défaut les paramètres au niveau de l'index"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVzdF90b3RhbF9oaXRzX2FzX2ludA.display_name": {
-          "source": "Total Hits as Int?",
+          "source": "Total hits as int?",
           "message": "Total des résultats en entier ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVzdF90b3RhbF9oaXRzX2FzX2ludA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Manière dont les fréquences de termes distribuées sont calculées pour le calcul du score de pertinence.\n\nValeurs valides pour search_type :\n- `query_then_fetch` : (Par défaut) Les fréquences de termes distribuées sont calculées localement pour chaque partition exécutant la recherche. Nous recommandons cette option pour des recherches plus rapides avec un score potentiellement moins précis\n- `dfs_query_then_fetch` : Les fréquences de termes distribuées sont calculées globalement, à l'aide des informations recueillies auprès de toutes les partitions exécutant la recherche. Bien que cette option augmente la précision du score, elle ajoute un aller-retour vers chaque partition, ce qui peut ralentir les recherches"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybV9xdWVyeQ.display_name": {
-          "source": "Seq No Primary Term?",
+          "source": "Seq no primary term?",
           "message": "Seq No Primary Term ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybV9xdWVyeQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Indique quels champs source sont renvoyés pour les documents correspondants. Ces champs sont renvoyés dans la propriété `hits._source` de la réponse de recherche. La valeur par défaut est `true`.\n\nValeurs valides pour `_source` :\n- `true` : la source entière du document est renvoyée\n- `false` : la source du document n'est pas renvoyée\n- `<string>` : liste séparée par des virgules de champs source à renvoyer. Les modèles avec caractères génériques (*) sont pris en charge"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9leGNsdWRlcw.display_name": {
-          "source": "Source Excludes",
+          "source": "Source excludes",
           "message": "Exclusions de source"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9leGNsdWRlcw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Liste séparée par des virgules de champs source à exclure de la réponse.\n\nVous pouvez également utiliser ce paramètre pour exclure des champs du sous-ensemble spécifié dans le paramètre de requête `_source_includes`.\n\nSi le paramètre `_source` vaut `false`, ce paramètre est ignoré"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9pbmNsdWRlcw.display_name": {
-          "source": "Source Includes",
+          "source": "Source includes",
           "message": "Inclusions de source"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9pbmNsdWRlcw.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Liste séparée par des virgules de champs source à inclure dans la réponse.\n\nSi ce paramètre est spécifié, seuls ces champs source sont renvoyés. Vous pouvez exclure des champs de ce sous-ensemble en utilisant le paramètre de requête `_source_excludes`.\n\nSi le paramètre `_source` vaut `false`, ce paramètre est ignoré"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RhdHNfcXVlcnk.display_name": {
-          "source": "Stats Query",
+          "source": "Stats query",
           "message": "Requête de statistiques"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RhdHNfcXVlcnk.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Balise spécifique de la requête à des fins de journalisation et de statistiques"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkc19xdWVyeQ.display_name": {
-          "source": "Stored Fields Query",
+          "source": "Stored fields query",
           "message": "Requête de champs stockés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkc19xdWVyeQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Une liste de champs stockés séparés par des virgules à renvoyer avec chaque résultat. Si aucun champ n'est spécifié, aucun champ stocké n'est inclus dans la réponse.\n\nSi ce champ est spécifié, le paramètre `_source` prend par défaut la valeur `false`. Vous pouvez transmettre `_source=true` pour renvoyer à la fois les champs source et les champs stockés dans la réponse de recherche"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9maWVsZA.display_name": {
-          "source": "Suggest Field",
+          "source": "Suggest field",
           "message": "Champ de suggestion"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9maWVsZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Spécifie le champ à utiliser pour les suggestions"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9tb2Rl.display_name": {
-          "source": "Suggest Mode",
+          "source": "Suggest mode",
           "message": "Mode de suggestion"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9tb2Rl.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Spécifie le mode de suggestion. Options disponibles :\n- `always`\n- `missing`\n- `popular`\n\nCe paramètre ne peut être utilisé que lorsque les paramètres de chaîne de requête `suggest_field` et `suggest_text` sont spécifiés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9zaXpl.display_name": {
-          "source": "Suggest Size",
+          "source": "Suggest size",
           "message": "Taille de suggestion"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9zaXpl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Nombre de suggestions à renvoyer.\n\nCe paramètre ne peut être utilisé que lorsque les paramètres de chaîne de requête `suggest_field` et `suggest_text` sont spécifiés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF90ZXh0.display_name": {
-          "source": "Suggest Text",
+          "source": "Suggest text",
           "message": "Texte de suggestion"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF90ZXh0.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Le texte source pour lequel les suggestions doivent être renvoyées.\n\nCe paramètre ne peut être utilisé que lorsque le paramètre de chaîne de requête `suggest_field` est spécifié"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVyX3F1ZXJ5.display_name": {
-          "source": "Terminate After Query",
+          "source": "Terminate after query",
           "message": "Requête Terminate After"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVyX3F1ZXJ5.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Nombre maximal de documents à collecter pour chaque shard. Si une requête atteint cette limite, OpenSearch termine la requête de manière anticipée. OpenSearch collecte les documents avant le tri.\n\nÀ utiliser avec précaution. OpenSearch applique ce paramètre à chaque shard traitant la requête. Lorsque cela est possible, laissez OpenSearch effectuer une interruption anticipée automatiquement. Évitez de spécifier ce paramètre pour les requêtes ciblant des flux de données avec des index sous-jacents répartis sur plusieurs niveaux de données.\n\nLa valeur par défaut est `0`, ce qui n'interrompt pas l'exécution de la requête de manière anticipée"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGltZW91dF9xdWVyeQ.display_name": {
-          "source": "Timeout Query",
+          "source": "Timeout query",
           "message": "Délai d'attente de requête"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGltZW91dF9xdWVyeQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Spécifie la durée d'attente d'une réponse de chaque shard. Si aucune réponse n'est reçue avant l'expiration du délai d'attente, la requête échoue et renvoie une erreur. Par défaut, aucun délai d'attente n'est défini"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfc2NvcmVz.display_name": {
-          "source": "Track Scores?",
+          "source": "Track scores?",
           "message": "Suivre les scores ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfc2NvcmVz.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Si `true` (`false` par défaut), calcule et renvoie les scores des documents, même s'ils ne sont pas utilisés pour le tri"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Suivre le nombre total de résultats"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Nombre de résultats correspondant à la requête à compter précisément (par défaut `\"10000\"`).\n\nSi `true`, le nombre exact de résultats est renvoyé au détriment des performances. Si `false`, la réponse n'inclut pas le nombre total de résultats correspondant à la requête"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHlwZWRfa2V5cw.display_name": {
-          "source": "Typed Keys?",
+          "source": "Typed keys?",
           "message": "Clés typées ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHlwZWRfa2V5cw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Si `true` (par défaut), les noms d'agrégation et de suggesteur sont préfixés par leurs types respectifs dans la réponse"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dmVyc2lvbl9xdWVyeQ.display_name": {
-          "source": "Version Query?",
+          "source": "Version query?",
           "message": "Version de la requête ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dmVyc2lvbl9xdWVyeQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Si `true`, renvoie la version du document dans les résultats"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRz.display_name": {
-          "source": "Doc Value Fields",
+          "source": "Doc value fields",
           "message": "Champs Doc Value"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRz.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Tableau de modèles de champs. La requête renvoie les valeurs pour les noms de champs correspondant à ces modèles dans la propriété `hits.fields` de la réponse.\n\nVous pouvez spécifier les éléments du tableau sous forme de chaîne ou d'objet.\n\nPropriétés des objets fields :\n- `field` : (Obligatoire, chaîne) Champ à renvoyer. Prend en charge les caractères génériques (*)\n- `format` : (Facultatif, chaîne) Format pour les champs de date et géospatiaux. Les autres types de données de champs ne prennent pas en charge ce paramètre.\n\n  Les champs `date` et `date_nanos` acceptent un format de date.\n\n  Les champs `geo_point` et `geo_shape` acceptent :\n  - `geojson (default)` : GeoJSON\n  - `wkt` : Well Known Text\n  - `mvt(<spec>)` : tuile vectorielle binaire Mapbox. L'API renvoie la tuile sous forme de chaîne encodée en base64. `<spec>` a le format `<zoom>/<x>/<y>` avec deux suffixes facultatifs : `@<extent>` et/ou `:<buffer>`. Par exemple, `2/0/1` ou `2/0/1@4096:5`.\n\n    Paramètres mvt :\n    - `<zoom>` : (Obligatoire, entier) Niveau de zoom pour la tuile. Accepte `0-29`\n    - `<x>` : (Obligatoire, entier) Coordonnée X de la tuile\n    - `<y>` : (Obligatoire, entier) Coordonnée Y de la tuile\n    - `<extent>` : (Facultatif, entier) Taille, en pixels, d'un côté de la tuile. Les tuiles vectorielles sont carrées avec des côtés égaux. La valeur par défaut est `4096`\n    - `<buffer>` : (Facultatif, entier) Taille, en pixels, d'un tampon de découpage à l'extérieur de la tuile. Cela permet aux moteurs de rendu d'éviter les artefacts de contour provenant de géométries qui s'étendent au-delà de l'étendue de la tuile. La valeur par défaut est `5`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkcw.display_name": {
-          "source": "Stored Fields",
+          "source": "Stored fields",
           "message": "Champs stockés"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Décalage de document initial (`0` par défaut). Doit être non négatif et vaut par défaut `0`.\n\nPar défaut, vous ne pouvez pas paginer sur plus de 10 000 résultats en utilisant les paramètres from et size. Pour parcourir davantage de résultats, utilisez le paramètre `search_after`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
-          "source": "Indices Boost",
+          "source": "Indices boost",
           "message": "Boost des index"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Augmente le `_score` des documents provenant des index spécifiés.\n\nPropriétés des objets `indices_boost` :\n- `<index>: <boost-value>` : (Obligatoire, flottant)\n  - `<index>` est le nom de l'index ou de l'alias d'index. Les expressions avec caractères génériques (*) sont prises en charge\n  - `<boost-value>` est le facteur par lequel les scores sont multipliés. Une valeur de boost supérieure à `1.0` augmente le score. Une valeur de boost comprise entre `0` et `1.0` diminue le score"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.a25u.display_name": {
-          "source": "kNN Query",
+          "source": "kNN query",
           "message": "Requête kNN"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.a25u.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Définit la requête kNN à exécuter.\n\nPropriétés de l'objet `knn` :\n- `field` : (Obligatoire, chaîne) Nom du champ vectoriel sur lequel effectuer la recherche. Doit être un champ `dense_vector` avec l'indexation activée\n- `filter` : (Facultatif, objet Query DSL) Requête pour filtrer les documents pouvant correspondre. La recherche kNN renverra les k documents principaux qui correspondent également à ce filtre. La valeur peut être une requête unique ou une liste de requêtes. Si le filtre n'est pas fourni, tous les documents peuvent correspondre.\n- `k` : (Obligatoire, entier) Nombre de plus proches voisins à renvoyer parmi les meilleurs résultats. Cette valeur doit être inférieure à `num_candidates`\n- `num_candidates` : (Obligatoire, entier) Nombre de candidats plus proches voisins à prendre en compte par shard. Ne peut pas dépasser 10 000. OpenSearch collecte `num_candidates` résultats de chaque shard, puis les fusionne pour trouver les k meilleurs résultats. L'augmentation de `num_candidates` a tendance à améliorer la précision des k résultats finaux\n- `query_vector` : (Facultatif, tableau de flottants) Vecteur de requête. Doit avoir le même nombre de dimensions que le champ vectoriel sur lequel vous effectuez la recherche\n- `query_vector_builder` : (Facultatif, objet) Objet de configuration indiquant comment construire un `query_vector` avant d'exécuter la requête. Vous devez fournir un `query_vector_builder` ou un `query_vector`, mais pas les deux\n- `similarity` : (Facultatif, flottant) Similarité minimale requise pour qu'un document soit considéré comme correspondant. La valeur de similarité calculée concerne la similarité brute utilisée, et non le score du document. Les documents correspondants sont ensuite notés selon leur similarité et le boost fourni est appliqué\n\n  Le paramètre similarity est le calcul direct de similarité vectorielle.\n\n  - `l2_norm` : également appelé Euclidien, inclura les documents où le vecteur se trouve dans l'hypersphère à dims dimensions de rayon similarity dont l'origine est query_vector\n  - `cosine` & `dot_product` : renvoie uniquement les vecteurs dont la similarité cosinus ou le produit scalaire est au moins égal à la similarité fournie"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Score min."
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWluX3Njb3Jl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "`_score` minimal pour les documents correspondants. Les documents ayant un `_score` inférieur ne sont pas inclus dans les résultats de recherche"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cGl0.display_name": {
-          "source": "Point in Time",
+          "source": "Point in time",
           "message": "Point in Time"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cGl0.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Définit une méthode pour combiner et classer les ensembles de résultats provenant soit de :\n- 1 requête et 1 ou plusieurs recherches kNN\n- 2 recherches kNN ou plus\n\nMéthodes de classement :\n- `rrf` : (Facultatif, objet) Définit la méthode de classement sur Reciprocal Rank Fusion (RRF)"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cnVudGltZV9tYXBwaW5ncw.display_name": {
-          "source": "Runtime Mappings",
+          "source": "Runtime mappings",
           "message": "Mappages runtime"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cnVudGltZV9tYXBwaW5ncw.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Définit un ou plusieurs champs d'exécution (runtime fields) dans la requête de recherche. Ces champs ont la priorité sur les champs mappés portant le même nom.\n\nPropriétés des objets `runtime_mappings` :\n- `<field-name>` : (Requis, objet) Configuration pour le champ d'exécution. La clé est le nom du champ.\n\n  Propriétés de <field-name> :\n  - `type` : (Requis, chaîne) Type de champ, qui peut être l'un des suivants :\n    - `boolean`\n    - `composite`\n    - `date`\n    - `double`\n    - `geo_point`\n    - `ip`\n    - `keyword`\n    - `long`\n    - `lookup`\n  - `script` : (Facultatif, chaîne) Script Painless exécuté au moment de la requête. Le script a accès à l'ensemble du contexte d'un document, y compris le `_source` d'origine et tous les champs mappés ainsi que leurs valeurs.\n\n    Ce script doit inclure emit pour renvoyer des valeurs calculées. Par exemple :\n    `\"script\": \"emit(doc['@timestamp'].value.dayOfWeekEnum.toString())\"`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybQ.display_name": {
-          "source": "Seq No Primary Term?",
+          "source": "Seq no primary term?",
           "message": "Seq No Primary Term ?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Groupes de statistiques à associer à la recherche. Chaque groupe conserve une agrégation statistique pour ses recherches associées"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVy.display_name": {
-          "source": "Terminate After",
+          "source": "Terminate after",
           "message": "Terminate After"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVy.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Index OpenSearch dans lequel effectuer la recherche"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.ZmllbGQ.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Champ de vecteur"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.ZmllbGQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Le champ `knn_vector` dans lequel effectuer la recherche"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Vecteur de requête"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dmVjdG9y.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Décalage de départ des documents pour les résultats de recherche"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Taille des résultats"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Nombre de résultats de recherche à renvoyer"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Champs sources"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Sélection facultative de `_source` pour les documents renvoyés ; accepte les valeurs booléennes, chaînes, listes ou tables de hachage compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Suivre le nombre total de résultats"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Contrôle facultatif du suivi du nombre total de résultats ; accepte les valeurs booléennes ou entières compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Pipeline de recherche"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Valeur de routage personnalisée pour limiter la recherche à des partitions spécifiques"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.aw.display_name": {
-          "source": "Nearest Neighbors",
+          "source": "Nearest neighbors",
           "message": "Plus proches voisins"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.aw.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Filtre Query DSL OpenSearch facultatif appliqué aux documents candidats"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.display_name": {
-          "source": "Method Parameters",
+          "source": "Method parameters",
           "message": "Paramètres de méthode"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Paramètres de méthode facultatifs tels que `ef_search` pour la recherche approximative des plus proches voisins"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.display_name": {
-          "source": "Max Distance",
+          "source": "Max distance",
           "message": "Distance max."
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Seuil maximal facultatif de distance vectorielle"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Score min."
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWluX3Njb3Jl.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Index OpenSearch dans lequel effectuer la recherche"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZmllbGQ.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Champ de vecteur"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZmllbGQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Champ vectoriel ou sémantique à rechercher"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdGV4dA.display_name": {
-          "source": "Query Text",
+          "source": "Query text",
           "message": "Texte de requête"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdGV4dA.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Décalage de départ des documents pour les résultats de recherche"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Taille des résultats"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Nombre de résultats de recherche à renvoyer"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Champs sources"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Sélection facultative de `_source` pour les documents renvoyés ; accepte les valeurs booléennes, chaînes, listes ou tables de hachage compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Suivre le nombre total de résultats"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Contrôle facultatif du suivi du nombre total de résultats ; accepte les valeurs booléennes ou entières compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Pipeline de recherche"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Valeur de routage personnalisée pour limiter la recherche à des partitions spécifiques"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfaW1hZ2U.display_name": {
-          "source": "Query Image",
+          "source": "Query image",
           "message": "Image de requête"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfaW1hZ2U.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Données d'image encodées en Base64 utilisées par OpenSearch pour générer des embeddings de requête"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdG9rZW5z.display_name": {
-          "source": "Query Tokens",
+          "source": "Query tokens",
           "message": "Tokens de requête"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdG9rZW5z.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "ID du modèle OpenSearch utilisé pour générer les embeddings de requête ; facultatif pour les champs sémantiques"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.aw.display_name": {
-          "source": "Nearest Neighbors",
+          "source": "Nearest neighbors",
           "message": "Plus proches voisins"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.aw.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Filtre Query DSL OpenSearch facultatif appliqué aux documents candidats"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.display_name": {
-          "source": "Method Parameters",
+          "source": "Method parameters",
           "message": "Paramètres de méthode"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Paramètre de rescore facultatif compatible avec OpenSearch pour la recherche neuronale"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZXhwYW5kX25lc3RlZF9kb2Nz.display_name": {
-          "source": "Expand Nested Docs?",
+          "source": "Expand nested docs?",
           "message": "Développer les documents imbriqués ?"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZXhwYW5kX25lc3RlZF9kb2Nz.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Si la valeur est true, récupère les scores pour les documents de champs imbriqués au sein de chaque document parent"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VtYW50aWNfZmllbGRfc2VhcmNoX2FuYWx5emVy.display_name": {
-          "source": "Semantic Field Analyzer",
+          "source": "Semantic field analyzer",
           "message": "Analyseur de champ sémantique"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VtYW50aWNfZmllbGRfc2VhcmNoX2FuYWx5emVy.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Analyseur pour la tokenisation de `query_text` lors de l'utilisation d'un modèle d'encodage épars"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.display_name": {
-          "source": "Max Distance",
+          "source": "Max distance",
           "message": "Distance max."
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Seuil maximal facultatif de distance vectorielle"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Score min."
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWluX3Njb3Jl.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Décalage de départ des documents pour les résultats de recherche"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Taille des résultats"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Nombre de résultats de recherche à renvoyer"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Champs sources"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Sélection facultative de `_source` pour les documents renvoyés ; accepte les valeurs booléennes, chaînes, listes ou tables de hachage compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Suivre le nombre total de résultats"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Contrôle facultatif du suivi du nombre total de résultats ; accepte les valeurs booléennes ou entières compatibles avec OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Pipeline de recherche"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Filtre DSL de requête OpenSearch facultatif appliqué à toutes les sous-requêtes hybrides"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.cGFnaW5hdGlvbl9kZXB0aA.display_name": {
-          "source": "Pagination Depth",
+          "source": "Pagination depth",
           "message": "Profondeur de pagination"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.cGFnaW5hdGlvbl9kZXB0aA.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Le nom de l'index vectoriel à créer"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dmVjdG9yX2ZpZWxk.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Champ de vecteur"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dmVjdG9yX2ZpZWxk.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Nombre de dimensions dans le champ vectoriel"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
+          "source": "Space type",
           "message": "Type d'espace"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.short_desc": {
@@ -1760,11 +1760,11 @@
           "message": "L2"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmNvc2luZXNpbWls.display_name": {
-          "source": "Cosine Similarity",
+          "source": "Cosine similarity",
           "message": "Similarité cosinus"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmlubmVycHJvZHVjdA.display_name": {
-          "source": "Inner Product",
+          "source": "Inner product",
           "message": "Produit scalaire"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmwx.display_name": {
@@ -1772,7 +1772,7 @@
           "message": "L1"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmxpbmY.display_name": {
-          "source": "L-Infinity",
+          "source": "L-infinity",
           "message": "L-infini"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
@@ -1836,7 +1836,7 @@
           "message": "Paramètre de méthode facultatif contrôlant le degré du graphe HNSW"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfY29uc3RydWN0aW9u.display_name": {
-          "source": "EF Construction",
+          "source": "EF construction",
           "message": "EF Construction"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfY29uc3RydWN0aW9u.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Paramètre de méthode facultatif contrôlant la profondeur de recherche lors de la construction HNSW"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfc2VhcmNo.display_name": {
-          "source": "EF Search",
+          "source": "EF search",
           "message": "EF Search"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfc2VhcmNo.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Paramètre d'index `knn.algo_param.ef_search` par défaut facultatif"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dGV4dF9maWVsZHM.display_name": {
-          "source": "Text Fields",
+          "source": "Text fields",
           "message": "Champs de texte"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dGV4dF9maWVsZHM.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "Liste facultative de champs de texte à ajouter au mappage d'index"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0YWRhdGFfZmllbGRz.display_name": {
-          "source": "Metadata Fields",
+          "source": "Metadata fields",
           "message": "Champs de métadonnées"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0YWRhdGFfZmllbGRz.short_desc": {
@@ -1908,7 +1908,7 @@
           "message": "Mappages supplémentaires facultatifs ; le mappage du champ vectoriel est ajouté automatiquement"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Attendre les shards actifs"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -1920,7 +1920,7 @@
           "message": "Le nombre de copies de fragments devant être actives avant de procéder à l'opération"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWFzdGVyX3RpbWVvdXQ.display_name": {
-          "source": "Master Timeout",
+          "source": "Master timeout",
           "message": "Délai d'expiration du maître"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWFzdGVyX3RpbWVvdXQ.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "Le nom de l'index à utiliser"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfc2VxX25v.display_name": {
-          "source": "If Seq No",
+          "source": "If seq no",
           "message": "Si Seq No"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfc2VxX25v.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Exécuter l'opération uniquement si le document possède ce numéro de séquence"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfcHJpbWFyeV90ZXJt.display_name": {
-          "source": "If Primary Term",
+          "source": "If primary term",
           "message": "Si terme principal"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfcHJpbWFyeV90ZXJt.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Exécuter l'opération uniquement si le document possède ce terme principal"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.b3BfdHlwZQ.display_name": {
-          "source": "Operation Type",
+          "source": "Operation type",
           "message": "Type d'opération"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.b3BfdHlwZQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "Type de version spécifique : `external`, `external_gte`"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Attendre les shards actifs"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Nombre de copies de shard devant être actives avant de poursuivre l'opération (valeur par défaut : `1`). Définir sur `all` ou sur tout entier positif jusqu'au nombre total de shards dans l'index (number_of_replicas+1)"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.cmVxdWlyZV9hbGlhcw.display_name": {
-          "source": "Require Alias?",
+          "source": "Require alias?",
           "message": "Exiger un alias ?"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.cmVxdWlyZV9hbGlhcw.short_desc": {
@@ -2172,7 +2172,7 @@
           "message": "Le corps du document pour les opérations index/create, ou le document partiel pour les opérations update"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.ZG9jX2FzX3Vwc2VydA.display_name": {
-          "source": "Doc As Upsert?",
+          "source": "Doc as upsert?",
           "message": "Document en mise à jour ?"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.ZG9jX2FzX3Vwc2VydA.short_desc": {
@@ -2184,7 +2184,7 @@
           "message": "Pour la mise à jour : si vrai, utilisez le document comme document de mise à jour si le document n'existe pas"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfcHJpbWFyeV90ZXJt.display_name": {
-          "source": "If Primary Term",
+          "source": "If primary term",
           "message": "Si terme principal"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfcHJpbWFyeV90ZXJt.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Exécuter l'opération uniquement si le document possède ce terme principal"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfc2VxX25v.display_name": {
-          "source": "If Seq No",
+          "source": "If seq no",
           "message": "Si Seq No"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfc2VxX25v.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "Délai d'attente d'une réponse (par défaut : 1m)"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Attendre les shards actifs"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Nombre de copies de partitions qui doivent être actives avant de continuer"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.cmVxdWlyZV9hbGlhcw.display_name": {
-          "source": "Require Alias?",
+          "source": "Require alias?",
           "message": "Exiger un alias ?"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.cmVxdWlyZV9hbGlhcw.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "Nom de l'index dans lequel effectuer la recherche (obligatoire pour le défilement initial, non requis pour continuer/effacer)"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2Nyb2xs.display_name": {
-          "source": "Scroll Timeout",
+          "source": "Scroll timeout",
           "message": "Délai d'expiration du scroll"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2Nyb2xs.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "Nombre de résultats à renvoyer par page de défilement. Par défaut : 1000"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.Y2xlYXI.display_name": {
-          "source": "Clear Scroll?",
+          "source": "Clear scroll?",
           "message": "Effacer le scroll ?"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.Y2xlYXI.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Spécifie sur quelles répliques de shard exécuter la requête de recherche (uniquement pour le défilement initial)"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Mettre la requête en cache ?"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Calculer des analyses et des agrégations sur les résultats de recherche OpenSearch, y compris des agrégations de termes, d'histogrammes et de métriques. Utilisez cette action lorsque la sortie correspond à des données regroupées ou résumées plutôt qu'à des résultats individuels."
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aW5kZXg.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Nom de l'index"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aW5kZXg.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Nom de l'index dans lequel effectuer la recherche (peut inclure des caractères génériques ou une liste séparée par des virgules)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cXVlcnk.display_name": {
-          "source": "Query Filter",
+          "source": "Query filter",
           "message": "Filtre de requête"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cXVlcnk.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Les agrégations à calculer. Chaque clé est le nom de l'agrégation, la valeur est la définition de l'agrégation. Exemple :\n```\n{\n  \"avg_price\": {\"avg\": {\"field\": \"price\"}},\n  \"by_category\": {\n    \"terms\": {\"field\": \"category\"},\n    \"aggs\": {\n      \"category_avg\": {\"avg\": {\"field\": \"price\"}}\n    }\n  }\n}\n```"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWdncmVnYXRpb25z.display_name": {
-          "source": "Aggregations (Alias)",
+          "source": "Aggregations (alias)",
           "message": "Agrégations (alias)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWdncmVnYXRpb25z.short_desc": {
@@ -2508,7 +2508,7 @@
           "message": "Alias de « aggs » - les agrégations à calculer"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Taille des résultats"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.c2l6ZQ.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Délai d'expiration de la recherche (par ex. « 10s » pour 10 secondes)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Mettre la requête en cache ?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Indique si la requête doit être mise en cache"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aWdub3JlX3VuYXZhaWxhYmxl.display_name": {
-          "source": "Ignore Unavailable?",
+          "source": "Ignore unavailable?",
           "message": "Ignorer les indisponibles ?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aWdub3JlX3VuYXZhaWxhYmxl.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Indique s'il faut ignorer les index indisponibles"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWxsb3dfbm9faW5kaWNlcw.display_name": {
-          "source": "Allow No Indices?",
+          "source": "Allow no indices?",
           "message": "Autoriser l'absence d'index ?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWxsb3dfbm9faW5kaWNlcw.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Indique s'il faut autoriser les caractères génériques ne correspondant à aucun index"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.ZXhwYW5kX3dpbGRjYXJkcw.display_name": {
-          "source": "Expand Wildcards",
+          "source": "Expand wildcards",
           "message": "Développer les caractères génériques"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.ZXhwYW5kX3dpbGRjYXJkcw.short_desc": {

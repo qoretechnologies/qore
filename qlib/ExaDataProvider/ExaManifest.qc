@@ -105,8 +105,8 @@ public class ExaManifest {
             <AllowedValueInfo>{"value": "company", "display_name": "Companies"},
             <AllowedValueInfo>{"value": "publication", "display_name": "Publications"},
             <AllowedValueInfo>{"value": "news", "display_name": "News"},
-            <AllowedValueInfo>{"value": "personal site", "display_name": "Personal Sites"},
-            <AllowedValueInfo>{"value": "financial report", "display_name": "Financial Reports"},
+            <AllowedValueInfo>{"value": "personal site", "display_name": "Personal sites"},
+            <AllowedValueInfo>{"value": "financial report", "display_name": "Financial reports"},
             <AllowedValueInfo>{"value": "people", "display_name": "People"},
         );
 
@@ -115,9 +115,9 @@ public class ExaManifest {
             <AllowedValueInfo>{"value": "instant", "display_name": "Instant"},
             <AllowedValueInfo>{"value": "fast", "display_name": "Fast"},
             <AllowedValueInfo>{"value": "auto", "display_name": "Automatic"},
-            <AllowedValueInfo>{"value": "deep-lite", "display_name": "Deep (Lite)"},
+            <AllowedValueInfo>{"value": "deep-lite", "display_name": "Deep (lite)"},
             <AllowedValueInfo>{"value": "deep", "display_name": "Deep"},
-            <AllowedValueInfo>{"value": "deep-reasoning", "display_name": "Deep with Reasoning"},
+            <AllowedValueInfo>{"value": "deep-reasoning", "display_name": "Deep with reasoning"},
         );
 
         #! The compliance modes Exa offers, restored from the schema's own enum
@@ -149,7 +149,7 @@ public class ExaManifest {
             <AllowedValueInfo>{"value": "low",     "display_name": "Low"},
             <AllowedValueInfo>{"value": "medium",  "display_name": "Medium"},
             <AllowedValueInfo>{"value": "high",    "display_name": "High"},
-            <AllowedValueInfo>{"value": "xhigh",   "display_name": "Very High"},
+            <AllowedValueInfo>{"value": "xhigh",   "display_name": "Very high"},
             <AllowedValueInfo>{"value": "auto",    "display_name": "Automatic"},
             <AllowedValueInfo>{"value": "max",     "display_name": "Maximum"},
         );
@@ -246,7 +246,7 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search Depth",
+                        "display_name": "Search depth",
                         "short_desc": "How hard Exa works on the query",
                         "desc": "How hard Exa works on the query, trading latency and cost against "
                             "quality.  `auto` lets Exa choose.",
@@ -262,12 +262,12 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "compliance": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Compliance Mode",
+                        "display_name": "Compliance mode",
                         "short_desc": "Run the search under an enterprise compliance mode",
                         "allowed_values": ComplianceValues,
                     },
                     "numResults": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Result Count",
+                        "display_name": "Result count",
                         "short_desc": "How many results to return",
                         "preselected": True,
                     },
@@ -281,27 +281,27 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "includeDomains": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Only These Domains",
+                        "display_name": "Only these domains",
                         "short_desc": "Return results only from these domains",
                     },
                     "excludeDomains": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Exclude Domains",
+                        "display_name": "Exclude domains",
                         "short_desc": "Never return results from these domains",
                     },
                     "startPublishedDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Published Since",
+                        "display_name": "Published since",
                         "short_desc": "Return only pages published on or after this date",
                     },
                     "endPublishedDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Published Before",
+                        "display_name": "Published before",
                         "short_desc": "Return only pages published on or before this date",
                     },
                     "startCrawlDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Crawled Since",
+                        "display_name": "Crawled since",
                         "short_desc": "Return only pages Exa crawled on or after this date",
                     },
                     "endCrawlDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Crawled Before",
+                        "display_name": "Crawled before",
                         "short_desc": "Return only pages Exa crawled on or before this date",
                     },
                     "userLocation": <RestSchemaFieldOverlayInfo>{
@@ -309,7 +309,7 @@ public class ExaManifest {
                         "short_desc": "Two-letter country code the search is made from",
                     },
                     "systemPrompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "System Prompt",
+                        "display_name": "System prompt",
                         "short_desc": "Extra instructions that guide the search",
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
@@ -317,7 +317,7 @@ public class ExaManifest {
                         "short_desc": "A JSON Schema describing the answer you want back",
                     },
                     "additionalQueries": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Additional Queries",
+                        "display_name": "Additional queries",
                         "short_desc": "Further queries run alongside the main one",
                     },
                     "moderation": <RestSchemaFieldOverlayInfo>{
@@ -361,7 +361,7 @@ public class ExaManifest {
                         "allowed_values": AnswerModelValues,
                     },
                     "text": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Page Text",
+                        "display_name": "Include page text",
                         "short_desc": "Return the full text of each cited page",
                         "preselected": True,
                     },
@@ -373,7 +373,7 @@ public class ExaManifest {
                             "rather than prose.",
                     },
                     "systemPrompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "System Prompt",
+                        "display_name": "System prompt",
                         "short_desc": "Extra instructions that guide the answer",
                     },
                     "userLocation": <RestSchemaFieldOverlayInfo>{
@@ -436,7 +436,7 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "livecrawl": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Live Crawl",
+                        "display_name": "Live crawl",
                         "short_desc": "Whether to fetch the page now or serve it from cache",
                         "desc": "Whether to fetch the page now or serve it from Exa's cache - the "
                             "trade between speed and freshness.",
@@ -444,15 +444,15 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "livecrawlTimeout": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Live Crawl Timeout",
+                        "display_name": "Live crawl timeout",
                         "short_desc": "How long to wait for a live crawl, in milliseconds",
                     },
                     "maxAgeHours": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Maximum Age",
+                        "display_name": "Maximum age",
                         "short_desc": "Re-crawl a cached page older than this many hours",
                     },
                     "compliance": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Compliance Mode",
+                        "display_name": "Compliance mode",
                         "short_desc": "Fetch under an enterprise compliance mode",
                         "allowed_values": ComplianceValues,
                     },
@@ -461,7 +461,7 @@ public class ExaManifest {
                         "short_desc": "How many linked subpages to fetch as well",
                     },
                     "subpageTarget": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Subpage Target",
+                        "display_name": "Subpage target",
                         "short_desc": "Which subpages to fetch, by keyword",
                     },
                     "extras": <RestSchemaFieldOverlayInfo>{
@@ -496,12 +496,12 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "numResults": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Result Count",
+                        "display_name": "Result count",
                         "short_desc": "How many results to return",
                         "preselected": True,
                     },
                     "excludeSourceDomain": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Exclude the Source Domain",
+                        "display_name": "Exclude the source domain",
                         "short_desc": "Leave out other pages from the same site",
                         "preselected": True,
                     },
@@ -514,27 +514,27 @@ public class ExaManifest {
                             "**Get Contents** costs two.",
                     },
                     "includeDomains": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Only These Domains",
+                        "display_name": "Only these domains",
                         "short_desc": "Return results only from these domains",
                     },
                     "excludeDomains": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Exclude Domains",
+                        "display_name": "Exclude domains",
                         "short_desc": "Never return results from these domains",
                     },
                     "startPublishedDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Published Since",
+                        "display_name": "Published since",
                         "short_desc": "Return only pages published on or after this date",
                     },
                     "endPublishedDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Published Before",
+                        "display_name": "Published before",
                         "short_desc": "Return only pages published on or before this date",
                     },
                     "startCrawlDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Crawled Since",
+                        "display_name": "Crawled since",
                         "short_desc": "Return only pages Exa crawled on or after this date",
                     },
                     "endCrawlDate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Crawled Before",
+                        "display_name": "Crawled before",
                         "short_desc": "Return only pages Exa crawled on or before this date",
                     },
                 },
@@ -574,11 +574,11 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "systemPrompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "System Prompt",
+                        "display_name": "System prompt",
                         "short_desc": "Extra instructions that guide the agent",
                     },
                     "previousRunId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Continue From",
+                        "display_name": "Continue from",
                         "short_desc": "A completed run to carry on from",
                         "ref_data": RefAgentRun,
                     },
@@ -587,7 +587,7 @@ public class ExaManifest {
                         "short_desc": "Records to process, and records to leave out of the answer",
                     },
                     "dataSources": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Data Sources",
+                        "display_name": "Data sources",
                         "short_desc": "Exa Connect providers the run may use",
                     },
                     "budget": <RestSchemaFieldOverlayInfo>{
@@ -992,12 +992,12 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "dry_run": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dry Run",
+                        "display_name": "Dry run",
                         "short_desc": "Report what would be affected without doing it",
                         "preselected": True,
                     },
                     "limit": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Maximum Monitors",
+                        "display_name": "Maximum monitors",
                         "short_desc": "How many monitors this request may act on",
                     },
                 },

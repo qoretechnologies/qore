@@ -46,13 +46,13 @@ public class ShippoTransactionsDataProvider inherits ShippoDataProviderBase {
         #! Search options
         const SearchOptions = {
             "object_created_gt": <DataProviderOptionInfo>{
-                "display_name": "Created After",
+                "display_name": "Created after",
                 "short_desc": "Filter by creation date (after)",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return transactions created after this date/time",
             },
             "object_created_lt": <DataProviderOptionInfo>{
-                "display_name": "Created Before",
+                "display_name": "Created before",
                 "short_desc": "Filter by creation date (before)",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return transactions created before this date/time",

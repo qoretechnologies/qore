@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "REST Connection",
-          "message": "REST Connection"
+          "source": "REST connection",
+          "message": "REST connection"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a REST server",
@@ -492,8 +492,8 @@
           "message": "The token URL for OAuth2 flows; ignored for logins if the `token` option is set"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 token use Basic auth?",
-          "message": "OAuth2 token use Basic auth?"
+          "source": "OAuth2 token use basic auth?",
+          "message": "OAuth2 token use basic auth?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
           "source": "Send the client ID and secret as basic authorization",

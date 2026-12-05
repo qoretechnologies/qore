@@ -58,7 +58,7 @@ public class ClickFunnelsContactsDataProvider inherits ClickFunnelsDataProviderB
                 "desc": "Filter contacts by email address",
             },
             "after": <DataProviderOptionInfo>{
-                "display_name": "After Cursor",
+                "display_name": "After cursor",
                 "short_desc": "Pagination cursor for next page",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The cursor value for fetching the next page of results",

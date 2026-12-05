@@ -71,7 +71,7 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
                 ),
             },
             "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return fulfilments modified after this date/time",
@@ -186,7 +186,7 @@ public class Cin7CoreFulfilmentDataType inherits HashDataType {
             },
             "SaleOrderNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Sale Order Number",
+                "display_name": "Sale order number",
                 "short_desc": "Sale order number",
                 "desc": "The sale order number",
             },
@@ -198,7 +198,7 @@ public class Cin7CoreFulfilmentDataType inherits HashDataType {
             },
             "FulfilmentType": {
                 "type": StringOrNothingType,
-                "display_name": "Fulfilment Type",
+                "display_name": "Fulfilment type",
                 "short_desc": "Type of fulfilment",
                 "desc": "The type of fulfilment (Pick, Pack, Ship)",
             },
@@ -228,7 +228,7 @@ public class Cin7CoreFulfilmentDataType inherits HashDataType {
             },
             "ShippedDate": {
                 "type": DateOrNothingType,
-                "display_name": "Shipped Date",
+                "display_name": "Shipped date",
                 "short_desc": "Date shipped",
                 "desc": "The date the items were shipped",
             },

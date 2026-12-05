@@ -28,8 +28,8 @@
           "message": "React to files uploaded to an FTP server; the action configuration determines if the event contains the file data itself or a link to the location of the file on the local filesystem. In any case, the event indicates that the file data has already been downloaded and is available locally. Set remote_file_disposition to DELETE or MOVE to remove the remote file after processing. With NONE, the handler must move, rename or delete the file, or it will be delivered again on the next poll."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
-          "message": "Glob Mask"
+          "source": "Glob mask",
+          "message": "Glob mask"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
           "source": "The glob mask to use to match files to poll",
@@ -40,8 +40,8 @@
           "message": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
-          "message": "Atomic File Transfer"
+          "source": "Atomic file transfer",
+          "message": "Atomic file transfer"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
           "source": "Use an atomic file transfer mechanism",
@@ -52,8 +52,8 @@
           "message": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
-          "message": "Local Directory"
+          "source": "Local directory",
+          "message": "Local directory"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
           "source": "A local directory that will be used to retrieve files",
@@ -64,8 +64,8 @@
           "message": "A local directory that will be used to retrieve files"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
-          "message": "Minimum Polling Age"
+          "source": "Minimum polling age",
+          "message": "Minimum polling age"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
           "source": "The minimum age of files to poll in seconds",
@@ -88,8 +88,8 @@
           "message": "The interval in seconds between polling for files"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
-          "message": "Error Retry Delay"
+          "source": "Error retry delay",
+          "message": "Error retry delay"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
           "source": "The delay in seconds before retrying after an FTP error",
@@ -100,8 +100,8 @@
           "message": "The number of seconds to wait before polling again after an FTP error and after a refused file; the error is logged at error level, and then polling continues after this delay.\n\nTransient problems such as a network interruption or a server restart are common with FTP; a low value recovers from such problems quickly, while a high value reduces the load on a server that is failing persistently.\n\n**NOTE**: files are not polled while this delay is in effect"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
-          "message": "Regular Expression Match"
+          "source": "Regular expression match",
+          "message": "Regular expression match"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
           "source": "If true then the 'mask' argument is treated as a regular expression",
@@ -112,8 +112,8 @@
           "message": "If `true` then `mask` is treated as a regular expression instead of a glob pattern"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
-          "message": "Remote File Disposition"
+          "source": "Remote file disposition",
+          "message": "Remote file disposition"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
           "source": "Delete or move remote file after processing?",
@@ -160,8 +160,8 @@
           "message": "Leave the file untouched after processing; the file must be moved or deleted manually during post-processing, or the file will appear in subsequent polls as well"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
-          "message": "Remote File Move Target"
+          "source": "Remote file move target",
+          "message": "Remote file move target"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
           "source": "The target template for the remote file after processing",
@@ -172,8 +172,8 @@
           "message": "The target template for the remote file after processing; use `%s` for the original file name. This option is only used when `remote_file_disposition` is `MOVE`, otherwise it is ignored"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
-          "message": "Regular Expression Options"
+          "source": "Regular expression options",
+          "message": "Regular expression options"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
           "source": "A bitfield of regular expression options",
@@ -184,8 +184,8 @@
           "message": "A bitfield of regular expression options (`1` = ignore case, `2` = treat EOL as a regular character); ignored if `regex` is not `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
-          "message": "Sort Descending"
+          "source": "Sort descending",
+          "message": "Sort descending"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
           "source": "Sort files in descending order",
@@ -208,8 +208,8 @@
           "message": "Either `name` or `date` for the data to use for sorting"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
-          "message": "Temporary Filename Template"
+          "source": "Temporary filename template",
+          "message": "Temporary filename template"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {
           "source": "The template for temporary filenames",

@@ -364,7 +364,7 @@
           "message": "Czego szukać, w języku naturalnym.  Tavily szuka według znaczenia, więc lepiej sprawdza się tu pytanie niż lista słów kluczowych.\n\nMusi mieć co najmniej 2 znaki."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "Głębokość wyszukiwania"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Ile pracy Tavily wkłada w zapytanie, równoważąc czas odpowiedzi i kredyty względem kompletności.  `ultra-fast` i `fast` odpowiadają w znacznie mniej niż sekundę; `advanced` przestawia i czyta większą część każdej strony i jest jedyną głębokością, przy której `chunks_per_source` ma znaczenie."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOnVsdHJhLWZhc3Q.display_name": {
-          "source": "Ultra Fast",
+          "source": "Ultra fast",
           "message": "Ultraszybkie"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
@@ -416,7 +416,7 @@
           "message": "Finanse"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Liczba wyników"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Zaawansowana"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
-          "source": "Full Page Text",
+          "source": "Full page text",
           "message": "Pełny tekst strony"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.short_desc": {
@@ -464,11 +464,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Zwykły tekst"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Fragmenty na źródło"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -492,23 +492,23 @@
           "message": "Jak daleko wstecz sięga wyszukiwanie, licząc od teraz.  Dla stałego okna użyj zamiast tego `start_date` i `end_date`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Past Day",
+          "source": "Past day",
           "message": "Ostatni dzień"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Past Week",
+          "source": "Past week",
           "message": "Ostatni tydzień"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Past Month",
+          "source": "Past month",
           "message": "Ostatni miesiąc"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Past Year",
+          "source": "Past year",
           "message": "Ostatni rok"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "Opublikowane od"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Zwracaj tylko strony opublikowane w tym dniu lub później, w postaci `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "Opublikowane do"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Zwracaj tylko strony opublikowane w tym dniu lub wcześniej, w postaci `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Uwzględnij domeny"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Domeny, z których mogą pochodzić wyniki – do 300.  O tym, czy zawęża to wyszukiwanie, czy jedynie preferuje te domeny, decyduje `include_domains_mode`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Wyklucz domeny"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Domeny, z których nigdy nie zwracać wyników – do 150."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.display_name": {
-          "source": "Domain Mode",
+          "source": "Domain mode",
           "message": "Tryb domen"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.short_desc": {
@@ -568,11 +568,11 @@
           "message": "Czy `include_domains` to twarde ograniczenie (`filter`), czy preferencja, którą Tavily waży razem z trafnością (`boost`).  Twarde ograniczenie na krótkiej liście może nie zwrócić niczego, co zwykle tłumaczy, dlaczego wyszukiwanie zawężone do domen wraca puste."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Tylko te domeny"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
-          "source": "Prefer These Domains",
+          "source": "Prefer these domains",
           "message": "Preferuj te domeny"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
@@ -1264,7 +1264,7 @@
           "message": "Wyżej oceniaj wyniki w tym języku, jako kod ISO 639-1 (`en`, `de`) albo angielską nazwę języka.  Ustaw `filter_by_language`, aby wykluczyć inne języki, a nie tylko oceniać je niżej."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.display_name": {
-          "source": "Only This Language",
+          "source": "Only this language",
           "message": "Tylko ten język"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Wyklucz wyniki, które nie są w języku `language`, zamiast jedynie oceniać je niżej.  Bez ustawionego `language` nie ma znaczenia."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.display_name": {
-          "source": "Exact Phrase",
+          "source": "Exact phrase",
           "message": "Dokładna fraza"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Wymagaj, aby fraza w cudzysłowie wystąpiła w zapytaniu dosłownie.\n\n**Zapytanie musi zawierać frazę w cudzysłowie** – na przykład `\"John Smith\" CEO` – w przeciwnym razie Tavily odrzuca żądanie."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.display_name": {
-          "source": "Automatic Parameters",
+          "source": "Automatic parameters",
           "message": "Parametry automatyczne"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Niech Tavily wywnioskuje parametry wyszukiwania – głębokość, temat i pozostałe – z samego zapytania i zgłosi swoje wybory jako `auto_parameters` w odpowiedzi.  Cokolwiek ustawione wprost nadal ma pierwszeństwo."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.display_name": {
-          "source": "Safe Search",
+          "source": "Safe search",
           "message": "Bezpieczne wyszukiwanie"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Zwracaj obrazy znalezione obok wyników, jako listę `images`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.display_name": {
-          "source": "Image Descriptions",
+          "source": "Image descriptions",
           "message": "Opisy obrazów"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Zwracaj adres URL favicony każdego wyniku, aby wyświetlić listę źródeł."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Zużycie kredytów"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Zachowaj tylko te części każdej strony, które dotyczą tego zapytania, zamiast całej strony.  To właśnie powstrzymuje długą stronę przed wypełnieniem okna kontekstu modelu częściami, o które nikt nie prosił."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Głębokość ekstrakcji"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1444,15 +1444,15 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Zwykły tekst"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOmh0bWxfdGFncw.display_name": {
-          "source": "HTML Tags",
+          "source": "HTML tags",
           "message": "Znaczniki HTML"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Fragmenty na źródło"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Zwracaj adres URL favicony każdej strony, aby wyświetlić listę źródeł."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Zużycie kredytów"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "Opisz w języku naturalnym, jakie strony są potrzebne – „strony dokumentacji API”, „wszystko o cenach” – a Tavily zdecyduje, za którymi odnośnikami podążyć.  Zwykle łatwiej to trafić niż wzorce ścieżek i domen poniżej, a jedno z drugim można łączyć."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Maksymalna głębokość"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "Jak daleko od adresu początkowego, licząc w odnośnikach, może zajść indeksowanie, od 1 do 5.  Wartość domyślna to 1, co czyta tylko strony linkowane bezpośrednio z adresu początkowego."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.display_name": {
-          "source": "Page Limit",
+          "source": "Page limit",
           "message": "Limit stron"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Ile stron przeczytać łącznie.  Wartość domyślna to 50.  To pułap kosztu indeksowania, więc ustaw go przed głębokością i szerokością."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Podążaj za odnośnikami zewnętrznymi"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "Czy indeksowanie może podążać za odnośnikami wyprowadzającymi poza witrynę początkową.  Wartość domyślna to `True`, więc indeksowanie, które ma pozostać w obrębie jednej witryny, powinno ustawić ją na `False`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Maksymalna szerokość"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "Za iloma odnośnikami podążać z każdej strony, od 1 do 500.  Wartość domyślna to 20."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Tylko te ścieżki"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Wyrażenia regularne, którym musi odpowiadać ścieżka adresu URL, aby strona została przeczytana, na przykład `/docs/.*`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Wyklucz ścieżki"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "Wyrażenia regularne wykluczające stronę z indeksowania na podstawie ścieżki jej adresu URL."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Tylko te domeny"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Wyrażenia regularne, którym musi odpowiadać domena, aby strona została przeczytana, na przykład `^docs\\.qore\\.org$`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Wyklucz domeny"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Wyrażenia regularne wykluczające domenę z indeksowania."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Głębokość ekstrakcji"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1680,11 +1680,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Zwykły tekst"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Page",
+          "source": "Chunks per page",
           "message": "Fragmenty na stronę"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Zwracaj adres URL favicony każdej strony, aby wyświetlić listę źródeł."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Zużycie kredytów"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Opisz w języku naturalnym, jakie strony są potrzebne, a Tavily zdecyduje, za którymi odnośnikami podążyć."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Maksymalna głębokość"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Jak daleko od adresu początkowego, licząc w odnośnikach, może zajść mapowanie, od 1 do 5.  Wartość domyślna to 1."
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.display_name": {
-          "source": "URL Limit",
+          "source": "URL limit",
           "message": "Limit adresów URL"
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Ile adresów URL zwrócić łącznie.  Wartość domyślna to 50."
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Podążaj za odnośnikami zewnętrznymi"
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Czy mapowanie może podążać za odnośnikami wyprowadzającymi poza witrynę początkową.  Wartość domyślna to `True`, więc mapowanie, które ma pozostać w obrębie jednej witryny, powinno ustawić ją na `False`."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Maksymalna szerokość"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Za iloma odnośnikami podążać z każdej strony, od 1 do 500.  Wartość domyślna to 20."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Tylko te ścieżki"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Wyrażenia regularne, którym musi odpowiadać ścieżka adresu URL, aby adres został zwrócony."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Wyklucz ścieżki"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Wyrażenia regularne wykluczające adres URL na podstawie jego ścieżki."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Tylko te domeny"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Wyrażenia regularne, którym musi odpowiadać domena, aby adres URL został zwrócony."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Wyklucz domeny"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Jak długo może trwać całe mapowanie, w sekundach, od 10 do 150.  Wartość domyślna to 150."
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Zużycie kredytów"
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Pro"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.display_name": {
-          "source": "Report Length",
+          "source": "Report length",
           "message": "Długość raportu"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Schemat JSON opisujący oczekiwaną odpowiedź, dzięki któremu `content` staje się danymi uporządkowanymi, a nie ciągłym tekstem – różnica między raportem, który ktoś czyta, a wynikiem, na którym przepływ może działać."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.display_name": {
-          "source": "Citation Format",
+          "source": "Citation format",
           "message": "Format cytowań"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Chicago"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Preferred Domains",
+          "source": "Preferred domains",
           "message": "Preferowane domeny"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -2024,7 +2024,7 @@
           "message": "Domeny, które agent powinien preferować – miękka preferencja, a nie ograniczenie – do 20."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Excluded Domains",
+          "source": "Excluded domains",
           "message": "Wykluczone domeny"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "Wypisuje żądania wykonane na koncie, od najnowszych, każde z punktem końcowym, który wywołało, jego kosztem i czasem trwania.\n\nTutaj suma kredytów z akcji **Pobierz zużycie kredytów** rozkłada się na pojedyncze żądania, które ją utworzyły.  Zawęź listę za pomocą `endpoints`, okna dat albo `filter_by_api_key`, aby zobaczyć tylko żądania tego klucza."
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.display_name": {
-          "source": "Entry Count",
+          "source": "Entry count",
           "message": "Liczba wpisów"
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Zwracaj tylko wpisy dla tego projektu.\n\nTavily nie udostępnia punktu końcowego, który wypisuje projekty, więc nie można tego zaoferować jako listy rozwijanej; weź wartość z pulpitu Tavily."
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.display_name": {
-          "source": "This Key Only",
+          "source": "This key only",
           "message": "Tylko ten klucz"
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.short_desc": {

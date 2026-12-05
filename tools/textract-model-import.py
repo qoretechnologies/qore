@@ -99,6 +99,12 @@ ACTIONS = {
 }
 
 
+def display_name(name: str) -> str:
+    words = name.split()
+    return " ".join("ID" if word == "Id" else word.lower() if i and word.istitle() and not word.isupper() else word
+                    for i, word in enumerate(words))
+
+
 def main() -> None:
     raw = Path(sys.argv[1]).read_bytes()
     if hashlib.sha256(raw).hexdigest() != SHA256:
@@ -141,7 +147,7 @@ def main() -> None:
             for field, definition in schema.get("properties", {}).items():
                 if field not in FIELDS:
                     raise SystemExit(f"Missing input field presentation: {name}.{field}")
-                definition["title"] = common.words(field)
+                definition["title"] = display_name(common.words(field))
                 definition["description"] = FIELDS[field]
         schemas[name] = schema
     # Document prose imposes these constraints although the SDK shape omits them.
@@ -154,7 +160,7 @@ def main() -> None:
     schemas["CreateAdapterRequest"]["properties"]["FeatureTypes"] = {
         "type": "array", "minItems": 1, "maxItems": 1,
         "items": {"type": "string", "enum": ["QUERIES"]},
-        "title": "Feature Types", "description": "Custom adapters support the `QUERIES` feature only.",
+        "title": "Feature types", "description": "Custom adapters support the `QUERIES` feature only.",
     }
     document = {
         "openapi": "3.0.3", "info": {"title": "Textract action value types", "version": "2018-06-27"},
@@ -185,7 +191,7 @@ def main() -> None:
             desc += " Pass `NextToken` to the same action to retrieve the next page."
         if operation == "CreateAdapterVersion":
             desc += " **Training incurs AWS charges** and requires an authorized S3 dataset and output location."
-        info = {"operation": operation, "display_name": common.words(operation), "short_desc": short,
+        info = {"operation": operation, "display_name": display_name(common.words(operation)), "short_desc": short,
                 "desc": desc, "input": op["input"]["shape"], "output": op["output"]["shape"]}
         lines.append("            " + common.qore(common.action_id(operation)) + ": " + common.qore(info) + ",")
     lines += ["        };", "    }", "}", "}", ""]

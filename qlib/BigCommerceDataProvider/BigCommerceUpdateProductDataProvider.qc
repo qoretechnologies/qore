@@ -92,13 +92,13 @@ public class BigCommerceUpdateProductRequestDataType inherits HashDataType {
                 "ref_data": "brands",
             },
             "is_visible": {
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "short_desc": "Storefront visibility",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the product is visible on the storefront",
             },
             "inventory_level": {
-                "display_name": "Inventory Level",
+                "display_name": "Inventory level",
                 "short_desc": "Inventory level",
                 "type": IntOrNothingType,
                 "desc": "Current inventory level",
@@ -116,7 +116,7 @@ public class BigCommerceUpdateProductRequestDataType inherits HashDataType {
                 ),
             },
             "inventory_tracking": {
-                "display_name": "Inventory Tracking",
+                "display_name": "Inventory tracking",
                 "short_desc": "Inventory tracking method",
                 "type": StringOrNothingType,
                 "desc": "Inventory tracking method",
@@ -142,19 +142,19 @@ public class BigCommerceUpdateProductRequestDataType inherits HashDataType {
                 ),
             },
             "is_featured": {
-                "display_name": "Is Featured",
+                "display_name": "Is featured",
                 "short_desc": "Featured product",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the product is featured",
             },
             "cost_price": {
-                "display_name": "Cost Price",
+                "display_name": "Cost price",
                 "short_desc": "Cost price",
                 "type": FloatOrNothingType,
                 "desc": "Cost price of the product",
             },
             "retail_price": {
-                "display_name": "Retail Price",
+                "display_name": "Retail price",
                 "short_desc": "Retail price (MSRP)",
                 "type": FloatOrNothingType,
                 "desc": "Retail price (MSRP)",

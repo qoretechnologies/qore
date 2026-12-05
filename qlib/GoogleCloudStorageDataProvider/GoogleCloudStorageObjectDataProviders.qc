@@ -171,7 +171,7 @@ public class GoogleCloudStorageListObjectsRequestDataType inherits HashDataType 
                 "example_value": "/",
             },
             "include_trailing_delimiter": {
-                "display_name": "Include Trailing Delimiter",
+                "display_name": "Include trailing delimiter",
                 "short_desc": "Also return objects whose name ends with the delimiter",
                 "desc": "When set, objects whose name ends with `delimiter` are returned in `objects` "
                     "as well as being rolled up into `prefixes`; this is how the zero-byte folder "
@@ -194,14 +194,14 @@ public class GoogleCloudStorageListObjectsRequestDataType inherits HashDataType 
                 "example_value": "reports/2026/n",
             },
             "versions": {
-                "display_name": "Include Versions",
+                "display_name": "Include versions",
                 "short_desc": "Include noncurrent object generations",
                 "desc": "Include noncurrent generations of objects, which exist only in a bucket with "
                     "versioning enabled; each generation is returned as a separate entry",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "max_results": {
-                "display_name": "Max Results",
+                "display_name": "Max results",
                 "short_desc": "Maximum objects to return per page",
                 "desc": "The maximum number of objects to return in one page (max `1000`)",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -287,7 +287,7 @@ public class GoogleCloudStorageGetObjectMetadataRequestDataType inherits HashDat
                 "ref_data": "buckets",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object.  Object names are a flat key space in which `/` is "
                     "an ordinary character, so the value is used verbatim: it is not split, "
@@ -361,7 +361,7 @@ public class GoogleCloudStorageUpdateObjectMetadataRequestDataType inherits Hash
                 "ref_data": "buckets",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object, used verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -376,35 +376,35 @@ public class GoogleCloudStorageUpdateObjectMetadataRequestDataType inherits Hash
                 "example_value": "text/csv",
             },
             "cache_control": {
-                "display_name": "Cache Control",
+                "display_name": "Cache control",
                 "short_desc": "The Cache-Control header to set",
                 "desc": "The `Cache-Control` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "public, max-age=3600",
             },
             "content_disposition": {
-                "display_name": "Content Disposition",
+                "display_name": "Content disposition",
                 "short_desc": "The Content-Disposition header to set",
                 "desc": "The `Content-Disposition` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "attachment; filename=\"q1.csv\"",
             },
             "content_encoding": {
-                "display_name": "Content Encoding",
+                "display_name": "Content encoding",
                 "short_desc": "The Content-Encoding header to set",
                 "desc": "The `Content-Encoding` header served with the object's content (e.g. `gzip`)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "gzip",
             },
             "content_language": {
-                "display_name": "Content Language",
+                "display_name": "Content language",
                 "short_desc": "The Content-Language header to set",
                 "desc": "The `Content-Language` header served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "en-US",
             },
             "metadata": {
-                "display_name": "Custom Metadata",
+                "display_name": "Custom metadata",
                 "short_desc": "User-defined metadata to set",
                 "desc": "User-defined metadata as key/value pairs.  A `PATCH` merges these with the "
                     "existing metadata; set a key to `null` to remove it",
@@ -487,7 +487,7 @@ public class GoogleCloudStorageDeleteObjectRequestDataType inherits HashDataType
                 "ref_data": "buckets",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object to delete, used verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -560,7 +560,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "source_bucket": {
-                "display_name": "Source Bucket",
+                "display_name": "Source bucket",
                 "short_desc": "The bucket holding the source object",
                 "desc": "The name of the bucket holding the object to copy",
                 "type": AbstractDataProviderTypeMap."string",
@@ -569,7 +569,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "ref_data": "buckets",
             },
             "source_object": {
-                "display_name": "Source Object Name",
+                "display_name": "Source object name",
                 "short_desc": "The object to copy",
                 "desc": "The name of the object to copy, used verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -577,7 +577,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "example_value": "reports/2026/q1.csv",
             },
             "destination_bucket": {
-                "display_name": "Destination Bucket",
+                "display_name": "Destination bucket",
                 "short_desc": "The bucket to copy the object into",
                 "desc": "The name of the bucket to copy the object into; may be the same as the source "
                     "bucket",
@@ -587,7 +587,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "ref_data": "buckets",
             },
             "destination_object": {
-                "display_name": "Destination Object Name",
+                "display_name": "Destination object name",
                 "short_desc": "The name to copy the object to",
                 "desc": "The name the copy should have, used verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -595,14 +595,14 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "example_value": "archive/2026/q1.csv",
             },
             "source_generation": {
-                "display_name": "Source Generation",
+                "display_name": "Source generation",
                 "short_desc": "A specific source content generation to copy",
                 "desc": "The content generation of the source to copy; when omitted the live version "
                     "is copied",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "destination_storage_class": {
-                "display_name": "Destination Storage Class",
+                "display_name": "Destination storage class",
                 "short_desc": "The storage class for the copy",
                 "desc": "The storage class the copy should have: `STANDARD`, `NEARLINE`, `COLDLINE` or "
                     "`ARCHIVE`.  When omitted the destination bucket's default is used.  Rewriting an "
@@ -618,7 +618,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "example_value": "text/csv",
             },
             "metadata": {
-                "display_name": "Custom Metadata",
+                "display_name": "Custom metadata",
                 "short_desc": "User-defined metadata for the copy",
                 "desc": "User-defined metadata for the copy as key/value pairs; when omitted the "
                     "source's metadata is kept",
@@ -739,7 +739,7 @@ public class GoogleCloudStorageComposeRequestDataType inherits HashDataType {
                 "ref_data": "buckets",
             },
             "destination_object": {
-                "display_name": "Destination Object Name",
+                "display_name": "Destination object name",
                 "short_desc": "The object to write the concatenation to",
                 "desc": "The name of the object the sources are concatenated into, used verbatim; it "
                     "may be one of the sources, which is how content is appended",
@@ -748,7 +748,7 @@ public class GoogleCloudStorageComposeRequestDataType inherits HashDataType {
                 "example_value": "reports/2026/all.csv",
             },
             "source_objects": {
-                "display_name": "Source Object Names",
+                "display_name": "Source object names",
                 "short_desc": "The objects to concatenate, in order",
                 "desc": "The names of the objects to concatenate, in the order they should appear; "
                     "between 1 and 32 names, used verbatim",
@@ -765,7 +765,7 @@ public class GoogleCloudStorageComposeRequestDataType inherits HashDataType {
                 "example_value": "text/csv",
             },
             "metadata": {
-                "display_name": "Custom Metadata",
+                "display_name": "Custom metadata",
                 "short_desc": "User-defined metadata for the destination",
                 "desc": "User-defined metadata for the composed object as key/value pairs",
                 "type": AbstractDataProviderTypeMap."*hash",

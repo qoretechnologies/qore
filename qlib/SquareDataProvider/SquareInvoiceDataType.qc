@@ -56,14 +56,14 @@ public class SquareInvoiceDataType inherits HashDataType {
             },
             "primary_recipient": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Primary Recipient",
+                "display_name": "Primary recipient",
                 "short_desc": "The invoice recipient",
                 "desc": "The primary recipient of the invoice (hash with customer_id, "
                     "given_name, family_name, email_address, phone_number, company_name)",
             },
             "payment_requests": {
                 "type": AutoListOrNothingType,
-                "display_name": "Payment Requests",
+                "display_name": "Payment requests",
                 "short_desc": "Payment requests on the invoice",
                 "desc": "List of payment requests specifying how the invoice should be paid "
                     "(each with uid, request_type, due_date, computed_amount_money, etc.)",
@@ -103,7 +103,7 @@ public class SquareInvoiceDataType inherits HashDataType {
             },
             "scheduled_at": {
                 "type": StringOrNothingType,
-                "display_name": "Scheduled At",
+                "display_name": "Scheduled at",
                 "short_desc": "When the invoice is scheduled",
                 "desc": "The date the invoice is scheduled to be sent (RFC 3339 format)",
             },

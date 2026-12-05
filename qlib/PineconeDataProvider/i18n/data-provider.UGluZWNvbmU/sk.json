@@ -387,7 +387,7 @@
           "message": "Vytvorí index a definuje polia, v ktorých vyhľadáva: husté vektory, riedke vektory a fulltextové polia.\n\nVyžaduje sa aspoň jedno pole `dense_vector`, `sparse_vector` alebo pole typu `string` s `full_text_search`; prázdna schéma je odmietnutá.  Dva vyhradené názvy vytvoria **klasický vektorový index**, ktorý sa číta a zapisuje pomocou vektorových akcií, nie dokumentových: `_values` pre husté a `_sparse_values` pre riedke, bez akéhokoľvek ďalšieho poľa.\n\nAk chcete, aby váš text prevádzal na vektory Pinecone, použite namiesto toho akciu **Vytvoriť index s integrovaným embeddingom**.\n\nVytváranie je **asynchrónne**: index sa vráti skôr, než je použiteľný, preto dopytujte akciu **Popísať index**, kým nebude pripravený."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Názov indexu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.bmFtZQ.short_desc": {
@@ -399,7 +399,7 @@
           "message": "Názov nového indexu, jedinečný v rámci projektu.  Malé písmená, číslice a spojovníky, najviac 45 znakov."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Field Schema",
+          "source": "Field schema",
           "message": "Schéma polí"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -591,7 +591,7 @@
           "message": "BYOC prostredie, kde je index umiestnený."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Ochrana proti vymazaniu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -631,7 +631,7 @@
           "message": "Ľubovoľné značky kľúč/hodnota uložené pri indexe pre vašu vlastnú evidenciu.  Pinecone ich nijako neinterpretuje."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.display_name": {
-          "source": "Customer-Managed Key ID",
+          "source": "Customer-managed key ID",
           "message": "ID zákaznícky spravovaného kľúča"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.Y21la19pZA.short_desc": {
@@ -643,7 +643,7 @@
           "message": "ID zákaznícky spravovaného šifrovacieho kľúča, ktorým sa má index zašifrovať, zaregistrovaného pre vašu organizáciu v [konzole Pinecone](https://app.pinecone.io/).  Vyžaduje, aby bol pre organizáciu povolený CMEK.\n\nŠifrovaný index nemôže obsahovať polia `full_text_search`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Kapacita čítania"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -655,7 +655,7 @@
           "message": "Ako sú obsluhované čítania.\n\n- `{\"mode\": \"OnDemand\"}` — predvolené; účtuje sa vám, čo prečítate.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — vyhradené uzly čítania pre predvídateľnú záťaž.\n\nIndex BYOC musí nastaviť `Dedicated` výslovne: nepodporuje režim na požiadanie, a vynechanie tejto hodnoty znamená predvolený režim na požiadanie, ktorý je odmietnutý."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -755,7 +755,7 @@
           "message": "Typ stratégie škálovania."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -795,7 +795,7 @@
           "message": "Vytvorí index zviazaný s jedným z hostovaných embeddingových modelov Pinecone, takže zapisujete a vyhľadávate pomocou **textu** a vektory vytvára Pinecone.\n\nJe to typ indexu, ktorý vyžadujú akcie **Zapísať text** a **Vyhľadať pomocou textu**; odoslanie textu do iného indexu je odmietnuté.  Nie je k dispozícii na BYOC.\n\nVytváranie je asynchrónne — dopytujte akciu **Popísať index**, kým nebude pripravený."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Názov indexu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bmFtZQ.short_desc": {
@@ -931,7 +931,7 @@
           "message": "Hostovaný model embeddingov, ktorý prevádza váš text na vektory.  Model určuje dimenziu vektora aj metriku, pokiaľ ich neprepíšete."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.display_name": {
-          "source": "Field Map",
+          "source": "Field map",
           "message": "Mapovanie polí"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZmllbGRfbWFw.short_desc": {
@@ -943,7 +943,7 @@
           "message": "Ktoré pole vašich záznamov obsahuje text na vloženie, ako `{\"text\": \"<your field name>\"}`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
+          "source": "Distance metric",
           "message": "Metrika vzdialenosti"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.short_desc": {
@@ -963,7 +963,7 @@
           "message": "Kosínusová podobnosť: uhol medzi vektormi bez ohľadu na ich dĺžku.  Obvyklá voľba pre textové embeddingy."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.display_name": {
-          "source": "Dot Product",
+          "source": "Dot product",
           "message": "Skalárny súčin"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bWV0cmlj.allowed-value.c3RyaW5nOmRvdHByb2R1Y3Q.desc": {
@@ -979,7 +979,7 @@
           "message": "Priama vzdialenosť medzi vektormi; čím menšie skóre, tým väčšia podobnosť."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Ochrana proti vymazaniu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1019,7 +1019,7 @@
           "message": "Ľubovoľné značky kľúč/hodnota uložené pri indexe pre vašu vlastnú evidenciu.  Pinecone ich nijako neinterpretuje."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "Schéma metadát"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.short_desc": {
@@ -1043,7 +1043,7 @@
           "message": "Mapa názvov polí metadát a ich konfigurácií. Názov poľa musí byť platný názov poľa metadát. Názov poľa musí byť jedinečný. Môže byť deklarovaných najviac 50 polí.\nNázvy polí nesmú začínať `$`, ktorý zavádza operátor filteru. Keď sa deklarujú pri vytváraní indexu, sú tiež zamietané názvy poľa začínajúce `_` (vyhradené pre interné použitie)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Kapacita čítania"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1055,7 +1055,7 @@
           "message": "Ako sú obsluhované čítania.\n\n- `{\"mode\": \"OnDemand\"}` — predvolené; účtuje sa vám, čo prečítate.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — vyhradené uzly čítania pre predvídateľnú záťaž.\n\nIndex BYOC musí nastaviť `Dedicated` výslovne: nepodporuje režim na požiadanie, a vynechanie tejto hodnoty znamená predvolený režim na požiadanie, ktorý je odmietnutý."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1155,7 +1155,7 @@
           "message": "Typ stratégie škálovania."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1195,7 +1195,7 @@
           "message": "Dimenzia vektorov embeddingov vytváraných pre tento index."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.display_name": {
-          "source": "Read Parameters",
+          "source": "Read parameters",
           "message": "Parametre čítania"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
@@ -1207,7 +1207,7 @@
           "message": "Parametre čítania pre model embeddingov."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.display_name": {
-          "source": "Write Parameters",
+          "source": "Write parameters",
           "message": "Parametre zápisu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
@@ -1243,7 +1243,7 @@
           "message": "Index, ktorého sa to týka, podľa názvu."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Ochrana proti vymazaniu"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1319,7 +1319,7 @@
           "message": "Počet replík. Replíky duplikujú váš index. Poskytujú vyššiu dostupnosť a výkonnosť. Replíky je možné zvyšovať alebo znížovať podľa meniacich sa potrieb."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.display_name": {
-          "source": "Schema Changes",
+          "source": "Schema changes",
           "message": "Zmeny schémy"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.c2NoZW1h.short_desc": {
@@ -1343,7 +1343,7 @@
           "message": "Mapa názvov semantických textových polí a ich aktualizovaných parametrov. Môžu byť špecifikované iba polia typu `semantic_text`, a iba jedno pole na žiadosť."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Kapacita čítania"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1355,7 +1355,7 @@
           "message": "Ako sú obsluhované čítania.\n\n- `{\"mode\": \"OnDemand\"}` — predvolené; účtuje sa vám, čo prečítate.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — vyhradené uzly čítania pre predvídateľnú záťaž.\n\nIndex BYOC musí nastaviť `Dedicated` výslovne: nepodporuje režim na požiadanie, a vynechanie tejto hodnoty znamená predvolený režim na požiadanie, ktorý je odmietnutý."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1455,7 +1455,7 @@
           "message": "Stratégia škálovania. Podporovaná je iba `Manual`. Vyžadované vždy, keď je `manual` nastavené."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFBhdGNoU3BlYyNhMTQ0YzY2OGZlNTRhYjU3MGRmY2E3MzdiM2VhYjg1ZDgyYzYwYzExZDk1MTU5OWYzN2IyMDg4OWUzNTA5Nzg2.field.bW9kZQ.short_desc": {
@@ -1531,7 +1531,7 @@
           "message": "Počet výsledkov vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1591,7 +1591,7 @@
           "message": "Počet výsledkov vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1627,7 +1627,7 @@
           "message": "Index, ktorého sa to týka, podľa názvu."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.display_name": {
-          "source": "Backup Name",
+          "source": "Backup name",
           "message": "Názov zálohy"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cA.option.bmFtZQ.short_desc": {
@@ -1723,7 +1723,7 @@
           "message": "ID zálohy, z ktorej sa má vytvoriť index."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.display_name": {
-          "source": "New Index Name",
+          "source": "New index name",
           "message": "Názov nového indexu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.short_desc": {
@@ -1735,7 +1735,7 @@
           "message": "Názov indexu. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“.\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
-          "source": "Deletion Protection",
+          "source": "Deletion protection",
           "message": "Ochrana proti vymazaniu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.short_desc": {
@@ -1775,7 +1775,7 @@
           "message": "Ľubovoľné značky kľúč/hodnota uložené pri indexe pre vašu vlastnú evidenciu.  Pinecone ich nijako neinterpretuje."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.display_name": {
-          "source": "Read Capacity",
+          "source": "Read capacity",
           "message": "Kapacita čítania"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.short_desc": {
@@ -1787,7 +1787,7 @@
           "message": "Ako sú obsluhované čítania.\n\n- `{\"mode\": \"OnDemand\"}` — predvolené; účtuje sa vám, čo prečítate.\n- `{\"mode\": \"Dedicated\", \"node_type\": ..., \"scaling\": ...}` — vyhradené uzly čítania pre predvídateľnú záťaž.\n\nIndex BYOC musí nastaviť `Dedicated` výslovne: nepodporuje režim na požiadanie, a vynechanie tejto hodnoty znamená predvolený režim na požiadanie, ktorý je odmietnutý."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.short_desc": {
@@ -1887,7 +1887,7 @@
           "message": "Typ stratégie škálovania."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.display_name": {
-          "source": "Read Capacity Mode",
+          "source": "Read capacity mode",
           "message": "Režim čítania kapacity"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.short_desc": {
@@ -1951,7 +1951,7 @@
           "message": "Počet výsledkov vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -1987,7 +1987,7 @@
           "message": "Index, ktorého sa to týka, podľa názvu."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.display_name": {
-          "source": "Schedule Name",
+          "source": "Schedule name",
           "message": "Názov plánu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.bmFtZQ.short_desc": {
@@ -2047,7 +2047,7 @@
           "message": "Zálohovať raz mesačne."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.display_name": {
-          "source": "Schedule Type",
+          "source": "Schedule type",
           "message": "Typ plánu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGU.field.dHlwZQ.short_desc": {
@@ -2103,7 +2103,7 @@
           "message": "Vráti jeden plán zálohovania: jeho frekvenciu, dobu uchovania, či je povolený a kedy sa spustí nabudúce."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Plán zálohovania"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtYmFja3VwLXNjaGVkdWxl.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2127,7 +2127,7 @@
           "message": "Zmení frekvenciu plánu zálohovania, dobu uchovania alebo to, či je povolený.\n\nOpätovné povolenie zakázaného plánu **okamžite zaradí zálohu do frontu** a je odmietnuté s kódom **409**, ak index už má iný povolený plán."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Plán zálohovania"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2223,7 +2223,7 @@
           "message": "Trvalo odstráni plán zálohovania.  Zálohy, ktoré už vytvoril, zostanú zachované."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Plán zálohovania"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWJhY2t1cC1zY2hlZHVsZQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2247,7 +2247,7 @@
           "message": "Vypíše zálohy, ktoré plán vytvoril, spolu so stavom každej z nich — takto zistíte, že automatická záloha zlyháva."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.display_name": {
-          "source": "Backup Schedule",
+          "source": "Backup schedule",
           "message": "Plán zálohovania"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.c2NoZWR1bGVfaWQ.short_desc": {
@@ -2271,7 +2271,7 @@
           "message": "Počet výsledkov vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2307,7 +2307,7 @@
           "message": "Počet výsledkov vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -2331,7 +2331,7 @@
           "message": "Vráti jednu úlohu obnovenia: jej stav, ako ďaleko sa dostala a index, do ktorého obnovuje.  Práve toto tok dopytuje po akcii **Vytvoriť index zo zálohy**."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.display_name": {
-          "source": "Restore Job",
+          "source": "Restore job",
           "message": "Úloha obnovenia"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtcmVzdG9yZS1qb2I.option.am9iX2lk.short_desc": {
@@ -2367,7 +2367,7 @@
           "message": "Vytvorí kolekciu z indexu založeného na podoch — statickú snímku jeho záznamov.\n\n**Kolekcie sú zastarané**: iba pre indexy založené na podoch, a tie nemožno v tejto verzii API vytvoriť.  Pre serverless index použite akciu **Vytvoriť zálohu**."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.display_name": {
-          "source": "Collection Name",
+          "source": "Collection name",
           "message": "Názov kolekcie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.short_desc": {
@@ -2379,7 +2379,7 @@
           "message": "Názov kolekcie, ktorá sa má vytvoriť. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“.\n"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
-          "source": "Source Index",
+          "source": "Source index",
           "message": "Zdrojový index"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.short_desc": {
@@ -2463,7 +2463,7 @@
           "message": "Index, ktorého dáta táto požiadavka číta alebo zapisuje.\n\nPinecone obsluhuje dáta každého indexu z **jeho vlastného hostiteľa**, ktorého pozná iba riadiaca rovina, takže sa toto s požiadavkou neodosiela: určuje to, kam požiadavka pôjde.  Hostiteľ sa vyhľadá raz pre každý index a potom sa používa opakovane."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtaW5kZXgtc3RhdHM.option.ZmlsdGVy.short_desc": {
@@ -2511,7 +2511,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Namespace rozdeľuje index a požiadavka vidí vždy len jeden z nich.\n\nPonechajte prázdne na použitie predvoleného namespace, ktorý Pinecone označuje aj ako `__default__`."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Dopytový vektor"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dmVjdG9y.short_desc": {
@@ -2523,7 +2523,7 @@
           "message": "Hustý vektor, ktorým sa má vyhľadávať.  Musí mať rovnaký počet dimenzií ako index.\n\nVzájomne sa vylučuje s poľom **Dopyt podľa ID záznamu**."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "Dopyt podľa ID záznamu"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aWQ.short_desc": {
@@ -2535,7 +2535,7 @@
           "message": "Použiť ako dopyt vektor záznamu, ktorý už je v indexe — „ďalšie podobné tomuto“.\n\nVzájomne sa vylučuje s oboma vektorovými formami."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Počet výsledkov"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.dG9wSw.short_desc": {
@@ -2547,7 +2547,7 @@
           "message": "Koľko výsledkov vrátiť, od 1 do 10000."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.ZmlsdGVy.short_desc": {
@@ -2559,7 +2559,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Zahrnúť metadáta"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -2571,7 +2571,7 @@
           "message": "Určuje, či odpoveď obsahuje okrem ID aj metadáta."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.display_name": {
-          "source": "Include Vector Values",
+          "source": "Include vector values",
           "message": "Zahrnúť hodnoty vektorov"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.aW5jbHVkZVZhbHVlcw.short_desc": {
@@ -2583,7 +2583,7 @@
           "message": "Vrátiť pri každom výsledku okrem ID aj jeho vektor.  Nechajte vypnuté, ak vektory nepotrebujete: pri indexe na požiadanie sa čítajú z objektového úložiska, čo je pomalšie, najmä pri veľkom počte výsledkov."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.display_name": {
-          "source": "Query Sparse Vector",
+          "source": "Query sparse vector",
           "message": "Riedky dopytovací vektor"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c3BhcnNlVmVjdG9y.short_desc": {
@@ -2619,7 +2619,7 @@
           "message": "Príslušné hodnoty pre zriedkavé dáta, ktoré musia mať rovnakú dĺžku ako indexy."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.display_name": {
-          "source": "Scan Factor",
+          "source": "Scan factor",
           "message": "Faktor prehľadávania"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.c2NhbkZhY3Rvcg.short_desc": {
@@ -2631,7 +2631,7 @@
           "message": "Akú veľkú časť indexu prehľadať, od 0,5 do 4,0 (predvolené).  Znižujte iba vtedy, ak je latencia dopytov príliš vysoká, a počítajte s mierne menej presnými výsledkami.  Iba vyhradené husté indexy."
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.display_name": {
-          "source": "Maximum Candidates",
+          "source": "Maximum candidates",
           "message": "Maximálny počet kandidátov"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.short_desc": {
@@ -2811,7 +2811,7 @@
           "message": "Jediný záznam, ktorý sa má aktualizovať.  Vzájomne sa vylučuje s poľom **Filter metadát**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZmlsdGVy.short_desc": {
@@ -2823,7 +2823,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.display_name": {
-          "source": "Vector Values",
+          "source": "Vector values",
           "message": "Hodnoty vektora"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.dmFsdWVz.short_desc": {
@@ -2835,7 +2835,7 @@
           "message": "Nový hustý vektor pre záznam, ktorý nahradí predchádzajúci.  Platí iba pri aktualizácii podľa poľa **ID záznamu**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.display_name": {
-          "source": "Set Metadata",
+          "source": "Set metadata",
           "message": "Nastaviť metadáta"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c2V0TWV0YWRhdGE.short_desc": {
@@ -2847,7 +2847,7 @@
           "message": "Polia metadát, ktoré sa majú nastaviť.  Zmenia sa iba uvedené polia; všetko ostatné v zázname zostane bez zmeny.  Názvy polí nesmú začínať znakom `$`."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "Skúšobný beh"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.ZHJ5UnVu.short_desc": {
@@ -2859,7 +2859,7 @@
           "message": "Spočíta, čomu filter zodpovedá, a nič nezmení.  Pred každou filtrovanou aktualizáciou sa to oplatí."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.display_name": {
-          "source": "Sparse Vector Values",
+          "source": "Sparse vector values",
           "message": "Hodnoty riedkeho vektora"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLXZlY3Rvcg.option.c3BhcnNlVmFsdWVz.short_desc": {
@@ -2943,7 +2943,7 @@
           "message": "Záznamy na vymazanie, najviac 1000 na volanie."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZmlsdGVy.short_desc": {
@@ -2955,7 +2955,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "Vymazať všetko"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLXZlY3RvcnM.option.ZGVsZXRlQWxs.short_desc": {
@@ -3051,7 +3051,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Namespace rozdeľuje index a požiadavka vidí vždy len jeden z nich.\n\nPonechajte prázdne na použitie predvoleného namespace, ktorý Pinecone označuje aj ako `__default__`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.ZmlsdGVy.short_desc": {
@@ -3075,7 +3075,7 @@
           "message": "Maximálny počet záznamov vrátených na stranu. Predvolená hodnota je 100."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3123,7 +3123,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Namespace rozdeľuje index a požiadavka vidí vždy len jeden z nich.\n\nPonechajte prázdne na použitie predvoleného namespace, ktorý Pinecone označuje aj ako `__default__`."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "Predpona ID"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cHJlZml4.short_desc": {
@@ -3147,7 +3147,7 @@
           "message": "Maximálny počet ID vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3183,7 +3183,7 @@
           "message": "Index, ktorého dáta táto požiadavka číta alebo zapisuje.\n\nPinecone obsluhuje dáta každého indexu z **jeho vlastného hostiteľa**, ktorého pozná iba riadiaca rovina, takže sa toto s požiadavkou neodosiela: určuje to, kam požiadavka pôjde.  Hostiteľ sa vyhľadá raz pre každý index a potom sa používa opakovane."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.display_name": {
-          "source": "Name Prefix",
+          "source": "Name prefix",
           "message": "Predpona názvu"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cHJlZml4.short_desc": {
@@ -3207,7 +3207,7 @@
           "message": "Maximálny počet namespaces vrátených na stranu. Predvolená hodnota je 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -3243,7 +3243,7 @@
           "message": "Index, ktorého dáta táto požiadavka číta alebo zapisuje.\n\nPinecone obsluhuje dáta každého indexu z **jeho vlastného hostiteľa**, ktorého pozná iba riadiaca rovina, takže sa toto s požiadavkou neodosiela: určuje to, kam požiadavka pôjde.  Hostiteľ sa vyhľadá raz pre každý index a potom sa používa opakovane."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.display_name": {
-          "source": "Namespace Name",
+          "source": "Namespace name",
           "message": "Názov namespace"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.bmFtZQ.short_desc": {
@@ -3255,7 +3255,7 @@
           "message": "Názov nového namespace: ASCII, 1 až 512 znakov.  Názov `__default__` je vyhradený."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.display_name": {
-          "source": "Metadata Schema",
+          "source": "Metadata schema",
           "message": "Schéma metadát"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.short_desc": {
@@ -3447,7 +3447,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Použite `__default__` pre namespace, na ktorý požiadavky mieria, keď žiadny neuvedú."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.display_name": {
-          "source": "Query Text",
+          "source": "Query text",
           "message": "Dopytový text"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aW5wdXRz.short_desc": {
@@ -3459,7 +3459,7 @@
           "message": "Text, ktorým sa má vyhľadávať, v tvare `{\"text\": \"...\"}`.  Vyžaduje index s integrovaným embeddingom."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Počet výsledkov"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dG9wX2s.short_desc": {
@@ -3471,7 +3471,7 @@
           "message": "Koľko výsledkov vrátiť, od 1 do 10000."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmlsdGVy.short_desc": {
@@ -3483,7 +3483,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Polia na vrátenie"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.ZmllbGRz.short_desc": {
@@ -3507,7 +3507,7 @@
           "message": "Preradiť výsledky pomocou modelu na preradenie, v tvare `{\"model\": \"...\", \"rank_fields\": [\"...\"], \"top_n\": 10}`.\n\nDostupné modely vypíše akcia **Vypísať modely** s typom `rerank`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pre preradenie"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.bW9kZWw.short_desc": {
@@ -3567,7 +3567,7 @@
           "message": "Počet najlepších výsledkov, ktoré sa majú vrátiť po preradení. Výchozí stav je top_k."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Dopytový vektor"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.dmVjdG9y.short_desc": {
@@ -3615,7 +3615,7 @@
           "message": "Vektorová dátová časť vrátená v požiadavke."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.display_name": {
-          "source": "Query by Record ID",
+          "source": "Query by record ID",
           "message": "Dopyt podľa ID záznamu"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.aWQ.short_desc": {
@@ -3627,7 +3627,7 @@
           "message": "Jedinečné ID vektora, ktorý sa má použiť ako dopytovací vektor."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.display_name": {
-          "source": "Required Terms",
+          "source": "Required terms",
           "message": "Povinné výrazy"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.short_desc": {
@@ -3639,7 +3639,7 @@
           "message": "Určuje, ktoré výrazy musia byť prítomné v texte každého nájdeného výsledku, podľa zvolenej stratégie. Zhoda sa vykonáva\nvoči textovému poľu uvedenému v konfigurácii `field_map` integrovaného indexu.\n\nVýrazy sa pred porovnaním normalizujú a tokenizujú na jednotlivé tokeny; na poradí nezáleží.\n\nPríklad:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` sa tokenizuje\n  na `[\"animal\", \"character\", \"donald\", \"duck\"]` a zodpovedalo by\n  `\"Donald F. Duck is a funny animal character\"`, ale nezodpovedalo by `\"A duck is a funny animal\"`.\n\nFiltrovanie podľa zhody výrazov je podporované iba pri riedkych indexoch s [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nnakonfigurovaným na model [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
-          "source": "Match Strategy",
+          "source": "Match strategy",
           "message": "Stratégia zhody"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.short_desc": {
@@ -3767,7 +3767,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Použite `__default__` pre namespace, na ktorý požiadavky mieria, keď žiadny neuvedú."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.display_name": {
-          "source": "Score By",
+          "source": "Score by",
           "message": "Skórovať podľa"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.short_desc": {
@@ -3851,7 +3851,7 @@
           "message": "Príslušné hodnoty pre zriedkavé dáta, ktoré musia mať rovnakú dĺžku ako indexy."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring Method",
+          "source": "Scoring method",
           "message": "Metóda hodnotenia"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
@@ -3863,7 +3863,7 @@
           "message": "Typ metódy hodnotenia.\nMožné hodnoty: `dense_vector`, `sparse_vector`, `text` alebo `query_string`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense Vector",
+          "source": "Dense vector",
           "message": "Hustý vektor"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
@@ -3871,7 +3871,7 @@
           "message": "Skóre podľa podobnosti s hustým vektorom. Vyžaduje `values` a jedno pole."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse Vector",
+          "source": "Sparse vector",
           "message": "Riedky vektor"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
@@ -3887,7 +3887,7 @@
           "message": "Skóre podľa podobnosti textu BM25 v jednom alebo viacerých poliach. Vyžaduje `query`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query String",
+          "source": "Query string",
           "message": "Reťazec dopytu"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
@@ -3907,7 +3907,7 @@
           "message": "Hodnoty hustého vektora na použitie pre `dense_vector` typ hodnotenia."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Počet výsledkov"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.short_desc": {
@@ -3919,7 +3919,7 @@
           "message": "Počet najlepšie hodnotených dokumentov, ktoré sa majú vrátiť."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -3931,7 +3931,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Polia na vrátenie"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -3991,7 +3991,7 @@
           "message": "Dokumenty na načítanie, najviac 1000.  Vzájomne sa vylučuje s poľom **Filter metadát**."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.ZmlsdGVy.short_desc": {
@@ -4003,7 +4003,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.display_name": {
-          "source": "Fields to Return",
+          "source": "Fields to return",
           "message": "Polia na vrátenie"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.aW5jbHVkZV9maWVsZHM.short_desc": {
@@ -4027,7 +4027,7 @@
           "message": "Koľko dokumentov vrátiť na stranu, od 1 do 10000 (predvolene 100).  Platí pre načítanie podľa filtra; načítanie podľa ID hodnotu v rozsahu ignoruje, ale hodnota mimo rozsahu je odmietnutá v oboch prípadoch."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4111,7 +4111,7 @@
           "message": "Zoznam názvov polí, ktoré sa majú odstrániť z dokumentu."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4123,7 +4123,7 @@
           "message": "Filter metadát určujúci, ktorých záznamov sa to týka, zapísaný vo vlastnom filtrovacom jazyku Pinecone — hash názvov polí a podmienok:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory sú `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Pozri [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.display_name": {
-          "source": "Set Fields",
+          "source": "Set fields",
           "message": "Nastaviť polia"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.short_desc": {
@@ -4135,7 +4135,7 @@
           "message": "Polia, ktoré sa majú nastaviť pri každom dokumente zodpovedajúcom filtru, a hodnoty, na ktoré sa majú nastaviť.  Platí iba s poľom **Filter metadát**."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.display_name": {
-          "source": "Remove Fields",
+          "source": "Remove fields",
           "message": "Odstrániť polia"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.cmVtb3ZlX2ZpZWxkcw.short_desc": {
@@ -4195,7 +4195,7 @@
           "message": "Dokumenty na vymazanie, najviac 1000 na volanie."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.display_name": {
-          "source": "Metadata Filter",
+          "source": "Metadata filter",
           "message": "Filter metadát"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZmlsdGVy.short_desc": {
@@ -4207,7 +4207,7 @@
           "message": "Vymazať všetky dokumenty zodpovedajúce tomuto filtru metadát.  Prázdny filter je odmietnutý namiesto toho, aby zodpovedal všetkému — na to použite voľbu **Vymazať všetko**.  Operátory zhody textu sa tu neprijímajú."
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.display_name": {
-          "source": "Delete Everything",
+          "source": "Delete everything",
           "message": "Vymazať všetko"
         },
         "app.UGluZWNvbmU.action.ZGVsZXRlLWRvY3VtZW50cw.option.ZGVsZXRlX2FsbA.short_desc": {
@@ -4255,7 +4255,7 @@
           "message": "Namespace, v ktorom sa má pracovať.  Použite `__default__` pre namespace, na ktorý požiadavky mieria, keď žiadny neuvedú."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.display_name": {
-          "source": "ID Prefix",
+          "source": "ID prefix",
           "message": "Predpona ID"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cHJlZml4.short_desc": {
@@ -4279,7 +4279,7 @@
           "message": "Maximálny počet dokumentov vrátených na stranu. Predvolená hodnota je 100."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.cGFnaW5hdGlvbl90b2tlbg.short_desc": {
@@ -4327,7 +4327,7 @@
           "message": "Maximálny počet operácií vrátených na stranu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "Stránkovací token"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
@@ -4375,7 +4375,7 @@
           "message": "Predpona objektového úložiska, z ktorej sa má importovať, napríklad `s3://my-bucket/my-prefix/`."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.display_name": {
-          "source": "Storage Integration",
+          "source": "Storage integration",
           "message": "Integrácia úložiska"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.aW50ZWdyYXRpb25JZA.short_desc": {
@@ -4387,7 +4387,7 @@
           "message": "ID integrácie úložiska, ktorá obsahuje prihlasovacie údaje na čítanie bucketu, nakonfigurované v [konzole Pinecone](https://app.pinecone.io/).  Pri verejne čitateľnom buckete nie je potrebné."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "Pri chybe"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.short_desc": {
@@ -4399,7 +4399,7 @@
           "message": "Čo robiť, keď záznam zlyhá, v tvare `{\"onError\": \"continue\"}`.  `continue` ho preskočí a naimportuje zvyšok; `abort` zastaví celý import."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.display_name": {
-          "source": "On Error",
+          "source": "On error",
           "message": "Pri chybe"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.short_desc": {
@@ -4547,7 +4547,7 @@
           "message": "Textový vstup na generovanie vložení."
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "Parametre modelu"
         },
         "app.UGluZWNvbmU.action.ZW1iZWQ.option.cGFyYW1ldGVycw.short_desc": {
@@ -4619,7 +4619,7 @@
           "message": "Ktoré pole dokumentu model číta.  Väčšina modelov prijíma práve jedno."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Počet výsledkov"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4643,7 +4643,7 @@
           "message": "Či vrátiť dokumenty v odpovedi."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Model Parameters",
+          "source": "Model parameters",
           "message": "Parametre modelu"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cGFyYW1ldGVycw.short_desc": {
@@ -4695,7 +4695,7 @@
           "message": "Modely, ktoré preraďujú výsledky vyhľadávania podľa relevancie k dopytu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.display_name": {
-          "source": "Vector Type",
+          "source": "Vector type",
           "message": "Typ vektora"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dmVjdG9yX3R5cGU.short_desc": {

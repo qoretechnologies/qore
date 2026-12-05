@@ -352,7 +352,7 @@
           "message": "Konvertuje súbory ľubovoľným konvertorom ConvertAPI určeným jeho zdrojovým a cieľovým formátom.\n\n**Formáty**: najprv vyberte formát `from`; zoznam `to` potom zobrazí cieľové formáty konvertorov pre daný zdrojový formát.\n\n**Vstup**: `file` alebo zdrojová `url`; konvertory, ktoré prijímajú viac súborov (napríklad `pdf` na `merge`), prijímajú `files` alebo `urls` a niektoré konvertory prijímajú vstup namiesto toho v `parameters`, napríklad `data` na `qrcode` s hodnotou `{\"Data\": \"https://www.convertapi.com\"}`.\n\n**Parametre**: keď sú vybrané oba formáty, parametre konvertora sa pridajú ako typované možnosti tak, ako ich popisuje ConvertAPI; parametre možno zadať aj v `parameters` pod ich názvami v ConvertAPI, ktoré vypíše akcia `get-converter-info`.\n\n**Výstup**: výstupné súbory sa vrátia ako `FileData` alebo ako adresy URL na stiahnutie, ak je `store_file` nastavené na `True`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "Zdrojový formát"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Zdrojový formát konvertora, napríklad `docx`, `html`, `pdf`, `jpg` alebo `eml`.\n\nZoznam konvertorov nájdete v [dokumentácii ConvertAPI](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "Cieľový formát"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Súbory na konverziu pre konvertory, ktoré prijímajú viac vstupných súborov, napríklad `pdf` na `merge`, `images` na `pdf` alebo `any` na `zip`.\n\nOdosielajú sa ako parameter `Files` spolu so súbormi zadanými v `urls`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Adresy URL súborov na konverziu pre konvertory, ktoré prijímajú viac vstupných súborov, napríklad `pdf` na `merge`.\n\nOdosielajú sa ako parameter `Files` spolu so súbormi zadanými v `files`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Ďalšie parametre konvertora ako hash názvov parametrov ConvertAPI a ich hodnôt.\n\nParametre každého konvertora sú uvedené v [dokumentácii ConvertAPI](https://docs.convertapi.com) a vracia ich akcia `get-converter-info`.\n\n- Skalárne hodnoty sa odosielajú tak, ako sú\n- Hash súboru (`name` a `content`) sa odošle ako súbor\n- Zoznam hashov súborov sa odošle ako zoznam súborov\n\n**Príklad**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Vráti popis a parametre konvertora ConvertAPI určeného jeho zdrojovým a cieľovým formátom.\n\nPoužite ju na zistenie názvov parametrov a povolených hodnôt pre pole `parameters` akcie `convert-file`."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "Zdrojový formát"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Zdrojový formát konvertora, napríklad `docx`, `html`, `pdf`, `jpg` alebo `eml`.\n\nZoznam konvertorov nájdete v [dokumentácii ConvertAPI](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "Cieľový formát"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Adresa URL súboru na konverziu; ConvertAPI stiahne súbor z tejto adresy URL.\n\n**Príklad**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Rozsah strán"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Stránky na konverziu, ako rozsah alebo zoznam oddelený čiarkami.\n\n**Príklad**: `1-10` alebo `1,2,5`; predvolene sa konvertujú všetky stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Heslo na otvorenie chráneného dokumentu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.display_name": {
-          "source": "Include Markup",
+          "source": "Include markup",
           "message": "Zahrnúť revízie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Nastavte na `True`, ak sa majú do PDF zahrnúť revízie dokumentu, napríklad sledované zmeny a komentáre"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.display_name": {
-          "source": "Include Structure Tags",
+          "source": "Include structure tags",
           "message": "Zahrnúť značky štruktúry"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Nastavte na `True`, ak sa majú zahrnúť značky štruktúry dokumentu, vďaka ktorým vznikne PDF so značkami pre prístupnosť"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Zahrnúť metadáta"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Nastavte na `False`, ak sa majú metadáta dokumentu, napríklad názov, autor a kľúčové slová, vynechať; predvolene sú zahrnuté"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.display_name": {
-          "source": "Bookmark Mode",
+          "source": "Bookmark mode",
           "message": "Režim záložiek"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Záložky dokumentu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Update Table of Contents",
+          "source": "Update table of contents",
           "message": "Aktualizovať obsah"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Nastavte na `True`, ak sa majú pred konverziou aktualizovať všetky obsahy v dokumente"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.display_name": {
-          "source": "Subset Fonts",
+          "source": "Subset fonts",
           "message": "Vložiť podmnožiny písiem"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Nastavte na `True`, ak sa má vytvoriť dokument vyhovujúci PDF/A-3a na dlhodobú archiváciu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Adresa URL súboru na konverziu; ConvertAPI stiahne súbor z tejto adresy URL.\n\n**Príklad**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Heslo na otvorenie chráneného zošita"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.display_name": {
-          "source": "Active Worksheet Only",
+          "source": "Active worksheet only",
           "message": "Iba aktívny pracovný list"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Nastavte na `True`, ak sa má konvertovať iba aktívny pracovný list"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.display_name": {
-          "source": "Worksheet Number",
+          "source": "Worksheet number",
           "message": "Číslo pracovného listu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Číslo pracovného listu, ktorý sa má konvertovať, od `1` do `2000`; predvolene sa konvertujú všetky pracovné listy"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.display_name": {
-          "source": "Worksheet Name",
+          "source": "Worksheet name",
           "message": "Názov pracovného listu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Názov pracovného listu, ktorý sa má konvertovať; predvolene sa konvertujú všetky pracovné listy"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Zahrnúť metadáta"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Nastavte na `False`, ak sa majú metadáta dokumentu, napríklad názov, autor a kľúčové slová, vynechať; predvolene sú zahrnuté"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientácia stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Letter"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmxldHRlcnNtYWxs.display_name": {
-          "source": "Letter Small",
+          "source": "Letter small",
           "message": "Letter Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOnRhYmxvaWQ.display_name": {
@@ -1384,7 +1384,7 @@
           "message": "A4"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE0c21hbGw.display_name": {
-          "source": "A4 Small",
+          "source": "A4 small",
           "message": "A4 Small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE1.display_name": {
@@ -1400,7 +1400,7 @@
           "message": "B5"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.display_name": {
-          "source": "Fit to Page",
+          "source": "Fit to page",
           "message": "Prispôsobiť stránke"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "Nastavte na `True`, ak sa má zväčšiť veľkosť stránky, v prípade potreby prepnúť na orientáciu na šírku, zmenšiť okraje a prispôsobiť mierku každého listu šírke jednej stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.display_name": {
-          "source": "Auto Fit Columns",
+          "source": "Auto fit columns",
           "message": "Automatické prispôsobenie stĺpcov"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Nastavte na `True`, ak sa má šírka stĺpcov prispôsobiť ich obsahu, čím sa odstráni zbytočné prázdne miesto"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.display_name": {
-          "source": "Clear Print Area",
+          "source": "Clear print area",
           "message": "Vymazať oblasť tlače"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Mierka obsahu v percentách, od `10` do `300`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.display_name": {
-          "source": "Header on Each Page",
+          "source": "Header on each page",
           "message": "Hlavička na každej stránke"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "Nastavte na `True`, ak sa má riadok hlavičky opakovať na každej stránke pracovného listu, ktorý zaberá viac stránok: riadok hlavičky tabuľky v pracovnom liste, inak prvý riadok pracovného listu s údajmi"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.display_name": {
-          "source": "Thousands Separator",
+          "source": "Thousands separator",
           "message": "Oddeľovač tisícov"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "Oddeľovač tisícov v číslach v PDF; predvolená hodnota je `,`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.display_name": {
-          "source": "Decimal Separator",
+          "source": "Decimal separator",
           "message": "Desatinný oddeľovač"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "Nastavte na `True`, ak sa má vytvoriť dokument vyhovujúci PDF/A-1b na dlhodobú archiváciu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1736,7 +1736,7 @@
           "message": "Adresa URL súboru na konverziu; ConvertAPI stiahne súbor z tejto adresy URL.\n\n**Príklad**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Rozsah strán"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "Stránky na konverziu, ako rozsah alebo zoznam oddelený čiarkami.\n\n**Príklad**: `1-10` alebo `1,2,5`; predvolene sa konvertujú všetky stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Heslo na otvorenie chránenej prezentácie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.display_name": {
-          "source": "Convert Hidden Slides",
+          "source": "Convert hidden slides",
           "message": "Konvertovať skryté snímky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Nastavte na `True`, ak sa majú skryté snímky zahrnúť do PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "Zahrnúť metadáta"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "Nastavte na `False`, ak sa majú metadáta dokumentu, napríklad názov, autor a kľúčové slová, vynechať; predvolene sú zahrnuté"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.display_name": {
-          "source": "Convert Speaker Notes",
+          "source": "Convert speaker notes",
           "message": "Konvertovať poznámky prednášajúceho"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Poznámky prednášajúceho sa nekonvertujú (predvolené)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.display_name": {
-          "source": "Convert to Separate Page",
+          "source": "Convert to separate page",
           "message": "Konvertovať na samostatnú stránku"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.desc": {
@@ -1812,7 +1812,7 @@
           "message": "Poznámky každého snímku na samostatnej strane"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.display_name": {
-          "source": "Convert to Page Comments",
+          "source": "Convert to page comments",
           "message": "Konvertovať na komentáre na stránke"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.desc": {
@@ -1820,7 +1820,7 @@
           "message": "Poznámky ako komentáre k strane"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.display_name": {
-          "source": "Embed Fonts",
+          "source": "Embed fonts",
           "message": "Vložiť písma"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "Nastavte na `True`, ak sa má vytvoriť dokument vyhovujúci PDF/A-3a na dlhodobú archiváciu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "Názov súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Rozsah strán"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Stránky na konverziu, ako rozsah alebo zoznam oddelený čiarkami.\n\n**Príklad**: `1-10` alebo `1,2,5`; predvolene sa konvertujú všetky stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.display_name": {
-          "source": "Authentication User Name",
+          "source": "Authentication user name",
           "message": "Používateľské meno na overenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "Používateľské meno pre webovú stránku chránenú overením HTTP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.display_name": {
-          "source": "Authentication Password",
+          "source": "Authentication password",
           "message": "Heslo na overenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "Súbory cookie, ktoré sa majú odoslať s požiadavkou na webovú stránku, oddelené bodkočiarkami.\n\n**Príklad**: `name1=value1; name2=value2`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Hlavičky HTTP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "Vlastné hlavičky HTTP, ktoré sa majú odoslať s požiadavkou na webovú stránku, ako dvojice `name:value` oddelené znakom `|`.\n\n**Príklad**: `Accept-Language:de|Cache-Control:no-cache`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Nastavte na `True`, ak sa majú blokovať reklamy na webovej stránke"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.display_name": {
-          "source": "Remove Cookie Warnings",
+          "source": "Remove cookie warnings",
           "message": "Odstrániť upozornenia na súbory cookie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Nastavte na `True`, ak sa majú z webovej stránky skúsiť odstrániť upozornenia týkajúce sa súhlasu so súbormi cookie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.display_name": {
-          "source": "Wait for Element",
+          "source": "Wait for element",
           "message": "Počkať na prvok"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "CSS, ktoré sa má použiť na webovú stránku pred začatím konverzie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.display_name": {
-          "source": "Hide Elements",
+          "source": "Hide elements",
           "message": "Skryť prvky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Selektor CSS prvkov, ktoré sa majú počas konverzie skryť.\n\n**Príklad**: `.banner, #chat`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.display_name": {
-          "source": "Show Only Elements",
+          "source": "Show only elements",
           "message": "Zobraziť iba prvky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Selektor CSS prvkov, ktoré sa majú počas konverzie zobraziť; všetky ostatné prvky sa skryjú"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.display_name": {
-          "source": "Viewport Width",
+          "source": "Viewport width",
           "message": "Šírka zorného poľa"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Šírka zorného poľa prehliadača v pixeloch, od `200` do `4000`; predvolená hodnota je `1366`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.display_name": {
-          "source": "Viewport Height",
+          "source": "Viewport height",
           "message": "Výška zorného poľa"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Výška zorného poľa prehliadača v pixeloch, od `200` do `4000`; predvolená hodnota je `1024`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.display_name": {
-          "source": "Fixed Elements",
+          "source": "Fixed elements",
           "message": "Pevné prvky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Spôsob, akým sa prvky s pevnou pozíciou CSS zmenia, aby sa stránka prispôsobila pre PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.display_name": {
-          "source": "Leave Unchanged",
+          "source": "Leave unchanged",
           "message": "Ponechať bez zmeny"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.desc": {
@@ -2260,7 +2260,7 @@
           "message": "Prvky sa skryjú"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.display_name": {
-          "source": "Avoid Page Breaks in Elements",
+          "source": "Avoid page breaks in elements",
           "message": "Zabrániť zlomom strán v prvkoch"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Selektor CSS prvkov, ktoré nesmie rozdeliť zlom strany"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.display_name": {
-          "source": "Page Break Before Elements",
+          "source": "Page break before elements",
           "message": "Zlom strany pred prvkami"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Selektor CSS prvkov, pred ktoré sa má vložiť zlom strany"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.display_name": {
-          "source": "Page Break After Elements",
+          "source": "Page break after elements",
           "message": "Zlom strany za prvkami"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Selektor CSS prvkov, za ktoré sa má vložiť zlom strany"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.display_name": {
-          "source": "Respect Viewport",
+          "source": "Respect viewport",
           "message": "Rešpektovať zorné pole"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Ledger"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientácia stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Vlastná výška stránky v milimetroch, od `10` do `30000`, ktorá má prednosť pred `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.display_name": {
-          "source": "Top Margin",
+          "source": "Top margin",
           "message": "Horný okraj"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Horný okraj stránky v milimetroch; predvolená hodnota je `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.display_name": {
-          "source": "Right Margin",
+          "source": "Right margin",
           "message": "Pravý okraj"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Pravý okraj stránky v milimetroch; predvolená hodnota je `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.display_name": {
-          "source": "Bottom Margin",
+          "source": "Bottom margin",
           "message": "Dolný okraj"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Dolný okraj stránky v milimetroch; predvolená hodnota je `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.display_name": {
-          "source": "Left Margin",
+          "source": "Left margin",
           "message": "Ľavý okraj"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Nastavte na `False`, ak sa má JavaScript na stránke zakázať; predvolená hodnota je `True`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.display_name": {
-          "source": "Conversion Delay",
+          "source": "Conversion delay",
           "message": "Oneskorenie konverzie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Oneskorenie v sekundách po načítaní stránky a pred vytvorením PDF, aby sa stránka stihla úplne načítať; predvolená hodnota je `0`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.display_name": {
-          "source": "CSS Media Type",
+          "source": "CSS media type",
           "message": "Typ média CSS"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Stránka so štýlmi pre tlač"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
-          "source": "Load Lazy Content",
+          "source": "Load lazy content",
           "message": "Načítať obsah s odloženým načítaním"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "Nastavte na `True`, ak sa majú načítať obrázky stránky, ktoré sa načítajú až vtedy, keď sa zobrazia"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "Adresa URL súboru na konverziu; ConvertAPI stiahne súbor z tejto adresy URL.\n\n**Príklad**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.display_name": {
-          "source": "Image Format",
+          "source": "Image format",
           "message": "Formát obrázka"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "Rozsah strán"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Stránky na konverziu, ako rozsah alebo zoznam oddelený čiarkami.\n\n**Príklad**: `1-10` alebo `1,2,5`; predvolene sa konvertujú všetky stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "Heslo na otvorenie chráneného súboru PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "Rozlíšenie obrázka"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "Veľkosť obrázkov v percentách veľkosti stránok pri rozlíšení obrázka, od `10` do `300`; má prednosť pred `ImageWidth` a `ImageHeight`.\n\n**Formáty**: JPG, PNG a TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.display_name": {
-          "source": "Fit to Size",
+          "source": "Fit to size",
           "message": "Prispôsobiť veľkosti"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "Nastavte na `True`, ak sa majú obrázky so zachovaním pomeru strán prispôsobiť tak, aby sa zmestili do `ImageWidth` aj `ImageHeight`, ktoré musia byť zadané obe.\n\n**Formáty**: JPG, PNG a TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.display_name": {
-          "source": "Scale Proportions",
+          "source": "Scale proportions",
           "message": "Zachovať proporcie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "Nastavte na `False`, ak sa majú obrázky prispôsobiť rozmerom `ImageWidth` a `ImageHeight` bez zachovania pomeru strán stránok; predvolene sa pomer strán zachováva.\n\n**Formáty**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.display_name": {
-          "source": "Rotate Pages",
+          "source": "Rotate pages",
           "message": "Otočiť stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "Otočiť o 270°"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.display_name": {
-          "source": "Crop to Box",
+          "source": "Crop to box",
           "message": "Orezať podľa rámčeka"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "Rámček stránky, podľa ktorého sa obrázky orežú.\n\n**Formáty**: JPG, PNG a TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.display_name": {
-          "source": "Bounding Box",
+          "source": "Bounding box",
           "message": "Bounding Box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.desc": {
@@ -3000,23 +3000,23 @@
           "message": "Obsah stránky (predvolené)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOlRyaW1Cb3g.display_name": {
-          "source": "Trim Box",
+          "source": "Trim box",
           "message": "Rámček orezu"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOk1lZGlhQm94.display_name": {
-          "source": "Media Box",
+          "source": "Media box",
           "message": "Rámček média"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkFydEJveA.display_name": {
-          "source": "Art Box",
+          "source": "Art box",
           "message": "Rámček grafiky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJsZWVkQm94.display_name": {
-          "source": "Bleed Box",
+          "source": "Bleed box",
           "message": "Rámček spadávky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "Farba pozadia"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "Farba pozadia obrázkov v miestach, kde sú stránky priehľadné: názov farby, hodnoty RGB alebo hexadecimálny kód farby, prípadne `transparent` na zachovanie priehľadnosti; predvolená hodnota je `white`.\n\n**Príklady**: `black`, `255,0,0` alebo `#FF0000`\n\n**Formáty**: JPG, PNG a TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.display_name": {
-          "source": "Transparent Color",
+          "source": "Transparent color",
           "message": "Priehľadná farba"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "Farba, ktorá sa v obrázkoch zmení na priehľadnú: názov farby, hodnoty RGB s voliteľnou hodnotou alfa alebo hexadecimálny kód farby.\n\n**Príklady**: `white`, `255,255,255` alebo `255,255,255,150`\n\n**Formáty**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "Kvalita obrázka"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Kvalita obrázkov v percentách, od `10` do `100`; predvolená hodnota je `75`.\n\n**Formáty**: JPG a WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.display_name": {
-          "source": "Color Space",
+          "source": "Color space",
           "message": "Farebný priestor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "Monochromatický"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.display_name": {
-          "source": "Color Mode",
+          "source": "Color mode",
           "message": "Farebný režim"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.short_desc": {
@@ -3116,7 +3116,7 @@
           "message": "Čiernobiely"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.display_name": {
-          "source": "Bit Depth",
+          "source": "Bit depth",
           "message": "Bitová hĺbka"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.short_desc": {
@@ -3136,27 +3136,27 @@
           "message": "Predvolená hodnota"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE.display_name": {
-          "source": "1 Bit",
+          "source": "1 bit",
           "message": "1 bit"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjI.display_name": {
-          "source": "2 Bits",
+          "source": "2 bits",
           "message": "2 bity"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjQ.display_name": {
-          "source": "4 Bits",
+          "source": "4 bits",
           "message": "4 bity"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjg.display_name": {
-          "source": "8 Bits",
+          "source": "8 bits",
           "message": "8 bitov"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE2.display_name": {
-          "source": "16 Bits",
+          "source": "16 bits",
           "message": "16 bitov"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.display_name": {
-          "source": "Compression Level",
+          "source": "Compression level",
           "message": "Úroveň kompresie"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "Veľkosť oblasti podvzorkovania pre vyhladzovanie textu a grafiky, od `0` do `8`; predvolená hodnota `8` poskytuje najlepší text a pri menších hodnotách je vykresľovanie rýchlejšie.\n\n**Formáty**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.display_name": {
-          "source": "Multi-Page File",
+          "source": "Multi-page file",
           "message": "Viacstránkový súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "Nastavte na `False`, ak sa má pre každú stránku vytvoriť samostatný súbor TIFF; predvolene sú všetky stránky v jednom viacstránkovom súbore TIFF.\n\n**Formáty**: TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Súbory na konverziu pre konvertory, ktoré prijímajú viac vstupných súborov, napríklad `pdf` na `merge`, `images` na `pdf` alebo `any` na `zip`.\n\nOdosielajú sa ako parameter `Files` spolu so súbormi zadanými v `urls`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "Adresy URL súborov na konverziu pre konvertory, ktoré prijímajú viac vstupných súborov, napríklad `pdf` na `merge`.\n\nOdosielajú sa ako parameter `Files` spolu so súbormi zadanými v `files`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "Heslo na otvorenie chránených súborov PDF"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Bookmarks Table of Contents",
+          "source": "Bookmarks table of contents",
           "message": "Obsah so záložkami"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -3444,7 +3444,7 @@
           "message": "Záložky pomenované podľa názvov PDF z metadát"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.display_name": {
-          "source": "Remove Duplicate Fonts",
+          "source": "Remove duplicate fonts",
           "message": "Odstrániť duplicitné písma"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "Legal"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "Orientácia stránky"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Na šírku"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.display_name": {
-          "source": "Open to Page",
+          "source": "Open to page",
           "message": "Otvoriť na stránke"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "Číslo stránky, na ktorej sa otvorí zlúčený súbor PDF, od `1` do `3000`; predvolená hodnota je `1`"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "Súbor na konverziu; zadajte buď tento súbor, alebo zdrojovú adresu URL.\n\nSúbor sa odošle do ConvertAPI v požiadavke; prípona názvu súboru musí zodpovedať zdrojovému formátu konvertora."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Predvoľba kompresie; ak je zadaná iná predvoľba ako `none`, ostatné parametre kompresie sa ignorujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOm5vbmU.display_name": {
-          "source": "Not Set (Advanced Parameters)",
+          "source": "Not set (advanced parameters)",
           "message": "Nenastavené (rozšírené parametre)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmxvc3NsZXNz.display_name": {
@@ -3768,27 +3768,27 @@
           "message": "Bezstratová"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (20 DPI Images)",
+          "source": "Text (20 DPI images)",
           "message": "Text (obrázky 20 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmFyY2hpdmU.display_name": {
-          "source": "Archive (40 DPI Images)",
+          "source": "Archive (40 DPI images)",
           "message": "Archív (obrázky 40 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOndlYg.display_name": {
-          "source": "Web (96 DPI Images)",
+          "source": "Web (96 DPI images)",
           "message": "Web (obrázky 96 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmVib29r.display_name": {
-          "source": "Ebook (150 DPI Images)",
+          "source": "Ebook (150 DPI images)",
           "message": "E-kniha (obrázky 150 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnByaW50ZXI.display_name": {
-          "source": "Printer (300 DPI Images)",
+          "source": "Printer (300 DPI images)",
           "message": "Tlač (obrázky 300 DPI)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "Heslo na otvorenie"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "Heslo na otvorenie chráneného súboru PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "Rozlíšenie obrázka"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "Maximálne rozlíšenie obrázkov v DPI, od `10` do `800`; predvolená hodnota je `150`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "Kvalita obrázka"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3824,7 +3824,7 @@
           "message": "Kvalita obrázkov v percentách, od `10` do `100`; predvolená hodnota je `80`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.display_name": {
-          "source": "Remove Forms",
+          "source": "Remove forms",
           "message": "Odstrániť formuláre"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "Nastavte na `True`, ak sa majú z PDF odstrániť formuláre"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.display_name": {
-          "source": "Remove Duplicates",
+          "source": "Remove duplicates",
           "message": "Odstrániť duplicity"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "Nastavte na `False`, ak sa majú duplicitné písma a farebné profily ponechať; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.display_name": {
-          "source": "Remove Piece Information",
+          "source": "Remove piece information",
           "message": "Odstrániť informácie o častiach"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.short_desc": {
@@ -3860,7 +3860,7 @@
           "message": "Nastavte na `False`, ak sa majú ponechať slovníky informácií o častiach (piece information), teda súkromné údaje aplikácií ako Adobe Illustrator alebo Photoshop; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.display_name": {
-          "source": "Remove Embedded Files",
+          "source": "Remove embedded files",
           "message": "Odstrániť vložené súbory"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "Nastavte na `False`, ak sa majú vložené súbory a prílohy ponechať; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.display_name": {
-          "source": "Remove Structure Information",
+          "source": "Remove structure information",
           "message": "Odstrániť informácie o štruktúre"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "Nastavte na `False`, ak sa majú informácie o štruktúre dokumentu ponechať; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.display_name": {
-          "source": "Remove Metadata",
+          "source": "Remove metadata",
           "message": "Odstrániť metadáta"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Nastavte na `False`, ak sa majú metadáta XMP dokumentu ponechať; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.display_name": {
-          "source": "Remove Unused Resources",
+          "source": "Remove unused resources",
           "message": "Odstrániť nepoužité zdroje"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "Nastavte na `False`, ak sa majú nepoužité zdroje, napríklad písma, obrázky a vzory, ponechať; predvolene sa odstraňujú"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.display_name": {
-          "source": "Unembed Base Fonts",
+          "source": "Unembed base fonts",
           "message": "Zrušiť vloženie základných písiem"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.short_desc": {
@@ -3920,7 +3920,7 @@
           "message": "Nastavte na `True`, ak sa majú z PDF odstrániť vložené základné písma"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.display_name": {
-          "source": "Subset Embedded Fonts",
+          "source": "Subset embedded fonts",
           "message": "Vytvoriť podmnožiny vložených písiem"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "Nastavte na `True`, ak sa majú vo vložených písmach ponechať iba znaky, ktoré dokument používa"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.display_name": {
-          "source": "Optimize Content",
+          "source": "Optimize content",
           "message": "Optimalizovať obsah"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Nastavte na `True`, ak sa má zachovať súlad PDF so štandardom PDF/A"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "Uložiť súbor"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Nastavte na `True`, ak má ConvertAPI uložiť výstupné súbory a vrátiť pre každý z nich adresu `Url` na stiahnutie; súbory sa uchovávajú v šifrovanom dočasnom úložisku až **3 hodiny**.\n\nAk je `False` (predvolené), výstupné súbory sa vrátia v odpovedi ako `FileData` a nič sa neukladá."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "Názov výstupného súboru"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "Časový limit konverzie v sekundách, od `10` do `1200`; ak nie je nastavený, použije sa predvolená hodnota konvertora, napríklad `900` pre dokumenty Office a `120` pre webové stránky."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "Parametre konvertora"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.short_desc": {

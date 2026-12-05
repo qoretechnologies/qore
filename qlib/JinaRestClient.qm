@@ -194,7 +194,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("JinaRestClient",
             "JinaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Jina AI REST Connection",
+            "display_name": "Jina AI REST connection",
             "short_desc": "A connection to Jina AI search and content processing APIs",
             "desc": "A connection to the [Jina AI](https://jina.ai) REST API for embeddings "
                 "and reranking, classification, content extraction, and batch processing.\n\n"

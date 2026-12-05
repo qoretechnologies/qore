@@ -1427,7 +1427,7 @@ public class AwsRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AwsRestClient",
             "AwsRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "AWS REST Connection",
+            "display_name": "AWS REST connection",
             "short_desc": "A connection to AWS cloud REST API services",
             "desc": "A connection to AWS cloud REST API services",
             "cls": Class::forName("AwsRestConnection"),

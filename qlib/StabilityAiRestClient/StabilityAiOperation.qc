@@ -7,7 +7,7 @@ public namespace StabilityAiRestClient {
 public class StabilityAiArtifactType inherits HashDataType {
     private {
         const Fields = {
-            "data": {"display_name": "Media Bytes", "desc": "Decoded image, audio, or GLB bytes.",
+            "data": {"display_name": "Media bytes", "desc": "Decoded image, audio, or GLB bytes.",
                 "type": AbstractDataProviderTypeMap."binary", "required": True},
             "content_type": {"display_name": "Content type", "desc": "Verified MIME type of the media bytes.",
                 "type": AbstractDataProviderTypeMap."string", "required": True},

@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
@@ -71,11 +72,13 @@
 // previously-used address.
 static std::atomic<uint64_t> object_id_seq{0};
 
-static const std::string qore_trace_object_refs_filter = [] {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_trace_object_refs_filter_storage([] {
     QoreEnvironmentValue env_holder("QORE_TRACE_OBJECT_REFS");
     const char* env = env_holder.c_str();
     return env ? std::string(env) : std::string();
-}();
+}());
+static const std::string& qore_trace_object_refs_filter = qore_trace_object_refs_filter_storage.value;
 
 static const bool qore_trace_object_refs_enabled = !qore_trace_object_refs_filter.empty();
 
@@ -1261,7 +1264,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
     // the values for members held in external storage are written with their setters, without the object lock
     ReferenceHolder<QoreHashNode> rest(xsink);
     ReferenceHolder<QoreHashNode> ext(xsink);
-    if (qore_class_private::get(*theclass)->has_member_accessors && !h->empty()) {
+    if (qore_class_private::get(*theclass)->mayHaveMemberAccessors() && !h->empty()) {
         rest = h->copy();
         takeAccessorMembersForMerge(*rest, ext);
         h = *rest;
@@ -1433,7 +1436,7 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
     // setter's, which is not known here; fails closed (qore#7882)
     {
         const qore_class_private* cls = qore_class_private::get(*theclass);
-        if (cls->has_member_accessors || cls->member_write_gate) {
+        if (cls->mayHaveMemberAccessors() || cls->member_write_gate) {
             ConstHashIterator hi(h);
             while (hi.next()) {
                 if (cls->findAccessorMember(hi.getKey())
@@ -2532,7 +2535,7 @@ QoreValue qore_update_shared_object(QoreObject* obj, q_shared_object_update_t up
 
 void qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h, ReferenceHolder<QoreHashNode>& ext) const {
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    if (!cls->has_member_accessors) {
+    if (!cls->mayHaveMemberAccessors()) {
         return;
     }
     // collect the keys first, as the hash is modified
@@ -3581,7 +3584,7 @@ void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, 
     }
     // members held in external storage are taken one at a time, as their accessors and gates run without locks; so
     // are the members of an object whose lock the lvalue holds, as it is a member of the object itself (qore#7107)
-    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->has_member_accessors
+    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->mayHaveMemberAccessors()
             || qore_auto_vlock_ops(&lvh.vl).getRWL() == &rml) {
         // each member is checked as it is taken (takeMember())
         takeExternalMembers(rv, lvh, l, for_delete);
@@ -4381,7 +4384,7 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     // the type of the declaration whose storage the access uses (issue #6670)
     const QoreTypeInfo* mti = qore_substitute_type_params_if_needed(
         info.getStorageTypeInfo(key, member_class_ctx),
-        instantiated_type ? instantiated_type : theclass->getTypeInfo());
+        instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
 
     qore_object_lock_handoff_helper qolhh(this, lvh.vl);
     if (status == OS_DELETED) {
@@ -4446,7 +4449,7 @@ int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
     }
     const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(
         info.getStorageTypeInfo(key, member_class_ctx),
-        instantiated_type ? instantiated_type : theclass->getTypeInfo());
+        instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
     if (QoreTypeInfo::parseReturns(member_type, expected_type) != QTI_IDENT) {
         return 0;
     }
@@ -5937,8 +5940,10 @@ bool qore_object_private::memberReadRunsNoCode(const char* mem) const {
 
 bool qore_object_private::tryReadUniqueWeakMember(const std::string& name, QoreValue& result) {
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    // A gate, accessor or notification can run user code as part of ordinary lvalue navigation.
-    if (cls->member_write_gate || cls->memberGate || cls->has_member_accessors || cls->memberNotification) {
+    // A gate, accessor or notification can run user code as part of ordinary lvalue navigation.  The atomic flag of
+    // the accessors is loaded first, while the arguments are still in the registers that the checks do not need
+    // (qore#7701: loaded third, it cost each call 13 instructions of register moves and spills more)
+    if (cls->mayHaveMemberAccessors() || cls->member_write_gate || cls->memberGate || cls->memberNotification) {
         return false;
     }
     const qore_class_private* reader_ctx = runtime_get_class();

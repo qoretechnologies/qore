@@ -364,7 +364,7 @@
           "message": "用於搜尋的查詢字串。"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "搜尋深度"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.short_desc": {
@@ -388,7 +388,7 @@
           "message": "自動"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtbGl0ZQ.display_name": {
-          "source": "Deep (Lite)",
+          "source": "Deep (lite)",
           "message": "深入（精簡）"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXA.display_name": {
@@ -396,7 +396,7 @@
           "message": "深入"
         },
         "app.RXhh.action.c2VhcmNo.option.dHlwZQ.allowed-value.c3RyaW5nOmRlZXAtcmVhc29uaW5n.display_name": {
-          "source": "Deep with Reasoning",
+          "source": "Deep with reasoning",
           "message": "深入並推理"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.display_name": {
@@ -424,11 +424,11 @@
           "message": "新聞"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "個人網站"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "財務報告"
         },
         "app.RXhh.action.c2VhcmNo.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -436,7 +436,7 @@
           "message": "人物"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.RXhh.action.c2VhcmNo.option.bnVtUmVzdWx0cw.short_desc": {
@@ -848,7 +848,7 @@
           "message": "完整"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "僅限這些網域"
         },
         "app.RXhh.action.c2VhcmNo.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -860,7 +860,7 @@
           "message": "要納入搜尋的網域或網域路徑清單。每一項可以是主機名稱（例如 `example.com`）、帶路徑前置詞的主機名稱（例如 `example.com/docs`），或使用萬用字元的子網域（例如 `*.example.com`）。若有指定，結果只會來自相符的網域或路徑。要依網域或路徑篩選時，請使用這個參數，而不要在查詢中加上 `site:` 運算子。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "排除網域"
         },
         "app.RXhh.action.c2VhcmNo.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -872,7 +872,7 @@
           "message": "要從搜尋結果排除的網域或網域路徑清單。每一項可以是主機名稱（例如 `example.com`）、帶路徑前置詞的主機名稱（例如 `example.com/docs`），或使用萬用字元的子網域（例如 `*.example.com`）。若有指定，相符的網域或路徑不會返回任何結果。要依網域或路徑篩選時，請使用這個參數，而不要在查詢中加上 `site:` 運算子。"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "爬取起日"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "已淘汰且沒有作用；API 會忽略此項。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "爬取迄日"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -896,7 +896,7 @@
           "message": "已淘汰且沒有作用；API 會忽略此項。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "發布起日"
         },
         "app.RXhh.action.c2VhcmNo.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -908,7 +908,7 @@
           "message": "只會返回發布日期晚於此時間的連結。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "發布迄日"
         },
         "app.RXhh.action.c2VhcmNo.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -956,7 +956,7 @@
           "message": "啟用內容審核，從搜尋結果中過濾掉不安全的內容。"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.display_name": {
-          "source": "Additional Queries",
+          "source": "Additional queries",
           "message": "額外查詢"
         },
         "app.RXhh.action.c2VhcmNo.option.YWRkaXRpb25hbFF1ZXJpZXM.short_desc": {
@@ -980,7 +980,7 @@
           "message": "使用者的兩字母 ISO 國碼，例如 US。"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "法遵模式"
         },
         "app.RXhh.action.c2VhcmNo.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "object"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示"
         },
         "app.RXhh.action.c2VhcmNo.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "研究"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.display_name": {
-          "source": "Include Page Text",
+          "source": "Include page text",
           "message": "納入頁面文字"
         },
         "app.RXhh.action.YW5zd2Vy.option.dGV4dA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "以伺服器傳送事件串流的形式返回回應。  除非呼叫端會處理 SSE，否則請保持關閉：動作會返回完整回應。"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示"
         },
         "app.RXhh.action.YW5zd2Vy.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "來自摘要的結構化輸出JSON模式。請參閱 https://json-schema.org/overview/what-is-jsonschema 以取得JSON模式文件。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.display_name": {
-          "source": "Live Crawl",
+          "source": "Live crawl",
           "message": "即時爬取"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXds.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "一律爬取"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.display_name": {
-          "source": "Compliance Mode",
+          "source": "Compliance mode",
           "message": "法遵模式"
         },
         "app.RXhh.action.Y29udGVudHM.option.Y29tcGxpYW5jZQ.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "已棄用。上下文字串的最大字元限制。最大支援值為 10000。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.display_name": {
-          "source": "Live Crawl Timeout",
+          "source": "Live crawl timeout",
           "message": "即時爬取逾時"
         },
         "app.RXhh.action.Y29udGVudHM.option.bGl2ZWNyYXdsVGltZW91dA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "即時爬取的逾時時間，以毫秒為單位。"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.display_name": {
-          "source": "Maximum Age",
+          "source": "Maximum age",
           "message": "最長存放時間"
         },
         "app.RXhh.action.Y29udGVudHM.option.bWF4QWdlSG91cnM.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "要爬取的子頁面數量。實際爬取的數量可能受系統限制。"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.display_name": {
-          "source": "Subpage Target",
+          "source": "Subpage target",
           "message": "子頁面目標"
         },
         "app.RXhh.action.Y29udGVudHM.option.c3VicGFnZVRhcmdldA.short_desc": {
@@ -1728,11 +1728,11 @@
           "message": "新聞"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlcnNvbmFsIHNpdGU.display_name": {
-          "source": "Personal Sites",
+          "source": "Personal sites",
           "message": "個人網站"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOmZpbmFuY2lhbCByZXBvcnQ.display_name": {
-          "source": "Financial Reports",
+          "source": "Financial reports",
           "message": "財務報告"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOnBlb3BsZQ.display_name": {
@@ -1740,7 +1740,7 @@
           "message": "人物"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "結果數量"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.bnVtUmVzdWx0cw.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "要返回的結果筆數。上限依搜尋類型而異。公開的最高上限為 100 筆。如需更高上限，請洽業務團隊（hello@exa.ai）。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.display_name": {
-          "source": "Exclude the Source Domain",
+          "source": "Exclude the source domain",
           "message": "排除來源網域"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZVNvdXJjZURvbWFpbg.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "完整"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "僅限這些網域"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.aW5jbHVkZURvbWFpbnM.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "要納入搜尋的網域或網域路徑清單。每一項可以是主機名稱（例如 `example.com`）、帶路徑前置詞的主機名稱（例如 `example.com/docs`），或使用萬用字元的子網域（例如 `*.example.com`）。若有指定，結果只會來自相符的網域或路徑。要依網域或路徑篩選時，請使用這個參數，而不要在查詢中加上 `site:` 運算子。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "排除網域"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZXhjbHVkZURvbWFpbnM.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "要從搜尋結果排除的網域或網域路徑清單。每一項可以是主機名稱（例如 `example.com`）、帶路徑前置詞的主機名稱（例如 `example.com/docs`），或使用萬用字元的子網域（例如 `*.example.com`）。若有指定，相符的網域或路徑不會返回任何結果。要依網域或路徑篩選時，請使用這個參數，而不要在查詢中加上 `site:` 運算子。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.display_name": {
-          "source": "Crawled Since",
+          "source": "Crawled since",
           "message": "爬取起日"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRDcmF3bERhdGU.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "已淘汰且沒有作用；API 會忽略此項。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.display_name": {
-          "source": "Crawled Before",
+          "source": "Crawled before",
           "message": "爬取迄日"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kQ3Jhd2xEYXRl.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "已淘汰且沒有作用；API 會忽略此項。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "發布起日"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.c3RhcnRQdWJsaXNoZWREYXRl.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "只會返回發布日期晚於此時間的連結。必須以 ISO 8601 格式指定。"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "發布迄日"
         },
         "app.RXhh.action.ZmluZC1zaW1pbGFy.option.ZW5kUHVibGlzaGVkRGF0ZQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "高"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOnhoaWdo.display_name": {
-          "source": "Very High",
+          "source": "Very high",
           "message": "很高"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZWZmb3J0.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -2312,7 +2312,7 @@
           "message": "用於 `output.structured` 中經驗證結構化輸出的 JSON 結構描述。找不到佐證的欄位可能會以 `null` 返回。透過 `$schema` 支援 draft-07、2019-09 與 2020-12。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "系統提示"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.c3lzdGVtUHJvbXB0.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "代理應避免回傳的記錄或實體。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.display_name": {
-          "source": "Continue From",
+          "source": "Continue from",
           "message": "接續自"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.cHJldmlvdXNSdW5JZA.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "呼叫端提供並隨執行一同儲存的中繼資料。"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.display_name": {
-          "source": "Data Sources",
+          "source": "Data sources",
           "message": "資料來源"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.ZGF0YVNvdXJjZXM.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "已停用"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.display_name": {
-          "source": "Dry Run",
+          "source": "Dry run",
           "message": "試跑"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.ZHJ5X3J1bg.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "設為 `true` 時，只返回會受影響的監視器，而不執行該動作。預設為 `true`。"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.display_name": {
-          "source": "Maximum Monitors",
+          "source": "Maximum monitors",
           "message": "監視器數量上限"
         },
         "app.RXhh.action.YmF0Y2gtbW9uaXRvcnM.option.bGltaXQ.short_desc": {

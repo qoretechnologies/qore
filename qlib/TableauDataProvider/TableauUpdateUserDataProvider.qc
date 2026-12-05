@@ -56,7 +56,7 @@ public class TableauUpdateUserRequestDataType inherits HashDataType {
             },
             "site_role": {
                 "type": StringOrNothingType,
-                "display_name": "Site Role",
+                "display_name": "Site role",
                 "short_desc": "The user's site role",
                 "desc": "The new site role for the user",
                 "preselected": True,
@@ -72,7 +72,7 @@ public class TableauUpdateUserRequestDataType inherits HashDataType {
             },
             "auth_setting": {
                 "type": StringOrNothingType,
-                "display_name": "Auth Setting",
+                "display_name": "Auth setting",
                 "short_desc": "The authentication setting",
                 "desc": "The new authentication setting for the user",
                 "example_value": "ServerDefault",

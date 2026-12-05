@@ -30,7 +30,7 @@ public class InstantlyWorkspaceGroupMemberDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Group Member ID",
+                "display_name": "Group member ID",
                 "short_desc": "Workspace group member UUID",
                 "type": StringType,
                 "desc": "The unique identifier (UUID) of the workspace group member",

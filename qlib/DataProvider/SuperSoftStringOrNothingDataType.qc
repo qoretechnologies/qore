@@ -43,7 +43,7 @@ public class SuperSoftStringOrNothingDataType inherits SuperSoftStringDataType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Super Soft String Or Nothing";
+        return "Super soft string or nothing";
     }
 
     #! Returns the type's short description

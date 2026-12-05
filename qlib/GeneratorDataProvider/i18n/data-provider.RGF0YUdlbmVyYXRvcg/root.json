@@ -28,8 +28,8 @@
           "message": "Generate a stream of records with configurable count, field types, and data generation strategy for testing data pipelines"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.display_name": {
-          "source": "Record Count",
-          "message": "Record Count"
+          "source": "Record count",
+          "message": "Record count"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.Y291bnQ.short_desc": {
           "source": "Number of records to generate",
@@ -40,8 +40,8 @@
           "message": "The total number of records to generate in the output stream; must be a non-negative integer; defaults to 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
-          "message": "Generation Strategy"
+          "source": "Generation strategy",
+          "message": "Generation strategy"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c3RyYXRlZ3k.short_desc": {
           "source": "How field values are generated",
@@ -60,8 +60,8 @@
           "message": "Generate pseudo-random values for each field"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.display_name": {
-          "source": "Field Definitions",
-          "message": "Field Definitions"
+          "source": "Field definitions",
+          "message": "Field definitions"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.short_desc": {
           "source": "Schema definition for generated records",
@@ -96,8 +96,8 @@
           "message": "The name of the field in the generated record"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.display_name": {
-          "source": "Field Type",
-          "message": "Field Type"
+          "source": "Field type",
+          "message": "Field type"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.dHlwZQ.short_desc": {
           "source": "The data type of the field",
@@ -128,8 +128,8 @@
           "message": "Date/time values"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
-          "message": "Include Nulls"
+          "source": "Include nulls",
+          "message": "Include nulls"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.aW5jbHVkZV9udWxscw.short_desc": {
           "source": "Whether to randomly include null values",
@@ -140,8 +140,8 @@
           "message": "When `True` and strategy is `random`, approximately 10%% of field values will be set to `NOTHING` (null); useful for testing null handling in data pipelines; defaults to `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.display_name": {
-          "source": "Random Seed",
-          "message": "Random Seed"
+          "source": "Random seed",
+          "message": "Random seed"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.c2VlZA.short_desc": {
           "source": "Seed for reproducible random generation",
@@ -176,8 +176,8 @@
           "message": "Generate a stream of records by repeating and varying a template record with optional randomization for testing data pipelines"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.display_name": {
-          "source": "Template Record",
-          "message": "Template Record"
+          "source": "Template record",
+          "message": "Template record"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.dGVtcGxhdGU.short_desc": {
           "source": "A sample record to use as a template",
@@ -188,8 +188,8 @@
           "message": "A hash representing a single record whose structure and values will be used as the basis for all generated records; field types are inferred from the template values; each generated record varies the template values based on the record index or randomly"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.display_name": {
-          "source": "Record Count",
-          "message": "Record Count"
+          "source": "Record count",
+          "message": "Record count"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.Y291bnQ.short_desc": {
           "source": "Number of records to generate",
@@ -200,8 +200,8 @@
           "message": "The total number of records to generate from the template; must be a non-negative integer; defaults to 10"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.display_name": {
-          "source": "Generation Strategy",
-          "message": "Generation Strategy"
+          "source": "Generation strategy",
+          "message": "Generation strategy"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c3RyYXRlZ3k.short_desc": {
           "source": "How template values are varied",
@@ -220,8 +220,8 @@
           "message": "Apply random variations to template values"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.display_name": {
-          "source": "Include Nulls",
-          "message": "Include Nulls"
+          "source": "Include nulls",
+          "message": "Include nulls"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.aW5jbHVkZV9udWxscw.short_desc": {
           "source": "Whether to randomly include null values",
@@ -232,8 +232,8 @@
           "message": "When `True` and strategy is `random`, approximately 10%% of field values will be set to `NOTHING` (null); useful for testing null handling in data pipelines; defaults to `False`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.display_name": {
-          "source": "Random Seed",
-          "message": "Random Seed"
+          "source": "Random seed",
+          "message": "Random seed"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.c2VlZA.short_desc": {
           "source": "Seed for reproducible random generation",

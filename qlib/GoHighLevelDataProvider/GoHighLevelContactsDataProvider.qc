@@ -53,7 +53,7 @@ public class GoHighLevelContactsDataProvider inherits GoHighLevelDataProviderBas
                 "desc": "Get a specific contact by ID",
             },
             "query": <DataProviderOptionInfo>{
-                "display_name": "Search Query",
+                "display_name": "Search query",
                 "short_desc": "Search contacts by name, email, phone, or other fields",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search contacts by name, email, phone, or other fields",

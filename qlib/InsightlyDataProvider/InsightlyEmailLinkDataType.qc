@@ -32,7 +32,7 @@ public class InsightlyEmailLinkDataType inherits HashDataType {
         const Fields = {
             "EMAIL_LINK_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Email Link ID",
+                "display_name": "Email link ID",
                 "short_desc": "The unique email link identifier",
                 "desc": "The unique identifier of the email link",
             },

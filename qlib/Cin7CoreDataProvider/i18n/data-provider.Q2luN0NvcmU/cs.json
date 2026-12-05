@@ -408,7 +408,7 @@
           "message": "Třípísmenný kód měny podle ISO"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Platební podmínka"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Platební podmínky pro tohoto zákazníka"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "Účet pohledávek"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Kód účtu pohledávek"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "Výnosový účet"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Kód výnosového účtu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -812,7 +812,7 @@
           "message": "Třípísmenný kód měny podle ISO"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Platební podmínka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -824,7 +824,7 @@
           "message": "Platební podmínky pro tohoto zákazníka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.display_name": {
-          "source": "Account Receivable",
+          "source": "Account receivable",
           "message": "Účet pohledávek"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWNjb3VudFJlY2VpdmFibGU.short_desc": {
@@ -836,7 +836,7 @@
           "message": "Kód účtu pohledávek"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.display_name": {
-          "source": "Revenue Account",
+          "source": "Revenue account",
           "message": "Výnosový účet"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UmV2ZW51ZUFjY291bnQ.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Kód výnosového účtu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Třípísmenný kód měny podle ISO"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Platební podmínka"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Platební podmínky pro tohoto dodavatele"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "Účet závazků"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Kód účtu závazků"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Výchozí kód měny pro tohoto dodavatele (např. USD, EUR)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.display_name": {
-          "source": "Payment Term",
+          "source": "Payment term",
           "message": "Platební podmínka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.UGF5bWVudFRlcm0.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Platební podmínky pro tohoto dodavatele"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.display_name": {
-          "source": "Account Payable",
+          "source": "Account payable",
           "message": "Účet závazků"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWNjb3VudFBheWFibGU.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Účet závazků pro tohoto dodavatele"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4UnVsZQ.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.U3RhdGU.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Datum, do kterého musí být objednávka doručena"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "Odeslat do"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Třípísmenný kód měny podle ISO"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Daňové pravidlo, které se má použít"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
-          "source": "Tax Inclusive",
+          "source": "Tax inclusive",
           "message": "Včetně daně"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "Jméno zákazníka pro tento prodej"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Sale Order Date",
+          "source": "Sale order date",
           "message": "Datum prodejní objednávky"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Datum vytvoření prodejní objednávky"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
-          "source": "Ship By",
+          "source": "Ship by",
           "message": "Odeslat do"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcEJ5.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "Směnný kurz měny"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
-          "source": "Tax Rule",
+          "source": "Tax rule",
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4UnVsZQ.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Daňové pravidlo, které se má použít"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.display_name": {
-          "source": "Tax Calculation",
+          "source": "Tax calculation",
           "message": "Výpočet daně"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "Platební podmínky pro tento prodej"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.display_name": {
-          "source": "Price Tier",
+          "source": "Price tier",
           "message": "Cenová úroveň"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UHJpY2VUaWVy.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.U3RhdGU.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "Poštovní směrovací číslo (PSČ)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.display_name": {
-          "source": "State/Region",
+          "source": "State/region",
           "message": "Stát/oblast"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.U3RhdGU.short_desc": {
@@ -2728,7 +2728,7 @@
           "message": "Stát, provincie nebo region"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "Poznámky k dopravě"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Externí komentáře k tomuto prodeji"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.display_name": {
-          "source": "Internal Comments",
+          "source": "Internal comments",
           "message": "Interní komentáře"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "Dopravce pro tento prodej"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.display_name": {
-          "source": "Sales Representative",
+          "source": "Sales representative",
           "message": "Obchodní zástupce"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZXNSZXByZXNlbnRhdGl2ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "Celkem pro tento řádek"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.display_name": {
-          "source": "Additional Charges",
+          "source": "Additional charges",
           "message": "Další poplatky"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Částka platby (povinné)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "Datum zaplacení"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "Částka platby"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.display_name": {
-          "source": "Date Paid",
+          "source": "Date paid",
           "message": "Datum zaplacení"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.RGF0ZVBhaWQ.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Poznámky nebo záznam pro operaci balení"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
-          "source": "Pick Date",
+          "source": "Pick date",
           "message": "Datum vyskladnění"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.short_desc": {
@@ -3724,7 +3724,7 @@
           "message": "URL pro sledování zásilky"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
-          "source": "Shipping Notes",
+          "source": "Shipping notes",
           "message": "Poznámky k dopravě"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Poznámky k zásilce"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "Požadováno do"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "SKU produktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Jednotková cena"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "SKU produktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.display_name": {
-          "source": "Unit Cost",
+          "source": "Unit cost",
           "message": "Jednotková cena"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.short_desc": {

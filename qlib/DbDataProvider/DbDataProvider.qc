@@ -83,7 +83,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         #! Search options
         const SearchOptions = GenericRecordSearchOptions{"requires_result", "max_records"} + {
             "sql": <DataProviderOptionInfo>{
-                "display_name": "SQL Query",
+                "display_name": "SQL query",
                 "short_desc": "The raw SQL query for the select statement",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The raw SQL query for the select statement; see "
@@ -92,7 +92,7 @@ public class DbDataProvider inherits DbDataProviderBase {
                 "required": True,
             },
             "args": <DataProviderOptionInfo>{
-                "display_name": "Bind Args",
+                "display_name": "Bind args",
                 "short_desc": "An optional list of bind arguments for placeholders in the SQL query",
                 "type": AbstractDataProviderType::get(AutoListType),
                 "desc": "Any bind arguments for the select statement; see "
@@ -124,7 +124,7 @@ public class DbDataProvider inherits DbDataProviderBase {
                 "desc": "Sets a hash of indexes keyed by index name",
             },
             "foreign_constraints": <DataProviderOptionInfo>{
-                "display_name": "Foreign Constraints",
+                "display_name": "Foreign constraints",
                 "short_desc": "Sets a hash of foreign constraints keyed by foreign constraint name",
                 "type": new DbForeignConstraintsDataType(),
                 "desc": "Sets a hash of foreign constraints keyed by foreign constraint name",

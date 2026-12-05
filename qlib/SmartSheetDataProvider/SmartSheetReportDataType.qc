@@ -40,7 +40,7 @@ public class SmartSheetReportDataType inherits DataProvider::HashDataType {
                 "desc": "The name of the report",
             },
             "accessLevel": {
-                "display_name": "Access Level",
+                "display_name": "Access level",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's access level",
                 "desc": "The access level the current user has on the report",

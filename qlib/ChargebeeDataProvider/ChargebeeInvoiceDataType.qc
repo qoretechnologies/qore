@@ -76,12 +76,12 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "payment_due",
-                        "display_name": "Payment Due",
+                        "display_name": "Payment due",
                         "desc": "Invoice is awaiting payment",
                     },
                     <AllowedValueInfo>{
                         "value": "not_paid",
-                        "display_name": "Not Paid",
+                        "display_name": "Not paid",
                         "desc": "Invoice payment has failed or was not completed",
                     },
                     <AllowedValueInfo>{
@@ -104,12 +104,12 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "tax_exclusive",
-                        "display_name": "Tax Exclusive",
+                        "display_name": "Tax exclusive",
                         "desc": "Prices do not include tax",
                     },
                     <AllowedValueInfo>{
                         "value": "tax_inclusive",
-                        "display_name": "Tax Inclusive",
+                        "display_name": "Tax inclusive",
                         "desc": "Prices include tax",
                     },
                 ),
@@ -140,31 +140,31 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "amount_paid": {
                 "type": IntOrNothingType,
-                "display_name": "Amount Paid",
+                "display_name": "Amount paid",
                 "short_desc": "Amount already paid",
                 "desc": "The amount that has been paid on this invoice (in cents)",
             },
             "amount_adjusted": {
                 "type": IntOrNothingType,
-                "display_name": "Amount Adjusted",
+                "display_name": "Amount adjusted",
                 "short_desc": "Amount adjusted via credits",
                 "desc": "The amount adjusted via credits on this invoice (in cents)",
             },
             "amount_due": {
                 "type": IntOrNothingType,
-                "display_name": "Amount Due",
+                "display_name": "Amount due",
                 "short_desc": "Amount still owed",
                 "desc": "The outstanding amount due on this invoice (in cents)",
             },
             "credits_applied": {
                 "type": IntOrNothingType,
-                "display_name": "Credits Applied",
+                "display_name": "Credits applied",
                 "short_desc": "Credits applied to invoice",
                 "desc": "The total credits applied to this invoice (in cents)",
             },
             "write_off_amount": {
                 "type": IntOrNothingType,
-                "display_name": "Write-Off Amount",
+                "display_name": "Write-off amount",
                 "short_desc": "Amount written off",
                 "desc": "The amount written off on this invoice (in cents)",
             },
@@ -182,19 +182,19 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "net_term_days": {
                 "type": IntOrNothingType,
-                "display_name": "Net Term Days",
+                "display_name": "Net term days",
                 "short_desc": "Payment net term in days",
                 "desc": "The number of days within which payment is due",
             },
             "dunning_status": {
                 "type": StringOrNothingType,
-                "display_name": "Dunning Status",
+                "display_name": "Dunning status",
                 "short_desc": "Current dunning status",
                 "desc": "The current status of the dunning process for this invoice",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "in_progress",
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "desc": "Dunning process is actively running",
                     },
                     <AllowedValueInfo>{
@@ -216,13 +216,13 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "paid_at": {
                 "type": IntOrNothingType,
-                "display_name": "Paid At",
+                "display_name": "Paid at",
                 "short_desc": "Payment timestamp",
                 "desc": "Unix timestamp (in seconds) when the invoice was fully paid",
             },
             "voided_at": {
                 "type": IntOrNothingType,
-                "display_name": "Voided At",
+                "display_name": "Voided at",
                 "short_desc": "Void timestamp",
                 "desc": "Unix timestamp (in seconds) when the invoice was voided",
             },
@@ -234,7 +234,7 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "first_invoice": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "First Invoice",
+                "display_name": "First invoice",
                 "short_desc": "Whether this is the first invoice",
                 "desc": "Indicates whether this is the first invoice for the subscription",
             },
@@ -282,7 +282,7 @@ public class ChargebeeInvoiceDataType inherits HashDataType {
             },
             "linked_payments": {
                 "type": new ListDataType("LinkedPayments", AutoHashType, True),
-                "display_name": "Linked Payments",
+                "display_name": "Linked payments",
                 "short_desc": "Payments linked to this invoice",
                 "desc": "The list of payments linked to this invoice",
             },

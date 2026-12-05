@@ -3,6 +3,7 @@
 # decision: declare it private:internal (a helper of the class), or add it here (meant for subclasses).
 ConnectionProvider::AbstractConnection method canUseFilePathsImpl()
 ConnectionProvider::AbstractConnection method checkBorrowerTarget(string url, *string proxy_url)
+ConnectionProvider::AbstractConnection method checkCallerClientDomains(int dom)
 ConnectionProvider::AbstractConnection method checkLentAsyncTarget()
 ConnectionProvider::AbstractConnection method checkLentClientTarget()
 ConnectionProvider::AbstractConnection method checkLentNetworkTarget(string url, *string proxy_url)

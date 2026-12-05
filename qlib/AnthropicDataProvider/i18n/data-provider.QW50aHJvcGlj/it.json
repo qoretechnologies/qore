@@ -400,7 +400,7 @@
           "message": "Un elenco opzionale di immagini o PDF da includere con il messaggio. Le immagini vengono inviate come blocchi di contenuto `image` e i PDF come blocchi di contenuto `document`. Tipi di immagine supportati: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Tipi di documento supportati: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Il numero massimo di token da generare prima di interrompere l'operazione. Richiesto dall'API Anthropic"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Prompt di sistema"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Campiona solo tra le prime K opzioni per ogni token successivo. Utilizzato per rimuovere risposte a bassa probabilità nella coda lunga"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sequenze di arresto"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Sequenze di testo personalizzate che interromperanno la generazione da parte del modello. Il modello si fermerà quando incontra una qualsiasi delle sequenze fornite"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Livello di servizio"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Seleziona automaticamente il miglior livello disponibile"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Solo standard"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Definizioni proprietà. Usare nomi di tipo semplici come valori (es. `city`: `string`, `temperature`: `number`) — vengono convertiti automaticamente nel formato JSON Schema corretto"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Proprietà richieste"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Un elenco di nomi di proprietà richieste"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Tipo schema"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Massimo impegno e accuratezza"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Modalità di pensiero"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Il modello decide se utilizzare il pensiero in base all'attività"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Token del budget di pensiero"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Un ID contenitore per riutilizzare il contesto in più richieste. Il contenitore memorizza lo stato della conversazione sul server per interazioni multi-turno efficienti"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Chiave di conversazione"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Un elenco opzionale di immagini o PDF da includere con il messaggio. Le immagini vengono inviate come blocchi di contenuto `image` e i PDF come blocchi di contenuto `document`. Tipi di immagine supportati: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Tipi di documento supportati: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Il numero massimo di token da generare prima di interrompere l'operazione. Richiesto dall'API Anthropic"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Prompt di sistema"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Campiona solo tra le prime K opzioni per ogni token successivo. Utilizzato per rimuovere risposte a bassa probabilità nella coda lunga"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sequenze di arresto"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Sequenze di testo personalizzate che interromperanno la generazione da parte del modello. Il modello si fermerà quando incontra una qualsiasi delle sequenze fornite"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Livello di servizio"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Seleziona automaticamente il miglior livello disponibile"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Solo standard"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Definizioni proprietà. Usare nomi di tipo semplici come valori (es. `city`: `string`, `temperature`: `number`) — vengono convertiti automaticamente nel formato JSON Schema corretto"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Proprietà richieste"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Un elenco di nomi di proprietà richieste"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Tipo schema"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Massimo impegno e accuratezza"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Modalità di pensiero"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Il modello decide se utilizzare il pensiero in base all'attività"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Token del budget di pensiero"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Un ID contenitore per riutilizzare il contesto in più richieste. Il contenitore memorizza lo stato della conversazione sul server per interazioni multi-turno efficienti"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Chiave di conversazione"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Un elenco opzionale di immagini o PDF da includere con il messaggio. Le immagini vengono inviate come blocchi di contenuto `image` e i PDF come blocchi di contenuto `document`. Tipi di immagine supportati: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Tipi di documento supportati: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Un messaggio dall'assistente"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Prompt di sistema"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "Prompt di sistema da includere nel conteggio dei token"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Modalità di pensiero"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Il modello decide se utilizzare il pensiero in base all'attività"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Token del budget di pensiero"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "Un ID contenitore per riutilizzare il contesto in più richieste. Il contenitore memorizza lo stato della conversazione sul server per interazioni multi-turno efficienti"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Chiave di conversazione"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Un elenco opzionale di immagini o PDF da includere con il messaggio. Le immagini vengono inviate come blocchi di contenuto `image` e i PDF come blocchi di contenuto `document`. Tipi di immagine supportati: `image/jpeg`, `image/png`, `image/gif`, `image/webp`. Tipi di documento supportati: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Il modello che completerà il prompt (ad es. `claude-sonnet-4-6-20250514`)"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.display_name": {
-          "source": "Output Config",
+          "source": "Output config",
           "message": "Configurazione output"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Definizioni proprietà. Usare nomi di tipo semplici come valori (es. `city`: `string`, `temperature`: `number`) — vengono convertiti automaticamente nel formato JSON Schema corretto"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "Proprietà richieste"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Un elenco di nomi di proprietà richieste"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "Tipo schema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Un oggetto JSON Schema che vincola l'output del modello affinché corrisponda alla struttura specificata. Consente risposte strutturate e leggibili da macchina. Nota: per i tipi `object`, `additionalProperties` deve essere impostato su `false`.\n\nEsempio:\n```\ntype: object\nproperties:\n  sentiment:\n    type: string\n    description: The sentiment of the text\n  score:\n    type: number\n    description: Confidence score from 0 to 1\nrequired:\n  - sentiment\n  - score\nadditionalProperties: false\n```"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Livello servizio"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Seleziona automaticamente il miglior livello disponibile"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "Solo standard"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Una skill dell'agente da utilizzare per questa richiesta. Le skill estendono le funzionalità di Claude con competenze specializzate per attività quali la creazione di documenti (pptx, xlsx, docx, pdf) o flussi di lavoro personalizzati. Quando viene selezionata una skill, lo strumento di esecuzione del codice richiesto e le intestazioni beta vengono configurati automaticamente.\n\nFormato: `{type}/{skill_id}` (es. `anthropic/pptx`, `custom/skill_abc123`). Se non viene fornito alcun prefisso di tipo, viene assunto `custom`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sequenze di arresto"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "Se flusso incrementale della risposta tramite Server-Sent Events (SSE)"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "Prompt sistema"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Quantità di casualità inserita nella risposta. Varia da `0.0` a `1.0`. Usa `temperature` più vicino a `0.0` per attività analitiche o a scelta multipla e più vicino a `1.0` per attività creative e generative. Predefinito: `1.0`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.display_name": {
-          "source": "Extended Thinking",
+          "source": "Extended thinking",
           "message": "Pensiero Esteso"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Configurazione per pensiero esteso. Il budget deve essere almeno `1024` e inferiore a `max_tokens`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Budget Tokens",
+          "source": "Budget tokens",
           "message": "Token budget"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "Il modello decide se utilizzare il pensiero in base all'attività"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "Token del budget di pensiero"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Il numero massimo di token da utilizzare per il pensiero esteso. Deve essere almeno `1024` e inferiore a `max_tokens`. Applicabile solo quando la modalità di pensiero è `enabled`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "Modalità di pensiero"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Il modello decide se utilizzare il pensiero in base all'attività"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Scelta strumento"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Come il modello dovrebbe utilizzare gli strumenti forniti. Impostare `type` per controllare il comportamento dell'uso degli strumenti"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.display_name": {
-          "source": "Disable Parallel Tool Use",
+          "source": "Disable parallel tool use",
           "message": "Disabilita utilizzo strumenti in parallelo"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Se disabilitare l'uso parallelo degli strumenti. Predefinito: `False`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nome dello strumento"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "Il modello deve utilizzare uno strumento"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.display_name": {
-          "source": "Specific Tool",
+          "source": "Specific tool",
           "message": "Strumento specifico"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "Oggetto schema JSON che definisce i parametri attesi per lo strumento. Deve includere `type`, `properties` e opzionalmente `required`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nome dello strumento"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "Il file da caricare su Anthropic per il riutilizzo tra chiamate API. Supporta file PDF, di testo e immagini fino a 500 MB"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "L'identificatore della skill utilizzato nel frontmatter di SKILL.md. Massimo 64 caratteri, solo lettere minuscole, numeri e trattini. Non può contenere parole riservate come `anthropic` o `claude`"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "Titolo visualizzato"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {
@@ -3068,7 +3068,7 @@
           "message": "Numero massimo di competenze da restituire per pagina. Predefinito: `20`, max: `100`"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.display_name": {
-          "source": "Source Filter",
+          "source": "Source filter",
           "message": "Filtro origine"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "L'identificatore della skill utilizzato nel frontmatter di SKILL.md. Massimo 64 caratteri, solo lettere minuscole, numeri e trattini. Non può contenere parole riservate come `anthropic` o `claude`"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "Titolo visualizzato"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {

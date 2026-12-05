@@ -7,8 +7,8 @@
       "desc": "The image to generate a 3D model from.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 4,194,304 pixels"
     },
     "body.texture_resolution": {
-      "display_name": "Texture Resolution",
-      "short_desc": "Texture Resolution",
+      "display_name": "Texture resolution",
+      "short_desc": "Texture resolution",
       "preselected": false,
       "desc": "Determines the resolution of the textures used for both the albedo (color) map\nand the normal map. The resolution is specified in pixels, and a higher value\ncorresponds to a higher level of detail in the textures, allowing for more\nintricate and precise rendering of surfaces. However, increasing the resolution\nalso results in larger asset sizes, which may impact loading times and\nperformance. 1024 is a good default value and rarely requires changing.",
       "allowed_values": [
@@ -27,34 +27,34 @@
       ]
     },
     "body.foreground_ratio": {
-      "display_name": "Foreground Ratio",
-      "short_desc": "Foreground Ratio",
+      "display_name": "Foreground ratio",
+      "short_desc": "Foreground ratio",
       "preselected": false,
       "desc": "**Usage**\n\n- Controls the amount of padding around the object to be processed within the frame.\nThis ratio determines the relative size of the object compared to the total frame\nsize. A higher ratio means less padding and a larger object, while a lower ratio\nincreases the padding, effectively reducing the object’s size within the frame. This\ncan be useful when a long and narrow object, such as a car or bus, is viewed from the\nfront (the narrow side). Here, lowering the foreground ratio might help prevent the\ngenerated 3D assets from appearing squished or distorted. The default value of 0.85\nis good for most objects."
     },
     "body.remesh": {
-      "display_name": "Mesh Faces",
-      "short_desc": "Mesh Faces",
+      "display_name": "Mesh faces",
+      "short_desc": "Mesh faces",
       "preselected": false,
       "desc": "Controls the remeshing algorithm used to generate the 3D model. The remeshing\nalgorithm determines how the 3D model is constructed from the input image. The\ndefault value of \"none\" means that the model is generated without remeshing,\nwhich is suitable for most use cases. The \"triangle\" option generates a model\nwith triangular faces, while the \"quad\" option generates a model with quadrilateral\nfaces. The \"quad\" option is useful when the 3D model will be used in DCC tools such\nas Maya or Blender.",
       "allowed_values": [
         {
           "value": "none",
-          "display_name": "No Remeshing"
+          "display_name": "No remeshing"
         },
         {
           "value": "triangle",
-          "display_name": "Triangular Faces"
+          "display_name": "Triangular faces"
         },
         {
           "value": "quad",
-          "display_name": "Quadrilateral Faces"
+          "display_name": "Quadrilateral faces"
         }
       ]
     },
     "body.vertex_count": {
-      "display_name": "Target Vertex Count",
-      "short_desc": "Target Vertex Count",
+      "display_name": "Target vertex count",
+      "short_desc": "Target vertex count",
       "preselected": false,
       "desc": "If specified, the result will have approximately this many vertices (and consequently fewer faces) in the simplified mesh.\n\nSetting this value to -1 (the default value) means that a limit is not set."
     }
@@ -67,8 +67,8 @@
       "desc": "The image to generate a 3D model from.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 4,194,304 pixels"
     },
     "body.texture_resolution": {
-      "display_name": "Texture Resolution",
-      "short_desc": "Texture Resolution",
+      "display_name": "Texture resolution",
+      "short_desc": "Texture resolution",
       "preselected": false,
       "desc": "Determines the resolution of the textures used for both the albedo (color) map and the\nnormal map. The resolution is specified in pixels, and a higher value corresponds to a\nhigher level of detail in the textures, allowing for more intricate and precise rendering\nof surfaces. However, increasing the resolution also results in larger asset sizes, which\nmay impact loading times and performance. `1024` is a good default value and rarely requires\nchanging.",
       "allowed_values": [
@@ -87,40 +87,40 @@
       ]
     },
     "body.foreground_ratio": {
-      "display_name": "Foreground Ratio",
-      "short_desc": "Foreground Ratio",
+      "display_name": "Foreground ratio",
+      "short_desc": "Foreground ratio",
       "preselected": false,
       "desc": "**Usage**\n\n- Controls the amount of padding around the object to be processed within the frame. This\nratio determines the relative size of the object compared to the total frame size. A\nhigher ratio means less padding and a larger object, while a lower ratio increases the\npadding, effectively reducing the object’s size within the frame. This can be useful when\na long and narrow object, such as a car or bus, is viewed from the front (the narrow\nside). Here, lowering the foreground ratio might help prevent the generated 3D assets from\nappearing squished or distorted. The default value of `1.3` is good for most objects."
     },
     "body.remesh": {
-      "display_name": "Mesh Faces",
-      "short_desc": "Mesh Faces",
+      "display_name": "Mesh faces",
+      "short_desc": "Mesh faces",
       "preselected": false,
       "desc": "Controls the remeshing algorithm used to generate the 3D model. The remeshing algorithm\ndetermines how the 3D model is constructed from the input image. The default value of\n\"none\" means that the model is generated without remeshing, which is suitable for most use\ncases. The \"triangle\" option generates a model with triangular faces, while the \"quad\"\noption generates a model with quadrilateral faces. The \"quad\" option is useful when the 3D\nmodel will be used in DCC tools such as Maya or Blender.",
       "allowed_values": [
         {
           "value": "none",
-          "display_name": "No Remeshing"
+          "display_name": "No remeshing"
         },
         {
           "value": "triangle",
-          "display_name": "Triangular Faces"
+          "display_name": "Triangular faces"
         },
         {
           "value": "quad",
-          "display_name": "Quadrilateral Faces"
+          "display_name": "Quadrilateral faces"
         }
       ]
     },
     "body.target_type": {
-      "display_name": "Target Type",
-      "short_desc": "Target Type",
+      "display_name": "Target type",
+      "short_desc": "Target type",
       "preselected": false,
       "desc": "If set to `vertex` or `face`, the result will have approximately `target_count` many vertices or\nfaces in the simplified mesh, respectively.",
       "allowed_values": [
         {
           "value": "none",
-          "display_name": "No Remeshing"
+          "display_name": "No remeshing"
         },
         {
           "value": "vertex",
@@ -133,14 +133,14 @@
       ]
     },
     "body.target_count": {
-      "display_name": "Target Count",
-      "short_desc": "Target Count",
+      "display_name": "Target count",
+      "short_desc": "Target count",
       "preselected": false,
       "desc": "This sets the target vertex or face count defined by `target_type`. Selecting extremely low\ncounts reduces the quality of the mesh severely and values of 1,000 - 10,000 are recommended."
     },
     "body.guidance_scale": {
-      "display_name": "Guidance Scale",
-      "short_desc": "Guidance Scale",
+      "display_name": "Guidance scale",
+      "short_desc": "Guidance scale",
       "preselected": false,
       "desc": "This sets the guidance scaling of the point diffusion module. Lower values produce less\ndetail and higher can introduce artifacts. The default of `3` produces best results."
     },
@@ -160,8 +160,8 @@
       "example_value": "A short, clear bell tone."
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -181,8 +181,8 @@
       ]
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values make your\naudio closer to your prompt). \n\nDefaults to 7 for `stable-audio-2` and 1 for `stable-audio-2.5` if not specified."
     },
@@ -204,8 +204,8 @@
       "has_dependents": true
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -229,8 +229,8 @@
       "example_value": "A short, clear bell tone."
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -250,8 +250,8 @@
       ]
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values make your\naudio closer to your prompt). \n\nDefaults to 7 for `stable-audio-2` and 1 for `stable-audio-2.5` if not specified."
     },
@@ -273,8 +273,8 @@
       "has_dependents": true
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -310,8 +310,8 @@
       "example_value": "A short, clear bell tone."
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -328,8 +328,8 @@
       "desc": "Controls the number of sampling steps."
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -350,14 +350,14 @@
       "desc": "The audio to be use as the starting point for the generation.\n\nSupported Formats:\n- mp3\n- wav\n\nValidation Rule:\n- Audio must be between 6 and 190 seconds long"
     },
     "body.mask_start": {
-      "display_name": "Mask Start (Seconds)",
-      "short_desc": "Mask Start (Seconds)",
+      "display_name": "Mask start (seconds)",
+      "short_desc": "Mask start (seconds)",
       "preselected": false,
       "desc": "Start of the replaced audio range, in seconds."
     },
     "body.mask_end": {
-      "display_name": "Mask End (Seconds)",
-      "short_desc": "Mask End (Seconds)",
+      "display_name": "Mask end (seconds)",
+      "short_desc": "Mask end (seconds)",
       "preselected": false,
       "desc": "End of the replaced audio range, in seconds."
     }
@@ -383,8 +383,8 @@
       ]
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -401,14 +401,14 @@
       "desc": "Controls the number of sampling steps."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values make your audio closer to your prompt). Defaults to 1 if not specified."
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -444,8 +444,8 @@
       ]
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -462,14 +462,14 @@
       "desc": "Controls the number of sampling steps."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values make your audio closer to your prompt). Defaults to 1 if not specified."
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -517,8 +517,8 @@
       ]
     },
     "body.duration": {
-      "display_name": "Duration (Seconds)",
-      "short_desc": "Duration (Seconds)",
+      "display_name": "Duration (seconds)",
+      "short_desc": "Duration (seconds)",
       "preselected": false,
       "desc": "Controls the duration in seconds of the generated audio."
     },
@@ -535,14 +535,14 @@
       "desc": "Controls the number of sampling steps."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values make your audio closer to your prompt). Defaults to 1 if not specified."
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated audio.",
       "allowed_values": [
@@ -557,14 +557,14 @@
       ]
     },
     "body.mask_start": {
-      "display_name": "Mask Start (Seconds)",
-      "short_desc": "Mask Start (Seconds)",
+      "display_name": "Mask start (seconds)",
+      "short_desc": "Mask start (seconds)",
       "preselected": false,
       "desc": "Start of the replaced audio range, in seconds."
     },
     "body.mask_end": {
-      "display_name": "Mask End (Seconds)",
-      "short_desc": "Mask End (Seconds)",
+      "display_name": "Mask end (seconds)",
+      "short_desc": "Mask end (seconds)",
       "preselected": false,
       "desc": "End of the replaced audio range, in seconds."
     },
@@ -590,8 +590,8 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -602,8 +602,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -643,14 +643,14 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -681,8 +681,8 @@
       "desc": "Indicates how creative the model should be when upscaling an image.\nHigher values will result in more details being added to the image during upscaling."
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -700,27 +700,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -728,7 +728,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -736,7 +736,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -744,15 +744,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -765,8 +765,8 @@
       "desc": "The image you wish to upscale.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Width must be between 32 and 1,536 pixels\n- Height must be between 32 and 1,536 pixels\n- Total pixel count must be between 1,024 and 1,048,576 pixels"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -799,8 +799,8 @@
       "desc": "- Controls the strength of the inpainting process on a per-pixel basis, either via a\nsecond image (passed into this parameter) or via the alpha channel of the `image` parameter.\n\n**Passing in a Mask**\n\nThe image passed to this parameter should be a black and white image that represents,\nat any pixel, the strength of inpainting based on how dark or light the given pixel is.\nCompletely black pixels represent no inpainting strength while completely white pixels\nrepresent maximum strength.\n\nIn the event the mask is a different size than the `image` parameter, it will be automatically resized.\n\n**Alpha Channel Support**\n\nIf you don't provide an explicit mask, one will be derived from the alpha channel of the `image` parameter.\nTransparent pixels will be inpainted while opaque pixels will be preserved.\n\nIn the event an `image` with an alpha channel is provided along with a `mask`, the `mask` will take precedence."
     },
     "body.grow_mask": {
-      "display_name": "Grow Mask",
-      "short_desc": "Grow Mask",
+      "display_name": "Grow mask",
+      "short_desc": "Grow mask",
       "preselected": false,
       "desc": "Grows the edges of the mask outward in all directions by the specified number of pixels. The expanded area around the mask will be blurred, which can help smooth the transition between inpainted content and the original image.\n\nTry this parameter if you notice seams or rough edges around the inpainted content.\n\n> Note: Excessive growth may obscure fine details in the mask and/or merge nearby masked regions."
     },
@@ -811,8 +811,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -846,8 +846,8 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -858,8 +858,8 @@
       "desc": "- Controls the strength of the inpainting process on a per-pixel basis, either via a\nsecond image (passed into this parameter) or via the alpha channel of the `image` parameter.\n\n**Passing in a Mask**\n\nThe image passed to this parameter should be a black and white image that represents,\nat any pixel, the strength of inpainting based on how dark or light the given pixel is.\nCompletely black pixels represent no inpainting strength while completely white pixels\nrepresent maximum strength.\n\nIn the event the mask is a different size than the `image` parameter, it will be automatically resized.\n\n**Alpha Channel Support**\n\nIf you don't provide an explicit mask, one will be derived from the alpha channel of the `image` parameter.\nTransparent pixels will be inpainted while opaque pixels will be preserved.\n\nIn the event an `image` with an alpha channel is provided along with a `mask`, the `mask` will take precedence."
     },
     "body.grow_mask": {
-      "display_name": "Grow Mask",
-      "short_desc": "Grow Mask",
+      "display_name": "Grow mask",
+      "short_desc": "Grow mask",
       "preselected": false,
       "desc": "Grows the edges of the mask outward in all directions by the specified number of pixels. The expanded area around the mask will be blurred, which can help smooth the transition between inpainted content and the original image.\n\nTry this parameter if you notice seams or rough edges around the inpainted content.\n\n> Note: Excessive growth may obscure fine details in the mask and/or merge nearby masked regions."
     },
@@ -870,8 +870,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -890,8 +890,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -909,27 +909,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -937,7 +937,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -945,7 +945,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -953,15 +953,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -1017,8 +1017,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1037,8 +1037,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -1056,27 +1056,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -1084,7 +1084,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -1092,7 +1092,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -1100,15 +1100,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -1128,20 +1128,20 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.search_prompt": {
-      "display_name": "Search Prompt",
-      "short_desc": "Search Prompt",
+      "display_name": "Search prompt",
+      "short_desc": "Search prompt",
       "preselected": true,
       "desc": "Short description of what to inpaint in the `image`."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.grow_mask": {
-      "display_name": "Grow Mask",
-      "short_desc": "Grow Mask",
+      "display_name": "Grow mask",
+      "short_desc": "Grow mask",
       "preselected": false,
       "desc": "Grows the edges of the mask outward in all directions by the specified number of pixels. The expanded area around the mask will be blurred, which can help smooth the transition between inpainted content and the original image.\n\nTry this parameter if you notice seams or rough edges around the inpainted content.\n\n> Note: Excessive growth may obscure fine details in the mask and/or merge nearby masked regions."
     },
@@ -1152,8 +1152,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1172,8 +1172,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -1191,27 +1191,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -1219,7 +1219,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -1227,7 +1227,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -1235,15 +1235,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -1263,20 +1263,20 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.select_prompt": {
-      "display_name": "Select Prompt",
-      "short_desc": "Select Prompt",
+      "display_name": "Select prompt",
+      "short_desc": "Select prompt",
       "preselected": true,
       "desc": "Short description of what to search for in the `image`."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.grow_mask": {
-      "display_name": "Grow Mask",
-      "short_desc": "Grow Mask",
+      "display_name": "Grow mask",
+      "short_desc": "Grow mask",
       "preselected": false,
       "desc": "Grows the edges of the mask outward in all directions by the specified number of pixels. The expanded area around the mask will be blurred, which can help smooth the transition between inpainted content and the original image.\n\nTry this parameter if you notice seams or rough edges around the inpainted content.\n\n> Note: Excessive growth may obscure fine details in the mask and/or merge nearby masked regions."
     },
@@ -1287,8 +1287,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1307,8 +1307,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -1326,27 +1326,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -1354,7 +1354,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -1362,7 +1362,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -1370,15 +1370,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -1391,8 +1391,8 @@
       "desc": "The image whose background you wish to remove.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 4,194,304 pixels"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1409,14 +1409,14 @@
   },
   "POST /v2beta/stable-image/edit/replace-background-and-relight": {
     "body.subject_image": {
-      "display_name": "Subject Image",
-      "short_desc": "Subject Image",
+      "display_name": "Subject image",
+      "short_desc": "Subject image",
       "preselected": true,
       "desc": "An image containing the subject that you wish to change background and relight.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels\n- The aspect ratio must be between 1:2.5 and 2.5:1"
     },
     "body.background_reference": {
-      "display_name": "Background Reference",
-      "short_desc": "Background Reference",
+      "display_name": "Background reference",
+      "short_desc": "Background reference",
       "preselected": true,
       "desc": "An image whose style you wish to use in the background. Similar to the Control: Style API,\nstylistic elements from this image are added to the background.\n\n> **Important:** either `background_reference` or `background_prompt` must be provided.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels",
       "required_groups": [
@@ -1427,8 +1427,8 @@
       ]
     },
     "body.background_prompt": {
-      "display_name": "Background Prompt",
-      "short_desc": "Background Prompt",
+      "display_name": "Background prompt",
+      "short_desc": "Background prompt",
       "preselected": true,
       "desc": "What you wish to see in the background of the output image. This could be a description\nof the desired background scene, or just a description of the lighting if modifying the\nlight source through `light_source_direction` or `light_reference`.\n\n> **Important:** either `background_reference` or `background_prompt` must be provided.",
       "required_groups": [
@@ -1439,48 +1439,48 @@
       ]
     },
     "body.foreground_prompt": {
-      "display_name": "Foreground Prompt",
-      "short_desc": "Foreground Prompt",
+      "display_name": "Foreground prompt",
+      "short_desc": "Foreground prompt",
       "preselected": false,
       "desc": "Description of the subject. Use this to prevent elements of the background from\nbleeding into the subject. For example, if you find your subject is turning\ngreen with a forest in the background, try putting a short description of the\nsubject in this field."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.preserve_original_subject": {
-      "display_name": "Preserve Original Subject",
-      "short_desc": "Preserve Original Subject",
+      "display_name": "Preserve original subject",
+      "short_desc": "Preserve original subject",
       "preselected": false,
       "desc": "How much to overlay the original subject to exactly match the original image. A\n1.0 is an exact pixel match for the subject, and 0.0 is a close match but will\nhave new lighting qualities. This is an advanced feature."
     },
     "body.original_background_depth": {
-      "display_name": "Original Background Depth",
-      "short_desc": "Original Background Depth",
+      "display_name": "Original background depth",
+      "short_desc": "Original background depth",
       "preselected": false,
       "desc": "Controls the generated background to have the same depth as the original subject image. This is an advanced feature."
     },
     "body.keep_original_background": {
-      "display_name": "Keep Original Background",
-      "short_desc": "Keep Original Background",
+      "display_name": "Keep original background",
+      "short_desc": "Keep original background",
       "preselected": false,
       "desc": "Whether to keep the background of the original image. When this is on, the background\nwill have different lighting than the original image that changes based on the other\nparameters in this API.",
       "allowed_values": [
         {
           "value": true,
-          "display_name": "Keep Background"
+          "display_name": "Keep background"
         },
         {
           "value": false,
-          "display_name": "Replace Background"
+          "display_name": "Replace background"
         }
       ]
     },
     "body.light_source_direction": {
-      "display_name": "Light Source Direction",
-      "short_desc": "Light Source Direction",
+      "display_name": "Light source direction",
+      "short_desc": "Light source direction",
       "preselected": false,
       "desc": "Direction of the light source.",
       "allowed_values": [
@@ -1506,8 +1506,8 @@
       ]
     },
     "body.light_reference": {
-      "display_name": "Light Reference",
-      "short_desc": "Light Reference",
+      "display_name": "Light reference",
+      "short_desc": "Light reference",
       "preselected": false,
       "desc": "An image with the desired lighting. Lighter sections of the `light_reference` image will correspond to sections with brighter lighting in the output image.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels",
       "exclusive_with": [
@@ -1515,8 +1515,8 @@
       ]
     },
     "body.light_source_strength": {
-      "display_name": "Light Source Strength",
-      "short_desc": "Light Source Strength",
+      "display_name": "Light source strength",
+      "short_desc": "Light source strength",
       "preselected": false,
       "desc": "If using `light_reference_image` or `light_source_direction`, controls the strength\nof the light source. 1.0 is brighter and 0.0 is dimmer. This is an advanced feature.\n\n> **Important:** Use of this parameter requires `light_reference` or `light_source_direction` to be provided."
     },
@@ -1527,8 +1527,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1556,14 +1556,14 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.aspect_ratio": {
-      "display_name": "Aspect Ratio",
-      "short_desc": "Aspect Ratio",
+      "display_name": "Aspect ratio",
+      "short_desc": "Aspect ratio",
       "preselected": false,
       "desc": "Controls the aspect ratio of the generated image.",
       "allowed_values": [
@@ -1573,35 +1573,35 @@
         },
         {
           "value": "16:9",
-          "display_name": "16:9 (Landscape Video)"
+          "display_name": "16:9 (landscape video)"
         },
         {
           "value": "3:2",
-          "display_name": "3:2 (Wide Landscape)"
+          "display_name": "3:2 (wide landscape)"
         },
         {
           "value": "5:4",
-          "display_name": "5:4 (Standard)"
+          "display_name": "5:4 (standard)"
         },
         {
           "value": "1:1",
-          "display_name": "1:1 (Square)"
+          "display_name": "1:1 (square)"
         },
         {
           "value": "4:5",
-          "display_name": "4:5 (Portrait)"
+          "display_name": "4:5 (portrait)"
         },
         {
           "value": "2:3",
-          "display_name": "2:3 (Tall Portrait)"
+          "display_name": "2:3 (tall portrait)"
         },
         {
           "value": "9:16",
-          "display_name": "9:16 (Portrait Video)"
+          "display_name": "9:16 (portrait video)"
         },
         {
           "value": "9:21",
-          "display_name": "9:21 (Tall Cinemascope)"
+          "display_name": "9:21 (tall Cinemascope)"
         }
       ]
     },
@@ -1612,8 +1612,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1638,8 +1638,8 @@
       "desc": "The image to use as the starting point for the generation.\n\n> **Important:** The `strength` parameter is required when `image` is provided.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Width must be between 64 and 16,384 pixels\n- Height must be between 64 and 16,384 pixels\n- Total pixel count must be at least 4,096 pixels"
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -1657,27 +1657,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -1685,7 +1685,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -1693,7 +1693,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -1701,15 +1701,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },
@@ -1729,8 +1729,8 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.aspect_ratio": {
-      "display_name": "Aspect Ratio",
-      "short_desc": "Aspect Ratio",
+      "display_name": "Aspect ratio",
+      "short_desc": "Aspect ratio",
       "preselected": false,
       "desc": "Controls the aspect ratio of the generated image.",
       "allowed_values": [
@@ -1740,41 +1740,41 @@
         },
         {
           "value": "16:9",
-          "display_name": "16:9 (Landscape Video)"
+          "display_name": "16:9 (landscape video)"
         },
         {
           "value": "3:2",
-          "display_name": "3:2 (Wide Landscape)"
+          "display_name": "3:2 (wide landscape)"
         },
         {
           "value": "5:4",
-          "display_name": "5:4 (Standard)"
+          "display_name": "5:4 (standard)"
         },
         {
           "value": "1:1",
-          "display_name": "1:1 (Square)"
+          "display_name": "1:1 (square)"
         },
         {
           "value": "4:5",
-          "display_name": "4:5 (Portrait)"
+          "display_name": "4:5 (portrait)"
         },
         {
           "value": "2:3",
-          "display_name": "2:3 (Tall Portrait)"
+          "display_name": "2:3 (tall portrait)"
         },
         {
           "value": "9:16",
-          "display_name": "9:16 (Portrait Video)"
+          "display_name": "9:16 (portrait video)"
         },
         {
           "value": "9:21",
-          "display_name": "9:21 (Tall Cinemascope)"
+          "display_name": "9:21 (tall Cinemascope)"
         }
       ]
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -1785,8 +1785,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -1804,27 +1804,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -1832,7 +1832,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -1840,7 +1840,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -1848,21 +1848,21 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -1897,11 +1897,11 @@
       "allowed_values": [
         {
           "value": "text-to-image",
-          "display_name": "Text To Image"
+          "display_name": "Text to image"
         },
         {
           "value": "image-to-image",
-          "display_name": "Image To Image"
+          "display_name": "Image to image"
         }
       ],
       "has_dependents": true
@@ -1925,8 +1925,8 @@
       ]
     },
     "body.aspect_ratio": {
-      "display_name": "Aspect Ratio",
-      "short_desc": "Aspect Ratio",
+      "display_name": "Aspect ratio",
+      "short_desc": "Aspect ratio",
       "preselected": false,
       "desc": "Controls the aspect ratio of the generated image. Defaults to 1:1.\n\n> **Important:** This parameter is only valid for **text-to-image** requests.",
       "allowed_values": [
@@ -1936,35 +1936,35 @@
         },
         {
           "value": "16:9",
-          "display_name": "16:9 (Landscape Video)"
+          "display_name": "16:9 (landscape video)"
         },
         {
           "value": "3:2",
-          "display_name": "3:2 (Wide Landscape)"
+          "display_name": "3:2 (wide landscape)"
         },
         {
           "value": "5:4",
-          "display_name": "5:4 (Standard)"
+          "display_name": "5:4 (standard)"
         },
         {
           "value": "1:1",
-          "display_name": "1:1 (Square)"
+          "display_name": "1:1 (square)"
         },
         {
           "value": "4:5",
-          "display_name": "4:5 (Portrait)"
+          "display_name": "4:5 (portrait)"
         },
         {
           "value": "2:3",
-          "display_name": "2:3 (Tall Portrait)"
+          "display_name": "2:3 (tall portrait)"
         },
         {
           "value": "9:16",
-          "display_name": "9:16 (Portrait Video)"
+          "display_name": "9:16 (portrait video)"
         },
         {
           "value": "9:21",
-          "display_name": "9:21 (Tall Cinemascope)"
+          "display_name": "9:21 (tall Cinemascope)"
         }
       ],
       "depends_on": [
@@ -2002,8 +2002,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -2022,8 +2022,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -2041,27 +2041,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -2069,7 +2069,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -2077,7 +2077,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -2085,27 +2085,27 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "Keywords of what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values keep your image closer to your prompt). The _Large_ and _Medium_ models use a default of `4`. The _Turbo_ and _Flash_ model uses a default of `1`."
     }
@@ -2125,14 +2125,14 @@
       "desc": "Supported Formats:\n- jpeg\n- png\n- webp\n\nImage Dimensions:\n- Every side must be at least 64 pixels\n- The total pixel count cannot exceed 9,437,184 pixels (e.g. 3072x3072, 4096x2304, etc.)\n\nImage Aspect Ratio:\n- Must be between 1:2.5 and 2.5:1 (i.e. cannot be too tall or too wide)"
     },
     "body.control_strength": {
-      "display_name": "Control Strength",
-      "short_desc": "Control Strength",
+      "display_name": "Control strength",
+      "short_desc": "Control strength",
       "preselected": false,
       "desc": "How much influence, or control, the `image` has on the generation. Represented as a float between 0 and 1, where 0 is the least influence and 1 is the maximum."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -2143,8 +2143,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -2163,8 +2163,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -2182,27 +2182,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -2210,7 +2210,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -2218,7 +2218,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -2226,15 +2226,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -2254,14 +2254,14 @@
       "desc": "An image whose structure you wish to use as the foundation for a generation.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels\n- The aspect ratio must be between 1:2.5 and 2.5:1"
     },
     "body.control_strength": {
-      "display_name": "Control Strength",
-      "short_desc": "Control Strength",
+      "display_name": "Control strength",
+      "short_desc": "Control strength",
       "preselected": false,
       "desc": "How much influence, or control, the `image` has on the generation. Represented as a float between 0 and 1, where 0 is the least influence and 1 is the maximum."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -2272,8 +2272,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -2292,8 +2292,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -2311,27 +2311,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -2339,7 +2339,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -2347,7 +2347,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -2355,15 +2355,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
@@ -2383,14 +2383,14 @@
       "desc": "An image whose style you wish to use as the foundation for a generation.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Every side must be at least 64 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels\n- The aspect ratio must be between 1:2.5 and 2.5:1"
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
     "body.aspect_ratio": {
-      "display_name": "Aspect Ratio",
-      "short_desc": "Aspect Ratio",
+      "display_name": "Aspect ratio",
+      "short_desc": "Aspect ratio",
       "preselected": false,
       "desc": "Controls the aspect ratio of the generated image.",
       "allowed_values": [
@@ -2400,35 +2400,35 @@
         },
         {
           "value": "16:9",
-          "display_name": "16:9 (Landscape Video)"
+          "display_name": "16:9 (landscape video)"
         },
         {
           "value": "3:2",
-          "display_name": "3:2 (Wide Landscape)"
+          "display_name": "3:2 (wide landscape)"
         },
         {
           "value": "5:4",
-          "display_name": "5:4 (Standard)"
+          "display_name": "5:4 (standard)"
         },
         {
           "value": "1:1",
-          "display_name": "1:1 (Square)"
+          "display_name": "1:1 (square)"
         },
         {
           "value": "4:5",
-          "display_name": "4:5 (Portrait)"
+          "display_name": "4:5 (portrait)"
         },
         {
           "value": "2:3",
-          "display_name": "2:3 (Tall Portrait)"
+          "display_name": "2:3 (tall portrait)"
         },
         {
           "value": "9:16",
-          "display_name": "9:16 (Portrait Video)"
+          "display_name": "9:16 (portrait video)"
         },
         {
           "value": "9:21",
-          "display_name": "9:21 (Tall Cinemascope)"
+          "display_name": "9:21 (tall Cinemascope)"
         }
       ]
     },
@@ -2445,8 +2445,8 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -2465,8 +2465,8 @@
       ]
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Guides the image model towards a particular style.",
       "allowed_values": [
@@ -2484,27 +2484,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -2512,7 +2512,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -2520,7 +2520,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -2528,29 +2528,29 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     }
   },
   "POST /v2beta/stable-image/control/style-transfer": {
     "body.init_image": {
-      "display_name": "Initial Image",
-      "short_desc": "Initial Image",
+      "display_name": "Initial image",
+      "short_desc": "Initial image",
       "preselected": true,
       "desc": "An image containing the subject you wish to restyle.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Width must be between 64 and 16,383 pixels\n- Height must be between 64 and 16,383 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels\n- The aspect ratio must be between 1:2.5 and 2.5:1"
     },
     "body.style_image": {
-      "display_name": "Style Image",
-      "short_desc": "Style Image",
+      "display_name": "Style image",
+      "short_desc": "Style image",
       "preselected": true,
       "desc": "An image containing the new style.\n\nSupported Formats:\n- jpeg\n- png\n- webp\n\nValidation Rules:\n- Width must be between 64 and 16,383 pixels\n- Height must be between 64 and 16,383 pixels\n- Total pixel count must be between 4,096 and 9,437,184 pixels"
     },
@@ -2562,8 +2562,8 @@
       "example_value": "A blue ceramic mug on a plain studio background."
     },
     "body.negative_prompt": {
-      "display_name": "Negative Prompt",
-      "short_desc": "Negative Prompt",
+      "display_name": "Negative prompt",
+      "short_desc": "Negative prompt",
       "preselected": false,
       "desc": "A blurb of text describing what you **do not** wish to see in the output image.\nThis is an advanced feature."
     },
@@ -2574,26 +2574,26 @@
       "desc": "A specific value that is used to guide the 'randomness' of the generation. (Omit this parameter or pass `0` to use a random seed.)"
     },
     "body.style_strength": {
-      "display_name": "Style Strength",
-      "short_desc": "Style Strength",
+      "display_name": "Style strength",
+      "short_desc": "Style strength",
       "preselected": false,
       "desc": "Sometimes referred to as _denoising_, this parameter controls how much influence the\n`style_image` parameter has on the generated image. A value of 0 would yield an image that\nis identical to the input. A value of 1 would be as if you passed in no image at all."
     },
     "body.composition_fidelity": {
-      "display_name": "Composition Fidelity",
-      "short_desc": "Composition Fidelity",
+      "display_name": "Composition fidelity",
+      "short_desc": "Composition fidelity",
       "preselected": false,
       "desc": "How closely the output image's style resembles the input image's style."
     },
     "body.change_strength": {
-      "display_name": "Change Strength",
-      "short_desc": "Change Strength",
+      "display_name": "Change strength",
+      "short_desc": "Change strength",
       "preselected": false,
       "desc": "How much the original image should change"
     },
     "body.output_format": {
-      "display_name": "Output Format",
-      "short_desc": "Output Format",
+      "display_name": "Output format",
+      "short_desc": "Output format",
       "preselected": true,
       "desc": "Dictates the `content-type` of the generated image.",
       "allowed_values": [
@@ -2626,29 +2626,29 @@
       "desc": "Width of the image to generate, in pixels, in an increment divisible by 64."
     },
     "body.text_prompts": {
-      "display_name": "Weighted Prompts",
-      "short_desc": "Weighted Prompts",
+      "display_name": "Weighted prompts",
+      "short_desc": "Weighted prompts",
       "preselected": true,
       "desc": "One or more prompts with optional weights. Use negative weights for content to avoid."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values keep your image closer to your prompt)"
     },
     "body.clip_guidance_preset": {
-      "display_name": "Clip Guidance Preset",
-      "short_desc": "Clip Guidance Preset",
+      "display_name": "Clip guidance preset",
+      "short_desc": "Clip guidance preset",
       "preselected": false,
       "allowed_values": [
         {
           "value": "FAST_BLUE",
-          "display_name": "Fast Blue"
+          "display_name": "Fast blue"
         },
         {
           "value": "FAST_GREEN",
-          "display_name": "Fast Green"
+          "display_name": "Fast green"
         },
         {
           "value": "NONE",
@@ -2740,8 +2740,8 @@
       "desc": "Number of diffusion steps to run."
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Pass in a style preset to guide the image model towards a particular style.\nThis list of style presets is subject to change.",
       "allowed_values": [
@@ -2759,27 +2759,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -2787,7 +2787,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -2795,7 +2795,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -2803,15 +2803,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },
@@ -2824,37 +2824,37 @@
   },
   "POST /v1/generation/{engine_id}/image-to-image": {
     "body.text_prompts": {
-      "display_name": "Weighted Prompts",
-      "short_desc": "Weighted Prompts",
+      "display_name": "Weighted prompts",
+      "short_desc": "Weighted prompts",
       "preselected": true,
       "desc": "One or more prompts with optional weights. Use negative weights for content to avoid."
     },
     "body.init_image": {
-      "display_name": "Initial Image",
-      "short_desc": "Initial Image",
+      "display_name": "Initial image",
+      "short_desc": "Initial image",
       "preselected": true,
       "desc": "Image used to initialize the diffusion process, in lieu of random noise."
     },
     "body.init_image_mode": {
-      "display_name": "Init Image Mode",
-      "short_desc": "Init Image Mode",
+      "display_name": "Init image mode",
+      "short_desc": "Init image mode",
       "preselected": false,
       "desc": "Whether to use `image_strength` or `step_schedule_*` to control how much influence the `init_image` has on the result.",
       "allowed_values": [
         {
           "value": "IMAGE_STRENGTH",
-          "display_name": "Image Strength"
+          "display_name": "Image strength"
         },
         {
           "value": "STEP_SCHEDULE",
-          "display_name": "Diffusion Step Schedule"
+          "display_name": "Diffusion step schedule"
         }
       ],
       "has_dependents": true
     },
     "body.image_strength": {
-      "display_name": "Image Strength",
-      "short_desc": "Image Strength",
+      "display_name": "Image strength",
+      "short_desc": "Image strength",
       "preselected": false,
       "desc": "**Usage**\n\n- How much influence the `init_image` has on the diffusion process. Values close to `1` will yield images very similar to the `init_image` while values close to `0` will yield images wildly different than the `init_image`. The behavior of this is meant to mirror DreamStudio's \"Image Strength\" slider.  <br/> <br/> This parameter is just an alternate way to set `step_schedule_start`, which is done via the calculation `1 - image_strength`. For example, passing in an Image Strength of 35% (`0.35`) would result in a `step_schedule_start` of `0.65`.\n",
       "depends_on": [
@@ -2862,8 +2862,8 @@
       ]
     },
     "body.step_schedule_start": {
-      "display_name": "Step Schedule Start",
-      "short_desc": "Step Schedule Start",
+      "display_name": "Step schedule start",
+      "short_desc": "Step schedule start",
       "preselected": false,
       "desc": "Skips a proportion of the start of the diffusion steps, allowing the `init_image` to influence the final generated image.  Lower values will result in more influence from the `init_image`, while higher values will result in more influence from the diffusion steps.  (e.g. a value of `0` would simply return you the `init_image`, where a value of `1` would return you a completely different image.)",
       "depends_on": [
@@ -2871,8 +2871,8 @@
       ]
     },
     "body.step_schedule_end": {
-      "display_name": "Step Schedule End",
-      "short_desc": "Step Schedule End",
+      "display_name": "Step schedule end",
+      "short_desc": "Step schedule end",
       "preselected": false,
       "desc": "Skips a proportion of the end of the diffusion steps, allowing the `init_image` to influence the final generated image.  Lower values will result in more influence from the `init_image`, while higher values will result in more influence from the diffusion steps.",
       "depends_on": [
@@ -2880,23 +2880,23 @@
       ]
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values keep your image closer to your prompt)"
     },
     "body.clip_guidance_preset": {
-      "display_name": "Clip Guidance Preset",
-      "short_desc": "Clip Guidance Preset",
+      "display_name": "Clip guidance preset",
+      "short_desc": "Clip guidance preset",
       "preselected": false,
       "allowed_values": [
         {
           "value": "FAST_BLUE",
-          "display_name": "Fast Blue"
+          "display_name": "Fast blue"
         },
         {
           "value": "FAST_GREEN",
-          "display_name": "Fast Green"
+          "display_name": "Fast green"
         },
         {
           "value": "NONE",
@@ -2988,8 +2988,8 @@
       "desc": "Number of diffusion steps to run."
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Pass in a style preset to guide the image model towards a particular style.\nThis list of style presets is subject to change.",
       "allowed_values": [
@@ -3007,27 +3007,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -3035,7 +3035,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -3043,7 +3043,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -3051,15 +3051,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },
@@ -3072,61 +3072,61 @@
   },
   "POST /v1/generation/{engine_id}/image-to-image/masking": {
     "body.init_image": {
-      "display_name": "Initial Image",
-      "short_desc": "Initial Image",
+      "display_name": "Initial image",
+      "short_desc": "Initial image",
       "preselected": true,
       "desc": "Image used to initialize the diffusion process, in lieu of random noise."
     },
     "body.mask_source": {
-      "display_name": "Mask Source",
-      "short_desc": "Mask Source",
+      "display_name": "Mask source",
+      "short_desc": "Mask source",
       "preselected": true,
       "desc": "**Usage**\n\nFor any given pixel, the mask determines the strength of generation on a linear scale.  This parameter determines where to source the mask from:\n- `MASK_IMAGE_WHITE` will use the white pixels of the `mask_image` as the mask, where white pixels are completely replaced and black pixels are unchanged\n- `MASK_IMAGE_BLACK` will use the black pixels of the `mask_image` as the mask, where black pixels are completely replaced and white pixels are unchanged\n- `INIT_IMAGE_ALPHA` will use the alpha channel of the `init_image` as the mask, where fully transparent pixels are completely replaced and fully opaque pixels are unchanged",
       "allowed_values": [
         {
           "value": "MASK_IMAGE_WHITE",
-          "display_name": "Replace White Mask Pixels"
+          "display_name": "Replace white mask pixels"
         },
         {
           "value": "MASK_IMAGE_BLACK",
-          "display_name": "Replace Black Mask Pixels"
+          "display_name": "Replace black mask pixels"
         },
         {
           "value": "INIT_IMAGE_ALPHA",
-          "display_name": "Replace Transparent Image Pixels"
+          "display_name": "Replace transparent image pixels"
         }
       ]
     },
     "body.mask_image": {
-      "display_name": "Mask Image",
-      "short_desc": "Mask Image",
+      "display_name": "Mask image",
+      "short_desc": "Mask image",
       "preselected": false,
       "desc": "Optional grayscale mask that allows for influence over which pixels are eligible for diffusion and at what strength. Must be the same dimensions as the `init_image`. Use the `mask_source` option to specify whether the white or black pixels should be inpainted."
     },
     "body.text_prompts": {
-      "display_name": "Weighted Prompts",
-      "short_desc": "Weighted Prompts",
+      "display_name": "Weighted prompts",
+      "short_desc": "Weighted prompts",
       "preselected": true,
       "desc": "One or more prompts with optional weights. Use negative weights for content to avoid."
     },
     "body.cfg_scale": {
-      "display_name": "Prompt Guidance",
-      "short_desc": "Prompt Guidance",
+      "display_name": "Prompt guidance",
+      "short_desc": "Prompt guidance",
       "preselected": false,
       "desc": "How strictly the diffusion process adheres to the prompt text (higher values keep your image closer to your prompt)"
     },
     "body.clip_guidance_preset": {
-      "display_name": "Clip Guidance Preset",
-      "short_desc": "Clip Guidance Preset",
+      "display_name": "Clip guidance preset",
+      "short_desc": "Clip guidance preset",
       "preselected": false,
       "allowed_values": [
         {
           "value": "FAST_BLUE",
-          "display_name": "Fast Blue"
+          "display_name": "Fast blue"
         },
         {
           "value": "FAST_GREEN",
-          "display_name": "Fast Green"
+          "display_name": "Fast green"
         },
         {
           "value": "NONE",
@@ -3218,8 +3218,8 @@
       "desc": "Number of diffusion steps to run."
     },
     "body.style_preset": {
-      "display_name": "Style Preset",
-      "short_desc": "Style Preset",
+      "display_name": "Style preset",
+      "short_desc": "Style preset",
       "preselected": false,
       "desc": "Pass in a style preset to guide the image model towards a particular style.\nThis list of style presets is subject to change.",
       "allowed_values": [
@@ -3237,27 +3237,27 @@
         },
         {
           "value": "digital-art",
-          "display_name": "Digital Art"
+          "display_name": "Digital art"
         },
         {
           "value": "comic-book",
-          "display_name": "Comic Book"
+          "display_name": "Comic book"
         },
         {
           "value": "fantasy-art",
-          "display_name": "Fantasy Art"
+          "display_name": "Fantasy art"
         },
         {
           "value": "line-art",
-          "display_name": "Line Art"
+          "display_name": "Line art"
         },
         {
           "value": "analog-film",
-          "display_name": "Analog Film"
+          "display_name": "Analog film"
         },
         {
           "value": "neon-punk",
-          "display_name": "Neon Punk"
+          "display_name": "Neon punk"
         },
         {
           "value": "isometric",
@@ -3265,7 +3265,7 @@
         },
         {
           "value": "low-poly",
-          "display_name": "Low Poly"
+          "display_name": "Low poly"
         },
         {
           "value": "origami",
@@ -3273,7 +3273,7 @@
         },
         {
           "value": "modeling-compound",
-          "display_name": "Modeling Compound"
+          "display_name": "Modeling compound"
         },
         {
           "value": "cinematic",
@@ -3281,15 +3281,15 @@
         },
         {
           "value": "3d-model",
-          "display_name": "3D Model"
+          "display_name": "3D model"
         },
         {
           "value": "pixel-art",
-          "display_name": "Pixel Art"
+          "display_name": "Pixel art"
         },
         {
           "value": "tile-texture",
-          "display_name": "Tile Texture"
+          "display_name": "Tile texture"
         }
       ]
     },

@@ -376,7 +376,7 @@
           "message": "Filtrar paquetes por el número de seguimiento del transportista"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.display_name": {
-          "source": "External Reference",
+          "source": "External reference",
           "message": "Referencia externa"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Filtrar paquetes por el campo `external_reference` proporcionado por el comerciante"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.cGFyY2VsX3N0YXR1cw.display_name": {
-          "source": "Parcel Status",
+          "source": "Parcel status",
           "message": "Estado del paquete"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.cGFyY2VsX3N0YXR1cw.short_desc": {
@@ -400,7 +400,7 @@
           "message": "ID numérico de estado del paquete de SendCloud por el que filtrar"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.YW5ub3VuY2VkX2FmdGVy.display_name": {
-          "source": "Announced After",
+          "source": "Announced after",
           "message": "Anunciado después de"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.YW5ub3VuY2VkX2FmdGVy.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Devolver solo los paquetes anunciados al transportista a partir de esta marca de tiempo inclusive"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Actualizado después de"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Nombre de empresa opcional del destinatario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzcw.display_name": {
-          "source": "Street Address",
+          "source": "Street address",
           "message": "Dirección"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Apartamento/suite o información de dirección adicional del destinatario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Número de casa"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aG91c2VfbnVtYmVy.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Código de país ISO de dos letras del destinatario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y291bnRyeV9zdGF0ZQ.display_name": {
-          "source": "State / Region",
+          "source": "State / region",
           "message": "Estado / Región"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y291bnRyeV9zdGF0ZQ.short_desc": {
@@ -788,7 +788,7 @@
           "message": "Valor total del pedido como un decimal codificado como cadena; combinar con `total_order_value_currency`"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWVfY3VycmVuY3k.display_name": {
-          "source": "Order Value Currency",
+          "source": "Order value currency",
           "message": "Moneda del valor del pedido"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWVfY3VycmVuY3k.short_desc": {
@@ -800,7 +800,7 @@
           "message": "Moneda del valor del pedido (p. ej., EUR, USD)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Método de envío"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -836,7 +836,7 @@
           "message": "ID de la marca asociada a este paquete (debe estar vinculada a la dirección del remitente elegida)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.display_name": {
-          "source": "Request Label",
+          "source": "Request label",
           "message": "Solicitar etiqueta"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Si es `True`, el paquete se anuncia al transportista y se genera una etiqueta inmediatamente"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YXBwbHlfc2hpcHBpbmdfcnVsZXM.display_name": {
-          "source": "Apply Shipping Rules",
+          "source": "Apply shipping rules",
           "message": "Aplicar reglas de envío"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YXBwbHlfc2hpcHBpbmdfcnVsZXM.short_desc": {
@@ -860,7 +860,7 @@
           "message": "Si es `True`, SendCloud aplica las reglas de envío configuradas para elegir un método de envío"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fc2VydmljZV9wb2ludA.display_name": {
-          "source": "Destination Service Point",
+          "source": "Destination service point",
           "message": "Punto de servicio de destino"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fc2VydmljZV9wb2ludA.short_desc": {
@@ -872,7 +872,7 @@
           "message": "ID del punto de servicio al que se entregará el paquete (para envíos a puntos de servicio)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fcG9zdF9udW1iZXI.display_name": {
-          "source": "Post Number",
+          "source": "Post number",
           "message": "Número postal"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG9fcG9zdF9udW1iZXI.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Si es `True`, marca este paquete como un envío de devolución"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19pbnZvaWNlX25y.display_name": {
-          "source": "Customs Invoice Number",
+          "source": "Customs invoice number",
           "message": "Número de factura de aduana"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19pbnZvaWNlX25y.short_desc": {
@@ -908,7 +908,7 @@
           "message": "Número de factura para incluir en las declaraciones de aduanas (envíos internacionales)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.display_name": {
-          "source": "Customs Shipment Type",
+          "source": "Customs shipment type",
           "message": "Tipo de envío de aduana"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.short_desc": {
@@ -936,7 +936,7 @@
           "message": "Documentos"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjI.display_name": {
-          "source": "Commercial Goods",
+          "source": "Commercial goods",
           "message": "Mercancías comerciales"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjI.desc": {
@@ -944,7 +944,7 @@
           "message": "Mercancías comerciales"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjM.display_name": {
-          "source": "Commercial Sample",
+          "source": "Commercial sample",
           "message": "Muestra comercial"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjM.desc": {
@@ -952,7 +952,7 @@
           "message": "Muestra comercial"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjQ.display_name": {
-          "source": "Returned Goods",
+          "source": "Returned goods",
           "message": "Mercancías devueltas"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y3VzdG9tc19zaGlwbWVudF90eXBl.allowed-value.aW50OjQ.desc": {
@@ -960,7 +960,7 @@
           "message": "Mercancías devueltas"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.display_name": {
-          "source": "Parcel Items",
+          "source": "Parcel items",
           "message": "Artículos del paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.short_desc": {
@@ -984,7 +984,7 @@
           "message": "Descripción del artículo tal como aparecerá en la declaración aduanera"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.aHNfY29kZQ.display_name": {
-          "source": "HS Code",
+          "source": "HS code",
           "message": "Código HS"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.aHNfY29kZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Código arancelario del Sistema Armonizado (aduanas) del artículo"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.bWlkX2NvZGU.display_name": {
-          "source": "MID Code",
+          "source": "MID code",
           "message": "Código MID"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.bWlkX2NvZGU.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Número de unidades de este artículo incluidas en el paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX21lc3NhZ2U.display_name": {
-          "source": "Return Message",
+          "source": "Return message",
           "message": "Devolver mensaje"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX21lc3NhZ2U.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "Mensaje proporcionado por el cliente que explica la razón del retorno"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Motivo de devolución"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "SKU del artículo"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.dmFsdWU.display_name": {
-          "source": "Unit Value",
+          "source": "Unit value",
           "message": "Valor unitario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.dmFsdWU.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Valor declarado por unidad (cadena decimal codificada) en la moneda del paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.d2VpZ2h0.display_name": {
-          "source": "Unit Weight",
+          "source": "Unit weight",
           "message": "Peso unitario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.d2VpZ2h0.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Peso de una unidad individual (decimal codificado como cadena en kilogramos)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfaW5zdXJlZF92YWx1ZQ.display_name": {
-          "source": "Total Insured Value",
+          "source": "Total insured value",
           "message": "Valor total asegurado"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfaW5zdXJlZF92YWx1ZQ.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "Datos adicionales arbitrarios del comerciante adjuntos al paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9uYW1l.display_name": {
-          "source": "Sender Name (Override)",
+          "source": "Sender name (override)",
           "message": "Nombre del remitente (anulación)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9uYW1l.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Si se proporciona, anula el nombre del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb21wYW55X25hbWU.display_name": {
-          "source": "Sender Company (Override)",
+          "source": "Sender company (override)",
           "message": "Empresa del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb21wYW55X25hbWU.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "Si se proporciona, anula la empresa del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzE.display_name": {
-          "source": "Sender Street (Override)",
+          "source": "Sender street (override)",
           "message": "Calle del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzE.short_desc": {
@@ -1176,7 +1176,7 @@
           "message": "Si se proporciona, anula la línea de calle del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzI.display_name": {
-          "source": "Sender Address 2 (Override)",
+          "source": "Sender address 2 (override)",
           "message": "Dirección 2 del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9hZGRyZXNzXzI.short_desc": {
@@ -1188,7 +1188,7 @@
           "message": "Si se proporciona, anula la línea 2 de dirección del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9ob3VzZV9udW1iZXI.display_name": {
-          "source": "Sender House Number (Override)",
+          "source": "Sender house number (override)",
           "message": "Número de casa del remitente (anulación)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9ob3VzZV9udW1iZXI.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Si se proporciona, anula el número de casa del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jaXR5.display_name": {
-          "source": "Sender City (Override)",
+          "source": "Sender city (override)",
           "message": "Ciudad del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jaXR5.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Si se proporciona, anula la ciudad del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Sender Postal Code (Override)",
+          "source": "Sender postal code (override)",
           "message": "Código postal del remitente (anulación)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9wb3N0YWxfY29kZQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Si se proporciona, anula el código postal del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5.display_name": {
-          "source": "Sender Country (Override)",
+          "source": "Sender country (override)",
           "message": "País del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "Si se proporciona, anula el país del remitente (ISO 3166-1 alfa-2) para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5X3N0YXRl.display_name": {
-          "source": "Sender State (Override)",
+          "source": "Sender state (override)",
           "message": "Estado del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9jb3VudHJ5X3N0YXRl.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Si se proporciona, anula el estado/región del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV90ZWxlcGhvbmU.display_name": {
-          "source": "Sender Phone (Override)",
+          "source": "Sender phone (override)",
           "message": "Teléfono del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV90ZWxlcGhvbmU.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "Si se proporciona, anula el número de teléfono del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9lbWFpbA.display_name": {
-          "source": "Sender Email (Override)",
+          "source": "Sender email (override)",
           "message": "Correo electrónico del remitente (anular)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZnJvbV9lbWFpbA.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "Si se proporciona, anula el correo electrónico del remitente para este paquete"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cXVhbnRpdHk.display_name": {
-          "source": "Label Quantity",
+          "source": "Label quantity",
           "message": "Cantidad de etiquetas"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cXVhbnRpdHk.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "ID numérico del paquete existente que se va a actualizar"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.display_name": {
-          "source": "Request Label",
+          "source": "Request label",
           "message": "Solicitar etiqueta"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.cmVxdWVzdF9sYWJlbA.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Si es `True`, anuncia el paquete al transportista y genera una etiqueta de envío"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Método de envío"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.short_desc": {
@@ -1332,7 +1332,7 @@
           "message": "Método de envío a asignar al paquete antes de anunciarlo: un hash con `id` (obligatorio) y `name` opcional. Obligatorio cuando `request_label` es `True`"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.aWQ.display_name": {
-          "source": "Shipping Method ID",
+          "source": "Shipping method ID",
           "message": "ID del método de envío"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.aWQ.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "ID numérico del método de envío utilizado para el paquete"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.bmFtZQ.display_name": {
-          "source": "Shipping Method Name",
+          "source": "Shipping method name",
           "message": "Nombre del método de envío"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXBhcmNlbA.option.c2hpcG1lbnQ.field.bmFtZQ.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "ID numérico del paquete"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.display_name": {
-          "source": "Document Type",
+          "source": "Document type",
           "message": "Tipo de documento"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "Formulario de declaración de aduanas CN23"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNuMjMtZGVmYXVsdA.display_name": {
-          "source": "CN23 (Default)",
+          "source": "CN23 (default)",
           "message": "CN23 (predeterminado)"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNuMjMtZGVmYXVsdA.desc": {
@@ -1480,7 +1480,7 @@
           "message": "Formulario de paquete internacional CP71"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNvbW1lcmNpYWwtaW52b2ljZQ.display_name": {
-          "source": "Commercial Invoice",
+          "source": "Commercial invoice",
           "message": "Factura comercial"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmNvbW1lcmNpYWwtaW52b2ljZQ.desc": {
@@ -1488,7 +1488,7 @@
           "message": "PDF de factura comercial"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmFpci13YXliaWxs.display_name": {
-          "source": "Air Waybill",
+          "source": "Air waybill",
           "message": "Carta de porte aéreo"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOmFpci13YXliaWxs.desc": {
@@ -1496,7 +1496,7 @@
           "message": "Documento de carta de porte aéreo"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOnFy.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "Código QR"
         },
         "app.U2VuZENsb3Vk.action.Z2V0LXBhcmNlbC1kb2N1bWVudHM.option.dHlwZQ.allowed-value.c3RyaW5nOnFy.desc": {
@@ -1552,7 +1552,7 @@
           "message": "Recupera una lista de métodos de envío disponibles en su cuenta de SendCloud, incluidos detalles del transportista, niveles de servicio y países de destino."
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.dG9fY291bnRyeQ.display_name": {
-          "source": "To Country",
+          "source": "To country",
           "message": "País de destino"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.dG9fY291bnRyeQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Código de país de destino ISO 3166-1 alfa-2; solo se devuelven los métodos que realizan envíos a este país"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VuZGVyX2FkZHJlc3M.display_name": {
-          "source": "Sender Address",
+          "source": "Sender address",
           "message": "Dirección del remitente"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VuZGVyX2FkZHJlc3M.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Solo devolver métodos de envío disponibles para el ID de dirección de remitente proporcionado"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VydmljZV9wb2ludF9pbnB1dA.display_name": {
-          "source": "Service Point Input",
+          "source": "Service point input",
           "message": "Entrada de punto de servicio"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.c2VydmljZV9wb2ludF9pbnB1dA.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Si es `True`, solo se devuelven los métodos de envío aptos para devoluciones"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.cHJpY2VfYnJlYWtkb3du.display_name": {
-          "source": "Price Breakdown",
+          "source": "Price breakdown",
           "message": "Desglose de precios"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.cHJpY2VfYnJlYWtkb3du.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Radio en metros alrededor del origen de búsqueda (máx. 50000)"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.bmVhcl9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Near Postal Code",
+          "source": "Near postal code",
           "message": "Código postal cercano"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.bmVhcl9wb3N0YWxfY29kZQ.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Longitud utilizada como origen de búsqueda"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9wb3N0YWxfY29kZQ.display_name": {
-          "source": "Near Postal Code",
+          "source": "Near postal code",
           "message": "Código postal cercano"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9wb3N0YWxfY29kZQ.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Código postal cerca del cual buscar puntos de servicio (con distancia devuelta)"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sYXRpdHVkZQ.display_name": {
-          "source": "Near Latitude",
+          "source": "Near latitude",
           "message": "Latitud cercana"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sYXRpdHVkZQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Latitud cerca de la cual buscar puntos de servicio"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sb25naXR1ZGU.display_name": {
-          "source": "Near Longitude",
+          "source": "Near longitude",
           "message": "Longitud cercana"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.bmVhcl9sb25naXR1ZGU.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Longitud cerca de la cual buscar puntos de servicio"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Número de casa"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.aG91c2VfbnVtYmVy.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "Filtrar devoluciones cuyo paquete saliente coincida con el ID proporcionado"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF9mcm9t.display_name": {
-          "source": "Created From",
+          "source": "Created from",
           "message": "Creado a partir de"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF9mcm9t.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Devolver solo los registros creados a partir de esta marca de tiempo inclusive"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF90bw.display_name": {
-          "source": "Created To",
+          "source": "Created to",
           "message": "Creado hasta"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1yZXR1cm5z.option.Y3JlYXRlZF9hdF90bw.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Crea una nueva devolución en SendCloud para un paquete de salida, incluyendo opcionalmente los detalles del reembolso y la lista de artículos devueltos."
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.b3V0Z29pbmdfcGFyY2Vs.display_name": {
-          "source": "Outgoing Parcel",
+          "source": "Outgoing parcel",
           "message": "Paquete de salida"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.b3V0Z29pbmdfcGFyY2Vs.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "ID del paquete de salida original que se devuelve. Se utiliza para obtener automáticamente la dirección de recogida del cliente (`from_address` en la devolución v3) y el destino de devolución del comerciante (`to_address`)."
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.c2hpcHBpbmdfb3B0aW9uX2NvZGU.display_name": {
-          "source": "Return Shipping Option Code",
+          "source": "Return shipping option code",
           "message": "Código de opción de envío de devolución"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.c2hpcHBpbmdfb3B0aW9uX2NvZGU.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Hash de reembolso opcional que describe el tipo y el importe del reembolso"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.display_name": {
-          "source": "Refund Type",
+          "source": "Refund type",
           "message": "Tipo de reembolso"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "Reembolso monetario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Crédito de la tienda"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.cmVmdW5kX3R5cGU.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.desc": {
@@ -2124,7 +2124,7 @@
           "message": "Intercambio por otro producto"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.dG90YWxfcmVmdW5k.display_name": {
-          "source": "Total Refund",
+          "source": "Total refund",
           "message": "Reembolso total"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVmdW5k.field.dG90YWxfcmVmdW5k.short_desc": {
@@ -2184,7 +2184,7 @@
           "message": "Número de unidades de este producto que se están devolviendo"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX21lc3NhZ2U.display_name": {
-          "source": "Return Message",
+          "source": "Return message",
           "message": "Devolver mensaje"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX21lc3NhZ2U.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Mensaje proporcionado por el cliente que describe la razón del retorno"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Motivo de devolución"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cHJvZHVjdHM.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -2260,7 +2260,7 @@
           "message": "Producto defectuoso"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOndyb25nX3Byb2R1Y3Q.display_name": {
-          "source": "Wrong Product",
+          "source": "Wrong product",
           "message": "Producto incorrecto"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOndyb25nX3Byb2R1Y3Q.desc": {
@@ -2268,7 +2268,7 @@
           "message": "Se entregó el producto incorrecto"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vdF9hc19kZXNjcmliZWQ.display_name": {
-          "source": "Not as Described",
+          "source": "Not as described",
           "message": "No coincide con la descripción"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vdF9hc19kZXNjcmliZWQ.desc": {
@@ -2276,7 +2276,7 @@
           "message": "El producto no coincide con la descripción"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vX2xvbmdlcl9uZWVkZWQ.display_name": {
-          "source": "No Longer Needed",
+          "source": "No longer needed",
           "message": "Ya no es necesario"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.cmVhc29u.allowed-value.c3RyaW5nOm5vX2xvbmdlcl9uZWVkZWQ.desc": {
@@ -2316,7 +2316,7 @@
           "message": "Dirección de recogida para la devolución (si es diferente de la dirección de envío original)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzcw.display_name": {
-          "source": "Street Address",
+          "source": "Street address",
           "message": "Dirección"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Código de país de dos letras de la dirección de destino"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y291bnRyeV9zdGF0ZQ.display_name": {
-          "source": "State / Region",
+          "source": "State / region",
           "message": "Estado / Región"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y291bnRyeV9zdGF0ZQ.short_desc": {
@@ -2400,7 +2400,7 @@
           "message": "Correo electrónico del destinatario (usado para rastrear notificaciones)"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.aG91c2VfbnVtYmVy.display_name": {
-          "source": "House Number",
+          "source": "House number",
           "message": "Número de casa"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.aG91c2VfbnVtYmVy.short_desc": {

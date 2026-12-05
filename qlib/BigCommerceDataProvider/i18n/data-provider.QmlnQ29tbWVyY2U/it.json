@@ -620,7 +620,7 @@
           "message": "Filtra per nome azienda"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.Y3VzdG9tZXJfZ3JvdXBfaWQ.display_name": {
-          "source": "Customer Group ID",
+          "source": "Customer group ID",
           "message": "ID gruppo clienti"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.Y3VzdG9tZXJfZ3JvdXBfaWQ.short_desc": {
@@ -644,7 +644,7 @@
           "message": "Filtra per nome esatto"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.bmFtZV9saWtl.display_name": {
-          "source": "Name (Like)",
+          "source": "Name (like)",
           "message": "Nome (simile)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.bmFtZV9saWtl.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Filtra per nome parziale"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9jcmVhdGVkX21pbg.display_name": {
-          "source": "Date Created (Min)",
+          "source": "Date created (min)",
           "message": "Data creazione (min.)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9jcmVhdGVkX21pbg.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Data di creazione minima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9tb2RpZmllZF9taW4.display_name": {
-          "source": "Date Modified (Min)",
+          "source": "Date modified (min)",
           "message": "Data modifica (min.)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWN1c3RvbWVycw.option.ZGF0ZV9tb2RpZmllZF9taW4.short_desc": {
@@ -788,7 +788,7 @@
           "message": "Nome della città"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Stato/Provincia"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Nome della città"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Stato/Provincia"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.c3RhdGVfb3JfcHJvdmluY2U.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "ID del brand del prodotto"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "È visibile"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Indica se il prodotto è visibile nella vetrina"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.display_name": {
-          "source": "Inventory Level",
+          "source": "Inventory level",
           "message": "Livello inventario"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.short_desc": {
@@ -1268,7 +1268,7 @@
           "message": "Livello attuale dell'inventario"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.display_name": {
-          "source": "Inventory Tracking",
+          "source": "Inventory tracking",
           "message": "Tracciamento inventario"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "Prodotto ricondizionato"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.display_name": {
-          "source": "Cost Price",
+          "source": "Cost price",
           "message": "Prezzo di costo"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Prezzo di costo del prodotto"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.display_name": {
-          "source": "Retail Price",
+          "source": "Retail price",
           "message": "Prezzo al dettaglio"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "ID del brand del prodotto"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "È visibile"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfdmlzaWJsZQ.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Indica se il prodotto è visibile nella vetrina"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.display_name": {
-          "source": "Inventory Level",
+          "source": "Inventory level",
           "message": "Livello inventario"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X2xldmVs.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Prodotto ricondizionato"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.display_name": {
-          "source": "Inventory Tracking",
+          "source": "Inventory tracking",
           "message": "Tracciamento inventario"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW52ZW50b3J5X3RyYWNraW5n.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Disponibile per il preordine"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfZmVhdHVyZWQ.display_name": {
-          "source": "Is Featured",
+          "source": "Is featured",
           "message": "In evidenza"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfZmVhdHVyZWQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Indica se il prodotto è in evidenza"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.display_name": {
-          "source": "Cost Price",
+          "source": "Cost price",
           "message": "Prezzo di costo"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y29zdF9wcmljZQ.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Prezzo di costo del prodotto"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.display_name": {
-          "source": "Retail Price",
+          "source": "Retail price",
           "message": "Prezzo al dettaglio"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV0YWlsX3ByaWNl.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Filtra per nome esatto"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.bmFtZV9saWtl.display_name": {
-          "source": "Name (Like)",
+          "source": "Name (like)",
           "message": "Nome (simile)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.bmFtZV9saWtl.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Filtra per ID categoria"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.aXNfdmlzaWJsZQ.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "È visibile"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.aXNfdmlzaWJsZQ.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Filtra per visibilità"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.ZGF0ZV9tb2RpZmllZF9taW4.display_name": {
-          "source": "Date Modified (Min)",
+          "source": "Date modified (min)",
           "message": "Data modifica (min.)"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLXByb2R1Y3Rz.option.ZGF0ZV9tb2RpZmllZF9taW4.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Array di stringhe di tag per la categorizzazione"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
+          "source": "Is published",
           "message": "È pubblicato"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Nome dell'autore del post del blog"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.display_name": {
-          "source": "Thumbnail Path",
+          "source": "Thumbnail path",
           "message": "Percorso anteprima"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.short_desc": {
@@ -1964,7 +1964,7 @@
           "message": "Percorso dell'immagine di anteprima"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Meta Description",
+          "source": "Meta description",
           "message": "Meta descrizione"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.short_desc": {
@@ -1976,7 +1976,7 @@
           "message": "Meta descrizione SEO"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.display_name": {
-          "source": "Meta Keywords",
+          "source": "Meta keywords",
           "message": "Meta parole chiave"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Recupera un singolo articolo del blog tramite ID da BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.Z2V0LWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
+          "source": "Blog post ID",
           "message": "ID articolo del blog"
         },
         "app.QmlnQ29tbWVyY2U.action.Z2V0LWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
@@ -2024,7 +2024,7 @@
           "message": "Aggiorna un post del blog esistente in BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
+          "source": "Blog post ID",
           "message": "ID articolo del blog"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Array di stringhe di tag per la categorizzazione"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
+          "source": "Is published",
           "message": "È pubblicato"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.aXNfcHVibGlzaGVk.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Nome dell'autore del post del blog"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.display_name": {
-          "source": "Thumbnail Path",
+          "source": "Thumbnail path",
           "message": "Percorso anteprima"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.dGh1bWJuYWlsX3BhdGg.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Percorso dell'immagine di anteprima"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Meta Description",
+          "source": "Meta description",
           "message": "Meta descrizione"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9kZXNjcmlwdGlvbg.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "Meta descrizione SEO"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.display_name": {
-          "source": "Meta Keywords",
+          "source": "Meta keywords",
           "message": "Meta parole chiave"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLWJsb2ctcG9zdA.option.bWV0YV9rZXl3b3Jkcw.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "Elimina un articolo del blog da BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.ZGVsZXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.display_name": {
-          "source": "Blog Post ID",
+          "source": "Blog post ID",
           "message": "ID articolo del blog"
         },
         "app.QmlnQ29tbWVyY2U.action.ZGVsZXRlLWJsb2ctcG9zdA.option.YmxvZ19wb3N0X2lk.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Cerca post specifici del blog o elenca tutti i post del blog in BigCommerce"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWJsb2ctcG9zdHM.option.aXNfcHVibGlzaGVk.display_name": {
-          "source": "Is Published",
+          "source": "Is published",
           "message": "È pubblicato"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLWJsb2ctcG9zdHM.option.aXNfcHVibGlzaGVk.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Parzialmente rimborsato"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c3RhZmZfbm90ZXM.display_name": {
-          "source": "Staff Notes",
+          "source": "Staff notes",
           "message": "Note dello staff"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c3RhZmZfbm90ZXM.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Note interne dello staff per l'ordine"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbWVzc2FnZQ.display_name": {
-          "source": "Customer Message",
+          "source": "Customer message",
           "message": "Messaggio del cliente"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbWVzc2FnZQ.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Parzialmente rimborsato"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfY3JlYXRlZA.display_name": {
-          "source": "Min Date Created",
+          "source": "Min date created",
           "message": "Data di creazione minima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfY3JlYXRlZA.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Data di creazione minima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X2RhdGVfY3JlYXRlZA.display_name": {
-          "source": "Max Date Created",
+          "source": "Max date created",
           "message": "Data di creazione massima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X2RhdGVfY3JlYXRlZA.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Data di creazione massima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfbW9kaWZpZWQ.display_name": {
-          "source": "Min Date Modified",
+          "source": "Min date modified",
           "message": "Data di modifica minima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX2RhdGVfbW9kaWZpZWQ.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Data di modifica minima"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX3RvdGFs.display_name": {
-          "source": "Min Total",
+          "source": "Min total",
           "message": "Totale minimo"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWluX3RvdGFs.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "Totale ordine minimo"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X3RvdGFs.display_name": {
-          "source": "Max Total",
+          "source": "Max total",
           "message": "Totale massimo"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.bWF4X3RvdGFs.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "Totale ordine massimo"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.aXNfZGVsZXRlZA.display_name": {
-          "source": "Is Deleted",
+          "source": "Is deleted",
           "message": "È eliminato"
         },
         "app.QmlnQ29tbWVyY2U.action.c2VhcmNoLW9yZGVycw.option.aXNfZGVsZXRlZA.short_desc": {
@@ -2636,7 +2636,7 @@
           "message": "Numero di tracciamento per la spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Metodo di spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -2648,7 +2648,7 @@
           "message": "Nome del metodo di spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "Fornitore di spedizioni"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2660,7 +2660,7 @@
           "message": "Nome del fornitore di spedizioni"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.display_name": {
-          "source": "Tracking Carrier",
+          "source": "Tracking carrier",
           "message": "Corriere di tracciamento"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3JlYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.short_desc": {
@@ -2768,7 +2768,7 @@
           "message": "Numero di tracciamento per la spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Metodo di spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -2780,7 +2780,7 @@
           "message": "Nome del metodo di spedizione"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.display_name": {
-          "source": "Shipping Provider",
+          "source": "Shipping provider",
           "message": "Fornitore di spedizioni"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.c2hpcHBpbmdfcHJvdmlkZXI.short_desc": {
@@ -2792,7 +2792,7 @@
           "message": "Nome del fornitore di spedizioni"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.display_name": {
-          "source": "Tracking Carrier",
+          "source": "Tracking carrier",
           "message": "Corriere di tracciamento"
         },
         "app.QmlnQ29tbWVyY2U.action.dXBkYXRlLXNoaXBtZW50.option.dHJhY2tpbmdfY2Fycmllcg.short_desc": {

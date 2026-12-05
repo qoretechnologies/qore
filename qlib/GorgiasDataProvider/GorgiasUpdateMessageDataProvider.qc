@@ -47,7 +47,7 @@ public class GorgiasUpdateMessageRequestDataType inherits HashDataType {
             },
             "body_text": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Plain text body",
                 "desc": "The updated plain text body of the message",
                 "preselected": True,
@@ -81,7 +81,7 @@ public class GorgiasUpdateMessageRequestDataType inherits HashDataType {
             },
             "from_agent": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "From Agent",
+                "display_name": "From agent",
                 "short_desc": "Whether from agent",
                 "desc": "Whether the message is from an agent (`True`) or customer (`False`)",
             },

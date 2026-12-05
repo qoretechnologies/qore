@@ -46,34 +46,34 @@ public namespace EdifactUtil {
                     "desc": "Directory containing EDMD/EDSD/EDCD/EDED/UNCL flat files for the release.",
                 },
                 "cache_dir": <DataProviderOptionInfo>{
-                    "display_name": "Cache Directory",
+                    "display_name": "Cache directory",
                     "short_desc": "Override cache directory root",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Overrides QORE_EDIFACT_DIRCACHE for this process.",
                 },
                 "skip_cache_read": <DataProviderOptionInfo>{
-                    "display_name": "Skip Cache Read",
+                    "display_name": "Skip cache read",
                     "short_desc": "Do not read from on-disk cache",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, skip reading the on-disk cache.",
                     "default_value": False,
                 },
                 "cache_only": <DataProviderOptionInfo>{
-                    "display_name": "Cache Only",
+                    "display_name": "Cache only",
                     "short_desc": "Load only from cache",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, load only from cache and throw on cache miss.",
                     "default_value": False,
                 },
                 "cache_error": <DataProviderOptionInfo>{
-                    "display_name": "Cache Error Handling",
+                    "display_name": "Cache error handling",
                     "short_desc": "Handle cache parse/type errors",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "How to handle cache parse/type errors: ignore, warn, or error.",
                     "default_value": "warn",
                 },
                 "summary_only": <DataProviderOptionInfo>{
-                    "display_name": "Summary Only",
+                    "display_name": "Summary only",
                     "short_desc": "Return summary only",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, return only counts and segment index without full schema data.",
@@ -87,7 +87,7 @@ public namespace EdifactUtil {
                     "default_value": False,
                 },
                 "strict": <DataProviderOptionInfo>{
-                    "display_name": "Strict EDMD Validation",
+                    "display_name": "Strict EDMD validation",
                     "short_desc": "Enable strict EDMD validation",
                     "type": AbstractDataProviderTypeMap."bool",
                     "desc": "If `True`, validate EDMD files more strictly (segment table header, indentation, "

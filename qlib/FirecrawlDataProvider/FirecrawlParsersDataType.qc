@@ -58,7 +58,7 @@ public class FirecrawlParsersDataType inherits HashDataType {
                 ),
             },
             "maxPages": {
-                "display_name": "Max Pages",
+                "display_name": "Max pages",
                 "short_desc": "Maximum number of pages to parse",
                 "desc": "Maximum number of PDF pages to parse. Range: `1`-`10000`",
                 "type": SoftIntOrNothingType,

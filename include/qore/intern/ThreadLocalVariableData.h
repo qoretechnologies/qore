@@ -288,11 +288,17 @@ public:
         if (curr == rec.block) {
             // Same block - uninstantiate back to the marker
             while (curr->pos > rec.pos) {
+#ifdef DEBUG
+                qore_dbg_note_frame_boundary_leftover(false);
+#endif
                 uninstantiateCold(nullptr);
             }
         } else {
             // Different block - navigate back and clean up
             while (curr != rec.block || curr->pos > rec.pos) {
+#ifdef DEBUG
+                qore_dbg_note_frame_boundary_leftover(false);
+#endif
                 uninstantiateCold(nullptr);
             }
         }

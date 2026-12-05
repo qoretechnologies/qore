@@ -31,14 +31,14 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         #! Base constructor options for Constant Contact data providers
         const BaseConstructorOptions = {
             "constantcontactrestclient": <DataProviderOptionInfo>{
-                "display_name": "Constant Contact REST Client",
+                "display_name": "Constant Contact REST client",
                 "short_desc": "The ConstantContactRestClient object",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo")),
                 "desc": "The ConstantContactRestClient object to use for API calls",
             },
             "constantcontactrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Constant Contact REST Client Options",
+                "display_name": "Constant Contact REST client options",
                 "short_desc": "Options for creating a ConstantContactRestClient",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a ConstantContactRestClient object if one is not "

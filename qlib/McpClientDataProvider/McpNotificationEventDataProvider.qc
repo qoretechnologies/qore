@@ -56,25 +56,25 @@ public class McpNotificationEventDataType inherits HashDataType {
                         "value": EVENT_MCP_DISCONNECTED,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Tools Changed",
+                        "display_name": "Tools changed",
                         "short_desc": "Tool list changed",
                         "desc": "The MCP server tool list has changed",
                         "value": EVENT_MCP_TOOLS_CHANGED,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Resources Changed",
+                        "display_name": "Resources changed",
                         "short_desc": "Resource list changed",
                         "desc": "The MCP server resource list has changed",
                         "value": EVENT_MCP_RESOURCES_CHANGED,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Prompts Changed",
+                        "display_name": "Prompts changed",
                         "short_desc": "Prompt list changed",
                         "desc": "The MCP server prompt list has changed",
                         "value": EVENT_MCP_PROMPTS_CHANGED,
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Log Message",
+                        "display_name": "Log message",
                         "short_desc": "Server log message",
                         "desc": "A log message was received from the MCP server",
                         "value": EVENT_MCP_LOG_MESSAGE,
@@ -84,7 +84,7 @@ public class McpNotificationEventDataType inherits HashDataType {
             },
             "level": {
                 "type": StringOrNothingType,
-                "display_name": "Log Level",
+                "display_name": "Log level",
                 "short_desc": "Log message level",
                 "desc": "The log level for log message notifications",
                 "example_value": "info",

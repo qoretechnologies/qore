@@ -364,7 +364,7 @@
           "message": "Seznam textů k převodu na embedding vektory.\n\n**Příklad**: `[\"How do I reset my password?\", \"Forgot password steps\"]`"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.display_name": {
-          "source": "Return Dense Vectors",
+          "source": "Return dense vectors",
           "message": "Vrátit husté vektory (Dense)"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2RlbnNl.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Pokud je hodnota `True` (výchozí), odpověď obsahuje pole `dense` s jedním vektorem čísel s plovoucí řádovou čárkou pro každý vstupní text. Nastavte na `False`, pouze pokud požadujete výhradně řídké (sparse) vektory."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.display_name": {
-          "source": "Return Sparse Vectors",
+          "source": "Return sparse vectors",
           "message": "Vrátit řídké vektory"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX3NwYXJzZQ.short_desc": {

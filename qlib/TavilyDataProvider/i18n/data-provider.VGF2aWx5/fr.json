@@ -364,7 +364,7 @@
           "message": "Ce que vous recherchez, en langage naturel.  Tavily recherche sur le sens : une question convient donc mieux ici qu'une liste de mots-clés.\n\nDoit comporter au moins 2 caractères."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.display_name": {
-          "source": "Search Depth",
+          "source": "Search depth",
           "message": "Profondeur de recherche"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.short_desc": {
@@ -376,7 +376,7 @@
           "message": "L'effort que Tavily consacre à la requête, en arbitrant entre latence et crédits d'une part, rappel d'autre part.  `ultra-fast` et `fast` répondent en bien moins d'une seconde ; `advanced` reclasse et lit davantage de chaque page, et c'est la seule profondeur pour laquelle `chunks_per_source` a un effet."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOnVsdHJhLWZhc3Q.display_name": {
-          "source": "Ultra Fast",
+          "source": "Ultra fast",
           "message": "Ultra rapide"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2VhcmNoX2RlcHRo.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
@@ -416,7 +416,7 @@
           "message": "Finance"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Result Count",
+          "source": "Result count",
           "message": "Nombre de résultats"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Avancée"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
-          "source": "Full Page Text",
+          "source": "Full page text",
           "message": "Texte intégral de la page"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.short_desc": {
@@ -464,11 +464,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Fragments par source"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -492,23 +492,23 @@
           "message": "Jusqu'où la recherche remonte, par rapport à maintenant.  Utilisez plutôt `start_date` et `end_date` pour une fenêtre fixe."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Past Day",
+          "source": "Past day",
           "message": "Dernier jour"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Past Week",
+          "source": "Past week",
           "message": "Dernière semaine"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Past Month",
+          "source": "Past month",
           "message": "Dernier mois"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Past Year",
+          "source": "Past year",
           "message": "Dernière année"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Published Since",
+          "source": "Published since",
           "message": "Publié depuis"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Ne renvoyer que les pages publiées à cette date ou après, au format `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.display_name": {
-          "source": "Published Before",
+          "source": "Published before",
           "message": "Publié avant"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZW5kX2RhdGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Ne renvoyer que les pages publiées à cette date ou avant, au format `YYYY-MM-DD`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Inclure les domaines"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Domaines dont les résultats peuvent provenir - jusqu'à 300.  Que cela restreigne la recherche ou privilégie seulement ces domaines est décidé par `include_domains_mode`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Exclure les domaines"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Domaines dont il ne faut jamais renvoyer de résultats - jusqu'à 150."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.display_name": {
-          "source": "Domain Mode",
+          "source": "Domain mode",
           "message": "Mode de domaine"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.short_desc": {
@@ -568,11 +568,11 @@
           "message": "Si `include_domains` est une restriction stricte (`filter`) ou une préférence que Tavily pondère avec la pertinence (`boost`).  Une restriction stricte sur une petite liste peut ne rien renvoyer du tout, ce qui explique le plus souvent qu'une recherche limitée à des domaines revienne vide."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Uniquement ces domaines"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
-          "source": "Prefer These Domains",
+          "source": "Prefer these domains",
           "message": "Privilégier ces domaines"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
@@ -1264,7 +1264,7 @@
           "message": "Favoriser les résultats dans cette langue, sous forme de code ISO 639-1 (`en`, `de`) ou de nom de langue en anglais.  Définissez `filter_by_language` pour exclure les autres langues au lieu de simplement les classer plus bas."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.display_name": {
-          "source": "Only This Language",
+          "source": "Only this language",
           "message": "Uniquement cette langue"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X2xhbmd1YWdl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Exclure les résultats qui ne sont pas dans `language`, au lieu de simplement les classer plus bas.  Sans effet si `language` n'est pas défini."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.display_name": {
-          "source": "Exact Phrase",
+          "source": "Exact phrase",
           "message": "Expression exacte"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZXhhY3RfbWF0Y2g.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Exiger que l'expression entre guillemets de la requête apparaisse mot pour mot.\n\n**La requête doit contenir une expression entre guillemets** - par exemple `\"John Smith\" CEO` - sans quoi Tavily rejette la requête."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.display_name": {
-          "source": "Automatic Parameters",
+          "source": "Automatic parameters",
           "message": "Paramètres automatiques"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.YXV0b19wYXJhbWV0ZXJz.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Laisser Tavily déduire les paramètres de recherche - profondeur, sujet et les autres - de la requête elle-même, et indiquer ses choix dans `auto_parameters` au sein de la réponse.  Ce qui est défini explicitement l'emporte toujours."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.display_name": {
-          "source": "Safe Search",
+          "source": "Safe search",
           "message": "Recherche sécurisée"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c2FmZV9zZWFyY2g.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Renvoyer les images trouvées avec les résultats, dans une liste `images`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.display_name": {
-          "source": "Image Descriptions",
+          "source": "Image descriptions",
           "message": "Descriptions des images"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9pbWFnZV9kZXNjcmlwdGlvbnM.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Renvoyer l'URL du favicon de chaque résultat, pour afficher une liste de sources."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Consommation de crédits"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Ne conserver que les parties de chaque page qui se rapportent à cette requête, plutôt que la page entière.  C'est ce qui évite qu'une longue page remplisse la fenêtre de contexte d'un modèle avec les parties dont personne n'a besoin."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Profondeur d'extraction"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1444,15 +1444,15 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOmh0bWxfdGFncw.display_name": {
-          "source": "HTML Tags",
+          "source": "HTML tags",
           "message": "Balises HTML"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Source",
+          "source": "Chunks per source",
           "message": "Fragments par source"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Renvoyer l'URL du favicon de chaque page, pour afficher une liste de sources."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Consommation de crédits"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "Décrire en langage naturel les pages souhaitées - « les pages de référence de l'API », « tout ce qui concerne les tarifs » - et Tavily décide quels liens suivre.  C'est généralement plus facile à définir que les motifs de chemin et de domaine ci-dessous, et peut se combiner avec eux."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Profondeur maximale"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2RlcHRo.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "À combien de liens de l'URL de départ l'exploration peut aller, de 1 à 5.  Vaut 1 par défaut, ce qui ne lit que les pages directement liées depuis l'URL de départ."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.display_name": {
-          "source": "Page Limit",
+          "source": "Page limit",
           "message": "Limite de pages"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bGltaXQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Combien de pages lire au total.  Vaut 50 par défaut.  C'est le plafond du coût de l'exploration : définissez-le avant la profondeur et la largeur."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Suivre les liens externes"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "Si l'exploration peut suivre des liens qui sortent du site de départ.  Vaut `True` par défaut : une exploration censée rester sur un seul site devrait donc passer ce paramètre à `False`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Largeur maximale"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "Combien de liens suivre depuis chaque page, de 1 à 500.  Vaut 20 par défaut."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Uniquement ces chemins"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Expressions régulières auxquelles le chemin de l'URL doit correspondre pour qu'une page soit lue, par exemple `/docs/.*`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Exclure des chemins"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "Expressions régulières qui excluent une page de l'exploration d'après le chemin de son URL."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Uniquement ces domaines"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Expressions régulières auxquelles le domaine doit correspondre pour qu'une page soit lue, par exemple `^docs\\.qore\\.org$`."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Exclure des domaines"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Expressions régulières qui excluent un domaine de l'exploration."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.display_name": {
-          "source": "Extraction Depth",
+          "source": "Extraction depth",
           "message": "Profondeur d'extraction"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.ZXh0cmFjdF9kZXB0aA.short_desc": {
@@ -1680,11 +1680,11 @@
           "message": "Markdown"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Zm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
-          "source": "Chunks per Page",
+          "source": "Chunks per page",
           "message": "Fragments par page"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.Y2h1bmtzX3Blcl9zb3VyY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Renvoyer l'URL du favicon de chaque page, pour afficher une liste de sources."
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Consommation de crédits"
         },
         "app.VGF2aWx5.action.Y3Jhd2w.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Décrire en langage naturel les pages souhaitées, et Tavily décide quels liens suivre."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Depth",
+          "source": "Maximum depth",
           "message": "Profondeur maximale"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2RlcHRo.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "À combien de liens de l'URL de départ la cartographie peut aller, de 1 à 5.  Vaut 1 par défaut."
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.display_name": {
-          "source": "URL Limit",
+          "source": "URL limit",
           "message": "Limite d'URL"
         },
         "app.VGF2aWx5.action.bWFw.option.bGltaXQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Combien d'URL renvoyer au total.  Vaut 50 par défaut."
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.display_name": {
-          "source": "Follow External Links",
+          "source": "Follow external links",
           "message": "Suivre les liens externes"
         },
         "app.VGF2aWx5.action.bWFw.option.YWxsb3dfZXh0ZXJuYWw.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Si la cartographie peut suivre des liens qui sortent du site de départ.  Vaut `True` par défaut : une cartographie censée rester sur un seul site devrait donc passer ce paramètre à `False`."
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.display_name": {
-          "source": "Maximum Breadth",
+          "source": "Maximum breadth",
           "message": "Largeur maximale"
         },
         "app.VGF2aWx5.action.bWFw.option.bWF4X2JyZWFkdGg.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Combien de liens suivre depuis chaque page, de 1 à 500.  Vaut 20 par défaut."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.display_name": {
-          "source": "Only These Paths",
+          "source": "Only these paths",
           "message": "Uniquement ces chemins"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X3BhdGhz.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Expressions régulières auxquelles le chemin de l'URL doit correspondre pour qu'une URL soit renvoyée."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Exclure des chemins"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9wYXRocw.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Expressions régulières qui excluent une URL d'après son chemin."
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.display_name": {
-          "source": "Only These Domains",
+          "source": "Only these domains",
           "message": "Uniquement ces domaines"
         },
         "app.VGF2aWx5.action.bWFw.option.c2VsZWN0X2RvbWFpbnM.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Expressions régulières auxquelles le domaine doit correspondre pour qu'une URL soit renvoyée."
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Exclure des domaines"
         },
         "app.VGF2aWx5.action.bWFw.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Combien de temps la cartographie entière peut durer, en secondes, de 10 à 150.  Vaut 150 par défaut."
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Credit Usage",
+          "source": "Credit usage",
           "message": "Consommation de crédits"
         },
         "app.VGF2aWx5.action.bWFw.option.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Pro"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.display_name": {
-          "source": "Report Length",
+          "source": "Report length",
           "message": "Longueur du rapport"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X2xlbmd0aA.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Un schéma JSON décrivant la réponse attendue, qui fait de `content` des données structurées plutôt que du texte rédigé - la différence entre un rapport que quelqu'un lit et un résultat qu'un flux peut exploiter."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.display_name": {
-          "source": "Citation Format",
+          "source": "Citation format",
           "message": "Format de citation"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.Y2l0YXRpb25fZm9ybWF0.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "Chicago"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Preferred Domains",
+          "source": "Preferred domains",
           "message": "Domaines privilégiés"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.aW5jbHVkZV9kb21haW5z.short_desc": {
@@ -2024,7 +2024,7 @@
           "message": "Domaines que l'agent devrait privilégier - une préférence, non une restriction - jusqu'à 20."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Excluded Domains",
+          "source": "Excluded domains",
           "message": "Domaines exclus"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZXhjbHVkZV9kb21haW5z.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "Liste les requêtes faites sur le compte, les plus récentes en premier, chacune avec le point de terminaison appelé, son coût et sa durée.\n\nC'est ici qu'un total de crédits issu de **Obtenir la consommation de crédits** est ventilé en requêtes individuelles.  Restreignez la liste avec `endpoints`, une fenêtre de dates, ou `filter_by_api_key` pour ne voir que les requêtes de cette clé."
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.display_name": {
-          "source": "Entry Count",
+          "source": "Entry count",
           "message": "Nombre d'entrées"
         },
         "app.VGF2aWx5.action.bG9ncw.option.bGltaXQ.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "Ne renvoyer que les entrées de ce projet.\n\nTavily ne publie aucun point de terminaison qui liste les projets : cela ne peut donc pas être proposé sous forme de liste déroulante ; prenez la valeur dans le tableau de bord Tavily."
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.display_name": {
-          "source": "This Key Only",
+          "source": "This key only",
           "message": "Cette clé uniquement"
         },
         "app.VGF2aWx5.action.bG9ncw.option.ZmlsdGVyX2J5X2FwaV9rZXk.short_desc": {

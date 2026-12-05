@@ -54,6 +54,8 @@ class RpmPostTest(unittest.TestCase):
                                                "__attribute__((used, section(\".note.qore.modinfo\"), aligned(4)))\n"
                                                "static const unsigned char module_info[] = { "
                                                + ", ".join(str(value) for value in note) + " };\n")
+        # a module of the user module directory, which the loader also searches
+        (top / "SOURCES/user.c").write_text("int user_probe(void) { return 43; }\n")
         recipe = top / "SPECS/qore-rpm-fixture.spec"
         recipe.write_text(f"""%{{load:{ROOT}/macros.qore}}
 %{{load:{attributes}/qore.attr}}
@@ -69,24 +71,30 @@ Release: 1%{{?dist}}
 Summary: RPM post-processing test fixture
 License: MIT
 Source0: probe.c
+Source1: user.c
 %global qore_rpm_helper {ROOT}/preserve-aot-metadata.py
 %global qore_aot_sources_helper {ROOT}/install-aot-sources.py
+%global qore_aot_identity_helper {ROOT}/qore_aot_identity.py
 %qore_enable_aot_post
 %description
 Test fixture for real ELF, debug-info and metadata processing.
 %prep
 %setup -q -c -T
 cp %{{SOURCE0}} probe.c
+cp %{{SOURCE1}} user.c
 %build
 . {ROOT}/build-env.sh
 qore_set_source_prefix_maps "%qore_debug_source_dir"
 gcc $CFLAGS -g -O2 -fPIC -shared -Wl,--build-id -o Probe.qmod "$PWD/probe.c"
+gcc $CFLAGS -g -O2 -fPIC -shared -Wl,--build-id -o UserProbe.qmod "$PWD/user.c"
 %install
 install -Dm755 Probe.qmod %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod
 printf 'not a module\n' > %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod.backup
+install -Dm755 UserProbe.qmod %{{buildroot}}%{{_datadir}}/qore-modules/UserProbe/UserProbe.qmod
 %files
 %{{_libdir}}/qore-modules/Probe.qmod
 %{{_libdir}}/qore-modules/Probe.qmod.backup
+%{{_datadir}}/qore-modules/UserProbe/UserProbe.qmod
 %changelog
 * Thu Oct 01 2026 David Nichols <david@qore.org> - 1.0-1
 - Test real RPM post-processing.
@@ -105,8 +113,11 @@ printf 'not a module\n' > %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod.bac
         self.assertEqual(len(debug), 1, result.stdout)
         dependencies = subprocess.check_output(
             ["rpm", "-qp", "--requires", str(runtime[0])], text=True).splitlines()
-        self.assertEqual(["qore-attribute-Probe.qmod = 1"],
+        self.assertEqual(["qore-attribute-Probe.qmod = 1", "qore-attribute-UserProbe.qmod = 1"],
                          [value for value in dependencies if value.startswith("qore-attribute-")], result.stdout)
+        # the debug files of the modules (/usr/lib/debug/...) are not modules
+        debug_dependencies = subprocess.check_output(["rpm", "-qp", "--requires", str(debug[0])], text=True)
+        self.assertNotIn("qore-attribute-", debug_dependencies)
         extract = top / "extracted"
         extract.mkdir()
         for package in packages:

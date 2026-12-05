@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNamespaceIntern.h"
+#include "qore/intern/SSLSocketHelper.h"
 
 #include <openssl/evp.h>
 
@@ -416,6 +417,19 @@ const HAVE_THREAD_NAME = bool(QORE_CONST_HAVE_THREAD_NAME);
 */
 const HAVE_HTTP2 = bool(true);
 
+//! Indicates if a TLS connection can still be read after a write to it failed because the peer closed or reset it
+/** With an OpenSSL version before 4, a TLS @ref Qore::Socket "Socket" stays open after such a write, as a plain
+    socket does, and what the peer sent before it closed or reset the connection, such as an HTTP response sent
+    before the request was read (see @ref httpclient_early_response), can still be read.  OpenSSL 4 refuses every
+    operation on a TLS connection after its write to the connection failed, so with OpenSSL 4 the socket is closed
+    with the write error, also when the ciphertext of the write was buffered and sent later, so that a failed write
+    is handled the same way in both cases, and a response that had not been read before the write failed cannot be
+    received.
+
+    @since %Qore 3.0
+*/
+const HAVE_TLS_READ_AFTER_WRITE_FAILURE = bool(QORE_TLS_READ_AFTER_WRITE_FAILURE);
+
 //! Indicates if QUIC/HTTP/3 support is available
 /** QUIC/HTTP/3 support is built into the %Qore library and is always available.
 
@@ -457,6 +471,13 @@ const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
     @since %Qore 3.0 (qore#8320)
 */
 const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
+
+//! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8539)
+*/
+const HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS = bool(true);
 
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:

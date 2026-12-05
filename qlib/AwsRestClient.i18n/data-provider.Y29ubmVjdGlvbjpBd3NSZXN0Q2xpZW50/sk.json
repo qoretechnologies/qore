@@ -8,7 +8,7 @@
           "message": "Pripojenie k službám AWS cloud REST API"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "AWS REST Connection",
+          "source": "AWS REST connection",
           "message": "Pripojenie k AWS REST"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.desc": {

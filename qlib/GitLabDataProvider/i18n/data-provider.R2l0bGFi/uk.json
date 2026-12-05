@@ -472,7 +472,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.display_name": {
-          "source": "Branch Name",
+          "source": "Branch name",
           "message": "Назва гілки"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.YnJhbmNo.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Назва гілки"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.display_name": {
-          "source": "Start From",
+          "source": "Start from",
           "message": "Почати з"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlCcmFuY2hlcw.option.cmVm.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.display_name": {
-          "source": "Branch or Tag",
+          "source": "Branch or tag",
           "message": "Гілка або тег"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkUmVwb3NpdG9yeUNvbW1pdHM.option.cmVmX25hbWU.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Назва нового ключа розгортання"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Відкритий ключ"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXM.option.a2V5.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Ключ розгортання"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Ключ розгортання"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Ключ розгортання"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkRGVwbG95S2V5c0tleUlk.option.a2V5X2lk.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.display_name": {
-          "source": "Deploy Key",
+          "source": "Deploy key",
           "message": "Ключ розгортання"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZERlcGxveUtleXNLZXlJZEVuYWJsZQ.option.a2V5X2lk.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Шлях групи"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Group",
+          "source": "Parent group",
           "message": "Батьківська група"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.cGFyZW50X2lk.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Зображення аватара для групи"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBz.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2884,7 +2884,7 @@
           "message": "Зображення аватара для групи"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZA.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "Масив IID проблем"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Автор не"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -4908,7 +4908,7 @@
           "message": "Повертає завдання, автором яких не є користувач із зазначеним іменем користувача"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Не призначено"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRJc3N1ZXM.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -5268,7 +5268,7 @@
           "message": "Повертає назви міток та інші деталі"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.display_name": {
-          "source": "Closed By",
+          "source": "Closed by",
           "message": "Закрито"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.Y2xvc2VkX2J5X2lk.short_desc": {
@@ -5552,7 +5552,7 @@
           "message": "Назва етапу"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.display_name": {
-          "source": "Not In Milestone",
+          "source": "Not in milestone",
           "message": "Не в етапі"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W21pbGVzdG9uZV9pZF0.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Масив IID проблем"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Автор не"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "Повертає завдання, автором яких не є користувач із зазначеним іменем користувача"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Не призначено"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkSXNzdWVz.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -6228,7 +6228,7 @@
           "message": "**IID** проблеми: номер відносно проєкту, який відображається у веб-інтерфейсі та записується як `#42`.\n\nЦе не загальний для екземпляра `id`, за яким фільтрує глобальний список проблем; це два різні номери для однієї проблеми."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Зміна стану"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkSXNzdWVzSXNzdWVJaWQ.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "Кількість записів, що повертаються в одному запиті, щонайбільше до встановленого в GitLab максимуму `100`.\n\nЗагальна кількість і наступна сторінка передаються в **заголовках відповіді** `X-Total`, `X-Page` та `X-Next-Page`, а не в тілі, тому розбиття на сторінки означає запит наступної сторінки, доки не повернеться менше ніж `per_page` записів."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ID користувачів"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVtYmVycw.option.dXNlcl9pZHM.short_desc": {
@@ -7340,7 +7340,7 @@
           "message": "Ім'я користувача нового учасника або кілька імен користувачів, розділених комами."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Рівень доступу"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lbWJlcnM.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7448,7 +7448,7 @@
           "message": "Ідентифікатор користувача нового учасника"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Рівень доступу"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVtYmVyc1VzZXJJZA.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7604,7 +7604,7 @@
           "message": "Кількість записів, що повертаються в одному запиті, щонайбільше до встановленого в GitLab максимуму `100`.\n\nЗагальна кількість і наступна сторінка передаються в **заголовках відповіді** `X-Total`, `X-Page` та `X-Next-Page`, а не в тілі, тому розбиття на сторінки означає запит наступної сторінки, доки не повернеться менше ніж `per_page` записів."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.display_name": {
-          "source": "User ids",
+          "source": "User IDs",
           "message": "ID користувачів"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRHcm91cHNJZE1lbWJlcnM.option.dXNlcl9pZHM.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "Ім'я користувача нового учасника або кілька імен користувачів, розділених комами."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Рівень доступу"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0R3JvdXBzSWRNZW1iZXJz.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7804,7 +7804,7 @@
           "message": "Ідентифікатор користувача нового учасника"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Рівень доступу"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRHcm91cHNJZE1lbWJlcnNVc2VySWQ.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -7968,7 +7968,7 @@
           "message": "Шукає запити на злиття за їхніми `title` та `description`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Вихідна гілка"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -7980,7 +7980,7 @@
           "message": "Повертає запити на злиття із зазначеною вихідною гілкою"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Цільова гілка"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8336,7 +8336,7 @@
           "message": "all"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.display_name": {
-          "source": "Source Project",
+          "source": "Source project",
           "message": "Вихідний проєкт"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.c291cmNlX3Byb2plY3RfaWQ.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "Повертає запити на злиття, що не відповідають наданим параметрам"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.display_name": {
-          "source": "Not Authored By",
+          "source": "Not authored by",
           "message": "Автор не"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2F1dGhvcl9pZF0.short_desc": {
@@ -8428,7 +8428,7 @@
           "message": "`<Negated>` Повертає запити на злиття, створені вказаним `username`. Взаємовиключний із `author_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.display_name": {
-          "source": "Not Assigned To",
+          "source": "Not assigned to",
           "message": "Не призначено"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W2Fzc2lnbmVlX2lkXQ.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "`<Negated>` Повертає запити на злиття, на які автентифікований користувач відреагував за допомогою вказаного `emoji`. `None` повертає проблеми без реакцій. `Any` повертає проблеми з принаймні однією реакцією."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.display_name": {
-          "source": "Not Reviewed By",
+          "source": "Not reviewed by",
           "message": "Без рецензії від"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bm90W3Jldmlld2VyX2lkXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "Повертає запити на злиття, розгорнуті у вказаному середовищі"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.display_name": {
-          "source": "Merged By",
+          "source": "Merged by",
           "message": "Злито ким"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.bWVyZ2VfdXNlcl9pZA.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "Повертає запити на злиття, які були злиті користувачем із вказаним `username`. Взаємовиключно з `merge_user_id`."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.display_name": {
-          "source": "Approver ids",
+          "source": "Approver IDs",
           "message": "ID затверджувачів"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZXJfaWRz.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "Повертати запити на злиття, у яких користувачів із вказаними ID призначено індивідуальними затверджувачами"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.display_name": {
-          "source": "Approved by ids",
+          "source": "Approved by IDs",
           "message": "Схвалено за ID"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0cw.option.YXBwcm92ZWRfYnlfaWRz.short_desc": {
@@ -8644,7 +8644,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.display_name": {
-          "source": "Source Branch",
+          "source": "Source branch",
           "message": "Вихідна гілка"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.c291cmNlX2JyYW5jaA.short_desc": {
@@ -8656,7 +8656,7 @@
           "message": "Вихідна гілка."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Цільова гілка"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "Об'єднувати коміти в один під час злиття."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.display_name": {
-          "source": "Target Project",
+          "source": "Target project",
           "message": "Цільовий проєкт"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHM.option.dGFyZ2V0X3Byb2plY3RfaWQ.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Запит на злиття"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Запит на злиття"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9008,7 +9008,7 @@
           "message": "**IID** запиту на злиття: номер відносно проєкту, який відображається у веб-інтерфейсі та записується як `!7`, а не загальний для екземпляра `id`."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.display_name": {
-          "source": "State Change",
+          "source": "State change",
           "message": "Зміна стану"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.c3RhdGVfZXZlbnQ.short_desc": {
@@ -9052,7 +9052,7 @@
           "message": "Опис запиту на злиття. Обмежено до 1 048 576 символів."
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.display_name": {
-          "source": "Target Branch",
+          "source": "Target branch",
           "message": "Цільова гілка"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
@@ -9296,7 +9296,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Запит на злиття"
         },
         "app.R2l0bGFi.action.ZGVsZXRlQXBpVjRQcm9qZWN0c0lkTWVyZ2VSZXF1ZXN0c01lcmdlUmVxdWVzdElpZA.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9332,7 +9332,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Запит на злиття"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9344,7 +9344,7 @@
           "message": "**IID** запиту на злиття: номер відносно проєкту, який відображається у веб-інтерфейсі та записується як `!7`, а не загальний для екземпляра `id`."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.display_name": {
-          "source": "Expected Head SHA",
+          "source": "Expected head SHA",
           "message": "Очікуваний SHA-хеш HEAD"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRBcHByb3Zl.option.c2hh.short_desc": {
@@ -9404,7 +9404,7 @@
           "message": "Проєкт, з яким працює ця дія, у вигляді числового ID або шляху (`group/project`).\n\nВказуйте шлях так, як він записаний; транспорт екранує його в єдиний сегмент шляху, який очікує GitLab. Шлях, екранований вручну, буде екрановано повторно і він не розпізнається.\n\nУсі інші параметри в межах проєкту — гілки, завдання, учасники, змінні — перелічуються з цього проєкту, тому його зміна призводить до їх повторного зчитування."
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.display_name": {
-          "source": "Merge Request",
+          "source": "Merge request",
           "message": "Запит на злиття"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZE1lcmdlUmVxdWVzdHNNZXJnZVJlcXVlc3RJaWRVbmFwcHJvdmU.option.bWVyZ2VfcmVxdWVzdF9paWQ.short_desc": {
@@ -9428,7 +9428,7 @@
           "message": "Повертає список проєктів.\n\nБез фільтра повертаються всі проєкти, видимі для облікових даних, що на GitLab.com означає всі наявні публічні проєкти. Встановіть `membership`, `owned` або `min_access_level`, щоб обмежити список проєктами, з якими користувач безпосередньо працює — саме так діють спадні списки проєктів у цій програмі.\n\n`simple` повертає значно менший запис для кожного проєкту, і його доцільно встановлювати, коли потрібні лише ID та назва."
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.display_name": {
-          "source": "My Projects Only",
+          "source": "My projects only",
           "message": "Лише мої проєкти"
         },
         "app.R2l0bGFi.action.Z2V0QXBpVjRQcm9qZWN0cw.option.bWVtYmVyc2hpcA.short_desc": {
@@ -11028,7 +11028,7 @@
           "message": "Зображення аватара для проєкту"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHM.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -11784,7 +11784,7 @@
           "message": "public"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.display_name": {
-          "source": "Default Branch",
+          "source": "Default branch",
           "message": "Стандартна гілка"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.ZGVmYXVsdF9icmFuY2g.short_desc": {
@@ -12784,7 +12784,7 @@
           "message": "Зображення аватара для проєкту"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R2l0bGFi.action.cHV0QXBpVjRQcm9qZWN0c0lk.option.YXZhdGFy.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -15184,7 +15184,7 @@
           "message": "Назва гілки, до якої потрібно зробити коміт.\n\nЩоб зробити коміт у **нову** гілку, укажіть її назву тут, а також передайте `start_branch` або `start_sha`, щоб указати, звідки вона починається"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.display_name": {
-          "source": "Commit Message",
+          "source": "Commit message",
           "message": "Повідомлення коміту"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.Y29tbWl0X21lc3NhZ2U.short_desc": {
@@ -15196,7 +15196,7 @@
           "message": "Повідомлення коміту"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.display_name": {
-          "source": "File Changes",
+          "source": "File changes",
           "message": "Зміни файлів"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.short_desc": {
@@ -15296,7 +15296,7 @@
           "message": "Повний шлях файлу, відносно кореня репозиторію"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.display_name": {
-          "source": "Last Commit ID",
+          "source": "Last commit ID",
           "message": "Останній ідентифікатор комітту"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YWN0aW9ucw.field.bGFzdF9jb21taXRfaWQ.short_desc": {
@@ -15320,7 +15320,7 @@
           "message": "Початкова шлях файлу; обов’язково для дії `move` і ігнорується в інших випадках"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.display_name": {
-          "source": "Start Branch",
+          "source": "Start branch",
           "message": "Початкова гілка"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfYnJhbmNo.short_desc": {
@@ -15332,7 +15332,7 @@
           "message": "Гілка, з якої створюється цільова гілка, коли `branch` ще не існує"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.display_name": {
-          "source": "Start Commit",
+          "source": "Start commit",
           "message": "Початковий коміт"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfc2hh.short_desc": {
@@ -15344,7 +15344,7 @@
           "message": "Коміт, з якого створюється цільова гілка, якщо `branch` ще не існує"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.display_name": {
-          "source": "Start Project",
+          "source": "Start project",
           "message": "Початковий проєкт"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhcnRfcHJvamVjdA.short_desc": {
@@ -15356,7 +15356,7 @@
           "message": "Проєкт, на який посилається `start_branch` або `start_sha`, якщо це не поточний проєкт; використовується для здійснення коміту у форк із його upstream"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.display_name": {
-          "source": "Author Email",
+          "source": "Author email",
           "message": "Електронна пошта автора"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.YXV0aG9yX2VtYWls.short_desc": {
@@ -15380,7 +15380,7 @@
           "message": "Ім'я, записане як автор коміту; за замовчуванням автентифікований користувач"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.display_name": {
-          "source": "Include Stats",
+          "source": "Include stats",
           "message": "Включити статистику"
         },
         "app.R2l0bGFi.action.cG9zdEFwaVY0UHJvamVjdHNJZFJlcG9zaXRvcnlDb21taXRz.option.c3RhdHM.short_desc": {

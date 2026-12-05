@@ -352,7 +352,7 @@
           "message": "將文件送交 [Unstructured.io](https://unstructured.io)，並以具型別的元素清單傳回，例如 `Title`、`NarrativeText`、`ListItem`、`Table`、`Image` 等，每個元素都帶有自己的中繼資料。\n\n處理 **PDF、Office 文件、影像與電子郵件** 以及 Unstructured 支援的其他所有格式時，請使用此動作；若內容已是文字，請改用 `partition-text`。\n\n**典型用途**：\n- 將文件庫轉換為 RAG 管線可索引的記錄，並以 `chunking_strategy` 直接產生適合檢索的區塊\n- 使用 `pdf_infer_table_structure` 從報表中擷取 HTML 表格\n- 以 `ocr_only` 或 `hi_res` 策略讀取掃描件與相片\n\n請以 `file_data` 直接提供文件，或以 `file_path` 指定。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.short_desc": {
@@ -420,19 +420,19 @@
           "message": "快速"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "高解析度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "僅 OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "僅物件偵測"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "視覺語言模型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
@@ -448,7 +448,7 @@
           "message": "文件內容的 MIME 類型，格式為 `type/subtype`。\n\nUnstructured 依此決定如何解析輸入，因此對任何具結構的文字格式而言，設定此值相當重要。以 `text/plain` 送出的內容不會解析標記：HTML 會以單一元素傳回並保留原始標記，Markdown 則會在元素文字中保留 `#` 與 `-` 記號。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "區塊化策略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -464,15 +464,15 @@
           "message": "基本"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "依標題"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "依頁面"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "依相似度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bGFuZ3VhZ2Vz.display_name": {
@@ -500,7 +500,7 @@
           "message": "設為 `True` 時，每個元素會在 `metadata.coordinates` 中包含其定界框。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "要擷取的影像區塊型別"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -512,7 +512,7 @@
           "message": "要擷取為影像的元素型別，會以 base64 編碼傳回於 `metadata.image_base64`。\n\n可用於在文字之外保留文字擷取無法還原其意義的圖表，例如圖形、示意圖與掃描表格。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "包含分頁符號"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -524,7 +524,7 @@
           "message": "設為 `True` 時，會在每個換頁處產生 `PageBreak` 元素。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "起始頁碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -536,7 +536,7 @@
           "message": "指派給所送出文件第一頁的頁碼。當送出較大文件的片段時請設定此值，以維持 `metadata.page_number` 正確。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "唯一元素識別碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -548,7 +548,7 @@
           "message": "設為 `True` 時，每個元素都會取得 UUID。預設情況下識別碼是元素文字的雜湊值，因此相同文字會產生相同識別碼。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "推論 PDF 表格結構"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "設為 `True`（API 預設值）時，來自 PDF 的 `Table` 元素會在 `metadata.text_as_html` 中帶有表格的 HTML 呈現。需要 `hi_res` 策略。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "略過表格推論的對象"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -572,7 +572,7 @@
           "message": "略過表格擷取的文件型別，例如 `pdf`、`jpg` 或 `heic`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "高解析度模型名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -584,7 +584,7 @@
           "message": "當 `strategy` 為 `hi_res` 時所使用之版面推論模型的名稱。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM 供應商"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -624,7 +624,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM 模型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.dmxtX21vZGVs.short_desc": {
@@ -636,7 +636,7 @@
           "message": "當 `strategy` 為 `vlm` 時所使用的視覺語言模型；必須可透過 `vlm_model_provider` 取得。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "保留 XML 標記"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "設為 `True` 時，XML 標記會保留在擷取的文字中，而不會被移除。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "包含投影片備忘稿"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -660,7 +660,7 @@
           "message": "設為 `True`（API 預設值）時，PPTX 文件中的演講者備忘稿會與投影片一併分割。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "文字編碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -672,7 +672,7 @@
           "message": "用於解碼文件文字的字元編碼；預設為 `utf-8`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "區塊大小上限"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -684,7 +684,7 @@
           "message": "區塊字元數的硬性上限；超過此上限的元素會被切分。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "區塊柔性大小"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -696,7 +696,7 @@
           "message": "柔性上限：區塊一旦達到此長度即予關閉，且不會切分跨越界線的元素。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "低於 N 個字元時合併"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "連續的區塊會持續合併直到達到此長度，避免短小的章節自成一個區塊。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "區塊重疊"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcA.short_desc": {
@@ -720,7 +720,7 @@
           "message": "自某一區塊結尾取出並置於下一區塊開頭的字元數，以免在區塊界線處遺失脈絡。預設僅適用於因切分過大元素而產生的區塊；請參閱 `overlap_all`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "重疊所有區塊"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -732,7 +732,7 @@
           "message": "設為 `True` 時，`overlap` 會套用於每一對相鄰區塊，而不僅限於因切分過大元素而產生的區塊。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "跨頁章節"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -744,7 +744,7 @@
           "message": "設為 `True`（API 預設值）時，區塊可跨越多個頁面。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "包含原始元素"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -756,7 +756,7 @@
           "message": "設為 `True`（API 預設值）時，每個區塊會在 `metadata.orig_elements` 中帶有組成該區塊的元素。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "相似度門檻"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -768,7 +768,7 @@
           "message": "介於 `0.0` 與 `1.0` 之間的值，表示兩個元素要歸入同一區塊所需的最低相似度。僅在 `chunking_strategy` 為 `by_similarity` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "略過表格區塊化"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -836,19 +836,19 @@
           "message": "快速"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmhpX3Jlcw.display_name": {
-          "source": "Hi-Res",
+          "source": "Hi-res",
           "message": "高解析度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9jcl9vbmx5.display_name": {
-          "source": "OCR Only",
+          "source": "OCR only",
           "message": "僅 OCR"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm9kX29ubHk.display_name": {
-          "source": "Object Detection Only",
+          "source": "Object detection only",
           "message": "僅物件偵測"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOnZsbQ.display_name": {
-          "source": "Vision Language Model",
+          "source": "Vision language model",
           "message": "視覺語言模型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
@@ -864,7 +864,7 @@
           "message": "文件內容的 MIME 類型，格式為 `type/subtype`。\n\nUnstructured 依此決定如何解析輸入，因此對任何具結構的文字格式而言，設定此值相當重要。以 `text/plain` 送出的內容不會解析標記：HTML 會以單一元素傳回並保留原始標記，Markdown 則會在元素文字中保留 `#` 與 `-` 記號。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.display_name": {
-          "source": "Chunking Strategy",
+          "source": "Chunking strategy",
           "message": "區塊分割策略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.short_desc": {
@@ -880,15 +880,15 @@
           "message": "基本"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3RpdGxl.display_name": {
-          "source": "By Title",
+          "source": "By title",
           "message": "依標題"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3BhZ2U.display_name": {
-          "source": "By Page",
+          "source": "By page",
           "message": "依頁面"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y2h1bmtpbmdfc3RyYXRlZ3k.allowed-value.c3RyaW5nOmJ5X3NpbWlsYXJpdHk.display_name": {
-          "source": "By Similarity",
+          "source": "By similarity",
           "message": "依相似度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bGFuZ3VhZ2Vz.display_name": {
@@ -916,7 +916,7 @@
           "message": "設為 `True` 時，每個元素會在 `metadata.coordinates` 中包含其定界框。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.display_name": {
-          "source": "Extract Image Block Types",
+          "source": "Extract image block types",
           "message": "要擷取的影像區塊型別"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXh0cmFjdF9pbWFnZV9ibG9ja190eXBlcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "要擷取為影像的元素型別，會以 base64 編碼傳回於 `metadata.image_base64`。\n\n可用於在文字之外保留文字擷取無法還原其意義的圖表，例如圖形、示意圖與掃描表格。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.display_name": {
-          "source": "Include Page Breaks",
+          "source": "Include page breaks",
           "message": "包含分頁符號"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9wYWdlX2JyZWFrcw.short_desc": {
@@ -940,7 +940,7 @@
           "message": "設為 `True` 時，會在每個換頁處產生 `PageBreak` 元素。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.display_name": {
-          "source": "Starting Page Number",
+          "source": "Starting page number",
           "message": "起始頁碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RhcnRpbmdfcGFnZV9udW1iZXI.short_desc": {
@@ -952,7 +952,7 @@
           "message": "指派給所送出文件第一頁的頁碼。當送出較大文件的片段時請設定此值，以維持 `metadata.page_number` 正確。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.display_name": {
-          "source": "Unique Element IDs",
+          "source": "Unique element IDs",
           "message": "唯一元素識別碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dW5pcXVlX2VsZW1lbnRfaWRz.short_desc": {
@@ -964,7 +964,7 @@
           "message": "設為 `True` 時，每個元素都會取得 UUID。預設情況下識別碼是元素文字的雜湊值，因此相同文字會產生相同識別碼。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.display_name": {
-          "source": "Infer PDF Table Structure",
+          "source": "Infer PDF table structure",
           "message": "推論 PDF 表格結構"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.cGRmX2luZmVyX3RhYmxlX3N0cnVjdHVyZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "設為 `True`（API 預設值）時，來自 PDF 的 `Table` 元素會在 `metadata.text_as_html` 中帶有表格的 HTML 呈現。需要 `hi_res` 策略。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.display_name": {
-          "source": "Skip Table Inference For",
+          "source": "Skip table inference for",
           "message": "略過表格推論的對象"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF9pbmZlcl90YWJsZV90eXBlcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "略過表格擷取的文件型別，例如 `pdf`、`jpg` 或 `heic`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.display_name": {
-          "source": "Hi-Res Model Name",
+          "source": "Hi-res model name",
           "message": "高解析度模型名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aGlfcmVzX21vZGVsX25hbWU.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "當 `strategy` 為 `hi_res` 時所使用之版面推論模型的名稱。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.display_name": {
-          "source": "VLM Provider",
+          "source": "VLM provider",
           "message": "VLM 供應商"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVsX3Byb3ZpZGVy.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Azure OpenAI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.display_name": {
-          "source": "VLM Model",
+          "source": "VLM model",
           "message": "VLM 模型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dmxtX21vZGVs.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "當 `strategy` 為 `vlm` 時所使用的視覺語言模型；必須可透過 `vlm_model_provider` 取得。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.display_name": {
-          "source": "Keep XML Tags",
+          "source": "Keep XML tags",
           "message": "保留 XML 標記"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.eG1sX2tlZXBfdGFncw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "設為 `True` 時，XML 標記會保留在擷取的文字中，而不會被移除。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.display_name": {
-          "source": "Include Slide Notes",
+          "source": "Include slide notes",
           "message": "包含投影片備忘稿"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9zbGlkZV9ub3Rlcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "設為 `True`（API 預設值）時，PPTX 文件中的演講者備忘稿會與投影片一併分割。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Text Encoding",
+          "source": "Text encoding",
           "message": "文字編碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZW5jb2Rpbmc.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "用於解碼文件文字的字元編碼；預設為 `utf-8`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.display_name": {
-          "source": "Maximum Chunk Size",
+          "source": "Maximum chunk size",
           "message": "區塊大小上限"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bWF4X2NoYXJhY3RlcnM.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "區塊字元數的硬性上限；超過此上限的元素會被切分。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.display_name": {
-          "source": "Soft Chunk Size",
+          "source": "Soft chunk size",
           "message": "區塊柔性大小"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bmV3X2FmdGVyX25fY2hhcnM.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "柔性上限：區塊一旦達到此長度即予關閉，且不會切分跨越界線的元素。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.display_name": {
-          "source": "Combine Under N Characters",
+          "source": "Combine under N characters",
           "message": "低於 N 個字元時合併"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29tYmluZV91bmRlcl9uX2NoYXJz.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "連續的區塊會持續合併直到達到此長度，避免短小的章節自成一個區塊。僅在設定 `chunking_strategy` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "區塊重疊"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "自某一區塊結尾取出並置於下一區塊開頭的字元數，以免在區塊界線處遺失脈絡。預設僅適用於因切分過大元素而產生的區塊；請參閱 `overlap_all`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.display_name": {
-          "source": "Overlap All Chunks",
+          "source": "Overlap all chunks",
           "message": "重疊所有區塊"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.b3ZlcmxhcF9hbGw.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "設為 `True` 時，`overlap` 會套用於每一對相鄰區塊，而不僅限於因切分過大元素而產生的區塊。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.display_name": {
-          "source": "Multipage Sections",
+          "source": "Multipage sections",
           "message": "跨頁章節"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.bXVsdGlwYWdlX3NlY3Rpb25z.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "設為 `True`（API 預設值）時，區塊可跨越多個頁面。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.display_name": {
-          "source": "Include Original Elements",
+          "source": "Include original elements",
           "message": "包含原始元素"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.aW5jbHVkZV9vcmlnX2VsZW1lbnRz.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "設為 `True`（API 預設值）時，每個區塊會在 `metadata.orig_elements` 中帶有組成該區塊的元素。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "相似度門檻"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "介於 `0.0` 與 `1.0` 之間的值，表示兩個元素要歸入同一區塊所需的最低相似度。僅在 `chunking_strategy` 為 `by_similarity` 時適用。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.display_name": {
-          "source": "Skip Table Chunking",
+          "source": "Skip table chunking",
           "message": "略過表格區塊化"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "停用"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c291cmNlX2lk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "僅返回從此來源連接器讀取的工作流程"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "僅返回寫入此目的地連接器的工作流程"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.display_name": {
-          "source": "Created Since",
+          "source": "Created since",
           "message": "建立時間起"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9zaW5jZQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "每頁返回的工作流程數量"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.display_name": {
-          "source": "Node Configuration ID",
+          "source": "Node configuration ID",
           "message": "節點設定 ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.ZGFnX25vZGVfY29uZmlndXJhdGlvbl9pZA.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "僅返回使用此節點設定的工作流程。\n\nUnstructured 未公開節點設定的清單，因此這個值必須來自已經使用它的工作流程，也就是 **Get Workflow** 返回的工作流程的 `workflow_nodes`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.display_name": {
-          "source": "Only Deleted",
+          "source": "Only deleted",
           "message": "僅已刪除"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c2hvd19vbmx5X3NvZnRfZGVsZXRlZA.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "工作流程的名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "工作流程類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "自訂"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "讀取文件的來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "工作流程自行執行的頻率。若希望只有在明確執行時才運作，請不要設定。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDE1IG1pbnV0ZXM.display_name": {
-          "source": "Every 15 Minutes",
+          "source": "Every 15 minutes",
           "message": "每 15 分鐘"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IGhvdXI.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "每小時"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmV2ZXJ5IDYgaG91cnM.display_name": {
-          "source": "Every 6 Hours",
+          "source": "Every 6 hours",
           "message": "每 6 小時"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.c2NoZWR1bGU.allowed-value.c3RyaW5nOmRhaWx5.display_name": {
@@ -1604,7 +1604,7 @@
           "message": "作為建立基礎的工作流程範本"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.display_name": {
-          "source": "Processing Nodes",
+          "source": "Processing nodes",
           "message": "處理節點"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfbm9kZXM.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.display_name": {
-          "source": "Reprocess All",
+          "source": "Reprocess all",
           "message": "全部重新處理"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.cmVwcm9jZXNzX2FsbA.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "重新處理已處理過的文件"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "穩定索引鍵"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93.option.a2V5.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.c291cmNlX2lk.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "讀取文件的來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "寫入結果的目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.display_name": {
-          "source": "Workflow Type",
+          "source": "Workflow type",
           "message": "工作流程類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXdvcmtmbG93.option.d29ya2Zsb3dfdHlwZQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "要執行的工作流程"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.display_name": {
-          "source": "Input Files",
+          "source": "Input files",
           "message": "輸入檔案"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cnVuLXdvcmtmbG93.option.aW5wdXRfZmlsZXM.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "已排程"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "進行中"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1qb2Jz.option.c3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
@@ -2004,7 +2004,7 @@
           "message": "產生該檔案的作業"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.display_name": {
-          "source": "Output File",
+          "source": "Output file",
           "message": "輸出檔案"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.ZmlsZV9pZA.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "要下載的輸出檔案；清單來自所選作業的 `output_node_files`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.display_name": {
-          "source": "Processing Node",
+          "source": "Processing node",
           "message": "處理節點"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZG93bmxvYWQtam9iLW91dHB1dA.option.bm9kZV9pZA.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "列出來源連接器，可縮小至單一連接器類型。\n\n來源連接器是工作流程讀取文件的地方。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "連接器類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1zb3VyY2Vz.option.c291cmNlX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -2196,7 +2196,7 @@
           "message": "返回單一來源連接器及其設定。設定中的密鑰會以遮蔽後的形式返回。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "連接器的名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "連接器類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.dHlwZQ.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {
@@ -3068,7 +3068,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "穩定索引鍵"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.a2V5.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "更新來源連接器的設定。連接器類型無法變更，請改為建立新的連接器。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "刪除來源連接器。仍在使用它的工作流程會在下次執行時失敗。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLXNvdXJjZQ.option.c291cmNlX2lk.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "要求 Unstructured 嘗試連線至來源，並回報憑證與位置是否可用。檢查以非同步方式執行；請以 **Get Source Connector Check** 讀取結果。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stc291cmNl.option.c291cmNlX2lk.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "返回該連接器最近一次的連線檢查，包含其狀態與所回報的任何錯誤。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.display_name": {
-          "source": "Source Connector",
+          "source": "Source connector",
           "message": "來源連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LXNvdXJjZS1jaGVjaw.option.c291cmNlX2lk.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "列出目的地連接器，可縮小至單一連接器類型。\n\n目的地連接器是工作流程寫出處理結果的地方，通常是供搜尋使用的向量儲存庫。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "連接器類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1kZXN0aW5hdGlvbnM.option.ZGVzdGluYXRpb25fdHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4032,7 +4032,7 @@
           "message": "返回單一目的地連接器及其設定。設定中的密鑰會以遮蔽後的形式返回。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "連接器的名稱"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "連接器類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.short_desc": {
@@ -4116,7 +4116,7 @@
           "message": "KDB.AI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.dHlwZQ.allowed-value.c3RyaW5nOm1pbHZ1cw.display_name": {
@@ -4816,7 +4816,7 @@
           "message": "Sas Token"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.display_name": {
-          "source": "Stable Key",
+          "source": "Stable key",
           "message": "穩定索引鍵"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.a2V5.short_desc": {
@@ -4840,7 +4840,7 @@
           "message": "更新目的地連接器的設定。連接器類型無法變更，請改為建立新的連接器。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "刪除目的地連接器。仍在使用它的工作流程會在下次執行時失敗。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZGVsZXRlLWRlc3RpbmF0aW9u.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5500,7 +5500,7 @@
           "message": "要求 Unstructured 嘗試連線至目的地，並回報憑證與位置是否可用。檢查以非同步方式執行；請以 **Get Destination Connector Check** 讀取結果。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y2hlY2stZGVzdGluYXRpb24.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "返回該連接器最近一次的連線檢查，包含其狀態與所回報的任何錯誤。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.display_name": {
-          "source": "Destination Connector",
+          "source": "Destination connector",
           "message": "目的地連接器"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWRlc3RpbmF0aW9uLWNoZWNr.option.ZGVzdGluYXRpb25faWQ.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "列出單一種類的通知管道。管道是 Unstructured 傳送作業通知的目的地：Webhook URL 或電子郵件地址。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "管道類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC1ub3RpZmljYXRpb24tY2hhbm5lbHM.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "要訂閱的事件類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽署密鑰"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "要更新的管道"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.display_name": {
-          "source": "Channel Type",
+          "source": "Channel type",
           "message": "管道類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y2hhbm5lbF90eXBl.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "管道的說明，最多 255 個字元。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "事件類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.short_desc": {
@@ -5832,27 +5832,27 @@
           "message": "此管道會收到通知的作業事件；至少需要一項。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zY2hlZHVsZWQ.display_name": {
-          "source": "Job Scheduled",
+          "source": "Job scheduled",
           "message": "作業已排程"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5pbl9wcm9ncmVzcw.display_name": {
-          "source": "Job In Progress",
+          "source": "Job in progress",
           "message": "作業進行中"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5wcm9ncmVzcw.display_name": {
-          "source": "Job Progress",
+          "source": "Job progress",
           "message": "作業進度"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5jb21wbGV0ZWQ.display_name": {
-          "source": "Job Completed",
+          "source": "Job completed",
           "message": "作業已完成"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5zdG9wcGVk.display_name": {
-          "source": "Job Stopped",
+          "source": "Job stopped",
           "message": "作業已停止"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZXZlbnRfdHlwZXM.allowed-value.c3RyaW5nOmpvYi5mYWlsZWQ.display_name": {
-          "source": "Job Failed",
+          "source": "Job failed",
           "message": "作業失敗"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW5hYmxlZA.display_name": {
@@ -5880,7 +5880,7 @@
           "message": "Webhook 通知的傳送目的地。必須使用 HTTPS。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽署密鑰"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.c2VjcmV0.short_desc": {
@@ -5892,7 +5892,7 @@
           "message": "Unstructured 用來簽署 Webhook 內容的密鑰，長度為 24 到 75 個位元組。若要移除已設定的密鑰，請傳送空字串。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.display_name": {
-          "source": "Email Settings",
+          "source": "Email settings",
           "message": "電子郵件設定"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.ZW1haWxfY29uZmln.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "要驗證的管道"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.display_name": {
-          "source": "Verification Code",
+          "source": "Verification code",
           "message": "驗證碼"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dmVyaWZ5LW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Y29kZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "列出指定連接器類型可接受的設定欄位，讓您不必猜測 `config` 雜湊的內容就能建立連接器。\n\nUnstructured 將連接器設定定義為聯集，每種連接器類型各有一個結構描述：S3 來源需要儲存貯體 URL 與憑證，Confluence 來源需要網站 URL 與 API 權杖，因此在類型確定之前，並不存在一份可顯示的單一欄位清單。\n\n此動作由本模組隨附的 API 描述回答，不會向 Unstructured 發出請求。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.display_name": {
-          "source": "Connector Type",
+          "source": "Connector type",
           "message": "連接器類型"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Confluent Kafka"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOmxvY2Fs.display_name": {
-          "source": "Local Files",
+          "source": "Local files",
           "message": "Local Files"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Z2V0LWNvbm5lY3Rvci1maWVsZHM.option.Y29ubmVjdG9yX3R5cGU.allowed-value.c3RyaW5nOm1vbmdvZGI.display_name": {

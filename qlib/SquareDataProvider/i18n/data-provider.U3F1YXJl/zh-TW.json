@@ -600,7 +600,7 @@
           "message": "要傳回的最大結果數量"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "排序欄位"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.short_desc": {
@@ -884,7 +884,7 @@
           "message": "草稿訂單"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "建立時間晚於"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "傳回在此時間戳記（RFC 3339）或之後建立的訂單"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "建立時間早於"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "建立日期早於"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "更新時間晚於"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.short_desc": {
@@ -912,7 +912,7 @@
           "message": "更新時間晚於此日期"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "更新時間早於"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "要完成的付款"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.display_name": {
-          "source": "Version Token",
+          "source": "Version token",
           "message": "版本權杖"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "依付款 ID 篩選"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時間"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "顧客"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "付款類型"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "營業地點"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.display_name": {
-          "source": "Start At",
+          "source": "Start at",
           "message": "開始時間"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "預約開始時間（RFC 3339 格式）"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "團隊成員 ID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "團隊成員"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.display_name": {
-          "source": "Service Variation ID",
+          "source": "Service variation ID",
           "message": "服務規格 ID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "服務規格"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.display_name": {
-          "source": "Service Version",
+          "source": "Service version",
           "message": "服務版本"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "顧客"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "顧客備註"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "依位置篩選"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.display_name": {
-          "source": "Start At Min",
+          "source": "Start at min",
           "message": "開始時間下限"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "傳回在此時間戳記（RFC 3339）或之後開始的預訂"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.display_name": {
-          "source": "Start At Max",
+          "source": "Start at max",
           "message": "開始時間上限"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "傳回在此時間戳記（RFC 3339）之前開始的預訂"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "團隊成員 ID"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "要取消的預約"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.display_name": {
-          "source": "Booking Version",
+          "source": "Booking version",
           "message": "預約版本"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "在 Square 中變更庫存數量（調整或盤點）"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.display_name": {
-          "source": "Change Type",
+          "source": "Change type",
           "message": "變更類型"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "設定絕對庫存數量"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "目錄物件 ID"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "字串格式的數量（例如 '5'）。若為 ADJUSTMENT：差額。若為 PHYSICAL_COUNT：絕對數量。"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.display_name": {
-          "source": "From State",
+          "source": "From state",
           "message": "來源狀態"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "損耗／損壞"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.display_name": {
-          "source": "To State",
+          "source": "To state",
           "message": "目的狀態"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "獲取 Square 中目錄品項規格的庫存計數"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "目錄物件 ID"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "在 Square 中搜尋目錄物件（品項、規格變化、類別等）"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.display_name": {
-          "source": "Object Types",
+          "source": "Object types",
           "message": "物件類型"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "依目錄物件類型篩選（ITEM、ITEM_VARIATION、CATEGORY、DISCOUNT、TAX、MODIFIER、MODIFIER_LIST、IMAGE）"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時間"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "列出 Square 中的退款，並可選用篩選條件"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "開始時間"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "失敗的退款"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "來源類型"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "當透過 Square Events API 偵測到新事件時觸發。支援依事件類型篩選。使用輪詢機制並保留 28 天的事件。"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "事件類型"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {

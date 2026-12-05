@@ -536,7 +536,7 @@
           "message": "Отримує одну транзакцію балансу, показуючи валову суму, комісію Stripe та чисту суму, зараховану на баланс.\n\nПоле `source` посилається на те, що її спричинило — платіж, повернення коштів чи диспут."
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "Транзакція балансу"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Отримує підключений обліковий запис, включаючи його `requirements` — інформацію, яка все ще потрібна Stripe, перш ніж обліковий запис зможе приймати платежі або отримувати виплати.\n\nПеревірка `requirements.currently_due` допомагає процесу онбордингу дізнатися, що саме запитувати у власника облікового запису далі."
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "Оновлює підключений обліковий запис. Змінюються лише надані поля; решта залишається без змін.\n\nСаме так процес реєстрації передає дані, які Stripe запитував у `requirements` облікового запису, наприклад `business_profile`, `company` або `individual`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "Рахунки-фактури"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "ID податкових об’єктів за замовчуванням"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "Видаляє підключений обліковий запис.\n\n**Цю дію не можна скасувати.** Stripe дозволяє це лише для облікових записів, створених самою платформою, на яких немає залишку коштів; з облікового запису з коштами спочатку потрібно здійснити виплату."
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "Створює одноразову URL-адресу, яка перенаправляє власника підключеного акаунта на розміщений у Stripe процес адаптації, де він вводить необхідні для Stripe ідентифікаційні та банківські дані.\n\nТермін дії посилання **закінчується через кілька хвилин після створення**, і його можна використати лише один раз, тому створюйте його безпосередньо перед перенаправленням користувача, а не зберігайте. `refresh_url` — це адреса, куди Stripe перенаправляє у разі закінчення терміну дії, а `return_url` — адреса, куди користувач потрапляє після завершення."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Створює одноразову URL-адресу для входу власника підключеного акаунту в його панель керування Express, де він може переглядати виплати та оновлювати свої дані.\n\nПрацює лише для акаунтів Express. Посилання діє короткий час, тому генеруйте його за кліком користувача, а не заздалегідь."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "Повертає список банківських рахунків і дебетових карток, на які виплачуються кошти підключеного акаунта.\n\nВстановіть для `object` значення `bank_account` або `card`, щоб переглянути лише один тип."
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "Прикріплює банківський рахунок або дебетову картку до підключеного акаунта як напрямок для виплат.\n\nПередавайте токен, створений клієнтськими бібліотеками Stripe, а не відкриті номери рахунків чи карток, щоб реквізити ніколи не проходили крізь ваші системи. Установіть `default_for_currency`, щоб зробити його основним напрямком для виплат у відповідній валюті."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "Перелічує осіб, зареєстрованих Stripe для юридичної особи підключеного облікового запису: її директорів, власників, керівників та представника.\n\nНормативні вимоги вимагають їх ідентифікації перед здійсненням виплат на обліковий запис, тому процес онбордингу використовує ці дані, щоб перевірити, кого ще не вистачає."
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "Додає особу до юридичної особи підключеного акаунта та реєструє її `relationship` щодо нього — директор, власник, керівник або представник.\n\nЯкі саме дані вимагає Stripe, залежить від країни та ролі особи; поле `requirements` акаунта вказує, що ще потрібно надати."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "Усі інвойси виставлятимуться з використанням указаних налаштувань."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Податкові ідентифікатори рахунку"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "Набір [пар ключ-значення](https://docs.stripe.com/api/metadata), які можна прикріпити до об'єкта. Це може бути корисно для зберігання додаткової інформації про об'єкт у структурованому форматі. Окремі ключі можна скинути, передавши їм порожнє значення. Усі ключі можна скинути, передавши порожнє значення в `metadata`."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Податкові ідентифікатори рахунку"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "Набір [пар ключ-значення](https://docs.stripe.com/api/metadata), які можна прикріпити до об'єкта. Це може бути корисно для зберігання додаткової інформації про об'єкт у структурованому форматі. Окремі ключі можна скинути, передавши їм порожнє значення. Усі ключі можна скинути, передавши порожнє значення в `metadata`."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "Податкові ідентифікатори рахунку"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

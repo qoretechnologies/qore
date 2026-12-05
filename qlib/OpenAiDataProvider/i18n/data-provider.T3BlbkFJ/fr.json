@@ -460,7 +460,7 @@
           "message": "L'auteur du message est une fonction"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Appels d'outil"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Le type d'outil"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Pénalité de fréquence"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Nombre compris entre -2,0 et 2,0. Les valeurs positives pénalisent les nouveaux jetons en fonction de leur fréquence existante dans le texte jusqu'à présent, réduisant la probabilité que le modèle répète textuellement la même ligne"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Biais de logit"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bG9naXRfYmlhcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Accepte un objet JSON qui associe des jetons (spécifiés par leur ID de jeton dans le tokenizer) à une valeur de biais associée de `-100` à `100`. Mathématiquement, le biais est ajouté aux logits générés par le modèle avant l'échantillonnage. L'effet exact varie selon le modèle, mais des valeurs comprises entre `-1` et `1` devraient diminuer ou augmenter la probabilité de sélection ; des valeurs telles que `-100` ou `100` devraient entraîner le bannissement ou la sélection exclusive du jeton concerné"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "Probabilité logarithmique"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bG9ncHJvYnM.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Indique s'il faut renvoyer ou non les probabilités logarithmiques des jetons de sortie. Si `true`, renvoie les probabilités logarithmiques de chaque jeton de sortie renvoyé dans le `content` du message."
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Probabilité logarithmique maximale"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Un entier compris entre 0 et 20 spécifiant le nombre de jetons les plus probables à renvoyer à chaque position de jeton, chacun avec une probabilité logarithmique associée. `logprobs` doit être défini sur true si ce paramètre est utilisé"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Probabilité logarithmique maximale"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Le nombre maximal de jetons pouvant être générés dans la complétion de chat"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bg.display_name": {
-          "source": "Number of Choices",
+          "source": "Number of choices",
           "message": "Nombre de choix"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.bg.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Le nombre de choix de complétion de chat à générer pour chaque message d'entrée. Notez que vous serez facturé en fonction du nombre de jetons générés pour l'ensemble des choix. Conservez `n` à `1` (la valeur par défaut) pour minimiser les coûts"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Pénalité de présence"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Spécifie la sortie de texte standard"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Cette fonctionnalité est en version bêta. Si elle est spécifiée, notre système s'efforcera d'échantillonner de manière déterministe, de sorte que des requêtes répétées avec les mêmes seed et paramètres devraient renvoyer le même résultat. Le déterminisme n'est pas garanti, et vous devez vous référer au paramètre de réponse `system_fingerprint` pour suivre les modifications dans le backend"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Séquences d'arrêt"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Si activé, des deltas de messages partiels seront envoyés, comme dans ChatGPT. Les jetons seront envoyés sous forme d'événements côté serveur contenant uniquement des données au fur et à mesure de leur disponibilité, le flux étant terminé par un message `data: [DONE]`"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Options de streaming"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Options pour la réponse en streaming. À définir uniquement si vous définissez `stream: true`"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "Inclure les utilisations ?"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Si défini, un morceau supplémentaire sera diffusé avant le message data: `[DONE]`. Le champ usage de ce morceau affiche les statistiques d'utilisation des jetons pour toute la requête, et le champ choices sera toujours un tableau vide. Tous les autres morceaux incluront également un champ `usage`, mais avec une valeur `null`"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Pour une fonction"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Choix de l'outil"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.dG9vbF9jaG9pY2U.desc": {
@@ -980,7 +980,7 @@
           "message": "Un nom facultatif pour le participant. Fournit au modèle des informations permettant de différencier les participants ayant le même rôle"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Pénalité de fréquence"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -992,7 +992,7 @@
           "message": "Nombre compris entre -2,0 et 2,0. Les valeurs positives pénalisent les nouveaux jetons en fonction de leur fréquence existante dans le texte jusqu'à présent, réduisant la probabilité que le modèle répète textuellement la même ligne"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Biais de logit"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bG9naXRfYmlhcw.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "Accepte un objet JSON qui associe des jetons (spécifiés par leur ID de jeton dans le tokenizer) à une valeur de biais associée de `-100` à `100`. Mathématiquement, le biais est ajouté aux logits générés par le modèle avant l'échantillonnage. L'effet exact varie selon le modèle, mais des valeurs comprises entre `-1` et `1` devraient diminuer ou augmenter la probabilité de sélection ; des valeurs telles que `-100` ou `100` devraient entraîner le bannissement ou la sélection exclusive du jeton concerné"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probability",
+          "source": "Log probability",
           "message": "Probabilité logarithmique"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bG9ncHJvYnM.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "Indique s'il faut renvoyer ou non les probabilités logarithmiques des jetons de sortie. Si `true`, renvoie les probabilités logarithmiques de chaque jeton de sortie renvoyé dans le `content` du message."
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Probabilité logarithmique maximale"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Un entier compris entre 0 et 20 spécifiant le nombre de jetons les plus probables à renvoyer à chaque position de jeton, chacun avec une probabilité logarithmique associée. `logprobs` doit être défini sur true si ce paramètre est utilisé"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Top Log Probability",
+          "source": "Top log probability",
           "message": "Probabilité logarithmique maximale"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Le nombre maximal de jetons pouvant être générés dans la complétion de chat"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Pénalité de présence"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Spécifie la sortie de texte standard"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "Cette fonctionnalité est en version bêta. Si elle est spécifiée, notre système s'efforcera d'échantillonner de manière déterministe, de sorte que des requêtes répétées avec les mêmes seed et paramètres devraient renvoyer le même résultat. Le déterminisme n'est pas garanti, et vous devez vous référer au paramètre de réponse `system_fingerprint` pour suivre les modifications dans le backend"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Séquences d'arrêt"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Si activé, des deltas de messages partiels seront envoyés, comme dans ChatGPT. Les jetons seront envoyés sous forme d'événements côté serveur contenant uniquement des données au fur et à mesure de leur disponibilité, le flux étant terminé par un message `data: [DONE]`"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Options de streaming"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Options pour la réponse en streaming. À définir uniquement si vous définissez `stream: true`"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.display_name": {
-          "source": "Include Usage?",
+          "source": "Include usage?",
           "message": "Inclure les utilisations ?"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV91c2FnZQ.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Si défini, un morceau supplémentaire sera diffusé avant le message data: `[DONE]`. Le champ usage de ce morceau affiche les statistiques d'utilisation des jetons pour toute la requête, et le champ choices sera toujours un tableau vide. Tous les autres morceaux incluront également un champ `usage`, mais avec une valeur `null`"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Pour une fonction"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Choix de l'outil"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.dG9vbF9jaG9pY2U.desc": {
@@ -1380,7 +1380,7 @@
           "message": "Pour l'API de traitement par lots"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmUtdHVuZQ.display_name": {
-          "source": "Fine-Tune",
+          "source": "Fine-tune",
           "message": "Fine-tuning"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmUtdHVuZQ.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "Pour le fine-tuning"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "Le contenu du fichier"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Le type d'outil en cours de définition"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "Pour un outil d'interprétation de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "Pour une fonction"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.display_name": {
-          "source": "Tool Resources",
+          "source": "Tool resources",
           "message": "Ressources d'outils"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.short_desc": {
@@ -1724,7 +1724,7 @@
           "message": "Un ensemble de ressources utilisées par les outils de l'assistant. Les ressources sont spécifiques au type d'outil. Par exemple, l'outil `code_interpreter` nécessite une liste d'ID de fichiers, tandis que l'outil `file_search` nécessite une liste d'ID de magasins de vecteurs"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "Une liste d'ID de fichiers mis à disposition de l'outil code_interpreter. Un maximum de 20 fichiers peut être associé à l'outil"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "Informations sur le magasin vectoriel attaché à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Le magasin vectoriel associé à cet assistant. Un maximum d'un magasin vectoriel peut être associé à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3Jlcw.display_name": {
-          "source": "Vector Stores",
+          "source": "Vector stores",
           "message": "Magasins vectoriels"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3Jlcw.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être associées à un objet. Cela peut être utile pour stocker des informations supplémentaires sur l'objet dans un format structuré. Les clés peuvent comporter un maximum de 64 caractères et les valeurs un maximum de 512 caractères"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Spécifie la sortie de texte standard"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Le type d'outil en cours de définition"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Pour un outil d'interprétation de code"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Pour une fonction"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.display_name": {
-          "source": "Tool Resources",
+          "source": "Tool resources",
           "message": "Ressources d'outils"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Un ensemble de ressources utilisées par les outils de l'assistant. Les ressources sont spécifiques au type d'outil. Par exemple, l'outil `code_interpreter` nécessite une liste d'ID de fichiers, tandis que l'outil `file_search` nécessite une liste d'ID de magasins de vecteurs"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Une liste d'ID de fichiers mis à disposition de l'outil code_interpreter. Un maximum de 20 fichiers peut être associé à l'outil"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Informations sur le magasin vectoriel attaché à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Le magasin vectoriel associé à cet assistant. Un maximum d'un magasin vectoriel peut être associé à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3Jlcw.display_name": {
-          "source": "Vector Stores",
+          "source": "Vector stores",
           "message": "Magasins vectoriels"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFdGemMybHpkR0Z1ZEE6T3BlbkFpVmVjdG9yU3RvcmVEYXRhVHlwZTpPcGVuQWlWZWN0b3JTdG9yZQogICAgIzVmMjk3NjgwMjA2YmQwZmU0ZjM1ZWMzNGNlYzI2ZjI0YjBhZmE3NzUzNTkwZGNmNmUxNzBhNjIyZTY4OTI5NmM.field.dmVjdG9yX3N0b3Jlcw.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être associées à un objet. Cela peut être utile pour stocker des informations supplémentaires sur l'objet dans un format structuré. Les clés peuvent comporter un maximum de 64 caractères et les valeurs un maximum de 512 caractères"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "Spécifie la sortie de texte standard"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "L'auteur du message est une fonction"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Appels d'outil"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "Le type d'outil"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.display_name": {
-          "source": "Tool Resources",
+          "source": "Tool resources",
           "message": "Ressources d'outils"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Un ensemble de ressources utilisées par les outils du fil de discussion. Les ressources sont spécifiques au type d'outil. Par exemple, l'outil `code_interpreter` requiert une liste d'ID de fichier, tandis que l'outil `file_search` requiert une liste d'ID de vector store"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Une liste d'ID de fichiers mis à disposition de l'outil code_interpreter. Un maximum de 20 fichiers peut être associé à l'outil"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -2476,7 +2476,7 @@
           "message": "Informations sur le magasin vectoriel attaché à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Le magasin vectoriel associé à cet assistant. Un maximum d'un magasin vectoriel peut être associé à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3Jlcw.display_name": {
-          "source": "Vector Stores",
+          "source": "Vector stores",
           "message": "Magasins vectoriels"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3Jlcw.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "L'auteur du message est une fonction"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Appels d'outil"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "Le type d'outil"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.display_name": {
-          "source": "Tool Resources",
+          "source": "Tool resources",
           "message": "Ressources d'outils"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "Un ensemble de ressources utilisées par les outils du fil de discussion. Les ressources sont spécifiques au type d'outil. Par exemple, l'outil `code_interpreter` requiert une liste d'ID de fichier, tandis que l'outil `file_search` requiert une liste d'ID de vector store"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -2740,7 +2740,7 @@
           "message": "Une liste d'ID de fichiers mis à disposition de l'outil code_interpreter. Un maximum de 20 fichiers peut être associé à l'outil"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLXRocmVhZA.option.dG9vbF9yZXNvdXJjZXM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -2752,7 +2752,7 @@
           "message": "Informations sur le magasin vectoriel attaché à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Le magasin vectoriel associé à cet assistant. Un maximum d'un magasin vectoriel peut être associé à l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3Jlcw.display_name": {
-          "source": "Vector Stores",
+          "source": "Vector stores",
           "message": "Magasins vectoriels"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmRYQmtZWFJsTFhSb2NtVmhaQTpPcGVuQWlWZWN0b3JTdG9yZURhdGFUeXBlOk9wZW5BaVZlY3RvclN0b3JlCiAgICAjNWYyOTc2ODAyMDZiZDBmZTRmMzVlYzM0Y2VjMjZmMjRiMGFmYTc3NTM1OTBkY2Y2ZTE3MGE2MjJlNjg5Mjk2Yw.field.dmVjdG9yX3N0b3Jlcw.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "Entrées texte, image, audio ou fichier fournies au modèle, utilisées pour générer une réponse"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.ZnVuY3Rpb25fY2FsbF9vdXRwdXQ.display_name": {
-          "source": "Function Call Output",
+          "source": "Function call output",
           "message": "Sortie d'appel de fonction"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.ZnVuY3Rpb25fY2FsbF9vdXRwdXQ.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "L'identifiant unique de la sortie de l'appel d'outil de fonction ; rempli lorsque l'élément est retourné par l'API et normalement non défini par l'appelant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nom de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.bmFtZQ.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "L'état de la sortie de l'appel d'outil de fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.c3RhdHVz.allowed-value.c3RyaW5nOmluX3Byb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En cours"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.c3RhdHVz.allowed-value.c3RyaW5nOmluX3Byb2dyZXNz.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "La sortie n'a pas pu être complétée"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.aW5wdXRfaXRlbQ.display_name": {
-          "source": "Input Item",
+          "source": "Input item",
           "message": "Élément d'entrée"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.aW5wdXRfaXRlbQ.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Entrée de texte, image ou audio envoyée au modèle, utilisée pour générer une réponse. Peut également contenir les réponses précédentes de l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.display_name": {
-          "source": "Audio Data",
+          "source": "Audio data",
           "message": "Données audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.short_desc": {
@@ -3016,7 +3016,7 @@
           "message": "Données audio encodées en Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.display_name": {
-          "source": "Image Detail",
+          "source": "Image detail",
           "message": "Détail de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.display_name": {
-          "source": "File Input",
+          "source": "File input",
           "message": "Entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Entrée de fichier pour le modèle, utilisée pour générer une réponse"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "Le nom du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "Nom de fichier pour l'entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Format audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "Le contenu du texte de l'élément d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Type de contenu"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.short_desc": {
@@ -3324,7 +3324,7 @@
           "message": "Message"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.dGV4dA.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Entrée de texte"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.field.dGV4dA.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "L'identifiant de la conversation côté serveur à laquelle cette réponse appartient.\n\nLes éléments de cette conversation sont ajoutés au début des éléments d'entrée de cette requête, et les éléments d'entrée et de sortie de cette réponse sont automatiquement ajoutés à la conversation une fois la réponse terminée.\n\nIl s'agit du remplacement de l'API Responses pour les threads de l'API Assistants ; créez des conversations avec le fournisseur de données `conversations`.\n\n**Remarque** : ne peut pas être utilisé conjointement avec `previous_response_id`"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.display_name": {
-          "source": "Conversation Context",
+          "source": "Conversation context",
           "message": "Contexte de conversation"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "L'ID de la réponse précédente utilisée pour continuer la conversation"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Clé de conversation"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -3420,7 +3420,7 @@
           "message": "Insère un message système (ou développeur) comme premier élément dans le contexte du modèle\nLorsqu'il est utilisé avec `previous_response_id`, les instructions d'une réponse précédente ne seront pas reportées sur la réponse suivante. Cela facilite le remplacement des messages système (ou développeur) dans les nouvelles réponses"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Jetons de sortie max"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -3444,7 +3444,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être associées à un objet. Cela peut être utile pour stocker des informations supplémentaires sur l'objet dans un format structuré. Les clés peuvent comporter un maximum de 64 caractères et les valeurs un maximum de 512 caractères"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls?",
+          "source": "Parallel tool calls?",
           "message": "Appels d'outils en parallèle ?"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -3516,7 +3516,7 @@
           "message": "Version facultative du modèle d'invite"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "Clé de cache du prompt"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Détaillé"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2FmZXR5X2lkZW50aWZpZXI.display_name": {
-          "source": "Safety Identifier",
+          "source": "Safety identifier",
           "message": "Identifiant de sécurité"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2FmZXR5X2lkZW50aWZpZXI.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Un identifiant stable utilisé pour aider à détecter les utilisateurs de votre application susceptibles d'enfreindre les règles d'utilisation d'OpenAI. Les identifiants doivent être une chaîne qui identifie chaque utilisateur de manière unique. OpenAI recommande de hacher leur nom d'utilisateur ou adresse e-mail afin d'éviter d'envoyer toute information d'identification"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Niveau de service"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -3680,7 +3680,7 @@
           "message": "Si activé, des deltas de messages partiels seront envoyés, comme dans ChatGPT. Les jetons seront envoyés sous forme d'événements côté serveur contenant uniquement des données au fur et à mesure de leur disponibilité, le flux étant terminé par un message `data: [DONE]`"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Options de streaming"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -3692,7 +3692,7 @@
           "message": "Options permettant de contrôler la sortie du flux"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV9vYmZ1c2NhdGlvbg.display_name": {
-          "source": "Include Obfuscation?",
+          "source": "Include obfuscation?",
           "message": "Inclure l'obfuscation ?"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV9vYmZ1c2NhdGlvbg.short_desc": {
@@ -3704,7 +3704,7 @@
           "message": "Lorsque vrai, l'obfuscation du flux sera activée. L'obfuscation du flux ajoute des caractères aléatoires à un champ `obfuscation` dans les événements de flux pour normaliser la taille des charges utiles comme mesure de mitigation contre certaines attaques par canal latéral. Ces champs d'obfuscation sont inclus par défaut, mais ajoutent un léger surcroît de charge au flux de données. Vous pouvez définir `include_obfuscation` sur `false` pour optimiser la bande passante si vous faites confiance aux liens réseau entre votre application et l'API OpenAI"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -3716,7 +3716,7 @@
           "message": "La température d'échantillonnage à utiliser, entre `0` et `2`. Des valeurs plus élevées comme `0.8` rendront le résultat plus aléatoire, tandis que des valeurs plus basses comme `0.2` le rendront plus ciblé et déterministe.\n\nNous recommandons généralement de modifier ce paramètre ou `top_p`, mais pas les deux"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Response Text Format",
+          "source": "Response text format",
           "message": "Format de texte de réponse"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -3728,7 +3728,7 @@
           "message": "Options de configuration pour une réponse textuelle du modèle"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.field.Zm9ybWF0.display_name": {
-          "source": "Model Output Format Type",
+          "source": "Model output format type",
           "message": "Type de format de sortie du modèle"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dGV4dA.field.Zm9ybWF0.short_desc": {
@@ -3752,7 +3752,7 @@
           "message": "Contraintes de schéma JSON pour la sortie structurée lorsque le type est `json_schema`"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpSZXNwb25zZUpzb25TY2hlbWEjNDQyYTEzMWRmMTczOWIwNzQwNjhmMTE4MTkwMjE3MzdmZjQ3MWUyODg3YTY0ZGE3ZWM3YmQwM2ZhMTA1MDcyYg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nom du schéma"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpSZXNwb25zZUpzb25TY2hlbWEjNDQyYTEzMWRmMTczOWIwNzQwNjhmMTE4MTkwMjE3MzdmZjQ3MWUyODg3YTY0ZGE3ZWM3YmQwM2ZhMTA1MDcyYg.field.bmFtZQ.short_desc": {
@@ -3788,7 +3788,7 @@
           "message": "Si l'adhésion stricte au schéma doit être appliquée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Type de format"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.short_desc": {
@@ -3816,7 +3816,7 @@
           "message": "Active les sorties structurées, ce qui garantit que le modèle correspond au schéma JSON fourni"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.desc": {
@@ -3824,7 +3824,7 @@
           "message": "Active le mode JSON ancien, qui garantit que le message généré par le modèle est un JSON valide. L'utilisation de `json_schema` est préférée pour les modèles qui le supportent"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Choix de l'outil"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -3880,7 +3880,7 @@
           "message": "Les outils que le modèle peut utiliser pour générer une réponse"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter Tool",
+          "source": "Code interpreter tool",
           "message": "Outil d'interprétation de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Un outil qui exécute du code Python pour aider à générer une réponse à une invite"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.Y29udGFpbmVy.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Libellé du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.Y29udGFpbmVy.short_desc": {
@@ -3916,11 +3916,11 @@
           "message": "Le type d'outil d'interprétation de code"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y29tcHV0ZXJfdXNl.display_name": {
-          "source": "Computer Use Tool",
+          "source": "Computer use tool",
           "message": "Outil d'utilisation informatique"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y29tcHV0ZXJfdXNl.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "Un outil qui contrôle un ordinateur virtuel"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y3VzdG9tX3Rvb2w.display_name": {
-          "source": "Custom Tool",
+          "source": "Custom tool",
           "message": "Outil personnalisé"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.Y3VzdG9tX3Rvb2w.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "Un outil personnalisé défini par l'utilisateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Tool Description",
+          "source": "Tool description",
           "message": "Description de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.ZGVzY3JpcHRpb24.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "Une description de l'outil personnalisé utilisé par le modèle pour déterminer s'il doit l'appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.Zm9ybWF0.display_name": {
-          "source": "Tool Parameters",
+          "source": "Tool parameters",
           "message": "Paramètres de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.Zm9ybWF0.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Le format d'entrée pour l'outil personnalisé. Valeur par défaut : texte non contraint"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nom de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.bmFtZQ.short_desc": {
@@ -3996,7 +3996,7 @@
           "message": "Personnalisé"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search Tool",
+          "source": "File search tool",
           "message": "Outil de recherche de fichier"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -4008,7 +4008,7 @@
           "message": "Un outil qui recherche du contenu pertinent dans les fichiers téléchargés"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcGFyaXNvbg.display_name": {
-          "source": "Comparison Filter",
+          "source": "Comparison filter",
           "message": "Filtre de comparaison"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcGFyaXNvbg.short_desc": {
@@ -4020,7 +4020,7 @@
           "message": "Un filtre de comparaison à appliquer à la recherche"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcG91bmQ.display_name": {
-          "source": "Compound Filter",
+          "source": "Compound filter",
           "message": "Filtre composé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcG91bmQ.short_desc": {
@@ -4044,7 +4044,7 @@
           "message": "Le classeur à utiliser pour la recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xSYW5raW5nT3B0aW9uc0RhdGFUeXBlOipPcGVuQWlNb2RlbEZpbGVTZWFyY2hUb29sUmFua2luZ09wdGlvbnMjNjFkMzI3ZGUyMjZjNmRmODJiY2UxYmVmZDdiMzUzMjIxMzVmYjZmYzhjMWU2MGEzNzdiYTcyMTQxMzI2ZjRmNA.field.c2NvcmVfdGhyZXNob2xk.display_name": {
-          "source": "Score Threshold",
+          "source": "Score threshold",
           "message": "Seuil de score"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xSYW5raW5nT3B0aW9uc0RhdGFUeXBlOipPcGVuQWlNb2RlbEZpbGVTZWFyY2hUb29sUmFua2luZ09wdGlvbnMjNjFkMzI3ZGUyMjZjNmRmODJiY2UxYmVmZDdiMzUzMjIxMzVmYjZmYzhjMWU2MGEzNzdiYTcyMTQxMzI2ZjRmNA.field.c2NvcmVfdGhyZXNob2xk.short_desc": {
@@ -4056,7 +4056,7 @@
           "message": "Le seuil de score pour la recherche de fichiers, un nombre compris entre 0 et 1. Les valeurs proches de 1 cherchent à retourner uniquement les résultats les plus pertinents, mais peuvent en retourner moins"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Tool",
+          "source": "Function tool",
           "message": "Outil de fonction"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.ZnVuY3Rpb24.short_desc": {
@@ -4068,7 +4068,7 @@
           "message": "Définit une fonction dans votre propre code que le modèle peut choisir d'appeler"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aW1hZ2VfZ2VuZXJhdGlvbg.display_name": {
-          "source": "Image Generation Tool",
+          "source": "Image generation tool",
           "message": "Outil de génération d'image"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aW1hZ2VfZ2VuZXJhdGlvbg.short_desc": {
@@ -4104,7 +4104,7 @@
           "message": "Transparent"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfZmlkZWxpdHk.display_name": {
-          "source": "Input Fidelity",
+          "source": "Input fidelity",
           "message": "Fidélité d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfZmlkZWxpdHk.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "Faible"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfaW1hZ2VfbWFzaw.display_name": {
-          "source": "Input Image Mask",
+          "source": "Input image mask",
           "message": "Masque d'image d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfaW1hZ2VfbWFzaw.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "Niveau de modération de l'image générée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2NvbXByZXNzaW9u.display_name": {
-          "source": "Output Compression",
+          "source": "Output compression",
           "message": "Compression de sortie"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2NvbXByZXNzaW9u.short_desc": {
@@ -4224,7 +4224,7 @@
           "message": "WEBP"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.cGFydGlhbF9pbWFnZXM.display_name": {
-          "source": "Partial Images",
+          "source": "Partial images",
           "message": "Images partielles"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.cGFydGlhbF9pbWFnZXM.short_desc": {
@@ -4264,7 +4264,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Taille de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.c2l6ZQ.short_desc": {
@@ -4320,11 +4320,11 @@
           "message": "Le type d'outil de génération d'images"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.dHlwZQ.allowed-value.c3RyaW5nOmltYWdlX2dlbmVyYXRpb24.display_name": {
-          "source": "Image Generation",
+          "source": "Image generation",
           "message": "Génération d'image"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bG9jYWxfc2hlbGw.display_name": {
-          "source": "Local Shell Tool",
+          "source": "Local shell tool",
           "message": "Outil Shell local"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bG9jYWxfc2hlbGw.short_desc": {
@@ -4348,11 +4348,11 @@
           "message": "Le type d'outil de terminal local"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpMb2NhbFNoZWxsVG9vbCNiMGEwMmVkNDRjZTdmMTRmNThkMzk4ZjcyNGIzYThmYTE4ZTBlMjc1NjZmMzA3NTVmYTE4ZjhhZGRjZmVlMjI1.field.dHlwZQ.allowed-value.c3RyaW5nOmxvY2FsX3NoZWxs.display_name": {
-          "source": "Local Shell",
+          "source": "Local shell",
           "message": "Shell local"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bWNw.display_name": {
-          "source": "MCP Tool",
+          "source": "MCP tool",
           "message": "Outil MCP"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bWNw.short_desc": {
@@ -4364,7 +4364,7 @@
           "message": "Donne au modèle un accès à des outils supplémentaires via le protocole de contexte du modèle"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Outils autorisés"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YWxsb3dlZF90b29scw.short_desc": {
@@ -4376,7 +4376,7 @@
           "message": "Liste des noms d'outils autorisés ou d'un objet de filtre"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Jeton d'autorisation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YXV0aG9yaXphdGlvbg.short_desc": {
@@ -4444,7 +4444,7 @@
           "message": "En-têtes HTTP facultatifs à envoyer au serveur MCP. Utilisez pour l'authentification ou d'autres fins"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval?",
+          "source": "Require approval?",
           "message": "Approbation requise ?"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Aucun appel d'outil ne nécessite d'approbation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Description du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
@@ -4484,7 +4484,7 @@
           "message": "Description facultative du serveur MCP, utilisée pour fournir plus de contexte"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Libellé du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2xhYmVs.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "MCP"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.d2ViX3NlYXJjaA.display_name": {
-          "source": "Web Search Tool",
+          "source": "Web search tool",
           "message": "Outil de recherche Web"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.d2ViX3NlYXJjaA.short_desc": {
@@ -4596,11 +4596,11 @@
           "message": "Le type d'approximation de localisation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsVXNlckxvY2F0aW9uRGF0YVR5cGU6Kk9wZW5BaU1vZGVsVXNlckxvY2F0aW9uIzlhY2NiNjE5MjhkMzcyZWQ1NzBhMmY4ZTZmOWM3NTQ5NjdiZmVjNzU5Mjg5MjlmOTRlMDU2YmFhMjFhNzQ5MDY.field.dHlwZQ.allowed-value.c3RyaW5nOmFwcHJveGltYXRl.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Localisation de l'utilisateur"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Top log-probabilités"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -4700,7 +4700,7 @@
           "message": "Entrées texte, image, audio ou fichier fournies au modèle, utilisées pour générer une réponse"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.ZnVuY3Rpb25fY2FsbF9vdXRwdXQ.display_name": {
-          "source": "Function Call Output",
+          "source": "Function call output",
           "message": "Sortie d'appel de fonction"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.ZnVuY3Rpb25fY2FsbF9vdXRwdXQ.short_desc": {
@@ -4736,7 +4736,7 @@
           "message": "L'identifiant unique de la sortie de l'appel d'outil de fonction ; rempli lorsque l'élément est retourné par l'API et normalement non défini par l'appelant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nom de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.bmFtZQ.short_desc": {
@@ -4772,7 +4772,7 @@
           "message": "L'état de la sortie de l'appel d'outil de fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.c3RhdHVz.allowed-value.c3RyaW5nOmluX3Byb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En cours"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0RGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25DYWxsT3V0cHV0Izg3NDMxMzY1MGZjYzEyMGVhNDAxYzIyNzZiZDFjNzU3MGRmYWU5YzIyNTgxMDIxMjcwZGFkNzJjNDkyNjA5ZDM.field.c3RhdHVz.allowed-value.c3RyaW5nOmluX3Byb2dyZXNz.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "La sortie n'a pas pu être complétée"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.aW5wdXRfaXRlbQ.display_name": {
-          "source": "Input Item",
+          "source": "Input item",
           "message": "Élément d'entrée"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.aW5wdXRfaXRlbQ.short_desc": {
@@ -4832,7 +4832,7 @@
           "message": "Entrée de texte, image ou audio envoyée au modèle, utilisée pour générer une réponse. Peut également contenir les réponses précédentes de l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.display_name": {
-          "source": "Audio Data",
+          "source": "Audio data",
           "message": "Données audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.short_desc": {
@@ -4844,7 +4844,7 @@
           "message": "Données audio encodées en Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.display_name": {
-          "source": "Image Detail",
+          "source": "Image detail",
           "message": "Détail de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.short_desc": {
@@ -4868,7 +4868,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.display_name": {
-          "source": "File Input",
+          "source": "File input",
           "message": "Entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "Entrée de fichier pour le modèle, utilisée pour générer une réponse"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.short_desc": {
@@ -5000,7 +5000,7 @@
           "message": "Le nom du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "Nom de fichier pour l'entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Format audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.short_desc": {
@@ -5080,7 +5080,7 @@
           "message": "Le contenu du texte de l'élément d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Type de contenu"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.short_desc": {
@@ -5152,7 +5152,7 @@
           "message": "Message"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.dGV4dA.display_name": {
-          "source": "Text Input",
+          "source": "Text input",
           "message": "Entrée de texte"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.field.dGV4dA.short_desc": {
@@ -5176,7 +5176,7 @@
           "message": "L'identifiant de la conversation côté serveur à laquelle cette réponse appartient.\n\nLes éléments de cette conversation sont ajoutés au début des éléments d'entrée de cette requête, et les éléments d'entrée et de sortie de cette réponse sont automatiquement ajoutés à la conversation une fois la réponse terminée.\n\nIl s'agit du remplacement de l'API Responses pour les threads de l'API Assistants ; créez des conversations avec le fournisseur de données `conversations`.\n\n**Remarque** : ne peut pas être utilisé conjointement avec `previous_response_id`"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.display_name": {
-          "source": "Conversation Context",
+          "source": "Conversation context",
           "message": "Contexte de conversation"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.short_desc": {
@@ -5224,7 +5224,7 @@
           "message": "L'ID de la réponse précédente utilisée pour continuer la conversation"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "Clé de conversation"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "Insère un message système (ou développeur) comme premier élément dans le contexte du modèle\nLorsqu'il est utilisé avec `previous_response_id`, les instructions d'une réponse précédente ne seront pas reportées sur la réponse suivante. Cela facilite le remplacement des messages système (ou développeur) dans les nouvelles réponses"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Jetons de sortie max"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
@@ -5272,7 +5272,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être associées à un objet. Cela peut être utile pour stocker des informations supplémentaires sur l'objet dans un format structuré. Les clés peuvent comporter un maximum de 64 caractères et les valeurs un maximum de 512 caractères"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls?",
+          "source": "Parallel tool calls?",
           "message": "Appels d'outils en parallèle ?"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
@@ -5344,7 +5344,7 @@
           "message": "Version facultative du modèle d'invite"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.display_name": {
-          "source": "Prompt Cache Key",
+          "source": "Prompt cache key",
           "message": "Clé de cache du prompt"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJvbXB0X2NhY2hlX2tleQ.short_desc": {
@@ -5428,7 +5428,7 @@
           "message": "Détaillé"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c2FmZXR5X2lkZW50aWZpZXI.display_name": {
-          "source": "Safety Identifier",
+          "source": "Safety identifier",
           "message": "Identifiant de sécurité"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c2FmZXR5X2lkZW50aWZpZXI.short_desc": {
@@ -5440,7 +5440,7 @@
           "message": "Un identifiant stable utilisé pour aider à détecter les utilisateurs de votre application susceptibles d'enfreindre les règles d'utilisation d'OpenAI. Les identifiants doivent être une chaîne qui identifie chaque utilisateur de manière unique. OpenAI recommande de hacher leur nom d'utilisateur ou adresse e-mail afin d'éviter d'envoyer toute information d'identification"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Niveau de service"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
@@ -5508,7 +5508,7 @@
           "message": "Si activé, des deltas de messages partiels seront envoyés, comme dans ChatGPT. Les jetons seront envoyés sous forme d'événements côté serveur contenant uniquement des données au fur et à mesure de leur disponibilité, le flux étant terminé par un message `data: [DONE]`"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.display_name": {
-          "source": "Stream Options",
+          "source": "Stream options",
           "message": "Options de streaming"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "Options permettant de contrôler la sortie du flux"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV9vYmZ1c2NhdGlvbg.display_name": {
-          "source": "Include Obfuscation?",
+          "source": "Include obfuscation?",
           "message": "Inclure l'obfuscation ?"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.c3RyZWFtX29wdGlvbnM.field.aW5jbHVkZV9vYmZ1c2NhdGlvbg.short_desc": {
@@ -5532,7 +5532,7 @@
           "message": "Lorsque vrai, l'obfuscation du flux sera activée. L'obfuscation du flux ajoute des caractères aléatoires à un champ `obfuscation` dans les événements de flux pour normaliser la taille des charges utiles comme mesure de mitigation contre certaines attaques par canal latéral. Ces champs d'obfuscation sont inclus par défaut, mais ajoutent un léger surcroît de charge au flux de données. Vous pouvez définir `include_obfuscation` sur `false` pour optimiser la bande passante si vous faites confiance aux liens réseau entre votre application et l'API OpenAI"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "Température d'échantillonnage"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -5544,7 +5544,7 @@
           "message": "La température d'échantillonnage à utiliser, entre `0` et `2`. Des valeurs plus élevées comme `0.8` rendront le résultat plus aléatoire, tandis que des valeurs plus basses comme `0.2` le rendront plus ciblé et déterministe.\n\nNous recommandons généralement de modifier ce paramètre ou `top_p`, mais pas les deux"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.display_name": {
-          "source": "Response Text Format",
+          "source": "Response text format",
           "message": "Format de texte de réponse"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.short_desc": {
@@ -5556,7 +5556,7 @@
           "message": "Options de configuration pour une réponse textuelle du modèle"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.field.Zm9ybWF0.display_name": {
-          "source": "Model Output Format Type",
+          "source": "Model output format type",
           "message": "Type de format de sortie du modèle"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dGV4dA.field.Zm9ybWF0.short_desc": {
@@ -5580,7 +5580,7 @@
           "message": "Contraintes de schéma JSON pour la sortie structurée lorsque le type est `json_schema`"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpSZXNwb25zZUpzb25TY2hlbWEjNDQyYTEzMWRmMTczOWIwNzQwNjhmMTE4MTkwMjE3MzdmZjQ3MWUyODg3YTY0ZGE3ZWM3YmQwM2ZhMTA1MDcyYg.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Nom du schéma"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpSZXNwb25zZUpzb25TY2hlbWEjNDQyYTEzMWRmMTczOWIwNzQwNjhmMTE4MTkwMjE3MzdmZjQ3MWUyODg3YTY0ZGE3ZWM3YmQwM2ZhMTA1MDcyYg.field.bmFtZQ.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "Si l'adhésion stricte au schéma doit être appliquée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "Type de format"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.short_desc": {
@@ -5644,7 +5644,7 @@
           "message": "Active les sorties structurées, ce qui garantit que le modèle correspond au schéma JSON fourni"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objet JSON"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsUmVwc29uc2VUZXh0Rm9ybWF0RGF0YVR5cGU6T3BlbkFpTW9kZWxSZXNwb25zZVRleHRGb3JtYXQjYTkyMWQ4NWJjZjMyZWVkZjBkOWU5NTk0OWRlYmIwYzRiZjM2NjQwMWNhY2IxYmU2ZTNhYjg2ZTEzODg1ZTI1YQ.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.desc": {
@@ -5652,7 +5652,7 @@
           "message": "Active le mode JSON ancien, qui garantit que le message généré par le modèle est un JSON valide. L'utilisation de `json_schema` est préférée pour les modèles qui le supportent"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Choix de l'outil"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -5708,7 +5708,7 @@
           "message": "Les outils que le modèle peut utiliser pour générer une réponse"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y29kZV9pbnRlcnByZXRlcg.display_name": {
-          "source": "Code Interpreter Tool",
+          "source": "Code interpreter tool",
           "message": "Outil d'interprétation de code"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y29kZV9pbnRlcnByZXRlcg.short_desc": {
@@ -5720,7 +5720,7 @@
           "message": "Un outil qui exécute du code Python pour aider à générer une réponse à une invite"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.Y29udGFpbmVy.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Libellé du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.Y29udGFpbmVy.short_desc": {
@@ -5744,11 +5744,11 @@
           "message": "Le type d'outil d'interprétation de code"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDb2RlSW50ZXJwcmV0ZXJUb29sI2IyYmRkMjE1NTY5MjQ5NDExMGQzNTU1MDU4ZGU1ZmI0YTJmZmJhOTNhMThkNWQ0MWExMzY0MjQ1YTg2OGRkOTk.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Interpréteur de code"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y29tcHV0ZXJfdXNl.display_name": {
-          "source": "Computer Use Tool",
+          "source": "Computer use tool",
           "message": "Outil d'utilisation informatique"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y29tcHV0ZXJfdXNl.short_desc": {
@@ -5760,7 +5760,7 @@
           "message": "Un outil qui contrôle un ordinateur virtuel"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y3VzdG9tX3Rvb2w.display_name": {
-          "source": "Custom Tool",
+          "source": "Custom tool",
           "message": "Outil personnalisé"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.Y3VzdG9tX3Rvb2w.short_desc": {
@@ -5772,7 +5772,7 @@
           "message": "Un outil personnalisé défini par l'utilisateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Tool Description",
+          "source": "Tool description",
           "message": "Description de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.ZGVzY3JpcHRpb24.short_desc": {
@@ -5784,7 +5784,7 @@
           "message": "Une description de l'outil personnalisé utilisé par le modèle pour déterminer s'il doit l'appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.Zm9ybWF0.display_name": {
-          "source": "Tool Parameters",
+          "source": "Tool parameters",
           "message": "Paramètres de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.Zm9ybWF0.short_desc": {
@@ -5796,7 +5796,7 @@
           "message": "Le format d'entrée pour l'outil personnalisé. Valeur par défaut : texte non contraint"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "Nom de l'outil"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpDdXN0b21Ub29sI2U0NjA5MzM3NWQzZjM5ZjE1N2Q4OGY3MzNiMTJkOThmMWZkNTRmY2YyZGUwYmVlODI4NDY3MWE4ZDkyNTc4YWE.field.bmFtZQ.short_desc": {
@@ -5824,7 +5824,7 @@
           "message": "Personnalisé"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.ZmlsZV9zZWFyY2g.display_name": {
-          "source": "File Search Tool",
+          "source": "File search tool",
           "message": "Outil de recherche de fichier"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.ZmlsZV9zZWFyY2g.short_desc": {
@@ -5836,7 +5836,7 @@
           "message": "Un outil qui recherche du contenu pertinent dans les fichiers téléchargés"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcGFyaXNvbg.display_name": {
-          "source": "Comparison Filter",
+          "source": "Comparison filter",
           "message": "Filtre de comparaison"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcGFyaXNvbg.short_desc": {
@@ -5848,7 +5848,7 @@
           "message": "Un filtre de comparaison à appliquer à la recherche"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcG91bmQ.display_name": {
-          "source": "Compound Filter",
+          "source": "Compound filter",
           "message": "Filtre composé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xGaWx0ZXJEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbEZpbHRlciM2YTc1MmRkZTAyYTE3NzE1ZTY0YmM2NjFlOTk3YTg5NjBhZjViNDNlYWQwMWMxZGE3ZmUwMTRkYzQwMGMzNjlk.field.Y29tcG91bmQ.short_desc": {
@@ -5872,7 +5872,7 @@
           "message": "Le classeur à utiliser pour la recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xSYW5raW5nT3B0aW9uc0RhdGFUeXBlOipPcGVuQWlNb2RlbEZpbGVTZWFyY2hUb29sUmFua2luZ09wdGlvbnMjNjFkMzI3ZGUyMjZjNmRmODJiY2UxYmVmZDdiMzUzMjIxMzVmYjZmYzhjMWU2MGEzNzdiYTcyMTQxMzI2ZjRmNA.field.c2NvcmVfdGhyZXNob2xk.display_name": {
-          "source": "Score Threshold",
+          "source": "Score threshold",
           "message": "Seuil de score"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xSYW5raW5nT3B0aW9uc0RhdGFUeXBlOipPcGVuQWlNb2RlbEZpbGVTZWFyY2hUb29sUmFua2luZ09wdGlvbnMjNjFkMzI3ZGUyMjZjNmRmODJiY2UxYmVmZDdiMzUzMjIxMzVmYjZmYzhjMWU2MGEzNzdiYTcyMTQxMzI2ZjRmNA.field.c2NvcmVfdGhyZXNob2xk.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "Le seuil de score pour la recherche de fichiers, un nombre compris entre 0 et 1. Les valeurs proches de 1 cherchent à retourner uniquement les résultats les plus pertinents, mais peuvent en retourner moins"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Tool",
+          "source": "Function tool",
           "message": "Outil de fonction"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.ZnVuY3Rpb24.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "Définit une fonction dans votre propre code que le modèle peut choisir d'appeler"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.aW1hZ2VfZ2VuZXJhdGlvbg.display_name": {
-          "source": "Image Generation Tool",
+          "source": "Image generation tool",
           "message": "Outil de génération d'image"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.aW1hZ2VfZ2VuZXJhdGlvbg.short_desc": {
@@ -5932,7 +5932,7 @@
           "message": "Transparent"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfZmlkZWxpdHk.display_name": {
-          "source": "Input Fidelity",
+          "source": "Input fidelity",
           "message": "Fidélité d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfZmlkZWxpdHk.short_desc": {
@@ -5952,7 +5952,7 @@
           "message": "Faible"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfaW1hZ2VfbWFzaw.display_name": {
-          "source": "Input Image Mask",
+          "source": "Input image mask",
           "message": "Masque d'image d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.aW5wdXRfaW1hZ2VfbWFzaw.short_desc": {
@@ -6016,7 +6016,7 @@
           "message": "Niveau de modération de l'image générée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2NvbXByZXNzaW9u.display_name": {
-          "source": "Output Compression",
+          "source": "Output compression",
           "message": "Compression de sortie"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2NvbXByZXNzaW9u.short_desc": {
@@ -6052,7 +6052,7 @@
           "message": "WEBP"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.cGFydGlhbF9pbWFnZXM.display_name": {
-          "source": "Partial Images",
+          "source": "Partial images",
           "message": "Images partielles"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.cGFydGlhbF9pbWFnZXM.short_desc": {
@@ -6092,7 +6092,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Taille de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.c2l6ZQ.short_desc": {
@@ -6148,11 +6148,11 @@
           "message": "Le type d'outil de génération d'images"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.dHlwZQ.allowed-value.c3RyaW5nOmltYWdlX2dlbmVyYXRpb24.display_name": {
-          "source": "Image Generation",
+          "source": "Image generation",
           "message": "Génération d'image"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.bG9jYWxfc2hlbGw.display_name": {
-          "source": "Local Shell Tool",
+          "source": "Local shell tool",
           "message": "Outil Shell local"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.bG9jYWxfc2hlbGw.short_desc": {
@@ -6176,11 +6176,11 @@
           "message": "Le type d'outil de terminal local"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpMb2NhbFNoZWxsVG9vbCNiMGEwMmVkNDRjZTdmMTRmNThkMzk4ZjcyNGIzYThmYTE4ZTBlMjc1NjZmMzA3NTVmYTE4ZjhhZGRjZmVlMjI1.field.dHlwZQ.allowed-value.c3RyaW5nOmxvY2FsX3NoZWxs.display_name": {
-          "source": "Local Shell",
+          "source": "Local shell",
           "message": "Shell local"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.bWNw.display_name": {
-          "source": "MCP Tool",
+          "source": "MCP tool",
           "message": "Outil MCP"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.bWNw.short_desc": {
@@ -6192,7 +6192,7 @@
           "message": "Donne au modèle un accès à des outils supplémentaires via le protocole de contexte du modèle"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Outils autorisés"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YWxsb3dlZF90b29scw.short_desc": {
@@ -6204,7 +6204,7 @@
           "message": "Liste des noms d'outils autorisés ou d'un objet de filtre"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Jeton d'autorisation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.YXV0aG9yaXphdGlvbg.short_desc": {
@@ -6272,7 +6272,7 @@
           "message": "En-têtes HTTP facultatifs à envoyer au serveur MCP. Utilisez pour l'authentification ou d'autres fins"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval?",
+          "source": "Require approval?",
           "message": "Approbation requise ?"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
@@ -6300,7 +6300,7 @@
           "message": "Aucun appel d'outil ne nécessite d'approbation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Description du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
@@ -6312,7 +6312,7 @@
           "message": "Description facultative du serveur MCP, utilisée pour fournir plus de contexte"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Libellé du serveur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpNY3BUb29sIzgxNzliNjM4NTNiYjI2ZWQ5OGY3MTc0NDBhYjM3MmQwMWM3YjliZmQ4NDA4YTg4YmE4MzMzNTA3NjZhMmY5MWM.field.c2VydmVyX2xhYmVs.short_desc": {
@@ -6352,7 +6352,7 @@
           "message": "MCP"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.d2ViX3NlYXJjaA.display_name": {
-          "source": "Web Search Tool",
+          "source": "Web search tool",
           "message": "Outil de recherche Web"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9vbHM.field.d2ViX3NlYXJjaA.short_desc": {
@@ -6424,11 +6424,11 @@
           "message": "Le type d'approximation de localisation"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsVXNlckxvY2F0aW9uRGF0YVR5cGU6Kk9wZW5BaU1vZGVsVXNlckxvY2F0aW9uIzlhY2NiNjE5MjhkMzcyZWQ1NzBhMmY4ZTZmOWM3NTQ5NjdiZmVjNzU5Mjg5MjlmOTRlMDU2YmFhMjFhNzQ5MDY.field.dHlwZQ.allowed-value.c3RyaW5nOmFwcHJveGltYXRl.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Localisation de l'utilisateur"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Top log-probabilités"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.dG9wX2xvZ3Byb2Jz.short_desc": {
@@ -6528,7 +6528,7 @@
           "message": "Entrée de texte, image ou audio envoyée au modèle, utilisée pour générer une réponse. Peut également contenir les réponses précédentes de l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.display_name": {
-          "source": "Audio Data",
+          "source": "Audio data",
           "message": "Données audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.YXVkaW8.short_desc": {
@@ -6540,7 +6540,7 @@
           "message": "Données audio encodées en Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.display_name": {
-          "source": "Image Detail",
+          "source": "Image detail",
           "message": "Détail de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZGV0YWls.short_desc": {
@@ -6564,7 +6564,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.display_name": {
-          "source": "File Input",
+          "source": "File input",
           "message": "Entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZQ.short_desc": {
@@ -6576,7 +6576,7 @@
           "message": "Entrée de fichier pour le modèle, utilisée pour générer une réponse"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.Y29udGVudA.short_desc": {
@@ -6696,7 +6696,7 @@
           "message": "Le nom du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.ZmlsZV9kYXRh.short_desc": {
@@ -6732,7 +6732,7 @@
           "message": "Nom de fichier pour l'entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Format audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.Zm9ybWF0.short_desc": {
@@ -6776,7 +6776,7 @@
           "message": "Le contenu du texte de l'élément d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Type de contenu"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudERhdGFUeXBlOk9wZW5BaU1vZGVsSW5wdXRJdGVtQ29udGVudCNmY2U5Y2U5Y2E5Yzg2YWY4MTc0OGE0ODRiZDdlNDAwMTRjNGFlZjljZjAwNGY0ZjA2YWY1NmYyOGU1YWM0YTJk.field.dHlwZQ.short_desc": {
@@ -7088,7 +7088,7 @@
           "message": "Entrée de texte, image ou audio envoyée au modèle, utilisée pour générer une réponse. Peut également contenir les réponses précédentes de l'assistant"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.YXVkaW8.display_name": {
-          "source": "Audio Data",
+          "source": "Audio data",
           "message": "Données audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.YXVkaW8.short_desc": {
@@ -7100,7 +7100,7 @@
           "message": "Données audio encodées en Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZGV0YWls.display_name": {
-          "source": "Image Detail",
+          "source": "Image detail",
           "message": "Détail de l'image"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZGV0YWls.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "Élevé"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZmlsZQ.display_name": {
-          "source": "File Input",
+          "source": "File input",
           "message": "Entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZmlsZQ.short_desc": {
@@ -7136,7 +7136,7 @@
           "message": "Entrée de fichier pour le modèle, utilisée pour générer une réponse"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -7256,7 +7256,7 @@
           "message": "Le nom du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZmlsZV9kYXRh.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.ZmlsZV9kYXRh.short_desc": {
@@ -7292,7 +7292,7 @@
           "message": "Nom de fichier pour l'entrée de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.Zm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Format audio"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.Zm9ybWF0.short_desc": {
@@ -7336,7 +7336,7 @@
           "message": "Le contenu du texte de l'élément d'entrée"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.dHlwZQ.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Type de contenu"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50RGF0YVR5cGU6T3BlbkFpTW9kZWxJbnB1dEl0ZW1Db250ZW50I2ZjZTljZTljYTljODZhZjgxNzQ4YTQ4NGJkN2U0MDAxNGM0YWVmOWNmMDA0ZjRmMDZhZjU2ZjI4ZTVhYzRhMmQ.field.dHlwZQ.short_desc": {
@@ -7748,7 +7748,7 @@
           "message": "Le nombre d'images à générer. Pour `dall-e-3`, seul `n = 1` est pris en charge"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2NvbXByZXNzaW9u.display_name": {
-          "source": "Output Compression",
+          "source": "Output compression",
           "message": "Compression de sortie"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2NvbXByZXNzaW9u.short_desc": {
@@ -7796,7 +7796,7 @@
           "message": "Format WebP"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.cXVhbGl0eQ.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "Qualité de l'image"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.cXVhbGl0eQ.short_desc": {
@@ -7856,7 +7856,7 @@
           "message": "Qualité standard (`dall-e-2` et `dall-e-3` uniquement)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Taille de l'image"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "1024x1024 pixels (tous les modèles)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjE1MzZ4MTAyNA.display_name": {
-          "source": "1536x1024 Landscape",
+          "source": "1536x1024 landscape",
           "message": "1536x1024 Paysage"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjE1MzZ4MTAyNA.desc": {
@@ -7908,7 +7908,7 @@
           "message": "1536x1024 pixels paysage (`gpt-image-1` uniquement)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjEwMjR4MTUzNg.display_name": {
-          "source": "1024x1536 Portrait",
+          "source": "1024x1536 portrait",
           "message": "1024x1536 Portrait"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjEwMjR4MTUzNg.desc": {
@@ -7916,7 +7916,7 @@
           "message": "1024x1536 pixels portrait (`gpt-image-1` uniquement)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjE3OTJ4MTAyNA.display_name": {
-          "source": "1792x1024 Landscape",
+          "source": "1792x1024 landscape",
           "message": "1792x1024 Paysage"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjE3OTJ4MTAyNA.desc": {
@@ -7924,7 +7924,7 @@
           "message": "1792x1024 pixels paysage (`dall-e-3` uniquement)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjEwMjR4MTc5Mg.display_name": {
-          "source": "1024x1792 Portrait",
+          "source": "1024x1792 portrait",
           "message": "1024x1792 Portrait"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.allowed-value.c3RyaW5nOjEwMjR4MTc5Mg.desc": {
@@ -7932,7 +7932,7 @@
           "message": "1024x1792 pixels portrait (`dall-e-3` uniquement)"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c3R5bGU.display_name": {
-          "source": "Image Style",
+          "source": "Image style",
           "message": "Style de l'image"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.c3R5bGU.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "Transcrire un fichier audio en texte à l'aide d'un modèle de reconnaissance vocale OpenAI tel que `gpt-4o-transcribe` ou `whisper-1`"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Fichier audio"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.short_desc": {
@@ -7996,7 +7996,7 @@
           "message": "Le fichier audio à transcrire, dans l'un des formats suivants : `flac`, `mp3`, `mp4`, `mpeg`, `mpga`, `m4a`, `ogg`, `wav` ou `webm` ; le nom du fichier doit avoir une extension correspondante. La taille maximale du fichier est de 25 Mo"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8184,7 +8184,7 @@
           "message": "Un objet JSON contenant le texte transcrit"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texte brut"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.desc": {
@@ -8192,7 +8192,7 @@
           "message": "Le texte transcrit uniquement (`whisper-1` uniquement)"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnNydA.display_name": {
-          "source": "SRT Subtitles",
+          "source": "SRT subtitles",
           "message": "Sous-titres SRT"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnNydA.desc": {
@@ -8208,7 +8208,7 @@
           "message": "Un objet JSON contenant le texte transcrit, la langue, la durée et les segments horodatés (`whisper-1` uniquement)"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZ0dA.display_name": {
-          "source": "WebVTT Subtitles",
+          "source": "WebVTT subtitles",
           "message": "Sous-titres WebVTT"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZ0dA.desc": {
@@ -8288,7 +8288,7 @@
           "message": "Le type d'outil d'utilisation de l'ordinateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbXB1dGVyX3VzZV9wcmV2aWV3.display_name": {
-          "source": "Computer Use Preview",
+          "source": "Computer use preview",
           "message": "Aperçu d'utilisation informatique"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.ZmlsdGVycw.display_name": {
@@ -8332,23 +8332,23 @@
           "message": "Égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOm5l.display_name": {
-          "source": "Not Equals",
+          "source": "Not equals",
           "message": "Différent de"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmd0.display_name": {
-          "source": "Greater Than",
+          "source": "Greater than",
           "message": "Supérieur à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmd0ZQ.display_name": {
-          "source": "Greater Than or Equals",
+          "source": "Greater than or equals",
           "message": "Supérieur ou égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmx0.display_name": {
-          "source": "Less Than",
+          "source": "Less than",
           "message": "Moins que"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmx0ZQ.display_name": {
-          "source": "Less Than or Equals",
+          "source": "Less than or equals",
           "message": "Moins ou égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dmFsdWU.display_name": {
@@ -8404,7 +8404,7 @@
           "message": "Ou"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.bWF4X251bV9yZXN1bHRz.display_name": {
-          "source": "Max Number of Results",
+          "source": "Max number of results",
           "message": "Nombre maximal de résultats"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.bWF4X251bV9yZXN1bHRz.short_desc": {
@@ -8416,7 +8416,7 @@
           "message": "Le nombre maximal de résultats à retourner. Ce nombre doit être compris entre 1 et 50 inclus"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.cmFua2luZ19vcHRpb25z.display_name": {
-          "source": "Ranking Options",
+          "source": "Ranking options",
           "message": "Options de classement"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.cmFua2luZ19vcHRpb25z.short_desc": {
@@ -8440,7 +8440,7 @@
           "message": "Le type d'outil de recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.desc": {
@@ -8448,7 +8448,7 @@
           "message": "Un outil de recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -8460,7 +8460,7 @@
           "message": "ID des magasins vectoriels à rechercher"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Function Description",
+          "source": "Function description",
           "message": "Description de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.ZGVzY3JpcHRpb24.short_desc": {
@@ -8472,7 +8472,7 @@
           "message": "Une description de la fonction utilisée par le modèle pour déterminer s'il faut l'appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nom de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.bmFtZQ.short_desc": {
@@ -8484,7 +8484,7 @@
           "message": "Le nom de la fonction à appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.cGFyYW1ldGVycw.display_name": {
-          "source": "Function Parameters",
+          "source": "Function parameters",
           "message": "Paramètres de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.cGFyYW1ldGVycw.short_desc": {
@@ -8528,7 +8528,7 @@
           "message": "Un outil fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Taille du contexte de recherche"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -8564,15 +8564,15 @@
           "message": "Le type d'outil de recherche web"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2hfcHJldmlldw.display_name": {
-          "source": "Web Search Preview",
+          "source": "Web search preview",
           "message": "Aperçu de recherche Web"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2hfcHJldmlld18yMDI1XzAzXzEx.display_name": {
-          "source": "Web Search Preview 2025-03-11",
+          "source": "Web search preview 2025-03-11",
           "message": "Aperçu de recherche Web 2025-03-11"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dXNlcl9sb2NhdGlvbg.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Localisation de l'utilisateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dXNlcl9sb2NhdGlvbg.short_desc": {
@@ -8632,7 +8632,7 @@
           "message": "Le type d'outil d'utilisation de l'ordinateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbXB1dGVyX3VzZV9wcmV2aWV3.display_name": {
-          "source": "Computer Use Preview",
+          "source": "Computer use preview",
           "message": "Aperçu d'utilisation informatique"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.ZmlsdGVycw.display_name": {
@@ -8676,23 +8676,23 @@
           "message": "Égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOm5l.display_name": {
-          "source": "Not Equals",
+          "source": "Not equals",
           "message": "Différent de"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmd0.display_name": {
-          "source": "Greater Than",
+          "source": "Greater than",
           "message": "Supérieur à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmd0ZQ.display_name": {
-          "source": "Greater Than or Equals",
+          "source": "Greater than or equals",
           "message": "Supérieur ou égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmx0.display_name": {
-          "source": "Less Than",
+          "source": "Less than",
           "message": "Moins que"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dHlwZQ.allowed-value.c3RyaW5nOmx0ZQ.display_name": {
-          "source": "Less Than or Equals",
+          "source": "Less than or equals",
           "message": "Moins ou égal à"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xDb21wYXJpc29uRmlsdGVyIzc4ZGQxZWFjZTdkY2FhYWNmNDk0Y2JlZjViZmZjOGQ5MWVkMDkwYmNjYjMzYzBmNzkzMjE2ZDAzYTg2MTRjNmY.field.dmFsdWU.display_name": {
@@ -8748,7 +8748,7 @@
           "message": "Ou"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.bWF4X251bV9yZXN1bHRz.display_name": {
-          "source": "Max Number of Results",
+          "source": "Max number of results",
           "message": "Nombre maximal de résultats"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.bWF4X251bV9yZXN1bHRz.short_desc": {
@@ -8760,7 +8760,7 @@
           "message": "Le nombre maximal de résultats à retourner. Ce nombre doit être compris entre 1 et 50 inclus"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.cmFua2luZ19vcHRpb25z.display_name": {
-          "source": "Ranking Options",
+          "source": "Ranking options",
           "message": "Options de classement"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.cmFua2luZ19vcHRpb25z.short_desc": {
@@ -8784,7 +8784,7 @@
           "message": "Le type d'outil de recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.display_name": {
-          "source": "File Search",
+          "source": "File search",
           "message": "Recherche de fichier"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dHlwZQ.allowed-value.c3RyaW5nOmZpbGVfc2VhcmNo.desc": {
@@ -8792,7 +8792,7 @@
           "message": "Un outil de recherche de fichiers"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector Store IDs",
+          "source": "Vector store IDs",
           "message": "Identifiants du magasin vectoriel"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRmlsZVNlYXJjaFRvb2xEYXRhVHlwZToqT3BlbkFpTW9kZWxGaWxlU2VhcmNoVG9vbCNiNDA4MzJjZTViZGY0MjI1MzFmMjk5Y2UxYzc4MjUzYjJjYjM2NjUyZDhmNDE1ZDIxMzRmY2YyNjI1MWMyMWNm.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -8804,7 +8804,7 @@
           "message": "ID des magasins vectoriels à rechercher"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Function Description",
+          "source": "Function description",
           "message": "Description de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.ZGVzY3JpcHRpb24.short_desc": {
@@ -8816,7 +8816,7 @@
           "message": "Une description de la fonction utilisée par le modèle pour déterminer s'il faut l'appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Nom de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.bmFtZQ.short_desc": {
@@ -8828,7 +8828,7 @@
           "message": "Le nom de la fonction à appeler"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.cGFyYW1ldGVycw.display_name": {
-          "source": "Function Parameters",
+          "source": "Function parameters",
           "message": "Paramètres de la fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsRnVuY3Rpb25Ub29sIzA1NzVmNGIwN2ZmYzk3YjgwNWQyYzIxYTEyZGRiOGViMDU0ODJiMjg1NzA3ZmM5MmEzOTEzMTAyZDVkNmQzYzI.field.cGFyYW1ldGVycw.short_desc": {
@@ -8872,7 +8872,7 @@
           "message": "Un outil fonction"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "Taille du contexte de recherche"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -8908,15 +8908,15 @@
           "message": "Le type d'outil de recherche web"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2hfcHJldmlldw.display_name": {
-          "source": "Web Search Preview",
+          "source": "Web search preview",
           "message": "Aperçu de recherche Web"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dHlwZQ.allowed-value.c3RyaW5nOndlYl9zZWFyY2hfcHJldmlld18yMDI1XzAzXzEx.display_name": {
-          "source": "Web Search Preview 2025-03-11",
+          "source": "Web search preview 2025-03-11",
           "message": "Aperçu de recherche Web 2025-03-11"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dXNlcl9sb2NhdGlvbg.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Localisation de l'utilisateur"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsV2ViU2VhcmNoVG9vbERhdGFUeXBlOipPcGVuQWlNb2RlbFdlYlNlYXJjaFRvb2wjMmQ1ZjA1OGFlOWI4M2UxODE3Yzg1MjQ2NjE0ZDJhM2RhYzkxMGRhYTg5ZWY2ZGYxZDgwN2U0NWNjMWY3ZjUxYg.field.dXNlcl9sb2NhdGlvbg.short_desc": {

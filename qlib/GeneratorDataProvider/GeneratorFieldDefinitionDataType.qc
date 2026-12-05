@@ -40,7 +40,7 @@ public class GeneratorFieldDefinitionDataType inherits DataProvider::HashDataTyp
                 "required": True,
             },
             "type": {
-                "display_name": "Field Type",
+                "display_name": "Field type",
                 "short_desc": "The data type of the field",
                 "desc": "The data type of the field; determines the kind of values generated",
                 "type": AbstractDataProviderTypeMap."string",

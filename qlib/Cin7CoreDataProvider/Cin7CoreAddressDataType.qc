@@ -50,7 +50,7 @@ public class Cin7CoreAddressDataType inherits HashDataType {
             },
             "State": {
                 "type": SoftStringOrNothingType,
-                "display_name": "State/Region",
+                "display_name": "State/region",
                 "short_desc": "State or region",
                 "desc": "The state, province, or region",
             },

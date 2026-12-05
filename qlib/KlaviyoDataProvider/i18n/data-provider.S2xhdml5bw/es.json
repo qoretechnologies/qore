@@ -480,15 +480,15 @@
           "message": "ID"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.c29ydA.field.ZmllbGQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbnMuZW1haWwubWFya2V0aW5nLnN1cHByZXNzaW9uLnRpbWVzdGFtcA.display_name": {
-          "source": "E-mail Suppression Timestamp",
+          "source": "E-mail suppression timestamp",
           "message": "Marca de tiempo de supresión de correo electrónico"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.c29ydA.field.ZmllbGQ.allowed-value.c3RyaW5nOnN1YnNjcmlwdGlvbnMuZW1haWwubWFya2V0aW5nLmxpc3Rfc3VwcHJlc3Npb25zLnRpbWVzdGFtcA.display_name": {
-          "source": "E-mail List Suppression Timestamp",
+          "source": "E-mail list suppression timestamp",
           "message": "Marca de tiempo de supresión de lista de correo electrónico"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "Campos adicionales"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "El perfil que se va a recuperar"
         },
         "app.S2xhdml5bw.action.Z2V0X3Byb2ZpbGU.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "Campos adicionales"
         },
         "app.S2xhdml5bw.action.Z2V0X3Byb2ZpbGU.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Su propio identificador para esta persona, de modo que se pueda encontrar un perfil por el ID que tiene en su sistema en lugar de por correo electrónico"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "Propiedades personalizadas"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Nombre de la zona horaria. Se recomienda usar zonas horarias de IANA Time Zone Database."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "Dirección IP"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.aXA.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Su propio identificador para esta persona, de modo que se pueda encontrar un perfil por el ID que tiene en su sistema en lugar de por correo electrónico"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "Propiedades personalizadas"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Propiedades personalizadas para almacenar en el perfil, como pares de nombre/valor.\n\nKlaviyo reserva los nombres de propiedad que comienzan con `$`."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bWV0YQ.display_name": {
-          "source": "Patch Operations",
+          "source": "Patch operations",
           "message": "Operaciones de parche"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bWV0YQ.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Nombre de la zona horaria. Se recomienda usar zonas horarias de IANA Time Zone Database."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "Dirección IP"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.aXA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Su propio identificador para esta persona, de modo que se pueda encontrar un perfil por el ID que tiene en su sistema en lugar de por correo electrónico"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "Propiedades personalizadas"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "Propiedades personalizadas para almacenar en el perfil, como pares de nombre/valor.\n\nKlaviyo reserva los nombres de propiedad que comienzan con `$`."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bWV0YQ.display_name": {
-          "source": "Patch Operations",
+          "source": "Patch operations",
           "message": "Operaciones de parche"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bWV0YQ.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "Nombre de la zona horaria. Se recomienda usar zonas horarias de IANA Time Zone Database."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.aXA.display_name": {
-          "source": "IP Address",
+          "source": "IP address",
           "message": "Dirección IP"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.aXA.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Un nombre descriptivo para etiquetar la lista"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.display_name": {
-          "source": "Opt-in Process",
+          "source": "Opt-in process",
           "message": "Proceso de suscripción"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Clave principal que identifica de forma exclusiva esta lista. Generada por Klaviyo."
         },
         "app.S2xhdml5bw.action.Z2V0X2xpc3Q.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "Campos adicionales"
         },
         "app.S2xhdml5bw.action.Z2V0X2xpc3Q.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Un nombre descriptivo para etiquetar la lista"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.display_name": {
-          "source": "Opt-in Process",
+          "source": "Opt-in process",
           "message": "Proceso de suscripción"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2xpc3Q.option.b3B0SW5Qcm9jZXNz.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "El segmento sobre el que se va a trabajar"
         },
         "app.S2xhdml5bw.action.Z2V0X3NlZ21lbnQ.option.YWRkaXRpb25hbEZpZWxkcw.display_name": {
-          "source": "Additional Fields",
+          "source": "Additional fields",
           "message": "Campos adicionales"
         },
         "app.S2xhdml5bw.action.Z2V0X3NlZ21lbnQ.option.YWRkaXRpb25hbEZpZWxkcw.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Condiciones"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "IDs de grupo"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.aXNfbWVtYmVy.display_name": {
@@ -2176,7 +2176,7 @@
           "message": "pertenencia_al_grupo_de_perfiles"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "IDs de grupo"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOlkzSmxZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.aXNfbWVtYmVy.display_name": {
@@ -4832,7 +4832,7 @@
           "message": "Condiciones"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "IDs de grupo"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZUhhc0dyb3VwTWVtYmVyc2hpcENvbmRpdGlvbiM5NGM1NzUxNjFlYWVhY2RjZDYzNjhhODA4NTYwNmRkY2Y1MzQwZjExNDM3MTcxYWQ3ZjE0OGJjYzU3YjliYWIw.field.aXNfbWVtYmVy.display_name": {
@@ -5036,7 +5036,7 @@
           "message": "pertenencia_al_grupo_de_perfiles"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.Z3JvdXBfaWRz.display_name": {
-          "source": "Group ids",
+          "source": "Group IDs",
           "message": "IDs de grupo"
         },
         "app.S2xhdml5bw.type.YWN0aW9uOmRYQmtZWFJsWDNObFoyMWxiblE6UHJvZmlsZU5vR3JvdXBNZW1iZXJzaGlwQ29uZGl0aW9uIzNmOGRkMTdlYjA3MjI0NmI0NTVlZTYyYzI0ZTU0MmUzNjI4MDBkMGQxMmNhOGU1MjM3OWEyMjhlYzliNmRkYjA.field.aXNfbWVtYmVy.display_name": {
@@ -8748,7 +8748,7 @@
           "message": "mensaje-campaña"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.display_name": {
-          "source": "Send Strategy",
+          "source": "Send strategy",
           "message": "Estrategia de envío"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.short_desc": {
@@ -8944,7 +8944,7 @@
           "message": "hora_envío_inteligente"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.display_name": {
-          "source": "Send Options",
+          "source": "Send options",
           "message": "Opciones de envío"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.short_desc": {
@@ -8992,7 +8992,7 @@
           "message": "Usar envío inteligente."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.display_name": {
-          "source": "Tracking Options",
+          "source": "Tracking options",
           "message": "Opciones de seguimiento"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.short_desc": {
@@ -9276,7 +9276,7 @@
           "message": "Lista opcional de audiencias incluidas, sobrescribirá las audiencias incluidas existentes"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.display_name": {
-          "source": "Send Strategy",
+          "source": "Send strategy",
           "message": "Estrategia de envío"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZFN0cmF0ZWd5.short_desc": {
@@ -9472,7 +9472,7 @@
           "message": "hora_envío_inteligente"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.display_name": {
-          "source": "Send Options",
+          "source": "Send options",
           "message": "Opciones de envío"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.c2VuZE9wdGlvbnM.short_desc": {
@@ -9520,7 +9520,7 @@
           "message": "Usar envío inteligente."
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.display_name": {
-          "source": "Tracking Options",
+          "source": "Tracking options",
           "message": "Opciones de seguimiento"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX2NhbXBhaWdu.option.dHJhY2tpbmdPcHRpb25z.short_desc": {
@@ -10384,7 +10384,7 @@
           "message": "Su propio identificador único para este evento.\n\nKlaviyo descarta un segundo evento que contenga un ID ya registrado, lo que permite reintentar de forma segura."
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2V2ZW50.option.Y3VzdG9tUHJvcGVydGllcw.display_name": {
-          "source": "Custom Properties",
+          "source": "Custom properties",
           "message": "Propiedades personalizadas"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX2V2ZW50.option.Y3VzdG9tUHJvcGVydGllcw.short_desc": {
@@ -10456,7 +10456,7 @@
           "message": "El número de teléfono que otorga el consentimiento, en formato E.164, ej.: `+15005550006`.\n\nObligatorio para el canal SMS a menos que `profileId` indique un perfil que ya tenga uno."
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.display_name": {
-          "source": "SMS Subscription Type",
+          "source": "SMS subscription type",
           "message": "Tipo de suscripción a SMS"
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.short_desc": {
@@ -10516,7 +10516,7 @@
           "message": "El número de teléfono cuya suscripción se cancelará, en formato E.164.\n\nProporcionarlo retira el consentimiento de SMS."
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.display_name": {
-          "source": "SMS Subscription Type",
+          "source": "SMS subscription type",
           "message": "Tipo de suscripción a SMS"
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.c21zU3Vic2NyaXB0aW9uVHlwZQ.short_desc": {

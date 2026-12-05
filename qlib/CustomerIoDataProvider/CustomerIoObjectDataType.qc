@@ -46,7 +46,7 @@ public class CustomerIoObjectDataType inherits HashDataType {
             },
             "cio_object_id": {
                 "type": StringOrNothingType,
-                "display_name": "CIO Object ID",
+                "display_name": "CIO object ID",
                 "short_desc": "Customer.io immutable object ID",
                 "desc": "The Customer.io immutable identifier for the object",
             },

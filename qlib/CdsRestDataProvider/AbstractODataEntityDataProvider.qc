@@ -53,7 +53,7 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
                 "desc": "Fields to order the query result by; `$orderby` argument for the query expression",
             },
             "orderby_desc": <DataProviderOptionInfo>{
-                "display_name": "Order By Descending",
+                "display_name": "Order by descending",
                 "short_desc": "Set this flag to use descending sort order for the 'orderby' option",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Set this flag to use descending sort order for the `orderby` option",

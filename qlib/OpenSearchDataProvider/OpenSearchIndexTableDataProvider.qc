@@ -64,19 +64,19 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
             "supports_bulk_upsert": True,
             "create_options": {
                 "if_seq_no": <DataProviderOptionInfo>{
-                    "display_name": "Only If Sequence",
+                    "display_name": "Only if sequence",
                     "short_desc": "Only perform the operation if the document has this sequence number",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Only perform the operation if the document has this sequence number",
                 },
                 "if_primary_term": <DataProviderOptionInfo>{
-                    "display_name": "Only If Primary Term",
+                    "display_name": "Only if primary term",
                     "short_desc": "Only perform the operation if the document has this primary term",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Only perform the operation if the document has this primary term",
                 },
                 "op_type": <DataProviderOptionInfo>{
-                    "display_name": "Create Operation Type",
+                    "display_name": "Create operation type",
                     "short_desc": "Create or index the document",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Set to create or only index the document if it does not already exist (put if absent). If a "
@@ -104,7 +104,7 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                         "of this parameter",
                 },
                 "refresh": <DataProviderOptionInfo>{
-                    "display_name": "Refresh Shards",
+                    "display_name": "Refresh shards",
                     "short_desc": "Indicates if shards should be refreshed after this operation",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "If `true`, OpenSearch refreshes the affected shards to make this operation visible to "
@@ -126,20 +126,20 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     ),
                 },
                 "routing": <DataProviderOptionInfo>{
-                    "display_name": "Shard Routing",
+                    "display_name": "Shard routing",
                     "short_desc": "Custom value used to route operations to a specific shard",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Custom value used to route operations to a specific shard",
                 },
                 "timeout": <DataProviderOptionInfo>{
-                    "display_name": "Response Timeout",
+                    "display_name": "Response timeout",
                     "short_desc": "Period to wait for a response",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Period to wait for a response (ex: `1m`). If no response is received before the "
                         "timeout expires, the request fails and returns an error",
                 },
                 "version": <DataProviderOptionInfo>{
-                    "display_name": "Version Control",
+                    "display_name": "Version control",
                     "short_desc": "Explicit version number for concurrency control",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Explicit version number for concurrency control. The specified version must match the "
@@ -162,14 +162,14 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     ),
                 },
                 "wait_for_active_shards": <DataProviderOptionInfo>{
-                    "display_name": "Wait For Active Shards",
+                    "display_name": "Wait for active shards",
                     "short_desc": "The number of shard copies that must be active before proceeding",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The number of shard copies that must be active before proceeding with the operation. Set to "
                         "`all` or any positive integer up to the total number of shards in the index (number_of_replicas+1)",
                 },
                 "require_alias": <DataProviderOptionInfo>{
-                    "display_name": "Require Alias",
+                    "display_name": "Require alias",
                     "short_desc": "If true, the destination must be an index alias",
                     "type": SoftBoolDataProviderStringType,
                     "desc": "If `true`, the destination must be an index alias",
@@ -177,28 +177,28 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
             },
             "search_options": GenericRecordSearchOptions{"requires_result", "max_records"} + {
                 "if_seq_no": <DataProviderOptionInfo>{
-                    "display_name": "Only If Sequence",
+                    "display_name": "Only if sequence",
                     "short_desc": "Only perform the operation if the document has this sequence number",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Only perform the operation if the document has this sequence number\n"
                         "(update only)",
                 },
                 "if_primary_term": <DataProviderOptionInfo>{
-                    "display_name": "Only If Primary Term",
+                    "display_name": "Only if primary term",
                     "short_desc": "Only perform the operation if the document has this primary term",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Only perform the operation if the document has this primary term\n"
                         "(update only)",
                 },
                 "lang": <DataProviderOptionInfo>{
-                    "display_name": "Script Language",
+                    "display_name": "Script language",
                     "short_desc": "The script language",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The script language\n"
                         "(update only)",
                 },
                 "operator": <DataProviderOptionInfo>{
-                    "display_name": "Boolean Operator",
+                    "display_name": "Boolean operator",
                     "short_desc": "And or Or logic for searches",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Boolean logic used to interpret text in the query value. Valid values are:\n"
@@ -219,14 +219,14 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     ),
                 },
                 "require_alias": <DataProviderOptionInfo>{
-                    "display_name": "Require Alias",
+                    "display_name": "Require alias",
                     "short_desc": "If true the destination must be an index alias",
                     "type": SoftBoolDataProviderStringType,
                     "desc": "If `true`, the destination must be an index alias\n"
                         "(update only)",
                 },
                 "refresh": <DataProviderOptionInfo>{
-                    "display_name": "Refresh Shards",
+                    "display_name": "Refresh shards",
                     "short_desc": "Indicates if shards should be refreshed after this operation",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "If `true`, OpenSearch refreshes the affected shards to make this operation visible to "
@@ -248,21 +248,21 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     ),
                 },
                 "retry_on_conflict": <DataProviderOptionInfo>{
-                    "display_name": "Conflict Retries",
+                    "display_name": "Conflict retries",
                     "short_desc": "How many retries should be made after a conflict?",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "Specify how many times should the operation be retried when a conflict occurs\n"
                         "(update only)",
                 },
                 "routing": <DataProviderOptionInfo>{
-                    "display_name": "Shard Routing",
+                    "display_name": "Shard routing",
                     "short_desc": "Custom value used to route operations to a specific shard",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Custom value used to route operations to a specific shard\n"
                         "(update only)",
                 },
                 "_source": <DataProviderOptionInfo>{
-                    "display_name": "Source Retrieval",
+                    "display_name": "Source retrieval",
                     "short_desc": "Specify how or if source retrieval should be performed",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Set to `false` to disable source retrieval (default: `true`). You can also specify a "
@@ -277,14 +277,14 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                         "(update only)",
                 },
                 "_source_includes": <DataProviderOptionInfo>{
-                    "display_name": "Source Includes",
+                    "display_name": "Source includes",
                     "short_desc": "The source fields to include",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Specify the source fields you want to include\n"
                         "(update only)",
                 },
                 "timeout": <DataProviderOptionInfo>{
-                    "display_name": "Response Timeout",
+                    "display_name": "Response timeout",
                     "short_desc": "Period to wait for a response",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Period to wait for a response (ex: `1m` = 1 minute). If no response is received before "
@@ -292,13 +292,13 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     "example_value": "1m",
                 },
                 "version": <DataProviderOptionInfo>{
-                    "display_name": "Version Number",
+                    "display_name": "Version number",
                     "short_desc": "Explicit version number for concurrency control",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Explicit version number for concurrency control",
                 },
                 "wait_for_active_shards": <DataProviderOptionInfo>{
-                    "display_name": "Wait For Active Shards",
+                    "display_name": "Wait for active shards",
                     "short_desc": "The number of shard copies that must be active before proceeding",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "The number of shard copies that must be active before proceeding with the operation. "

@@ -66,7 +66,7 @@ public class BigCommerceCreateCustomerAddressRequestDataType inherits HashDataTy
                 "required": True,
             },
             "state_or_province": {
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province",
                 "type": StringType,
                 "desc": "State or province name",

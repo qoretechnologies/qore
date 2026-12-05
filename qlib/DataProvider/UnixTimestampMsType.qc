@@ -43,7 +43,7 @@ public class UnixTimestampMsType inherits UnixTimestampType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Unix Timestamp Milliseconds";
+        return "Unix timestamp milliseconds";
     }
 
     #! Returns the type's short description

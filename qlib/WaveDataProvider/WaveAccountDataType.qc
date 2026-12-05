@@ -77,7 +77,7 @@ public class WaveAccountDataType inherits HashDataType {
             },
             "isArchived": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Archived",
+                "display_name": "Is archived",
                 "short_desc": "Whether the account is archived",
                 "desc": "If `True`, the account has been archived and is no longer active",
                 "example_value": False,

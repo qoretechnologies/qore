@@ -53,13 +53,13 @@ public class AnthropicModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "max_input_tokens": {
-                "display_name": "Max Input Tokens",
+                "display_name": "Max input tokens",
                 "short_desc": "Maximum input context window size",
                 "desc": "The maximum number of input tokens the model supports (context window size)",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_tokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "Maximum output tokens the model can generate",
                 "desc": "The maximum number of output tokens the model can generate in a single response",
                 "type": AbstractDataProviderTypeMap."*int",

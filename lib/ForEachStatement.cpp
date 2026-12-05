@@ -129,7 +129,7 @@ int ForEachStatement::execCommon(QoreValue& return_value, ExceptionSink* xsink) 
         return execRef<Lexical>(return_value, xsink);
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // get iterator object
     FunctionalOperator::FunctionalValueType value_type;
@@ -207,7 +207,7 @@ int ForEachStatement::execCommon(RuntimeConfig& rc, QoreValue& return_value, Exc
         return execRef<Lexical>(rc, return_value, xsink);
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     // get iterator object
     FunctionalOperator::FunctionalValueType value_type;
@@ -280,7 +280,7 @@ int ForEachStatement::execRef(QoreValue& return_value, ExceptionSink* xsink) {
     int rc = 0;
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     ParseReferenceNode* r = list.get<ParseReferenceNode>();
 
@@ -410,7 +410,7 @@ int ForEachStatement::execRef(RuntimeConfig& rc, QoreValue& return_value, Except
     int rc_state = 0;
 
     // instantiate local variables
-    LVListInstantiator lvi(xsink, lvars, pwo.parse_options);
+    LVListInstantiator lvi(xsink, lvars);
 
     ParseReferenceNode* r = list.get<ParseReferenceNode>();
 

@@ -29,17 +29,17 @@ public class HttpClientCallRequestDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "body": {
-                "display_name": "Message Body",
+                "display_name": "Message body",
                 "type": DataOrNothingType,
                 "desc": "The message body",
             },
             "path": {
-                "display_name": "Request Path",
+                "display_name": "Request path",
                 "type": StringType,
                 "desc": "The URI path",
             },
             "hdr": {
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "type": AutoHashOrNothingType,
                 "desc": "Any headers to include in the request",
             },

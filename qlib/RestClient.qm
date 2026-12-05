@@ -5253,7 +5253,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("RestClient",
             "RestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "REST Connection",
+            "display_name": "REST connection",
             "short_desc": "A connection to a REST server",
             "desc": "A connection to a REST server",
             "cls": Class::forName("RestConnection"),
@@ -5591,7 +5591,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "desc": "The token URL for OAuth2 flows; ignored for logins if the `token` option is set",
                 },
                 "oauth2_token_use_basic_auth": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 token use Basic auth?",
+                    "display_name": "OAuth2 token use basic auth?",
                     "short_desc": "Send the client ID and secret as basic authorization",
                     "type": "bool",
                     "desc": "Use basic authorization with the client ID and client secret when making token "

@@ -50,7 +50,7 @@ public class FreshsalesNoteDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringOrNothingType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "short_desc": "Associated record type",
                 "desc": "The type of record associated with this note",
             },
@@ -96,7 +96,7 @@ public class FreshsalesCreateNoteRequestDataType inherits HashDataType {
             },
             "targetable_type": {
                 "type": StringType,
-                "display_name": "Target Type",
+                "display_name": "Target type",
                 "required": True,
                 "short_desc": "Associated record type",
                 "desc": "The type of record to associate: `Contact`, `SalesAccount`, or `Deal`",

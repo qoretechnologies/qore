@@ -416,7 +416,7 @@
           "message": "工具 - 工具呼叫結果"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "工具呼叫 ID"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -428,7 +428,7 @@
           "message": "`role` 為 `tool` 時必需——識別此訊息是針對先前助理訊息中哪一個 `tool_calls` 的回應結果。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "工具呼叫"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -440,7 +440,7 @@
           "message": "助理發出的工具呼叫清單。僅在選擇呼叫工具的助理訊息中出現。"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "函式呼叫"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.ZnVuY3Rpb24.short_desc": {
@@ -452,7 +452,7 @@
           "message": "使用 `name`（字串）與 `arguments`（JSON 編碼字串）描述模型想要呼叫的函式。"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "工具呼叫 ID"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.aWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "將取樣限制在前 K 個最可能出現的下一個權杖。這是 SGLang 針對 OpenAI 聊天 API 的專用擴充功能；有助於減少低機率權杖雜訊。設為 `-1` 或省略以停用。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻率懲罰"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -548,7 +548,7 @@
           "message": "根據權杖在輸出中已出現的頻率對其進行懲罰。範圍為 `-2.0` 至 `2.0`。正值可減少逐字重複。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在懲罰"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "懲罰已在輸出中出現過的權杖，不論其頻率如何。範圍為 `-2.0` 至 `2.0`。正值有助於提高主題多樣性。"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -596,7 +596,7 @@
           "message": "模型可調用的工具定義清單。每個項目都是一個包含 `type` 欄位（`function`）與包含 `name`、`description` 及 JSON-schema `parameters` 物件的 `function` 雜湊。\n\n**範例**：\n```\n[{type: \"function\", function: {\n  name: \"get_weather\",\n  description: \"Get the weather for a location\",\n  parameters: {type: \"object\", properties: {...}, required: [\"location\"]}\n}}]\n```"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選擇"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -668,7 +668,7 @@
           "message": "透過與 OpenAI 相容的 `/v1/embeddings` 端點，使用本機 SGLang 模型將文字輸入轉換為嵌入向量。\n\nSGLang 伺服器必須設定嵌入模型（例如 `bge-m3`）。\n\n**使用案例範例**：\n- 使用本機推論填入 RAG 向量索引\n- 無須依賴雲端的地端語意搜尋"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.display_name": {
-          "source": "Input Text",
+          "source": "Input text",
           "message": "輸入文字"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "使用 SGLang 原生的 `/generate` 端點並配合受限解碼 — 保證模型發出符合 JSON 結構描述、規則運算式模式或 EBNF 文法的輸出。\n\n這消除了 OpenAI 風格結構描述強制執行中常見的重試迴圈，因為限制是在權杖取樣步驟套用，而非事後驗證。\n\n**範例使用案例**：\n- 具有保證結構描述一致性的類型化欄位擷取（發票、收據、合約）\n- 輸出必須剛好是 N 個標籤之一的分類任務\n- 引數必須符合精確結構的工具呼叫引數產生\n\n提供 `json_schema`、`regex` 或 `ebnf` 中的剛好一個來限制輸出。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.display_name": {
-          "source": "Prompt Text",
+          "source": "Prompt text",
           "message": "提示文字"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dGV4dA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "要傳送給模型的原始提示。可以是單一字串，也可以是用於批次補全的字串清單。\n\n與聊天端點不同，`/generate` 不會套用聊天範本 — 文字會被權杖化並直接提供給模型。請自行包含模型所需的任何角色標記或格式。\n\n**範例**：`\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.display_name": {
-          "source": "JSON Schema Constraint",
+          "source": "JSON Schema constraint",
           "message": "JSON 結構描述限制"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.anNvbl9zY2hlbWE.short_desc": {
@@ -760,7 +760,7 @@
           "message": "合併至 `sampling_params.json_schema` 的便利欄位。\n\n以字串序列化的 JSON 結構描述，保證輸出符合該結構。SGLang 在權杖取樣層級強制執行此結構描述，因此輸出**一律**是符合結構描述的有效 JSON — 無解析錯誤、無需重試。\n\n**範例**（擷取發票總額）：\n```\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"amount\": {\"type\": \"number\"},\n    \"currency\": {\"type\": \"string\"}\n  },\n  \"required\": [\"amount\", \"currency\"]\n}\n```\n\n與 `regex`、`ebnf` 及 `structural_tag` 互斥。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.display_name": {
-          "source": "Regex Constraint",
+          "source": "Regex constraint",
           "message": "規則運算式限制"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmVnZXg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "合併至 `sampling_params.regex` 的便利欄位。\n\n產生的輸出保證符合的規則運算式。適用於嚴格的單一值擷取（日期、識別碼、分類）。\n\n**範例**（剛好分類為三個標籤之一）：\n`\"^(positive|negative|neutral)$\"`\n\n與 `json_schema`、`ebnf` 和 `structural_tag` 互斥。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.display_name": {
-          "source": "EBNF Grammar Constraint",
+          "source": "EBNF grammar constraint",
           "message": "EBNF 文法限制"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.ZWJuZg.short_desc": {
@@ -796,7 +796,7 @@
           "message": "合併至 `sampling_params.temperature` 的便利欄位。\n\n- `0.0` — 確定性（貪婪解碼；建議用於擷取任務）\n- `0.7` — 平衡\n- `1.0`+ — 更多樣化的輸出"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Max New Tokens",
+          "source": "Max new tokens",
           "message": "最大新權杖數"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -808,7 +808,7 @@
           "message": "合併至 `sampling_params.max_new_tokens` 的便利欄位。要產生的最大權杖數。長篇輸出可增加此值；減少以限制成本。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.display_name": {
-          "source": "Input Token IDs",
+          "source": "Input token IDs",
           "message": "輸入權杖 ID"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.aW5wdXRfaWRz.short_desc": {
@@ -820,7 +820,7 @@
           "message": "`text` 的替代方案 — 直接傳入預先權杖化的整數權杖 ID 清單。當您已自行執行權杖化工具並希望跳過重新權杖化時非常實用。請剛好提供 `text` 或 `input_ids` 之一。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Parameters",
+          "source": "Sampling parameters",
           "message": "取樣參數"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -844,7 +844,7 @@
           "message": "當為 `True` 時，伺服器會以伺服器傳送事件串流傳輸部分輸出，而非傳回單一回應。多數動作流程預期非串流模式；僅在連接至串流取用端時啟用。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.display_name": {
-          "source": "Return Log Probabilities",
+          "source": "Return log probabilities",
           "message": "傳回對數機率"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX2xvZ3Byb2I.short_desc": {
@@ -856,7 +856,7 @@
           "message": "當為 `True` 時，回應的 `meta_info` 會包含每個權杖的對數機率。對校準與信賴度評估非常實用；會增加回應大小。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.display_name": {
-          "source": "Log Probability Start Length",
+          "source": "Log probability start length",
           "message": "對數機率起始長度"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.bG9ncHJvYl9zdGFydF9sZW4.short_desc": {
@@ -868,7 +868,7 @@
           "message": "開始回報對數機率的權杖位移。使用 `-1` 從第一個產生的權杖開始回報（典型設定）。除非 `return_logprob` 為 `True`，否則無效。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.display_name": {
-          "source": "Top Log Probabilities Count",
+          "source": "Top log probabilities count",
           "message": "前幾大對數機率數量"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.dG9wX2xvZ3Byb2JzX251bQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "針對每個產生的權杖，包含前 N 個替代權杖及其對數機率。除非 `return_logprob` 為 `True`，否則無效。"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.display_name": {
-          "source": "Return Text in Log Probabilities",
+          "source": "Return text in log probabilities",
           "message": "在對數機率中傳回文字"
         },
         "app.U0dMYW5n.action.Z2VuZXJhdGU.option.cmV0dXJuX3RleHRfaW5fbG9ncHJvYnM.short_desc": {

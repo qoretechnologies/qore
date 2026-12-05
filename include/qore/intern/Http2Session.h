@@ -257,6 +257,60 @@ struct Http2Settings {
     uint32_t enable_connect_protocol = 0;
 };
 
+//! The records of the close frames of the WebSocket streams of an HTTP/2 session (#6077, qore#8476)
+/** The session adds a stream's record when the stream's WebSocket frame state is registered and keeps the records in
+    this object for its whole life; the socket that the session leaves keeps a reference to the object (see
+    H2SessionHolder), so that a stream context created after the session ended still gets its stream's record, also
+    when the session leaves the socket while the context is created.  Records are never removed: the object is
+    bounded by the WebSocket streams of one connection.
+
+    The lock is a leaf: nothing else is acquired while it is held, and nothing that it guards calls out.
+*/
+class Http2WebSocketCloseRecords {
+public:
+    //! Returns the record of a stream, or an empty reference if the stream has none
+    DLLLOCAL WebSocketCloseRecordRef get(int32_t stream_id) const {
+        std::lock_guard<std::mutex> lg(m);
+        auto it = records.find(stream_id);
+        return it == records.end() ? WebSocketCloseRecordRef() : it->second;
+    }
+
+    //! Returns the record of a stream, which is added if the stream has none
+    /** @param stream_id the stream ID
+        @param close_sent sets a record that is added: a close frame was buffered on the stream before
+
+        @throw std::bad_alloc if the record cannot be added; nothing is changed then
+    */
+    DLLLOCAL WebSocketCloseRecordRef getOrAdd(int32_t stream_id, bool close_sent) {
+        std::lock_guard<std::mutex> lg(m);
+        auto it = records.find(stream_id);
+        if (it != records.end()) {
+            return it->second;
+        }
+        WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
+        if (close_sent) {
+            rec->setCloseSent();
+        }
+        records.emplace(stream_id, rec);
+        return rec;
+    }
+
+    //! Records that a close frame was sent on a stream, if the stream has a record
+    DLLLOCAL void setCloseSent(int32_t stream_id) {
+        std::lock_guard<std::mutex> lg(m);
+        auto it = records.find(stream_id);
+        if (it != records.end()) {
+            it->second->setCloseSent();
+        }
+    }
+
+private:
+    mutable std::mutex m;
+    // an ordered map: it keeps a record of each WebSocket stream of the session, whose stream IDs the peer chooses
+    // (qore#7750)
+    std::map<int32_t, WebSocketCloseRecordRef> records;
+};
+
 //! HTTP/2 Session wrapper using nghttp2
 class Http2Session : public std::enable_shared_from_this<Http2Session> {
 public:
@@ -581,8 +635,8 @@ public:
     //! Returns the record of the close frame of a WebSocket stream (#6077)
     /** The record is created when the stream's WebSocket frame state is registered, before the stream can carry a
         close frame, and set when a close frame is buffered on the stream (sendStreamCloseFrame()).  The session keeps
-        it until it ends, and the socket keeps the records of its session after that (see
-        takeWebSocketCloseRecords()), so a stream context created after the stream ended still gets it.
+        it for its life, and the socket keeps the records of its session after that (see
+        getWebSocketCloseRecords()), so a stream context created after the stream ended still gets it.
 
         @param stream_id the stream ID
         @param create true to create the record if the stream has none (when the frame state is registered)
@@ -591,8 +645,13 @@ public:
     */
     DLLLOCAL WebSocketCloseRecordRef getWebSocketCloseRecord(int32_t stream_id, bool create = false);
 
-    //! Takes the records of the close frames of the session's WebSocket streams, when the socket releases it
-    DLLLOCAL std::map<int32_t, WebSocketCloseRecordRef> takeWebSocketCloseRecords();
+    //! Returns the records of the close frames of the session's WebSocket streams
+    /** The socket keeps them when the session leaves it (H2SessionHolder); the object is the same for the session's
+        life, so this takes no lock and cannot fail.
+    */
+    DLLLOCAL const std::shared_ptr<Http2WebSocketCloseRecords>& getWebSocketCloseRecords() const noexcept {
+        return ws_close_records;
+    }
 
     //! Sets the limit of the data of a stream that is buffered for sending (for example an SSE response stream)
     /** Without a limit, a send returns 1 (buffer full) once more than the default limit (@ref MAX_STREAM_BUFFER)
@@ -1471,10 +1530,9 @@ private:
     std::unordered_set<int32_t> close_frame_streams;
 
     //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), kept for the
-    //! session's life, as a stream context can be created after its stream ended (#6077)
-    // an ordered map: it keeps a record of each WebSocket stream of the session, whose stream IDs the peer chooses
-    // (qore#7750)
-    std::map<int32_t, WebSocketCloseRecordRef> ws_close_records;
+    //! session's life and, by the socket, after it, as a stream context can be created after its stream ended
+    //! (#6077, qore#8476); set in the constructor and never replaced
+    const std::shared_ptr<Http2WebSocketCloseRecords> ws_close_records;
 
     //! Returns true if the stream's send buffer, with \a pending bytes buffered, takes \a len more bytes
     /** The condition with which sendStreamData() admits data: with the stream's own limit (setStreamSendLimit()),
@@ -1595,7 +1653,8 @@ private:
         bool is_epoll_compatible = false;
         //! True for regular files — uses io_uring path on Linux when available
         bool is_regular_file = false;
-        bool need_reassign = true;
+        //! TID of the I/O thread that claimed input_stream via reassignThread(), or -1 if unassigned (qore#8547)
+        int claim_tid = -1;
         bool eof = false;
         //! Current read offset for io_uring async reads
         size_t file_offset = 0;
@@ -1645,6 +1704,9 @@ private:
         }
     };
     DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
+    //! Releases thread assignments for all active body InputStreams and clears stream tracking maps and active flag
+    //! on destruction (pending io_uring reads expire through PendingRead's weak_ptr)
+    DLLLOCAL void cleanupStreamInputStreams();
     DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
         ExceptionSink* xsink);
 

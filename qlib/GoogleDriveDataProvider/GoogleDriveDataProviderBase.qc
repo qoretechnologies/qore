@@ -40,7 +40,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 "desc": "The OAuth2 client ID from the Google Cloud project used to reach Drive",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "The OAuth2 client secret for the Google Drive API",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client secret from the Google Cloud project used to reach Drive",

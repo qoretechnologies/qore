@@ -412,7 +412,7 @@
           "message": "Zvuk"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Sledovanie zmien"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -420,7 +420,7 @@
           "message": "Branding"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Ak je `True`, vráti sa iba hlavný obsah stránky s vylúčením hlavičiek, navigácie, pätičiek atď. Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Iba vyčistený obsah"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`). Vráti sa iba obsah v rámci týchto značiek"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Zoznam značiek HTML, ktoré sa majú vylúčiť z výstupu (napr. `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Počkať"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Zoznam akcií prehliadača, ktoré sa majú vykonať pred scrapovaním. Každá akcia je hash s kľúčom `type` a parametrami špecifickými pre danú akciu.\n\n**Dostupné akcie**:\n- `wait` — počkať po dobu (`milliseconds`) alebo na prvok (`selector`)\n- `click` — kliknúť na prvok (`selector`, `all`)\n- `write` — napísať text do zameraného prvku (`text`)\n- `press` — stlačiť kláves na klávesnici (`key`)\n- `scroll` — posunúť stránku (`direction`: `up`/`down`; voliteľné `selector`)\n- `screenshot` — urobiť snímku obrazovky (`fullPage`, `quality`, `viewport`)\n- `scrape` — zachytiť obsah stránky v jej aktuálnom stave\n- `executeJavascript` — spustiť kód JavaScript (`script`)\n- `pdf` — vygenerovať PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Všetky zhody"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Celá stránka"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Text na zadanie do aktuálne zameraného prvku. Používa sa akciou `write`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Typ akcie"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Zápis"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Tlačidlo"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -868,7 +868,7 @@
           "message": "Vlastné hlavičky HTTP, ktoré sa majú odoslať s požiadavkou na scrapovanie"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Ak je nastavené na `True`, obrázky kódované v base64 sa odstránia z výstupu"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Ak je nastavené na `True`, overenie certifikátu TLS sa preskočí"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Ak je `True`, reklamy sú počas scrapovania blokované"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Maximálny vek"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Maximálny vek obsahu vo vyrovnávacej pamäti v milisekundách. Ak existuje verzia stránky vo vyrovnávacej pamäti a je novšia ako táto hodnota, vráti sa namiesto opätovného scrapovania. Predvolená hodnota je `172800000` (48 hodín)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Minimálny vek"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -992,7 +992,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Uložiť do vyrovnávacej pamäte"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "Ak je nastavené na `True`, získaný obsah sa uloží do vyrovnávacej pamäte Firecrawl, aby ho následné scrapingy v rámci `maxAge` mohli znova použiť. Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Pomenovaný profil prehliadača na opätovné použitie stavu relácie (súbory cookie, lokálne úložisko) naprieč požiadavkami na scraping. Nastavte `saveChanges` na `True`, aby sa zmeny trvalo uložili späť do profilu"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Meno profilu"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Názov prehliadačového profilu na použitie. Prvý scrap s daným názvom vytvorí profil; následné scrapy rešpektujú stav relácie (súbory cookie, lokálna pamäť)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Uložiť zmeny"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Zvuk"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Sledovanie zmien"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -1132,7 +1132,7 @@
           "message": "Branding"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Ak je nastavené na `True`, vráti sa iba hlavný obsah každej stránky"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Iba vyčistený obsah"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`). Vráti sa iba obsah v rámci týchto značiek"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Zoznam značiek HTML, ktoré sa majú vylúčiť z výstupu (napr. `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Počkať"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Zoznam akcií prehliadača, ktoré sa majú vykonať pred scrapovaním každej stránky. Každá akcia je hash s kľúčom `type` a parametrami špecifickými pre danú akciu.\n\n**Dostupné akcie**:\n- `wait` — čakať na dobu trvania (`milliseconds`) alebo prvok (`selector`)\n- `click` — kliknúť na prvok (`selector`, `all`)\n- `write` — napísať text do zameraného prvku (`text`)\n- `press` — stlačiť kláves na klávesnici (`key`)\n- `scroll` — posunúť stránku (`direction`: `up`/`down`; voliteľné `selector`)\n- `screenshot` — urobiť snímku obrazovky (`fullPage`, `quality`, `viewport`)\n- `scrape` — zachytiť obsah stránky v jej aktuálnom stave\n- `executeJavascript` — spustiť kód JavaScript (`script`)\n- `pdf` — vygenerovať PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Všetky zhody"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Celá stránka"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Text na zadanie do aktuálne zameraného prvku. Používa sa akciou `write`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Typ akcie"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Zápis"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Tlačidlo"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "Šírka zorného poľa v pixeloch"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Ak je nastavené na `True`, obrázky kódované v base64 sa odstránia z výstupu"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Ak je nastavené na `True`, overenie certifikátu TLS sa preskočí"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "Ak je `True`, reklamy sú počas scrapovania blokované"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Maximálny vek"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Maximálny vek obsahu vo vyrovnávacej pamäti v milisekundách. Ak existuje verzia stránky vo vyrovnávacej pamäti a je novšia ako táto hodnota, vráti sa namiesto opätovného scrapovania. Predvolená hodnota je `172800000` (48 hodín)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Minimálny vek"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "Minimálny vek v milisekundách pre vyhľadávanie iba vo vyrovnávacej pamäti. Ak je nastavené, vráti sa iba obsah vo vyrovnávacej pamäti starší ako táto hodnota; ak neexistuje žiadny záznam vo vyrovnávacej pamäti, nespustí sa nový scraping"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Maximálna súbežnosť"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Maximálny počet súbežných požiadaviek na scraping"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorovať neplatné adresy URL"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Uložiť do vyrovnávacej pamäte"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Ak je nastavené na `True`, získaný obsah sa uloží do vyrovnávacej pamäte Firecrawl, aby ho následné scrapingy v rámci `maxAge` mohli znova použiť. Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Pomenovaný profil prehliadača na opätovné použitie stavu relácie (súbory cookie, lokálne úložisko) naprieč požiadavkami na scraping. Nastavte `saveChanges` na `True`, aby sa zmeny trvalo uložili späť do profilu"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Meno profilu"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Názov prehliadačového profilu na použitie. Prvý scrap s daným názvom vytvorí profil; následné scrapy rešpektujú stav relácie (súbory cookie, lokálna pamäť)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Uložiť zmeny"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Maximálny počet stránok na prechádzanie. Predvolená hodnota je `10000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Vylúčiť cesty"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Zoznam vzorov regulárnych výrazov pre cesty URL; zodpovedajúce adresy URL sú vylúčené z prechádzania (napr. `^/admin/.*`, `\\.pdf$`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.display_name": {
-          "source": "Include Paths",
+          "source": "Include paths",
           "message": "Zahrnúť cesty"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Voliteľný AI prompt na filtrovanie alebo spracovanie výsledkov prechádzania"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.display_name": {
-          "source": "Max Discovery Depth",
+          "source": "Max discovery depth",
           "message": "Maximálna hĺbka objavovania"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Iba"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ignorovať parametre dopytu"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Ak je nastavené `True`, adresy URL s rôznymi parametrami dopytu sa považujú za tú istú stránku"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.display_name": {
-          "source": "Deduplicate Similar URLs",
+          "source": "Deduplicate similar URLs",
           "message": "Deduplikovať podobné adresy URL"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Ak je nastavené `True`, varianty adries URL (`www.`/non-`www.`, `http`/`https`, koncové lomky, `index.html`) sa normalizujú a považujú za duplikáty. Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.display_name": {
-          "source": "Crawl Entire Domain",
+          "source": "Crawl entire domain",
           "message": "Prechádzať celú doménu"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Ak je nastavené `True`, prechádza sa celá doména vrátane všetkých subdomén"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.display_name": {
-          "source": "Allow External Links",
+          "source": "Allow external links",
           "message": "Povoliť externé odkazy"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Ak je nastavené `True`, nasledujú sa odkazy na externé domény"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.display_name": {
-          "source": "Allow Subdomains",
+          "source": "Allow subdomains",
           "message": "Povoliť subdomény"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Oneskorenie v sekundách medzi jednotlivými požiadavkami počas prechádzania"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Maximálna súbežnosť"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "URL, na ktorú sa odosielajú upozornenia webhooku. Príjma udalosti o životnom cykli operácie (spustené, stránka skenovaná, dokončené, zlyhalo)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.display_name": {
-          "source": "Regex on Full URL",
+          "source": "Regex on full URL",
           "message": "Regulárny výraz na úplnú adresu URL"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Ak je `True`, vzory `includePaths` a `excludePaths` sa porovnávajú s úplnou adresou URL vrátane parametrov dopytu. Ak je `False` (predvolené), vzory sa porovnávajú iba s cestou (pathname)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Možnosti scrapovania"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Možnosti použité pri scrapovaní každej prechádzanej stránky, ako napríklad `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Ak je `True`, reklamy sú počas scrapovania blokované"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Zvuk"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Sledovanie zmien"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -2308,7 +2308,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Maximálny vek"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Maximálny vek v milisekundách pre vyrovnávaciu pamäť. Predvolené hodnoty `172800000` (48 hodín)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Minimálny vek"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Ak je nastavené na `True`, stránky sa scrapujú pomocou mobilného user agenta"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Iba vyčistený obsah"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Ak je nastavené na `True`, na každú stránku sa použije čistenie pomocou LLM na odstránenie navigácie, reklám a šablónového textu. Predvolená hodnota je `False`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "Pomenovaný prehliadačový profil na rešpektovanie stavu relácie (súbory cookie, lokálna pamäť) medzi požiadavkami na scrapovanie"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Meno profilu"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "Názov prehliadačového profilu na použitie. Prvý scrap s daným názvom vytvorí profil; následné scrapy rešpektujú stav relácie (súbory cookie, lokálna pamäť)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Uložiť zmeny"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Automaticky"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Ak je nastavené na `True`, obrázky kódované v base64 sa odstránia z výstupu"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "Ak je nastavené na `True`, overenie certifikátu TLS sa preskočí"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Uložiť do vyrovnávacej pamäte"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "Maximálny čas v milisekundách čakania na dokončenie každého scrapingu. Rozsah: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Počkať"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "Čas čakania v milisekundách na načítanie každej stránky pred scrapovaním"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "Ak je nastavené `True`, prechádzanie ignoruje direktívy `robots.txt`. Enterprise funkcia – pre povolenie kontaktujte podporu Firecrawl"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.display_name": {
-          "source": "robots.txt User Agent",
+          "source": "robots.txt user agent",
           "message": "User Agent pre robots.txt"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "Reťazec User-Agent použitý pri vyhodnocovaní pravidiel `robots.txt`. Funkcia Enterprise — pre povolenie kontaktujte podporu Firecrawl"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Maximálny počet odkazov, ktoré sa majú vrátiť. Predvolená hodnota je `5000`"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Zahrnúť subdomény"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "Iba"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ignorovať parametre dopytu"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "Ak je nastavené `True`, adresy URL s rôznymi parametrami dopytu sa považujú za tú istú stránku"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.display_name": {
-          "source": "Ignore Cache",
+          "source": "Ignore cache",
           "message": "Ignorovať vyrovnávaciu pamäť"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "Maximálny počet výsledkov na vrátenie. Predvolená hodnota je `5`, maximum `100`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.display_name": {
-          "source": "Time Filter",
+          "source": "Time filter",
           "message": "Časový filter"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "Maximálny čas v milisekundách na čakanie na dokončenie vyhľadávania"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorovať neplatné adresy URL"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Možnosti scrapovania"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2960,7 +2960,7 @@
           "message": "Možnosti použité pri scrapovaní každej stránky s výsledkami vyhľadávania, napríklad `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "Ak je `True`, reklamy sú počas scrapovania blokované"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "Zvuk"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Sledovanie zmien"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3064,7 +3064,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Maximálny vek"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Maximálny vek v milisekundách pre vyrovnávaciu pamäť. Predvolené hodnoty `172800000` (48 hodín)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Minimálny vek"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3100,7 +3100,7 @@
           "message": "Ak je nastavené na `True`, stránky sa scrapujú pomocou mobilného user agenta"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Iba vyčistený obsah"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "Ak je nastavené na `True`, na každú stránku sa použije čistenie pomocou LLM na odstránenie navigácie, reklám a šablónového textu. Predvolená hodnota je `False`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.short_desc": {
@@ -3200,7 +3200,7 @@
           "message": "Pomenovaný prehliadačový profil na rešpektovanie stavu relácie (súbory cookie, lokálna pamäť) medzi požiadavkami na scrapovanie"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Meno profilu"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.short_desc": {
@@ -3212,7 +3212,7 @@
           "message": "Názov prehliadačového profilu na použitie. Prvý scrap s daným názvom vytvorí profil; následné scrapy rešpektujú stav relácie (súbory cookie, lokálna pamäť)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Uložiť zmeny"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Automaticky"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Ak je nastavené na `True`, obrázky kódované v base64 sa odstránia z výstupu"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3272,7 +3272,7 @@
           "message": "Ak je nastavené na `True`, overenie certifikátu TLS sa preskočí"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Uložiť do vyrovnávacej pamäte"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3296,7 +3296,7 @@
           "message": "Maximálny čas v milisekundách čakania na dokončenie každého scrapingu. Rozsah: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Počkať"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3308,7 +3308,7 @@
           "message": "Čas čakania v milisekundách na načítanie každej stránky pred scrapovaním"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3332,11 +3332,11 @@
           "message": "Podnikové možnosti vyhľadávania pre nulové uchovávanie údajov (ZDR). Musí byť povolené pre váš tím"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOnpkcg.display_name": {
-          "source": "End-to-End Zero Data Retention",
+          "source": "End-to-end zero data retention",
           "message": "End-to-End nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOmFub24.display_name": {
-          "source": "Anonymized Zero Data Retention",
+          "source": "Anonymized zero data retention",
           "message": "Anonymizované nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.display_name": {
@@ -3388,7 +3388,7 @@
           "message": "Objekt JSON Schema definujúci štruktúru údajov na extrakciu. Používa sa na riadenie extrakcie a overenie výstupného formátu.\n\n**Príklad**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.display_name": {
-          "source": "Enable Web Search",
+          "source": "Enable web search",
           "message": "Povoliť webové vyhľadávanie"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Ak je `True`, webové vyhľadávanie je povolené na doplnenie extrakcie o ďalšie údaje z výsledkov vyhľadávania"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.display_name": {
-          "source": "Ignore Sitemap",
+          "source": "Ignore sitemap",
           "message": "Ignorovať mapu stránok"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Ak je `True`, mapa stránok sa pri vyhľadávaní stránok na extrakciu ignoruje"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Zahrnúť subdomény"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "Ak je `True`, do extrakcie sa zahrnú aj adresy URL subdomén"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.display_name": {
-          "source": "Show Sources",
+          "source": "Show sources",
           "message": "Zobraziť zdroje"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "Ak je `True`, zdrojové adresy URL použité na extrakciu sa zahrnú do odpovede"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorovať neplatné adresy URL"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "Ak je nastavené na `True`, neplatné adresy URL v zozname sa preskočia namiesto vyvolania chyby"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Možnosti scrapovania"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "Možnosti použité pri scrapovaní každej stránky počas extrakcie, ako napríklad `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Ak je `True`, reklamy sú počas scrapovania blokované"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Zvuk"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Sledovanie zmien"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Maximálny vek"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Maximálny vek v milisekundách pre vyrovnávaciu pamäť. Predvolené hodnoty `172800000` (48 hodín)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Minimálny vek"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Ak je nastavené na `True`, stránky sa scrapujú pomocou mobilného user agenta"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Iba vyčistený obsah"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Ak je nastavené na `True`, na každú stránku sa použije čistenie pomocou LLM na odstránenie navigácie, reklám a šablónového textu. Predvolená hodnota je `False`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "Pomenovaný prehliadačový profil na rešpektovanie stavu relácie (súbory cookie, lokálna pamäť) medzi požiadavkami na scrapovanie"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Meno profilu"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "Názov prehliadačového profilu na použitie. Prvý scrap s daným názvom vytvorí profil; následné scrapy rešpektujú stav relácie (súbory cookie, lokálna pamäť)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Uložiť zmeny"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Automaticky"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Ak je nastavené na `True`, obrázky kódované v base64 sa odstránia z výstupu"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "Ak je nastavené na `True`, overenie certifikátu TLS sa preskočí"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Uložiť do vyrovnávacej pamäte"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "Maximálny čas v milisekundách čakania na dokončenie každého scrapingu. Rozsah: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Počkať"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "Čas čakania v milisekundách na načítanie každej stránky pred scrapovaním"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Objekt JSON Schema definujúci štruktúru výstupných údajov. Používa sa na riadenie agenta a validáciu výstupného formátu.\n\n**Príklad**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.display_name": {
-          "source": "Max Credits",
+          "source": "Max credits",
           "message": "Maximálny počet kreditov"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "Maximálny počet kreditov API, ktoré sa majú použiť pre túto úlohu agenta. Predvolená hodnota je `2500`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.display_name": {
-          "source": "Strict Constrain to URLs",
+          "source": "Strict constrain to URLs",
           "message": "Striktné obmedzenie na adresy URL"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.short_desc": {
@@ -4008,7 +4008,7 @@
           "message": "Dokument na nahratie a parsovanie. Podporované typy súborov: `.html`, `.htm`, `.pdf`, `.docx`, `.doc`, `.odt`, `.rtf`, `.xlsx`, `.xls`. Maximálna veľkosť: 50 MB"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "JSON"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Iba hlavný obsah"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "Zoznam HTML značiek, ktoré sa majú zahrnúť do výstupu (napr. `article`, `main`). Vráti sa iba obsah v rámci týchto značiek"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Vylúčiť značky"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Zoznam konfigurácií parserov na spracovanie PDF. Každá položka určuje typ parsera a možnosti spracovania"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Maximálny počet stránok"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -4292,7 +4292,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Preskočiť overenie TLS"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Ak je `True`, overenie certifikátu TLS sa preskočí pri akomkoľvek načítavaní vložených zdrojov počas parsovania. Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Odstrániť obrázky base64"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "Ak je `True`, obrázky kódované v base64 sa odstránia z výstupu (alternatívny text sa zachová). Predvolená hodnota je `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Blokovať reklamy"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.short_desc": {
@@ -4348,7 +4348,7 @@
           "message": "Auto"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Nulové uchovávanie údajov"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {

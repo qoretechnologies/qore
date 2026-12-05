@@ -37,7 +37,7 @@ public class MemcachedTouchRequestDataType inherits DataProvider::HashDataType {
             },
             "exptime": {
                 "type": IntType,
-                "display_name": "Expiration Time",
+                "display_name": "Expiration time",
                 "short_desc": "New TTL in seconds",
                 "desc": "New expiration time in seconds. 0 means never expire. "
                     "Values over 30 days are treated as absolute UNIX timestamps",

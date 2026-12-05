@@ -88,7 +88,7 @@ module GoogleCalendarDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "text": <ActionOptionInfo>{
-                    "display_name": "Event Description",
+                    "display_name": "Event description",
                     "short_desc": "The text describing the event to be created",
                     "desc": "The text describing the event to be created; ex: `Appointment at Somewhere on June 3rd "
                         "10am-10:25am`",
@@ -98,7 +98,7 @@ module GoogleCalendarDataProvider {
                     "preselected": True,
                 },
                 "sendUpdates": <ActionOptionInfo>{
-                    "display_name": "Send Updates",
+                    "display_name": "Send updates",
                     "short_desc": "Guests who should receive notifications about the event update",
                     "type": AbstractDataProviderTypeMap."string",
                     "desc": "Guests who should receive notifications about the event update (for example, title changes, "
@@ -234,7 +234,7 @@ module GoogleCalendarDataProvider {
                     "example_value": 2026-09-08T00:00:00Z,
                 },
                 "maxResults": <ActionOptionInfo>{
-                    "display_name": "Maximum Results",
+                    "display_name": "Maximum results",
                     "short_desc": "The maximum number of events to return on one result page",
                     "desc": "The maximum number of events to return on one result page; the page may contain fewer "
                         "events than this value, or none at all, even if more events match the query. Incomplete "
@@ -245,7 +245,7 @@ module GoogleCalendarDataProvider {
                     "preselected": True,
                 },
                 "singleEvents": <ActionOptionInfo>{
-                    "display_name": "Expand Recurring Events",
+                    "display_name": "Expand recurring events",
                     "short_desc": "Expand recurring events into their individual instances",
                     "desc": "If `True`, recurring events are expanded into their individual instances, and only "
                         "single one-off events and instances of recurring events are returned, but not the "
@@ -278,7 +278,7 @@ module GoogleCalendarDataProvider {
                     ),
                 },
                 "q": <ActionOptionInfo>{
-                    "display_name": "Search Terms",
+                    "display_name": "Search terms",
                     "short_desc": "Free-text search terms to find matching events",
                     "desc": "Free-text search terms to find events that match these terms in the `summary`, "
                         "`description`, and `location` fields, in attendee and organizer display names and email "
@@ -355,7 +355,7 @@ module GoogleCalendarDataProvider {
             "mutates_state": False,
             "options": {
                 "maxResults": <ActionOptionInfo>{
-                    "display_name": "Maximum Results",
+                    "display_name": "Maximum results",
                     "short_desc": "The maximum number of calendars to return on one result page",
                     "desc": "The maximum number of calendar list entries to return on one result page; incomplete "
                         "pages can be detected by a non-empty `nextPageToken` field in the response. The default "
@@ -372,7 +372,7 @@ module GoogleCalendarDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "showHidden": <ActionOptionInfo>{
-                    "display_name": "Show Hidden",
+                    "display_name": "Show hidden",
                     "short_desc": "Include hidden calendar list entries in the result",
                     "desc": "If `True`, hidden calendar list entries are included in the result. The default is "
                         "`False`",

@@ -1134,7 +1134,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns the given field, if present, or @ref nothing if not
     *AbstractDataField getField(string field_name) {
-        return getFields().field_name;
+        return getFields(){field_name};
     }
 
     #! Returns True if the type is not a wildcard type

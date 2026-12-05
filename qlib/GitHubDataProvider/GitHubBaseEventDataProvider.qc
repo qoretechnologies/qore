@@ -113,7 +113,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 "depends_on": ("owner",),
             },
             "all_actions": <DataProviderOptionInfo>{
-                "display_name": "All Actions",
+                "display_name": "All actions",
                 "short_desc": "Deliver every change the underlying GitHub event covers",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "One GitHub event covers a family of changes - the `issues` event fires for "

@@ -40,7 +40,7 @@
           "message": "包含一則 HL7 v2 訊息之檔案的路徑。"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "編碼錯誤"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -52,7 +52,7 @@
           "message": "在其字元編碼中無效的輸入文字的處理方式：`raise`（預設值）會引發 `INVALID-ENCODING` 錯誤，`latin1` 會將無效的文字（對於逐行讀取的資料則為整行）讀取為 `ISO-8859-1`，`keep` 則不經檢查而保留為輸入編碼"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "引發錯誤"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -68,7 +68,7 @@
           "message": "將無效的文字（對於逐行讀取的資料則為整行）以其位元組讀取為 `ISO-8859-1`"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "不經檢查而保留"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -88,7 +88,7 @@
           "message": "從內嵌字串讀取 HL7 v2 訊息資料，並為每個區段傳回一筆具型別的記錄。"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
+          "source": "HL7 v2 data",
           "message": "HL7 v2 資料"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -136,7 +136,7 @@
           "message": "從 Qore 值成品載入產生的 HL7 v2 結構描述中繼資料。針對特定成品使用 `path`，或者當結構描述按版本儲存時，將 `version` 與 `schema_dir` 搭配使用。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "結構描述位置"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Qore 值格式之產生的 HL7 v2 結構描述成品的路徑或與 FileLocationHandler 相容的位置。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "結構描述版本"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
@@ -160,7 +160,7 @@
           "message": "要從 `schema_dir` 載入的 HL7 v2 版本。當結構描述儲存為 `<schema_dir>/<version>/schema.qv` 時，請將此參數與 `schema_dir` 搭配使用。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "結構描述目錄"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
@@ -172,7 +172,7 @@
           "message": "包含按版本組織之已產生 HL7 v2 結構描述的根目錄。"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "僅摘要"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -208,7 +208,7 @@
           "message": "僅載入產生的 HL7 v2 結構描述中繼資料、計數和區段標籤。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "結構描述位置"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Qore 值格式之產生的 HL7 v2 結構描述成品的路徑或與 FileLocationHandler 相容的位置。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "結構描述版本"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
@@ -232,7 +232,7 @@
           "message": "要從 `schema_dir` 載入的 HL7 v2 版本。當結構描述儲存為 `<schema_dir>/<version>/schema.qv` 時，請將此參數與 `schema_dir` 搭配使用。"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "結構描述目錄"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {

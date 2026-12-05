@@ -70,7 +70,7 @@ public class PdfCoSendEmailRequestDataType inherits HashDataType {
             },
             "smtpport": {
                 "type": SoftIntType,
-                "display_name": "SMTP Port",
+                "display_name": "SMTP port",
                 "short_desc": "SMTP server port number",
                 "desc": "SMTP server port number (e.g., `587` for TLS, `465` for SSL)",
                 "required": True,
@@ -78,7 +78,7 @@ public class PdfCoSendEmailRequestDataType inherits HashDataType {
             },
             "smtpusername": {
                 "type": StringType,
-                "display_name": "SMTP Username",
+                "display_name": "SMTP username",
                 "short_desc": "SMTP authentication username",
                 "desc": "SMTP authentication username.\n\n"
                     "**Note:** This credential is sent to PDF.co servers for email delivery",
@@ -87,7 +87,7 @@ public class PdfCoSendEmailRequestDataType inherits HashDataType {
             },
             "smtppassword": {
                 "type": StringType,
-                "display_name": "SMTP Password",
+                "display_name": "SMTP password",
                 "short_desc": "SMTP authentication password",
                 "desc": "SMTP authentication password.\n\n"
                     "**Note:** This credential is sent to PDF.co servers for email delivery",
@@ -96,7 +96,7 @@ public class PdfCoSendEmailRequestDataType inherits HashDataType {
             },
             "bodytext": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Plain text email body",
                 "desc": "Plain text email body",
             },

@@ -244,7 +244,7 @@
           "message": "Busca los registros de una vista materializada que cumplen los criterios de búsqueda.\n\nLos datos almacenados de la vista materializada se leen tal como están, **sin actualizarla**; use la acción `refresh-materialized-view` para actualizarla. Sus registros no se pueden crear, actualizar ni eliminar."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vista materializada"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Busca el único registro de una vista materializada que cumple los criterios de búsqueda; más de un registro coincidente es un error.\n\nLos datos almacenados de la vista materializada se leen tal como están, **sin actualizarla**; use la acción `refresh-materialized-view` para actualizarla. Sus registros no se pueden crear, actualizar ni eliminar."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vista materializada"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Actualiza los datos almacenados de una vista materializada a partir de su consulta de definición.\n\nLas opciones dependen de la base de datos:\n- **PostgreSQL**: `concurrent` actualiza sin bloquear a los lectores; requiere un índice único en la vista materializada\n- **Oracle**: `method` y `atomic_refresh`; la actualización confirma implícitamente, por lo que no se puede realizar en una transacción\n\nEn PostgreSQL, la actualización se confirma a menos que ya haya una transacción en curso."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Vista materializada"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "El nombre de la vista materializada, tal como lo muestra la base de datos"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Actualización concurrente"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Solo PostgreSQL: si es `True`, la vista materializada se actualiza con `REFRESH MATERIALIZED VIEW CONCURRENTLY`, que no bloquea a los lectores.\n\n**Requisitos:** la vista materializada debe tener un índice único que use solo nombres de columna y no tenga cláusula `WHERE`, y ya debe estar poblada.\n\nSi es `False` (el valor predeterminado), la actualización bloquea la lectura de la vista materializada hasta que se completa."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Método de actualización"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Se aplican los cambios registrados en los registros de la vista materializada desde la última actualización; la vista materializada debe admitir la actualización rápida"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Actualización atómica"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

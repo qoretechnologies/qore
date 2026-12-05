@@ -31,7 +31,7 @@ public class PdfCoGenerateBarcodeRequestDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": StringType,
-                "display_name": "Barcode Type",
+                "display_name": "Barcode type",
                 "short_desc": "Barcode type to generate",
                 "desc": "Barcode type to generate. PDF.co supports a wide range of linear, "
                     "two-dimensional, and postal barcode formats.",
@@ -49,7 +49,7 @@ public class PdfCoGenerateBarcodeRequestDataType inherits HashDataType {
             },
             "decorationImage": {
                 "type": StringOrNothingType,
-                "display_name": "Decoration Image",
+                "display_name": "Decoration image",
                 "short_desc": "Logo image URL for QR code center",
                 "desc": "URL to a logo image to embed in the center of a QR code",
             },
@@ -61,7 +61,7 @@ public class PdfCoGenerateBarcodeRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

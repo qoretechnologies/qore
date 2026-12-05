@@ -62,7 +62,7 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "zipcode": {
                 "type": StringOrNothingType,
-                "display_name": "Zip Code",
+                "display_name": "Zip code",
                 "short_desc": "Postal code",
                 "desc": "The postal or zip code of the account",
             },
@@ -86,7 +86,7 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "industry_type_id": {
                 "type": IntOrNothingType,
-                "display_name": "Industry Type ID",
+                "display_name": "Industry type ID",
                 "short_desc": "Industry category",
                 "desc": "The ID of the industry type for this account",
             },
@@ -98,13 +98,13 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "number_of_employees": {
                 "type": IntOrNothingType,
-                "display_name": "Number of Employees",
+                "display_name": "Number of employees",
                 "short_desc": "Employee count",
                 "desc": "The number of employees at the account",
             },
             "annual_revenue": {
                 "type": FloatOrNothingType,
-                "display_name": "Annual Revenue",
+                "display_name": "Annual revenue",
                 "short_desc": "Yearly revenue",
                 "desc": "The annual revenue of the account",
             },
@@ -140,7 +140,7 @@ public class FreshsalesAccountDataType inherits HashDataType {
             },
             "parent_sales_account_id": {
                 "type": IntOrNothingType,
-                "display_name": "Parent Account ID",
+                "display_name": "Parent account ID",
                 "short_desc": "Parent company ID",
                 "desc": "The ID of the parent account/company",
             },
@@ -198,7 +198,7 @@ public class FreshsalesCreateAccountRequestDataType inherits HashDataType {
             },
             "zipcode": {
                 "type": StringOrNothingType,
-                "display_name": "Zip Code",
+                "display_name": "Zip code",
                 "short_desc": "Postal code",
                 "desc": "The postal or zip code of the account",
             },
@@ -224,7 +224,7 @@ public class FreshsalesCreateAccountRequestDataType inherits HashDataType {
             },
             "industry_type_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Industry Type ID",
+                "display_name": "Industry type ID",
                 "short_desc": "Industry category",
                 "desc": "The ID of the industry type for this account",
                 "ref_data": "industry_types",
@@ -238,13 +238,13 @@ public class FreshsalesCreateAccountRequestDataType inherits HashDataType {
             },
             "number_of_employees": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Number of Employees",
+                "display_name": "Number of employees",
                 "short_desc": "Employee count",
                 "desc": "The number of employees at the account",
             },
             "annual_revenue": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Annual Revenue",
+                "display_name": "Annual revenue",
                 "short_desc": "Yearly revenue",
                 "desc": "The annual revenue of the account",
             },
@@ -282,7 +282,7 @@ public class FreshsalesCreateAccountRequestDataType inherits HashDataType {
             },
             "parent_sales_account_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Parent Account ID",
+                "display_name": "Parent account ID",
                 "short_desc": "Parent company ID",
                 "desc": "The ID of the parent account/company",
                 "ref_data": "sales_accounts",

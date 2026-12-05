@@ -45,7 +45,7 @@ public class InstantlyPatchCampaignRequestDataType inherits HashDataType {
             },
             "daily_limit": {
                 "type": IntOrNothingType,
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Daily sending cap",
                 "desc": "The updated maximum number of emails that can be sent per day",
             },

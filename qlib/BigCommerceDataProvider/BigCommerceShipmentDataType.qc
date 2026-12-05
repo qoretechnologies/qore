@@ -61,22 +61,22 @@ public class BigCommerceShipmentDataType inherits HashDataType {
                 "desc": "Tracking number for the shipment",
             },
             "shipping_method": {
-                "display_name": "Shipping Method",
+                "display_name": "Shipping method",
                 "type": SoftStringOrNothingType,
                 "desc": "Name of the shipping method",
             },
             "shipping_provider": {
-                "display_name": "Shipping Provider",
+                "display_name": "Shipping provider",
                 "type": SoftStringOrNothingType,
                 "desc": "Name of the shipping provider",
             },
             "tracking_carrier": {
-                "display_name": "Tracking Carrier",
+                "display_name": "Tracking carrier",
                 "type": SoftStringOrNothingType,
                 "desc": "Carrier name for tracking",
             },
             "tracking_link": {
-                "display_name": "Tracking Link",
+                "display_name": "Tracking link",
                 "type": SoftStringOrNothingType,
                 "desc": "Custom tracking URL",
             },

@@ -8,7 +8,7 @@
           "message": "JotForm REST API によるフォームおよび提出物の管理用接続。\n\n**API キーの取得方法：**\n1. JotForm アカウントにログイン\n2. 設定 > API へ移動\n3. 「新しいキーを作成」をクリックするか、既存のキーをコピー\n\n**ドメイン選択：**\n- **標準**: グローバルユーザー向け (api.jotform.com)\n- **EU**: 欧州連合のデータ保管／GDPR準拠向け (eu-api.jotform.com)\n- **HIPAA**: HIPAA準拠の医療データ向け (hipaa-api.jotform.com)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "JotForm REST Connection",
+          "source": "JotForm REST connection",
           "message": "JotForm REST 接続"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "グローバルユーザー向けの標準 JotForm API - api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "Standard (Global)",
+          "source": "Standard (global)",
           "message": "標準（グローバル）"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "医療データ向けHIPAA準拠API - hipaa-api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "HIPAA Compliant",
+          "source": "HIPAA compliant",
           "message": "HIPAA準拠"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.short_desc": {

@@ -18,7 +18,9 @@ These tests scan the sources of the code that Qore code runs (FILES: function an
 lowering, verification, analysis and interpretation, JIT and AOT compilation and their run time, type matching, lazy
 shared values, statement blocks) for function-local statics, for objects at namespace scope and for thread-local
 objects in any scope, and the other sources of the library (LOCAL_FILES: any of its code can run at exit) for
-function-local statics (qore#8450), and fail for each one that is not trivially destructible: a static object that
+function-local statics (qore#8450), and their .cpp sources (NAMESPACE_FILES) for objects at namespace scope too
+(qore#8458; a std::mutex is not trivially destructible with libc++), and fail for each one that is not trivially
+destructible: a static object that
 code can use at exit is bound to an object that is never destroyed (QoreNeverDestroyed<T>, whose object is not
 destroyed and is accessed with no load, or static T& x = *new T(...); or a pointer), a thread-local one is a pointer
 to an object that a scope owns (an intrusive stack of RAII helpers) or is held by QoreTeardownSafeTls
@@ -64,6 +66,12 @@ LOCAL_FILES = (
     "include/qore/intern/*.h",
 )
 
+#! the other sources of the library whose objects at namespace scope are scanned too (qore#8458): the code of FILES
+#! calls the rest of the library; not the .qpp sources, whose class and function definitions the scan cannot read
+NAMESPACE_FILES = (
+    "lib/*.cpp",
+)
+
 #! the sources matched by LOCAL_FILES that are not part of the library (the code generator)
 NOT_LIBRARY = (
     "lib/qpp.cpp",
@@ -77,11 +85,16 @@ TRIVIAL_TYPE = re.compile(
     r"|(?:std::)?(?:size_t|ptrdiff_t|u?intptr_t|u?intmax_t|u?int(?:_least|_fast)?(?:8|16|32|64)_t)"
     # Qore's scalar typedefs (include/qore/common.h)
     r"|qore_(?:type|size|offset|classid|program_id)_t|std::atomic<[^;=]*>|QoreEnvFlag|QoreLazyValue\w*"
+    # POSIX and standard types without a destructor; not std::mutex and the other standard locks, which libc++
+    # destroys (it calls pthread_mutex_destroy())
+    r"|dev_t|ino_t|pthread_\w+_t|std::once_flag|std::terminate_handler"
     # an object that is never destroyed (include/qore/intern/QoreNeverDestroyed.h, qore#8450)
     r"|QoreNeverDestroyed<[^;=]*>)(?![\w:])")
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
-POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\(|\{|$)")
+POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_][\w:]*\s*(?:=|\(|\{|\[|$)"
+    # a pointer to a function, or a reference to an array
+    r"|\(\s*[*&]\s*[A-Za-z_][\w:]*\s*\)")
 
 #! an assertion that a type has no destructor: static_assert(std::is_trivially_destructible_v<T>, ...) or
 #! static_assert(std::is_trivially_destructible<T>::value, ...)
@@ -243,9 +256,11 @@ def function_local_statics_in(text, s):
 NOT_AN_OBJECT = re.compile(r"^(?:typedef|using|template|class|struct|enum|union|friend|static_assert|namespace|extern"
     r"|asm)\b")
 
-#! the start of an object declaration: specifiers, a type, and the name of the first object
+#! the start of an object declaration: specifiers, a type, and the name of the first object (including Class::member
+#! out-of-line static data member definitions and array references; qore#8518)
 OBJECT_DECLARATION = re.compile(r"^(?:(?:static|const|constinit|inline|volatile|DLLLOCAL|DLLEXPORT)\s+)*[A-Za-z_][\w:]*"
-    r"(?:\s*<.*>)?(?:\s*(?:const\s*)?[*&])*\s*[A-Za-z_]\w*\s*(?:\[[^]]*\]\s*)*(?:=|\(|\{|,|$)", re.S)
+    r"(?:\s*<.*>)?(?:\s*(?:const\s*)?[*&])*\s*(?:[A-Za-z_][\w:]*|\(\s*[*&]\s*[A-Za-z_][\w:]*\s*\))"
+    r"\s*(?:\[[^]]*\]\s*)*(?:=|\(|\{|,|$)", re.S)
 
 #! a parameter of a function declaration: a type and a name
 PARAMETER = re.compile(r"(?:^|,)\s*(?:const\s+)?[A-Za-z_][\w:]*(?:<[^()]*>)?\s*[*&]*\s+[*&]*[A-Za-z_]\w*\s*(?:=[^,]*)?"
@@ -306,7 +321,8 @@ def namespace_scope_objects_in(text, s):
             if re.search(r"=\s*(?:default|delete)$", decl):
                 continue
             params = re.match(r"[^=(]*\((.*)\)\s*(?:const\s*)?(?:noexcept\s*)?$", decl)
-            if params and (not params.group(1).strip() or PARAMETER.search(params.group(1))):
+            if params and (not params.group(1).strip() or PARAMETER.search(params.group(1))
+                    or re.match(r"(?:(?:static|inline)\s+)*void\s+\w+\s*\(", decl)):
                 # a function declaration
                 continue
             found.append((text.count("\n", 0, first) + 1, decl))
@@ -341,7 +357,8 @@ def trivially_destructible_types(text):
 def needs_review(decl, trivial_types=frozenset()):
     """Returns True if the static declaration may have a destructor; trivial_types: the names of the types that the
     source asserts to have none (trivially_destructible_types())"""
-    rest = re.sub(r"^(?:(?:static|inline|constinit|thread_local)\s+)*", "", decl)
+    rest = re.sub(r"^(?:(?:static|inline|constinit|thread_local|DLLLOCAL|DLLEXPORT|alignas\([^()]*\))\s+)*", "",
+        decl)
     if re.match(r"constexpr\b", rest) or re.search(r"\bconstexpr\b", decl.split("=")[0]):
         # constant data: the compiler checks that it has no destructor
         return False
@@ -385,15 +402,45 @@ def scan_local_files():
 
 
 def scan_namespace_scope():
-    """Returns (path, line, declaration) for each object at namespace scope of FILES that may have a destructor
-    (qore#8450)"""
+    """Returns (path, line, declaration) for each object at namespace scope of FILES (qore#8450) and NAMESPACE_FILES
+    (qore#8458) that may have a destructor"""
     found = []
-    for pattern in FILES:
+    seen = set()
+    for pattern in FILES + NAMESPACE_FILES:
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
+            if path in seen or rel in NOT_LIBRARY:
+                continue
+            seen.add(path)
             text = path.read_text(errors="replace")
             trivial_types = trivially_destructible_types(text)
             for line, decl in namespace_scope_objects(text):
+                if needs_review(decl, trivial_types):
+                    found.append((rel, line, decl))
+    return found
+
+
+def scan_class_statics():
+    """Returns (path, line, declaration) for each out-of-line class static data member defined in lib/*.cpp and
+    lib/*.qpp that may have a destructor (qore#8518)"""
+    found = []
+    for pattern in ("lib/*.cpp", "lib/*.qpp"):
+        for path in sorted(ROOT.glob(pattern)):
+            rel = path.relative_to(ROOT).as_posix()
+            if rel in NOT_LIBRARY:
+                continue
+            is_qpp = rel.endswith(".qpp")
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in namespace_scope_objects(text):
+                if is_qpp and (re.search(r"\)\s*\[", decl) or re.match(r"const\s+[A-Za-z_]\w*::", decl)):
+                    continue
+                head = re.split(r"\s*=|\(|\{", decl, maxsplit=1)[0]
+                while re.search(r"<[^<>]*>", head):
+                    head = re.sub(r"<[^<>]*>", "", head)
+                tokens = re.findall(r"[A-Za-z_][\w:]*", head)
+                if not tokens or "::" not in tokens[-1]:
+                    continue
                 if needs_review(decl, trivial_types):
                     found.append((rel, line, decl))
     return found
@@ -454,8 +501,16 @@ class TeardownStaticsTest(unittest.TestCase):
             "make them QoreNeverDestroyed<T> (and bind the name to the object with a reference) or constant data "
             "without a destructor (qore#8450)")
 
+    def test_no_destructible_class_static_in_library(self):
+        allowlist = load_allowlist()
+        bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan_class_statics()
+            if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
+        self.assertEqual([], bad, "class static data members of the library that code run at exit can use after their "
+            "destruction; make them references to QoreNeverDestroyed<T> objects or trivially destructible with a "
+            "static_assert (qore#8518)")
+
     def test_allowlist_entries_exist(self):
-        found = scan() + scan_local_files() + scan_namespace_scope()
+        found = scan() + scan_local_files() + scan_namespace_scope() + scan_class_statics()
         for (path, prefix), reason in load_allowlist().items():
             self.assertTrue(reason, (path, prefix))
             self.assertTrue(any(p == path and d.startswith(prefix) for p, _, d in found),
@@ -546,6 +601,21 @@ class ScannerTest(unittest.TestCase):
         self.assertFalse(needs_review("constinit thread_local ParseStatementBlockScopeHelper* top = nullptr"))
         self.assertFalse(needs_review("static thread_local int64 count = 0"))
 
+    def test_namespace_scope_declarators(self):
+        # qore#8458: pointers, references to arrays, specifiers and types without a destructor
+        self.assertFalse(needs_review("qore_program_private* parse_waits[MAX_QORE_THREADS]"))
+        self.assertFalse(needs_review("static void (*real_free)(void*) = nullptr"))
+        self.assertFalse(needs_review("ConstantValueLock (&constant_value_locks)[ConstantValueLockCount] = s.value"))
+        self.assertFalse(needs_review("DLLLOCAL bool threads_initialized = false"))
+        self.assertFalse(needs_review("static pthread_once_t once = PTHREAD_ONCE_INIT"))
+        self.assertFalse(needs_review("static std::once_flag once"))
+        # libc++ destroys a std::mutex
+        self.assertTrue(needs_review("static std::mutex m"))
+        self.assertTrue(needs_review("std::shared_mutex lock"))
+        self.assertTrue(needs_review("alignas(64) static Stripe stripes[64]"))
+        # a function declaration with unnamed parameters is not an object
+        self.assertEqual([], namespace_scope_objects("static void permute_args(int, int, int, char **);\n"))
+
     def test_asserted_trivially_destructible(self):
         code = ("struct Entry { const char* p; int n; };\n"
             "static_assert(std::is_trivially_destructible_v<Entry>, \"no destructor\");\n"
@@ -581,6 +651,26 @@ class ScannerTest(unittest.TestCase):
     def test_anonymous_struct_member_pointer(self):
         # the pointer is a member of the type, not the declared object
         self.assertTrue(needs_review("static const struct { const char* name; std::string v; } table[] = {}"))
+
+    def test_class_static_data_members(self):
+        # qore#8518: out-of-line class static data members (including array references)
+        code = ("opt_map_t ParseOptionMap::map;\n"
+            "opt_map_t& ParseOptionMap::ref_map = storage.value;\n"
+            "Shard (&Holder::shards)[16] = shards_storage.value;\n"
+            "std::string AbstractQoreZoneInfo::loc;\n")
+        objs = namespace_scope_objects(code)
+        self.assertEqual([
+            (1, "opt_map_t ParseOptionMap::map"),
+            (2, "opt_map_t& ParseOptionMap::ref_map = storage.value"),
+            (3, "Shard (&Holder::shards)[16] = shards_storage.value"),
+            (4, "std::string AbstractQoreZoneInfo::loc"),
+        ], objs)
+        self.assertTrue(needs_review("opt_map_t ParseOptionMap::map"))
+        self.assertFalse(needs_review("opt_map_t& ParseOptionMap::ref_map = storage.value"))
+        self.assertFalse(needs_review("Shard (&Holder::shards)[16] = shards_storage.value"))
+        self.assertTrue(needs_review("std::string AbstractQoreZoneInfo::loc"))
+        self.assertTrue(needs_review("std::mutex ThreadPool::wait_graph_mx"))
+        self.assertFalse(needs_review("std::mutex& ThreadPool::wait_graph_mx = mx_storage.value"))
 
     def test_destructible(self):
         # destroyed before the static objects by the thread that calls exit()

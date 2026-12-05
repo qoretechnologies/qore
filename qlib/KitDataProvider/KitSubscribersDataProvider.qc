@@ -97,7 +97,7 @@ public class KitSubscribersDataProvider inherits KitDataProviderBase {
                 "desc": "Filter subscribers updated before this date",
             },
             "sort_field": <DataProviderOptionInfo>{
-                "display_name": "Sort Field",
+                "display_name": "Sort field",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The field to sort results by",

@@ -31,13 +31,13 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options for Lemlist data providers
         const BaseConstructorOptions = {
             "lemlistrestclient": <DataProviderOptionInfo>{
-                "display_name": "Lemlist REST Client",
+                "display_name": "Lemlist REST client",
                 "short_desc": "The LemlistRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("LemlistRestClient::LemlistRestClientIo")),
                 "desc": "The `LemlistRestClientIo` object to use for API calls",
             },
             "lemlistrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Lemlist REST Client Options",
+                "display_name": "Lemlist REST client options",
                 "short_desc": "Options for creating a LemlistRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `LemlistRestClientIo` object if one is not provided directly",

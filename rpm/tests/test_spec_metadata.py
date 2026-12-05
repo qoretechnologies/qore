@@ -130,8 +130,8 @@ class SpecMetadataTest(unittest.TestCase):
     def test_llvm_sdk_dependency_selects_the_compiled_header_major(self):
         import tempfile
         suse = subprocess.check_output(["rpm", "--eval", "%{?suse_version}"], text=True).strip()
-        fedora = subprocess.check_output(["rpm", "--eval", "%{?fedora}"], text=True).strip()
-        major = 19 if suse else (22 if fedora else 21)
+        rhel = subprocess.check_output(["rpm", "--eval", "%{?rhel}"], text=True).strip()
+        major = 19 if suse else (21 if rhel and rhel != "10" else 22)
         isa = subprocess.check_output(["rpm", "--eval", "%{?_isa}"], text=True).strip()
         name = f"llvm{major}-devel" if suse else "llvm-devel"
         build = set(subprocess.check_output([

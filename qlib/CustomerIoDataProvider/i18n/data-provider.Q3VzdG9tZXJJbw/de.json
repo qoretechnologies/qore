@@ -592,7 +592,7 @@
           "message": "Primärer Bezeichnerwert"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.display_name": {
-          "source": "Secondary Type",
+          "source": "Secondary type",
           "message": "Sekundärer Typ"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Customer.io-ID"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.display_name": {
-          "source": "Secondary Value",
+          "source": "Secondary value",
           "message": "Sekundärer Wert"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Empfängerfilter für den Broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "E-Mail-Adressen"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Eine Liste von Kunden‑IDs, an die die Rundmail gesendet wird"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Benutzerspezifische Daten"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Liste von Kunden-IDs, an die der Broadcast gesendet werden soll"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "Benutzerspezifische Daten"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Benutzerspezifisches Datenarray für den Broadcast"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.display_name": {
-          "source": "Ignore Missing IDs",
+          "source": "Ignore missing IDs",
           "message": "Fehlende IDs ignorieren"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Eine transaktionale E-Mail über Customer.io unter Verwendung einer vordefinierten transaktionalen Nachrichtenvorlage senden."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "ID der transaktionalen Nachricht"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Die eindeutige Kennung des Kunden in Ihrem System"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Nachrichtendaten"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Absender-E-Mail-Adresse überschreiben"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.display_name": {
-          "source": "Reply To",
+          "source": "Reply to",
           "message": "Antwort an"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Eine transaktionale Push-Benachrichtigung über Customer.io unter Verwendung einer vordefinierten transaktionalen Nachrichtenvorlage senden."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "ID der transaktionalen Nachricht"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Die eindeutige Kennung des Kunden in Ihrem System"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "Nachrichtendaten"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Titel der Push-Benachrichtigung überschreiben"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "Textkörper"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Details eines Snippets aus Customer.io anhand des Snippet-Namens abrufen."
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Snippet-Name"
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Ein bestehendes Snippet in Customer.io aktualisieren."
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Snippet-Name"
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Snippet aus Customer.io löschen. Diese Aktion kann nicht rückgängig gemacht werden."
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "Snippet-Name"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Einen neuen Datenexport in Customer.io für Kunden oder Lieferungen erstellen."
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.display_name": {
-          "source": "Export Type",
+          "source": "Export type",
           "message": "Exporttyp"
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.short_desc": {
@@ -1800,7 +1800,7 @@
           "message": "Push fehlgeschlagen"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Start-Zeitstempel"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Nachrichten filtern, die an oder nach diesem Unix-Zeitstempel gesendet wurden"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "End-Zeitstempel"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Liste von Aktivitäten aus Customer.io mit optionaler Filterung nach Typ, Kunden-ID und Datumsbereich abrufen."
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "Aktivitätstyp"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "Aktivitäten nach Kunden-ID filtern"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "Start-Zeitstempel"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.short_desc": {
@@ -1896,7 +1896,7 @@
           "message": "Aktivitäten an oder nach diesem Unix-Zeitstempel filtern"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "End-Zeitstempel"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Die eindeutige Kundenkennung"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Ereignisname"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "Ereignisname"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Ereignisdaten"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Ein anonymes Ereignis in Customer.io verfolgen, das keinem bestimmten Kunden zugeordnet ist."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "Ereignisname"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "Ereignisname"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "Ereignisdaten"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "Die URL der aufgerufenen Seite"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.display_name": {
-          "source": "Page View Data",
+          "source": "Page view data",
           "message": "Seitenaufrufdaten"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Android-Gerät"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.display_name": {
-          "source": "Last Used",
+          "source": "Last used",
           "message": "Zuletzt verwendet"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Die eindeutige Kundenkennung"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.display_name": {
-          "source": "Device Token",
+          "source": "Device token",
           "message": "Geräte-Token"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.short_desc": {

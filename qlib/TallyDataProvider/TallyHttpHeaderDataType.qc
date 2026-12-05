@@ -29,7 +29,7 @@ public class TallyHttpHeaderDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "Header Name",
+                "display_name": "Header name",
                 "short_desc": "The HTTP header name",
                 "desc": "The name of the custom HTTP header",
                 "type": AbstractDataProviderTypeMap."string",
@@ -37,7 +37,7 @@ public class TallyHttpHeaderDataType inherits HashDataType {
                 "example_value": "X-Custom-Header",
             },
             "value": {
-                "display_name": "Header Value",
+                "display_name": "Header value",
                 "short_desc": "The HTTP header value",
                 "desc": "The value of the custom HTTP header",
                 "type": AbstractDataProviderTypeMap."string",

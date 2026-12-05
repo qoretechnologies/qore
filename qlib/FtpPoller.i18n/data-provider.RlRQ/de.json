@@ -28,7 +28,7 @@
           "message": "Auf Dateien reagieren, die auf einen FTP-Server hochgeladen wurden; die Aktionskonfiguration bestimmt, ob das Ereignis die Dateidaten selbst oder einen Link zum Speicherort der Datei im lokalen Dateisystem enthält. In jedem Fall zeigt das Ereignis an, dass die Dateidaten bereits heruntergeladen wurden und lokal verfügbar sind. Mit remote_file_disposition auf DELETE oder MOVE wird die entfernte Datei nach der Verarbeitung aus dem Verzeichnis entfernt. Bei NONE gilt Folgendes. Der Ereignishandler muss die Datei verschieben, umbenennen oder löschen, sonst wird sie bei der nächsten Abfrage erneut zugestellt."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Glob-Maske"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Die Glob-Maske zur Übereinstimmung von abzufragenden Dateien; wird als regulärer Ausdruck behandelt, wenn `regex` `true` ist"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "Atomare Dateiübertragung"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Verwenden Sie einen atomaren Übertragungsmechanismus mit `local_dir`, bei dem entfernte Dateien zuerst an einen temporären Speicherort (angegeben durch `tempfile_template`) verschoben werden und dann an den endgültigen Speicherort verschoben werden, wenn sie vollständig übertragen wurden.\n\nDies stellt sicher, dass Dateien niemals gelesen werden, bevor sie vollständig übertragen sind"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "Lokales Verzeichnis"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Ein lokales Verzeichnis, das zum Abrufen von Dateien verwendet wird"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Mindestalter für Abfrage"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Das Intervall in Sekunden zwischen den Dateiabfragen"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "Wiederholungsverzögerung bei Fehler"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Die Anzahl der Sekunden, die nach einem FTP-Fehler und nach einer abgelehnten Datei gewartet werden soll, bevor die Abfrage wiederholt wird; der Fehler wird auf Fehlerebene protokolliert und die Abfrage wird nach dieser Verzögerung fortgesetzt.\n\nVorübergehende Probleme wie eine Netzwerkunterbrechung oder ein Server-Neustart treten bei FTP häufig auf; ein niedriger Wert behebt solche Probleme schnell, während ein hoher Wert die Last auf einem dauerhaft fehlschlagenden Server verringert.\n\n**HINWEIS**: Dateien werden nicht abgefragt, solange diese Verzögerung aktiv ist"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Übereinstimmung mit regulärem Ausdruck"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Wenn `true`, wird `mask` als regulärer Ausdruck anstelle eines Glob-Musters behandelt"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "Remote-Dateiverarbeitung"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Die Datei nach der Verarbeitung unverändert lassen; die Datei muss bei der Nachbearbeitung manuell verschoben oder gelöscht werden, da sie sonst auch bei nachfolgenden Abfragen erscheint"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "Ziel für Verschieben der Remote-Datei"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Die Zielvorlage für die Remote-Datei nach der Verarbeitung; verwenden Sie `%s` für den ursprünglichen Dateinamen. Diese Option wird nur verwendet, wenn `remote_file_disposition` `MOVE` ist, andernfalls wird sie ignoriert"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Optionen für reguläre Ausdrücke"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Ein Bitfeld von Optionen für reguläre Ausdrücke (`1` = Groß-/Kleinschreibung ignorieren, `2` = EOL als normales Zeichen behandeln); ignoriert, wenn `regex` nicht `true` ist"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Absteigend sortieren"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Entweder `name` oder `date` für die zum Sortieren verwendeten Daten"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "Vorlage für temporäre Dateinamen"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

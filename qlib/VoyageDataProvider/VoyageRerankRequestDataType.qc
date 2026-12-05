@@ -41,15 +41,15 @@ public class VoyageRerankRequestDataType inherits HashDataType {
                 "example_value": "rerank-2.5",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "rerank-2.5",
-                        "display_name": "Rerank 2.5 - Best Quality (most accurate relevance scoring)"},
+                        "display_name": "Rerank 2.5 - best quality (most accurate relevance scoring)"},
                     <AllowedValueInfo>{"value": "rerank-2.5-lite",
-                        "display_name": "Rerank 2.5 Lite - Fastest (high-volume workloads)"},
+                        "display_name": "Rerank 2.5 Lite - fastest (high-volume workloads)"},
                     <AllowedValueInfo>{"value": "rerank-2",
-                        "display_name": "Rerank 2 - Previous Generation"},
+                        "display_name": "Rerank 2 - previous generation"},
                 ),
             },
             "query": {
-                "display_name": "Search Query",
+                "display_name": "Search query",
                 "short_desc": "The search question to rank documents against",
                 "desc": "The search query or question that documents will be ranked against. "
                     "Documents most relevant to this query will be ranked highest.\n\n"
@@ -74,7 +74,7 @@ public class VoyageRerankRequestDataType inherits HashDataType {
                 ),
             },
             "top_k": {
-                "display_name": "Number of Results",
+                "display_name": "Number of results",
                 "short_desc": "How many top results to return",
                 "desc": "Limits the results to only the top most-relevant documents.\n\n"
                     "For example, set to `5` to get only the 5 most relevant documents. "
@@ -83,7 +83,7 @@ public class VoyageRerankRequestDataType inherits HashDataType {
                 "example_value": 5,
             },
             "return_documents": {
-                "display_name": "Include Document Text",
+                "display_name": "Include document text",
                 "short_desc": "Include the original document text in each result",
                 "desc": "When enabled, each result includes the full text of the document alongside its "
                     "relevance score. This is convenient when you want to display results directly without "
@@ -92,7 +92,7 @@ public class VoyageRerankRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "truncation": {
-                "display_name": "Auto-Truncate Long Text",
+                "display_name": "Auto-truncate long text",
                 "short_desc": "Automatically shorten text that exceeds the model's limit",
                 "desc": "When enabled (the default), text that is too long for the model is automatically "
                     "shortened to fit. When disabled, an error is returned instead, which is useful if you "
@@ -118,7 +118,7 @@ public class VoyageRerankItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "relevance_score": {
-                "display_name": "Relevance Score",
+                "display_name": "Relevance score",
                 "desc": "The relevance score for this document (higher is more relevant)",
                 "type": AbstractDataProviderTypeMap."float",
             },

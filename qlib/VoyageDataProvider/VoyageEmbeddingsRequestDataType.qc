@@ -46,27 +46,27 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "example_value": "voyage-4-large",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "voyage-4-large",
-                        "display_name": "Voyage 4 Large - Best Quality (general-purpose, multilingual)"},
+                        "display_name": "Voyage 4 Large - best quality (general-purpose, multilingual)"},
                     <AllowedValueInfo>{"value": "voyage-4",
-                        "display_name": "Voyage 4 - Balanced (good quality and speed)"},
+                        "display_name": "Voyage 4 - balanced (good quality and speed)"},
                     <AllowedValueInfo>{"value": "voyage-4-lite",
-                        "display_name": "Voyage 4 Lite - Fastest (high-volume workloads)"},
+                        "display_name": "Voyage 4 Lite - fastest (high-volume workloads)"},
                     <AllowedValueInfo>{"value": "voyage-code-3",
-                        "display_name": "Voyage Code 3 - Code Search (source code retrieval)"},
+                        "display_name": "Voyage Code 3 - code search (source code retrieval)"},
                     <AllowedValueInfo>{"value": "voyage-finance-2",
-                        "display_name": "Voyage Finance 2 - Finance (SEC filings, earnings)"},
+                        "display_name": "Voyage Finance 2 - finance (SEC filings, earnings)"},
                     <AllowedValueInfo>{"value": "voyage-law-2",
-                        "display_name": "Voyage Law 2 - Legal (contracts, case law)"},
+                        "display_name": "Voyage Law 2 - legal (contracts, case law)"},
                     <AllowedValueInfo>{"value": "voyage-3-large",
-                        "display_name": "Voyage 3 Large - Previous Gen (general-purpose)"},
+                        "display_name": "Voyage 3 Large - previous gen (general-purpose)"},
                     <AllowedValueInfo>{"value": "voyage-3",
-                        "display_name": "Voyage 3 - Previous Gen (balanced)"},
+                        "display_name": "Voyage 3 - previous gen (balanced)"},
                     <AllowedValueInfo>{"value": "voyage-multilingual-2",
-                        "display_name": "Voyage Multilingual 2 - Previous Gen (multilingual)"},
+                        "display_name": "Voyage Multilingual 2 - previous gen (multilingual)"},
                 ),
             },
             "input": {
-                "display_name": "Input Text",
+                "display_name": "Input text",
                 "short_desc": "The text or list of texts to convert into embeddings",
                 "desc": "The text content to convert into embeddings. Can be a single string or a list of "
                     "strings for batch processing.\n\n"
@@ -92,13 +92,13 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "example_value": "document",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "query",
-                        "display_name": "Query - Search question (e.g., user's search input)"},
+                        "display_name": "Query - search question (e.g., user's search input)"},
                     <AllowedValueInfo>{"value": "document",
-                        "display_name": "Document - Content to be searched (e.g., articles, products)"},
+                        "display_name": "Document - content to be searched (e.g., articles, products)"},
                 ),
             },
             "truncation": {
-                "display_name": "Auto-Truncate Long Text",
+                "display_name": "Auto-truncate long text",
                 "short_desc": "Automatically shorten text that exceeds the model's limit",
                 "desc": "When enabled (the default), text that is too long for the model is automatically "
                     "shortened to fit. When disabled, an error is returned instead, which is useful if you "
@@ -106,7 +106,7 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "output_dimension": {
-                "display_name": "Output Dimensions",
+                "display_name": "Output dimensions",
                 "short_desc": "Size of the embedding vector (affects accuracy vs. storage)",
                 "desc": "Controls the size of the output embedding vectors. Higher dimensions give more "
                     "accurate results but use more storage and memory.\n\n"
@@ -118,14 +118,14 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
                 "example_value": 1024,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": 256, "display_name": "256 - Smallest (least storage)"},
-                    <AllowedValueInfo>{"value": 512, "display_name": "512 - Compact (good balance)"},
-                    <AllowedValueInfo>{"value": 1024, "display_name": "1024 - Default (recommended)"},
-                    <AllowedValueInfo>{"value": 2048, "display_name": "2048 - Largest (highest accuracy)"},
+                    <AllowedValueInfo>{"value": 256, "display_name": "256 - smallest (least storage)"},
+                    <AllowedValueInfo>{"value": 512, "display_name": "512 - compact (good balance)"},
+                    <AllowedValueInfo>{"value": 1024, "display_name": "1024 - default (recommended)"},
+                    <AllowedValueInfo>{"value": 2048, "display_name": "2048 - largest (highest accuracy)"},
                 ),
             },
             "output_dtype": {
-                "display_name": "Output Precision",
+                "display_name": "Output precision",
                 "short_desc": "Numeric precision of embedding values (affects storage size)",
                 "desc": "Controls the numeric precision of embedding values. Lower precision uses "
                     "less storage with a small accuracy trade-off.\n\n"
@@ -137,15 +137,15 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "float",
-                        "display_name": "Float - Full Precision (default, best accuracy)"},
+                        "display_name": "Float - full precision (default, best accuracy)"},
                     <AllowedValueInfo>{"value": "int8",
-                        "display_name": "Int8 - Compact (4x less storage, minimal accuracy loss)"},
+                        "display_name": "Int8 - compact (4x less storage, minimal accuracy loss)"},
                     <AllowedValueInfo>{"value": "uint8",
-                        "display_name": "Uint8 - Compact Unsigned (4x less storage)"},
+                        "display_name": "Uint8 - compact unsigned (4x less storage)"},
                     <AllowedValueInfo>{"value": "binary",
-                        "display_name": "Binary - Minimal Storage (32x less, for large-scale search)"},
+                        "display_name": "Binary - minimal storage (32x less, for large-scale search)"},
                     <AllowedValueInfo>{"value": "ubinary",
-                        "display_name": "Unsigned Binary - Minimal Storage (32x less)"},
+                        "display_name": "Unsigned binary - minimal storage (32x less)"},
                 ),
             },
             "encoding_format": {
@@ -158,7 +158,7 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "base64",
-                        "display_name": "Base64 - Encoded Binary (efficient for compact types)"},
+                        "display_name": "Base64 - encoded binary (efficient for compact types)"},
                 ),
             },
         };

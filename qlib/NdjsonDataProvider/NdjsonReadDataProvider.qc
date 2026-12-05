@@ -89,7 +89,7 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
                 "desc": "The filesystem path to the NDJSON file to read",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Input Stream",
+                "display_name": "Input stream",
                 "short_desc": "The input stream to read from",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An input stream to read NDJSON data from",
@@ -101,14 +101,14 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
                 "desc": "NDJSON data provided directly as a string",
             },
             "skip_empty_lines": <DataProviderOptionInfo>{
-                "display_name": "Skip Empty Lines",
+                "display_name": "Skip empty lines",
                 "short_desc": "Skip empty lines in the input",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` (default), empty lines are skipped during iteration",
                 "default_value": True,
             },
             "skip_invalid_json": <DataProviderOptionInfo>{
-                "display_name": "Skip Invalid JSON",
+                "display_name": "Skip invalid JSON",
                 "short_desc": "Skip invalid JSON lines instead of throwing",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True`, lines that fail to parse as JSON, and lines that are not valid in their "

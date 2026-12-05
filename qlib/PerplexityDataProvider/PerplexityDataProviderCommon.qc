@@ -30,7 +30,7 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
         #! Constructor options
         const ConstructorOptions = {
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "Perplexity API Key",
+                "display_name": "Perplexity API key",
                 "short_desc": "The API key required to communicate with Perplexity AI servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API key required to communicate with Perplexity AI servers",

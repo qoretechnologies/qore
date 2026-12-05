@@ -448,7 +448,7 @@
           "message": "Objekt klíč-hodnota obsahující konfigurační nastavení specifická pro daný typ zdroje; dostupné klíče závisí na vybraném `metadataId` (například zdroj HTTP API může přijímat `{\"trackUtmTags\": True}`, zatímco zdroj JavaScript může přijímat `{\"writeKey\": \"...\"}`); přesné schéma naleznete v katalogu zdrojů"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.display_name": {
-          "source": "Disconnect All Warehouses",
+          "source": "Disconnect all warehouses",
           "message": "Odpojit všechny sklady"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXNvdXJjZQ.option.ZGlzY29ubmVjdEFsbFdhcmVob3VzZXM.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Čitelný zobrazovaný název pro sklad"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.display_name": {
-          "source": "Disconnect All Sources",
+          "source": "Disconnect all sources",
           "message": "Odpojit všechny zdroje"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXdhcmVob3VzZQ.option.ZGlzY29ubmVjdEFsbFNvdXJjZXM.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "Živý plán sledování"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Knihovna vlastností"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1024,7 +1024,7 @@
           "message": "Knihovna vlastností"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Knihovna pravidel"
         },
         "app.U2VnbWVudA.action.bGlzdC10cmFja2luZy1wbGFucw.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1052,7 +1052,7 @@
           "message": "Načte jeden plán sledování Segment podle jeho jedinečného ID."
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID plánu sledování"
         },
         "app.U2VnbWVudA.action.Z2V0LXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1116,7 +1116,7 @@
           "message": "Živý plán sledování"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.display_name": {
-          "source": "Property Library",
+          "source": "Property library",
           "message": "Knihovna vlastností"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlBST1BFUlRZX0xJQlJBUlk.desc": {
@@ -1124,7 +1124,7 @@
           "message": "Knihovna vlastností"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.display_name": {
-          "source": "Rule Library",
+          "source": "Rule library",
           "message": "Knihovna pravidel"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLXRyYWNraW5nLXBsYW4.option.dHlwZQ.allowed-value.c3RyaW5nOlJVTEVfTElCUkFSWQ.desc": {
@@ -1164,7 +1164,7 @@
           "message": "Aktualizujte existující plán sledování v Segmentu podle jeho ID."
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID plánu sledování"
         },
         "app.U2VnbWVudA.action.dXBkYXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Smaže plán sledování Segment podle jeho ID."
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.display_name": {
-          "source": "Tracking Plan ID",
+          "source": "Tracking plan ID",
           "message": "ID plánu sledování"
         },
         "app.U2VnbWVudA.action.ZGVsZXRlLXRyYWNraW5nLXBsYW4.option.dHJhY2tpbmdQbGFuSWQ.short_desc": {

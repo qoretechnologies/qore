@@ -53,7 +53,7 @@ public class InstantlyCampaignDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": 1, "display_name": "Active"},
                     <AllowedValueInfo>{"value": 2, "display_name": "Paused"},
                     <AllowedValueInfo>{"value": 3, "display_name": "Completed"},
-                    <AllowedValueInfo>{"value": 4, "display_name": "Running Subsequences"},
+                    <AllowedValueInfo>{"value": 4, "display_name": "Running subsequences"},
                 ),
             },
             "email_list": {
@@ -63,19 +63,19 @@ public class InstantlyCampaignDataType inherits HashDataType {
                 "desc": "List of account email addresses used for sending in this campaign",
             },
             "daily_limit": {
-                "display_name": "Daily Limit",
+                "display_name": "Daily limit",
                 "short_desc": "Daily sending cap",
                 "type": IntOrNothingType,
                 "desc": "The maximum number of emails that can be sent per day for this campaign",
             },
             "link_tracking": {
-                "display_name": "Link Tracking",
+                "display_name": "Link tracking",
                 "short_desc": "Link tracking enabled",
                 "type": BoolOrNothingType,
                 "desc": "Whether link tracking is enabled for this campaign",
             },
             "open_tracking": {
-                "display_name": "Open Tracking",
+                "display_name": "Open tracking",
                 "short_desc": "Open tracking enabled",
                 "type": BoolOrNothingType,
                 "desc": "Whether open tracking is enabled for this campaign",

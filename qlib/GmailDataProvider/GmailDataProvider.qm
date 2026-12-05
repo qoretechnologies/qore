@@ -81,7 +81,7 @@ module GmailDataProvider {
             "mutates_state": False,
             "options": {
                 "q": <ActionOptionInfo>{
-                    "display_name": "Search Criteria",
+                    "display_name": "Search criteria",
                     "short_desc": "The gmail search criteria for retrieving the messages",
                     "desc": "The gmail search criteria for retrieving the messages; ex: `in:inbox to:me@gmail.com "
                         "subject:hello is:unread`",
@@ -91,14 +91,14 @@ module GmailDataProvider {
                     "preselected": True,
                 },
                 "maxResults": <ActionOptionInfo>{
-                    "display_name": "Max Results",
+                    "display_name": "Max results",
                     "short_desc": "The maximum number of results to return",
                     "desc": "The maximum number of results to return",
                     "type": AbstractDataProviderTypeMap."int",
                     "example_value": 20,
                 },
                 "includeSpamTrash": <ActionOptionInfo>{
-                    "display_name": "Include Spam and Trash?",
+                    "display_name": "Include spam and trash?",
                     "short_desc": "Include the spam and trash folders in the search?",
                     "desc": "Include the spam and trash folders in the search?",
                     "type": AbstractDataProviderTypeMap."bool",
@@ -205,7 +205,7 @@ module GmailDataProvider {
             "action_val": EVENT_EMAIL_MATCHED,
             "options": {
                 "q": <ActionOptionInfo>{
-                    "display_name": "Search Criteria",
+                    "display_name": "Search criteria",
                     "short_desc": "The gmail search criteria for matching messages",
                     "desc": "The gmail search criteria for matching messages; ex: `in:inbox to:me@gmail.com "
                         "subject:hello is:unread`",
@@ -215,7 +215,7 @@ module GmailDataProvider {
                     "preselected": True,
                 },
                 "delete_messages": <ActionOptionInfo>{
-                    "display_name": "Delete Messages?",
+                    "display_name": "Delete messages?",
                     "short_desc": "Permanently delete each matched message after raising its event?",
                     "desc": "Permanently delete each matched message after raising its event?\n\n"
                         "**The message is deleted as soon as its event has been raised, whatever the event "
@@ -236,7 +236,7 @@ module GmailDataProvider {
                     "type": AbstractDataProviderTypeMap."int",
                 },
                 "retrieve_attachments": <ActionOptionInfo>{
-                    "display_name": "Retrieve Attachments?",
+                    "display_name": "Retrieve attachments?",
                     "short_desc": "Retrieve attachment data automatically?",
                     "desc": "Retrieve attachment data automatically?",
                     "type": AbstractDataProviderTypeMap."bool",
@@ -268,7 +268,7 @@ module GmailDataProvider {
             "action_val": EVENT_ATTACHMENT_MATCHED,
             "options": {
                 "q": <ActionOptionInfo>{
-                    "display_name": "Search Criteria",
+                    "display_name": "Search criteria",
                     "short_desc": "The gmail search criteria for matching messages",
                     "desc": "The gmail search criteria for matching messages; ex: `in:inbox to:me@gmail.com "
                         "subject:hello is:unread`",
@@ -278,7 +278,7 @@ module GmailDataProvider {
                     "preselected": True,
                 },
                 "attachment_glob": <ActionOptionInfo>{
-                    "display_name": "Attachment File Pattern",
+                    "display_name": "Attachment file pattern",
                     "short_desc": "An optional filename pattern (glob) for matching attachments",
                     "desc": "An optional filename pattern (glob) for matching attachments; if not set, then all "
                         "attachments are reported; if set, then only attachments matching the pattern are reported; "
@@ -288,7 +288,7 @@ module GmailDataProvider {
                     "example_value": "*.csv",
                 },
                 "delete_messages": <ActionOptionInfo>{
-                    "display_name": "Delete Messages?",
+                    "display_name": "Delete messages?",
                     "short_desc": "Permanently delete each matched message after raising its events?",
                     "desc": "Permanently delete each matched message after raising its events? Every matched "
                         "message is deleted, even one whose attachments all failed the attachment "
@@ -303,7 +303,7 @@ module GmailDataProvider {
                     "type": AbstractDataProviderTypeMap."bool",
                 },
                 "ignore_case": <ActionOptionInfo>{
-                    "display_name": "Ignore Glob Case?",
+                    "display_name": "Ignore glob case?",
                     "short_desc": "Ignore case in globs",
                     "desc": "Ignore case in globs; ignored if `attachment_glob` is not set",
                     "type": AbstractDataProviderTypeMap."bool",
@@ -499,7 +499,7 @@ module GmailDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "name": <ActionOptionInfo>{
-                    "display_name": "Label Name",
+                    "display_name": "Label name",
                     "short_desc": "The display name of the label",
                     "desc": "The display name of the label; use `/` to nest a label under another, ex: "
                         "`Projects/Alpha`",
@@ -509,7 +509,7 @@ module GmailDataProvider {
                     "preselected": True,
                 },
                 "labelListVisibility": <ActionOptionInfo>{
-                    "display_name": "Label List Visibility",
+                    "display_name": "Label list visibility",
                     "short_desc": "Whether the label is shown in the label list",
                     "desc": "Whether the label is shown in the label list of the Gmail web interface",
                     "type": AbstractDataProviderTypeMap."string",
@@ -521,7 +521,7 @@ module GmailDataProvider {
                         },
                         <AllowedValueInfo>{
                             "value": "labelShowIfUnread",
-                            "display_name": "Show If Unread",
+                            "display_name": "Show if unread",
                             "desc": "Show the label in the label list only while it has unread messages",
                         },
                         <AllowedValueInfo>{
@@ -532,7 +532,7 @@ module GmailDataProvider {
                     ),
                 },
                 "messageListVisibility": <ActionOptionInfo>{
-                    "display_name": "Message List Visibility",
+                    "display_name": "Message list visibility",
                     "short_desc": "Whether messages with the label are shown in the message list",
                     "desc": "Whether messages with the label are shown in the message list of the Gmail web "
                         "interface",
@@ -585,7 +585,7 @@ module GmailDataProvider {
             "mutates_state": False,
             "options": {
                 "q": <ActionOptionInfo>{
-                    "display_name": "Search Criteria",
+                    "display_name": "Search criteria",
                     "short_desc": "The gmail search criteria for retrieving the drafts",
                     "desc": "The gmail search criteria for retrieving the drafts; ex: `to:me@gmail.com "
                         "subject:hello`; if not set, all drafts are returned",
@@ -594,14 +594,14 @@ module GmailDataProvider {
                     "preselected": True,
                 },
                 "maxResults": <ActionOptionInfo>{
-                    "display_name": "Max Results",
+                    "display_name": "Max results",
                     "short_desc": "The maximum number of results to return",
                     "desc": "The maximum number of results to return",
                     "type": AbstractDataProviderTypeMap."int",
                     "example_value": 20,
                 },
                 "includeSpamTrash": <ActionOptionInfo>{
-                    "display_name": "Include Spam and Trash?",
+                    "display_name": "Include spam and trash?",
                     "short_desc": "Include the spam and trash folders in the search?",
                     "desc": "Include the spam and trash folders in the search?",
                     "type": AbstractDataProviderTypeMap."bool",
@@ -642,7 +642,7 @@ module GmailDataProvider {
                     "ref_data": GmailApiDataProviderBase::ReferenceDataDrafts,
                 },
                 "format": <ActionOptionInfo>{
-                    "display_name": "Message Format",
+                    "display_name": "Message format",
                     "short_desc": "How much of the draft's message to retrieve",
                     "desc": "How much of the draft's message to retrieve; if not set, the complete message is "
                         "returned",
@@ -871,7 +871,7 @@ public const GmailMessageFormatList = (
 */
 public const WatchBacklogOptions = {
     "snapshot_mode": <ActionOptionInfo>{
-        "display_name": "Latest Message Only?",
+        "display_name": "Latest message only?",
         "short_desc": "Collapse a backlog to its latest message instead of replaying it?",
         "desc": "Collapse a backlog to its latest message instead of replaying it.\n\n"
             "Some feeds are snapshots rather than a log: each message restates the current state, so after "
@@ -884,7 +884,7 @@ public const WatchBacklogOptions = {
         "type": AbstractDataProviderTypeMap."bool",
     },
     "snapshot_key": <ActionOptionInfo>{
-        "display_name": "Snapshot Grouping",
+        "display_name": "Snapshot grouping",
         "short_desc": "How messages are grouped before the latest one is selected",
         "desc": "How matching messages are grouped before the latest one in each group is selected; ignored "
             "unless `snapshot_mode` is set.\n\n"
@@ -897,18 +897,18 @@ public const WatchBacklogOptions = {
         "allowed_values": (
             <AllowedValueInfo>{
                 "value": "all",
-                "display_name": "Latest Overall",
+                "display_name": "Latest overall",
                 "desc": "Retain the single newest matching message",
             },
             <AllowedValueInfo>{
                 "value": "thread",
-                "display_name": "Latest Per Thread",
+                "display_name": "Latest per thread",
                 "desc": "Retain the newest message in each Gmail thread",
             },
         ),
     },
     "superseded_action": <ActionOptionInfo>{
-        "display_name": "Superseded Message Action",
+        "display_name": "Superseded message action",
         "short_desc": "What to do with messages that were collapsed away",
         "desc": "What to do with the messages that `snapshot_mode` collapsed away; ignored unless "
             "`snapshot_mode` is set.\n\n"
@@ -928,18 +928,18 @@ public const WatchBacklogOptions = {
             },
             <AllowedValueInfo>{
                 "value": "trash",
-                "display_name": "Move to Trash",
+                "display_name": "Move to trash",
                 "desc": "Move superseded messages to the Gmail trash",
             },
             <AllowedValueInfo>{
                 "value": "delete",
-                "display_name": "Delete Permanently",
+                "display_name": "Delete permanently",
                 "desc": "Delete superseded messages permanently",
             },
         ),
     },
     "max_messages_per_cycle": <ActionOptionInfo>{
-        "display_name": "Maximum Messages Per Cycle",
+        "display_name": "Maximum messages per cycle",
         "short_desc": "The maximum number of messages delivered in one polling cycle",
         "desc": "The maximum number of messages delivered in one polling cycle; unset or `0` means no "
             "limit.\n\n"

@@ -38,7 +38,7 @@ public class CloseTaskDataType inherits HashDataType {
             },
             "_type": {
                 "type": StringOrNothingType,
-                "display_name": "Task Type",
+                "display_name": "Task type",
                 "short_desc": "The task type",
                 "desc": "The type of the task (e.g., `lead`, `incoming_email`, `outgoing_call`)",
             },
@@ -50,7 +50,7 @@ public class CloseTaskDataType inherits HashDataType {
             },
             "lead_name": {
                 "type": StringOrNothingType,
-                "display_name": "Lead Name",
+                "display_name": "Lead name",
                 "short_desc": "The associated lead name",
                 "desc": "The display name of the lead this task is associated with",
             },
@@ -68,7 +68,7 @@ public class CloseTaskDataType inherits HashDataType {
             },
             "is_complete": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Complete",
+                "display_name": "Is complete",
                 "short_desc": "Whether the task is complete",
                 "desc": "Indicates whether the task has been marked as complete (`True` or `False`)",
             },

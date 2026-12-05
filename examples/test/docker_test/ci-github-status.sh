@@ -18,7 +18,8 @@
 #                                 the status cannot be posted
 #
 # A pipeline whose tree already passed (tree-tested-skip.sh: QORE_TREE_TESTED_IN) posts success pointing to the
-# pipeline that passed the tree.  QORE_CI_GITHUB_STATUS_DRY_RUN=1 prints the request body instead of posting it
+# pipeline that passed the tree; the nightly pipeline (QORE_CI_NIGHTLY=security) posts nothing.
+# QORE_CI_GITHUB_STATUS_DRY_RUN=1 prints the request body instead of posting it
 # (examples/test/runner/test_ci_required_status.py).  The token is never printed.
 
 set -u
@@ -67,6 +68,22 @@ success() {
 }
 
 case "${1:-}" in
+    pending|passed|final)
+        ;;
+    *)
+        echo "usage: $0 pending|passed|final" >&2
+        exit 2
+        ;;
+esac
+
+# The nightly pipeline (QORE_CI_NIGHTLY=security, design/ci-nightly-security.md) runs a few jobs on a develop commit that its
+# own pipeline has already reported: it posts nothing, so the required status stays that of the commit's pipeline
+if [ "${QORE_CI_NIGHTLY:-}" = "security" ]; then
+    echo "nightly pipeline (QORE_CI_NIGHTLY=${QORE_CI_NIGHTLY}): the GitHub status ${REPO_NAME} is not posted"
+    exit 0
+fi
+
+case "$1" in
     pending)
         post pending "Gitlab CI" "$pipeline_url" || true
         ;;
@@ -81,9 +98,5 @@ case "${1:-}" in
             echo "pipeline-passed did not pass (a job failed, was canceled or was skipped): posting failure"
             post failure "Gitlab CI: a job failed or was canceled" "$pipeline_url"
         fi
-        ;;
-    *)
-        echo "usage: $0 pending|passed|final" >&2
-        exit 2
         ;;
 esac

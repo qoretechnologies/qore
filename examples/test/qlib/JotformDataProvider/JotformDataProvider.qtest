@@ -598,7 +598,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("jotform");
-        assertEq("JotForm REST Connection", scheme.display_name);
+        assertEq("JotForm REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options.hasKey("api_domain"));
         assertTrue(scheme.options."apikey".sensitive);

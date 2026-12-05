@@ -474,28 +474,28 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             "has_record": exists record_type,
             "request_options": {
                 "base_path": hash<DataProviderOptionInfo>{
-                    "display_name": "Swagger Base Path",
+                    "display_name": "Swagger base path",
                     "short_desc": "Override the base URI path for the REST request",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": False,
                     "desc": "Override the base URI path for the REST request",
                 },
                 "hdr": hash<DataProviderOptionInfo>{
-                    "display_name": "HTTP Headers",
+                    "display_name": "HTTP headers",
                     "short_desc": "HTTP headers to send in each request",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "HTTP headers to send in each request",
                 },
                 "path_vars": hash<DataProviderOptionInfo>{
-                    "display_name": "URI Path Variables",
+                    "display_name": "URI path variables",
                     "short_desc": "URI path variables for generic paths",
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "URI path variables for generic paths",
                 },
                 "include_response_headers": hash<DataProviderOptionInfo>{
-                    "display_name": "Always Include Response Headers",
+                    "display_name": "Always include response headers",
                     "short_desc": "Always returns all response headers",
                     "type": AbstractDataProviderTypeMap."bool",
                     "required": False,

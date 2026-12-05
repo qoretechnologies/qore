@@ -256,8 +256,8 @@ public class BflApi {
         if (values) {
             result.allowed_values = map <AllowedValueInfo>{"value": $1, "display_name": choiceLabel($1)}, values;
             if (name == "creativity") {
-                result.allowed_values = (<AllowedValueInfo>{"value": 0, "display_name": "Preserve Source"},
-                    <AllowedValueInfo>{"value": 1, "display_name": "Creative Detail"});
+                result.allowed_values = (<AllowedValueInfo>{"value": 0, "display_name": "Preserve source"},
+                    <AllowedValueInfo>{"value": 1, "display_name": "Creative detail"});
             }
         }
         return result;
@@ -265,9 +265,9 @@ public class BflApi {
 
     private static string choiceLabel(auto value) {
         const hash<string, string> Labels = {"jpeg": "JPEG", "png": "PNG", "webp": "WebP", "hd": "HD", "fhd": "Full HD",
-            "qhd": "Quad HD", "uhd": "Ultra HD", "auto": "Automatic", "t2v": "Text to Video",
-            "i2v": "Image to Video", "v2v": "Video Continuation", "draft_enhance": "Enhance Draft",
-            "latest": "Latest Release", "fast": "Fast", "high": "High Quality"};
+            "qhd": "Quad HD", "uhd": "Ultra HD", "auto": "Automatic", "t2v": "Text to video",
+            "i2v": "Image to video", "v2v": "Video continuation", "draft_enhance": "Enhance draft",
+            "latest": "Latest release", "fast": "Fast", "high": "High quality"};
         return Labels{string(value)} ?? replace(string(value), "_", " ");
     }
 }

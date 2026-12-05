@@ -28,7 +28,7 @@
           "message": "Filtra registros del pipeline usando una expresión estructurada `where_cond` o una cadena `dpql_where`; los registros coincidentes pasan, los no coincidentes se descartan"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "Expresión de filtro"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Una expresión booleana para filtrar registros; los registros coincidentes pasan, los no coincidentes se descartan"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "Filtro DPQL"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Seleccione campos específicos de cada registro y opcionalmente cámbieles el nombre; solo los campos seleccionados aparecen en la salida.\n\nUse `name` para mantener un campo tal cual, o `new_name=old_name` para renombrarlo"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "Lista de campos"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Eliminar uno o más campos de cada registro que pasa a través de la canalización; los campos que no están en la lista de eliminación pasan sin cambios"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "Campos a eliminar"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "El nombre del campo de registro sobre el cual aplicar la operación de búsqueda y reemplazo; el campo debe contener un valor de cadena; admite notación de puntos para campos anidados (p. ej., `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "Patrón de búsqueda"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "La cadena de búsqueda o patrón de expresión regular a buscar en el valor del campo; cuando el modo de expresión regular está activado, admite la sintaxis completa de expresiones regulares de Qore"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "Cadena de reemplazo"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "La cadena de reemplazo para sustituir las coincidencias"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "Usar Regex"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Si es `True`, el patrón de búsqueda se trata como una expresión regular; si es `False`, se trata como una cadena literal"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "Opciones de expresión regular"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Una lista de nombres de opciones de expresiones regulares para aplicar al realizar coincidencias por expresión regular (p. ej. `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "¿Punto coincide con salto de línea?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "El carácter de punto `.` coincide también con un salto de línea"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "¿Expresión regular extendida?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Las coincidencias de caracteres corresponden a todo el conjunto de caracteres Unicode"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "¿Ignorar mayúsculas y minúsculas?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Limitar el número de registros que pasan a través de la canalización; los primeros N registros pasan y todos los registros subsiguientes se descartan"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Límite de registros"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Calcular estadísticas acumuladas sobre una ventana deslizante de registros para cada campo numérico configurado; emite un evento de analítica por campo cuando cada ventana está llena.\n\nEstadísticas calculadas:\n- `count`, `sum`, `avg` (media)\n- `min_val`, `max_val`\n- `stddev` (desviación estándar), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Calcula el promedio móvil simple (`SMA`) y el promedio móvil exponencial (`EMA`) para cada campo numérico configurado; emite un evento de analítica por registro de entrada con los valores actuales de `SMA` y `EMA`"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "Factor de suavizado EMA"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Calcular el análisis de tendencias mediante regresión lineal (`slope`, `intercept`, `r_squared`, `direction`) sobre una ventana de registros para cada campo numérico configurado; emite un evento de analítica por campo cuando cada ventana está llena con la dirección de la tendencia (`rising`, `falling` o `flat`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "Umbral de dirección"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Detecta valores anómalos en cada campo numérico configurado mediante análisis de puntuación z frente a una ventana deslizante; emite un evento de analítica por registro de entrada indicando si el valor supera el valor configurado `threshold`"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "Umbral de anomalía"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Analiza la distribución de valores numéricos en cada ventana calculando percentiles (mediana, cuartiles y valores personalizados), rango intercuartílico (`iqr`), asimetría (si los datos se inclinan hacia la izquierda o hacia la derecha) y curtosis (si los valores se agrupan estrechamente o se dispersan).\n\nPor ejemplo, para montos de transacciones puede mostrar que el 50% está por debajo de $100, el 90% por debajo de $500 y la dispersión entre el percentil 25 y el 75 es de $200."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "Valores de percentiles"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Calcula el coeficiente de correlación de Pearson entre todos los pares de campos numéricos configurados para medir con qué fuerza se mueven juntos. Los valores varían desde `-1.0` (relación inversa perfecta) hasta `1.0` (relación directa perfecta), donde `0.0` significa ausencia de relación lineal.\n\nPor ejemplo, puede mostrar que la temperatura y las ventas de helados están fuertemente correlacionadas (`0.92`), mientras que la humedad y las ventas están débilmente correlacionadas (`-0.15`)."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Calcula la correlación cruzada con desfase temporal entre dos campos para descubrir si los cambios en un campo predicen cambios en otro después de un retraso.\n\nPor ejemplo, puede mostrar que un pico en el gasto de marketing se correlaciona con un aumento de ingresos 3 períodos después (`lag = 3`, `correlation = 0.85`)."
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "Primer campo"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "El primer campo numérico para el análisis de correlación cruzada; admite notación de puntos para campos anidados (por ejemplo, `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "Segundo campo"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "El número de registros a acumular antes de calcular las correlaciones cruzadas.\n\n**Guía de tamaño**: use al menos `50` para la detección básica de desfases, `200`+ para resultados confiables; la ventana debe ser al menos 4 veces el desfase máximo que espera encontrar"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "Desfase máximo"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Crea una distribución de frecuencias dividiendo el rango de valores en bins y contando cuántos valores caen en cada bin. Admite discretización `uniform` (ancho igual) y `quantile` (conteo igual).\n\nPor ejemplo, para tiempos de respuesta puede mostrar que el 80% de las solicitudes se completan en 0-100 ms, el 15% en 100-200 ms y el 5% tardan más de 200 ms."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "Número de bins"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "El número de bins en los que dividir el rango de valores; más bins muestran un detalle más fino pero necesitan más datos para ser significativos; valor predeterminado: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "Método de discretización"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Calcula la `rate_of_change` (primera derivada), `acceleration` (segunda derivada) y `percent_change` para cada registro en relación con su historial de ventana deslizante.\n\nPor ejemplo, puede mostrar que los ingresos crecen a $1.000/período y se están acelerando (la tasa de crecimiento en sí misma está aumentando)."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "Aplicar suavizado"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Supervisa un proceso mediante un gráfico de control de promedio móvil ponderado exponencialmente (EWMA) para detectar cuándo los valores se desvían fuera del rango operativo normal. El EWMA suaviza el ruido mientras detecta cambios sostenidos. Cada registro se clasifica como `normal`, `upper_violation` o `lower_violation`.\n\nPor ejemplo, puede detectar cuándo el tiempo de respuesta promedio de un servidor se desvía gradualmente hacia arriba más allá de su rango normal."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "Factor de suavizado"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Con qué rapidez reacciona el EWMA a los cambios; valores más altos (más cercanos a `1.0`) reaccionan más rápido pero son más sensibles al ruido; valores más bajos producen tendencias más suaves.\n\n**Valores típicos**: `0.1` (lento, suave — ideal para detectar cambios pequeños y persistentes), `0.2` (estándar), `0.4` (receptivo — más cercano a una señal sin procesar); debe estar entre `0` (exclusivo) y `1` (inclusivo); valor predeterminado: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "Ancho del límite de control"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Qué tan anchos son los límites de control como un múltiplo de la desviación estándar; valores más grandes significan menos falsas alarmas pero una detección más lenta de cambios reales.\n\n**Valores típicos**: `2.0` (sensible — detecta cambios pequeños rápidamente), `3.0` (estándar — buen equilibrio entre sensibilidad y falsas alarmas); valor predeterminado: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "Valor objetivo"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Detecta patrones cíclicos repetitivos en los datos mediante análisis de autocorrelación. Identifica automáticamente el período dominante sin requerir que el usuario lo especifique de antemano.\n\nPor ejemplo, puede descubrir que los datos de ventas tienen un patrón semanal (`period = 7`) con una correlación de `0.85`, o que un sensor de temperatura muestra patrones tanto diarios (`period = 24`) como anuales."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Nombres de campos"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "El número de registros a acumular en cada ventana de analítica; para procesadores a nivel de ventana, se emite un evento cuando la ventana está llena; para procesadores a nivel de registro, esto controla el tamaño de la ventana deslizante.\n\n**Guía de tamaño**: use `20`–`50` para alertas en tiempo real donde importe una respuesta rápida, `100`–`500` para análisis general de tendencias y estadísticas, o `1000`+ para datos de alta frecuencia donde necesite estadísticas estables a largo plazo; la ventana debe ser lo suficientemente grande como para capturar al menos un ciclo completo de cualquier patrón que desee detectar"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "Período máximo"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "El período máximo (en registros) a buscar; establézcalo en `0` para usar `window_size / 3` automáticamente; el tamaño de la ventana debe ser al menos 3 veces el período máximo esperado; valor predeterminado: `0` (auto)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "Correlación mínima"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Agrupa registros por uno o más valores de campo y calcula funciones agregadas por grupo; emite un registro de salida por grupo al vaciar con los valores de campo del grupo y los agregados calculados.\n\nFunciones de agregación admitidas: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "Expresiones de agregación"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Expresiones de agregación separadas por comas en el formato `name=op(field)` o `op(field)`.\n\nOperaciones admitidas: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nEl nombre del campo de salida tiene como valor predeterminado `op_field` (o `count` para `count()`). Ejemplo: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "Campos de agrupación"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

@@ -352,7 +352,7 @@
           "message": "Generuje audio převodem textu na řeč. Tato operace používá Azure v1 preview API a vyžaduje povolené nasazení pro generování."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Volání nástroje, na které tato zpráva reaguje."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.short_desc": {
@@ -2148,7 +2148,7 @@
           "message": "Vytvořit dokončení."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Název kontejneru k vytvoření."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "Objekt Soubor (ne název souboru) k nahraní."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Kontejner interpretu kódu. Může být ID kontejneru nebo objekt, který\n  specifikuje ID nahraných souborů, které mají být kódům k dispozici, spolu s\n  volitelným nastavením `memory_limit`."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -5960,7 +5960,7 @@
           "message": "vyhledávání_souboru"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ID vektorových úložišť"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -6628,7 +6628,7 @@
           "message": "odkaz_na_kontejner"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -11172,7 +11172,7 @@
           "message": "Kontejner interpretu kódu. Může být ID kontejneru nebo objekt, který\n  specifikuje ID nahraných souborů, které mají být kódům k dispozici, spolu s\n  volitelným nastavením `memory_limit`."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -11540,7 +11540,7 @@
           "message": "vyhledávání_souboru"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ID vektorových úložišť"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -12208,7 +12208,7 @@
           "message": "odkaz_na_kontejner"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -14368,7 +14368,7 @@
           "message": "Vstupní text k vložení, kódovaný jako řetězec nebo pole tokenů. Pro vložení více vstupů v jednom požadavku předávejte pole řetězců nebo pole polí tokenů. Vstup nesmí překročit maximální počet vstupních tokenů pro model (8192 tokenů pro všechny embedding modely), nesmí být prázdný řetězec a jakékoliv pole musí mít maximálně 2048 rozměrů. [Příklad kódu v Pythonu](https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken) pro počítání tokenů. Kromě limitu tokenů na vstup všechny embedding modely uplatňují maximální součet 300 000 tokenů přes všechny vstupy v jednom požadavku."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.short_desc": {
@@ -16760,7 +16760,7 @@
           "message": "Kontejner interpretu kódu. Může být ID kontejneru nebo objekt, který\n  specifikuje ID nahraných souborů, které mají být kódům k dispozici, spolu s\n  volitelným nastavením `memory_limit`."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -17128,7 +17128,7 @@
           "message": "vyhledávání_souboru"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ID vektorových úložišť"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -17796,7 +17796,7 @@
           "message": "odkaz_na_kontejner"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -18652,7 +18652,7 @@
           "message": "Objekt Soubor (ne název souboru) k nahraní."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -21148,7 +21148,7 @@
           "message": "ID kontrolního bodu doladěného modelu, pro který se má vytvořit oprávnění."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.display_name": {
-          "source": "Project ids",
+          "source": "Project IDs",
           "message": "ID projektů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.short_desc": {
@@ -22544,7 +22544,7 @@
           "message": "náhled"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "API pro kopírování kontrolních bodů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22600,7 +22600,7 @@
           "message": "náhled"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "API pro kopírování kontrolních bodů"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22784,7 +22784,7 @@
           "message": "Vytvořit úpravu obrázku. Tato operace používá Azure v1 preview API a vyžaduje povolené nasazení pro generování."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.display_name": {
-          "source": "Images to Edit",
+          "source": "Images to edit",
           "message": "Obrázky k úpravě"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.short_desc": {
@@ -22796,7 +22796,7 @@
           "message": "Pojmenovaný obrazový soubor nebo seznam pojmenovaných obrazových souborů. Použijte PNG, JPEG nebo WebP obrázky podporované vaší implementací."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -22916,7 +22916,7 @@
           "message": "Název souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -23060,7 +23060,7 @@
           "message": "Další obrázek, jehož zcela průhledné oblasti (např. tam, kde je alfa nulová) označují, kde by měl být `image` upraven. Pokud je poskytnuto více obrázků, maska se aplikuje na první obrázek. Musí být platný soubor PNG, menší než 4 MB a mít stejné rozměry jako `image`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -23204,7 +23204,7 @@
           "message": "automaticky"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.short_desc": {
@@ -23228,7 +23228,7 @@
           "message": "Počet generovaných obrázků. Musí být mezi 1 a 10."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Velikost obrázku"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.short_desc": {
@@ -23412,7 +23412,7 @@
           "message": "Textový popis požadovaného obrázku/obrázků. Maximální délka je 32000 znaků pro GPT obrazové modely, 1000 znaků pro `dall-e-2` a 4000 znaků pro `dall-e-3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.short_desc": {
@@ -23484,7 +23484,7 @@
           "message": "Úroveň komprese (0-100 %) pro generované obrázky. Tento parametr je podporován pouze u GPT obrazových modelů s výstupními formáty `webp` nebo `jpeg` a výchozí hodnota je 100."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Velikost obrázku"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.short_desc": {
@@ -23632,7 +23632,7 @@
           "message": "Získat informace o modelu podle jeho katalogového ID. Toto nezískává konfiguraci nasazení."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "Model katalogu"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.short_desc": {
@@ -23676,7 +23676,7 @@
           "message": "Smaže instanci modelu."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "Model katalogu"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.short_desc": {
@@ -24608,7 +24608,7 @@
           "message": "Sada modalit, na které může model reagovat. Výchozí hodnota je `[\"audio\"]`, což znamená,\n  že model odpoví zvukem plus přepisem. `[\"text\"]` lze použít k tomu, aby model odpovídal pouze textem. Není možné požadovat současně `text` i `audio`."
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.short_desc": {
@@ -25920,7 +25920,7 @@
           "message": "Verze"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.short_desc": {
@@ -26248,7 +26248,7 @@
           "message": "ID předchozí odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.short_desc": {
@@ -26448,7 +26448,7 @@
           "message": "Kontejner interpretu kódu. Může být ID kontejneru nebo objekt, který\n  specifikuje ID nahraných souborů, které mají být kódům k dispozici, spolu s\n  volitelným nastavením `memory_limit`."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -26816,7 +26816,7 @@
           "message": "vyhledávání_souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ID vektorových úložišť"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -27484,7 +27484,7 @@
           "message": "odkaz_na_kontejner"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -30736,7 +30736,7 @@
           "message": "vyhledávání_souboru"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "ID vektorových úložišť"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -33428,7 +33428,7 @@
           "message": "Vytvořte vyhledávatelnou kolekci nahraných souborů. Politika vypršení platnosti může omezit, jak dlouho zůstávají nepoužívaná data uložena."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.short_desc": {
@@ -33768,7 +33768,7 @@
           "message": "ID vektorového úložiště, pro které se má vytvořit dávka souborů."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "ID souborů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.short_desc": {
@@ -35012,7 +35012,7 @@
           "message": "Vytvořit video. Tato operace používá Azure v1 preview API a vyžaduje povolené nasazení pro generování."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.short_desc": {
@@ -35072,7 +35072,7 @@
           "message": "Volitelný odkaz na obrázek, který usměrňuje generování."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -35448,7 +35448,7 @@
           "message": "Převést nahrávku na vyhledávatelný text v původním jazyce. Použijte nasazení Whisper pro titulky nebo časové značky slov a segmentů. GPT transkripční nasazení podporují výstup `json`. Vyberte `verbose_json` při požadavku na časové značky."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.short_desc": {
@@ -35460,7 +35460,7 @@
           "message": "Název nasazení modelu v tomto zdroji Azure. V portálu Azure Foundry otevřete Modely a koncové body a zkopírujte název nasazení. Může se lišit od ID modelu."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Zvukový soubor"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.short_desc": {
@@ -35472,7 +35472,7 @@
           "message": "Zvuk k přepisu nebo překladu. Poskytněte pojmenovaný soubor s příponou, například `.wav` nebo `.mp3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -35660,7 +35660,7 @@
           "message": "Jazyk vstupního audia. Zadání jazyka vstupu ve formátu ISO-639-1 zlepší přesnost a latenci."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Rozlišení časového razítka"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -35696,7 +35696,7 @@
           "message": "Přeložte mluvenou nahrávku do anglického textu nebo titulků. Vyberte nasazení Whisper a při nahrávání audia zachovejte příponu souboru. Použijte `json` pro text v objektu, `text` pro prostý text nebo `srt` a `vtt` pro titulky."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Nasazení modelu"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.short_desc": {
@@ -35708,7 +35708,7 @@
           "message": "Název nasazení modelu v tomto zdroji Azure. V portálu Azure Foundry otevřete Modely a koncové body a zkopírujte název nasazení. Může se lišit od ID modelu."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Zvukový soubor"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.short_desc": {
@@ -35720,7 +35720,7 @@
           "message": "Zvuk k přepisu nebo překladu. Poskytněte pojmenovaný soubor s příponou, například `.wav` nebo `.mp3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {

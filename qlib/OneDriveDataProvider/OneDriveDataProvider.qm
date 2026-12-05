@@ -135,7 +135,7 @@ module OneDriveDataProvider {
                     "ref_data": "folders",
                 },
                 "search_query": <ActionOptionInfo>{
-                    "display_name": "Search Query",
+                    "display_name": "Search query",
                     "short_desc": "Search query string",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "A search query string to filter items by name or content",

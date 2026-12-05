@@ -412,7 +412,7 @@
           "message": "Аудіо"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Відстеження змін"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -420,7 +420,7 @@
           "message": "Брендинг"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Якщо `True`, повертається лише основний вміст сторінки без заголовків, навігації, футерів тощо. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Лише очищений вміст"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Список HTML-тегів для включення у вивід (наприклад, `article`, `main`). Повертається лише вміст у межах цих тегів"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Список тегів HTML, які слід виключити з виводу (наприклад, `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Час очікування"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Список дій браузера, які слід виконати перед скрейпінгом. Кожна дія — це хеш із ключем `type` та специфічними для дії параметрами.\n\n**Доступні дії**:\n- `wait` — очікування тривалості (`milliseconds`) або елемента (`selector`)\n- `click` — натискання на елемент (`selector`, `all`)\n- `write` — введення тексту у сфокусований елемент (`text`)\n- `press` — натискання клавіші клавіатури (`key`)\n- `scroll` — прокручування сторінки (`direction`: `up`/`down`; необов'язково `selector`)\n- `screenshot` — створення знімка екрана (`fullPage`, `quality`, `viewport`)\n- `scrape` — збереження вмісту сторінки в її поточному стані\n- `executeJavascript` — виконання коду JavaScript (`script`)\n- `pdf` — створення PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Всі збіги"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Повна сторінка"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Текст для введення в поточний фокусований елемент. Використовується дією `write`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Тип дії"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Запис"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Натисніть клавішу"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -868,7 +868,7 @@
           "message": "Спеціальні HTTP-заголовки для надсилання із запитом скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Якщо `True`, закодовані в base64 зображення видаляються з виводу"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Якщо `True`, перевірка TLS-сертифіката пропускається"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Якщо `True`, реклама блокується під час скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Максимальний вік"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Максимальний вік у мілісекундах для кешованого вмісту. Якщо кешована версія сторінки існує і вона новіша за це значення, повертається вона замість повторного збору. За замовчуванням `172800000` (48 годин)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Мінімальний вік"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -992,7 +992,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Зберігати в кеші"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "Якщо `True`, зібраний вміст зберігається в кеші Firecrawl, щоб подальші збори в межах `maxAge` могли його повторно використовувати. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Іменований профіль браузера для повторного використання стану сесії (кукі, локальне сховище) між запитами на скрейпінг. Установіть для `saveChanges` значення `True`, щоб зберегти зміни назад у профіль"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Назва профілю"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Назва профілю браузера для використання. Перший збір даних з певною назвою створює профіль; подальші збори використовують стан сесії (cookies, локальне сховище)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Зберегти зміни"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Аудіо"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Відстеження змін"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -1132,7 +1132,7 @@
           "message": "Брендинг"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Якщо `True`, повертається лише основний вміст кожної сторінки"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Лише очищений вміст"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Список HTML-тегів для включення у вивід (наприклад, `article`, `main`). Повертається лише вміст у межах цих тегів"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Список тегів HTML, які слід виключити з виводу (наприклад, `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Час очікування"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Список дій браузера, які слід виконати перед скрейпінгом кожної сторінки. Кожна дія — це хеш із ключем `type` та специфічними для дії параметрами.\n\n**Доступні дії**:\n- `wait` — очікувати тривалість (`milliseconds`) або елемент (`selector`)\n- `click` — клікнути елемент (`selector`, `all`)\n- `write` — ввести текст у сфокусований елемент (`text`)\n- `press` — натиснути клавішу клавіатури (`key`)\n- `scroll` — прокрутити сторінку (`direction`: `up`/`down`; необов'язково `selector`)\n- `screenshot` — зробити знімок екрана (`fullPage`, `quality`, `viewport`)\n- `scrape` — зафіксувати вміст сторінки в її поточному стані\n- `executeJavascript` — виконати код JavaScript (`script`)\n- `pdf` — згенерувати PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Всі збіги"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Повна сторінка"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Текст для введення в поточний фокусований елемент. Використовується дією `write`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Тип дії"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Запис"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Натисніть клавішу"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "Ширина відображення у пікселях"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Якщо `True`, закодовані в base64 зображення видаляються з виводу"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Якщо `True`, перевірка TLS-сертифіката пропускається"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "Якщо `True`, реклама блокується під час скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Максимальний вік"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Максимальний вік у мілісекундах для кешованого вмісту. Якщо кешована версія сторінки існує і вона новіша за це значення, повертається вона замість повторного збору. За замовчуванням `172800000` (48 годин)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Мінімальний вік"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "Мінімальний вік у мілісекундах для пошуку лише в кеші. Якщо встановлено, повертається лише кешований вміст, старіший за це значення; новий збір не запускається, якщо запис у кеші відсутній"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Максимальна паралельність"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Максимальна кількість одночасних запитів на скрейпінг"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ігнорувати недійсні URL-адреси"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Зберігати в кеші"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Якщо `True`, зібраний вміст зберігається в кеші Firecrawl, щоб подальші збори в межах `maxAge` могли його повторно використовувати. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Іменований профіль браузера для повторного використання стану сесії (кукі, локальне сховище) між запитами на скрейпінг. Установіть для `saveChanges` значення `True`, щоб зберегти зміни назад у профіль"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Назва профілю"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Назва профілю браузера для використання. Перший збір даних з певною назвою створює профіль; подальші збори використовують стан сесії (cookies, локальне сховище)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Зберегти зміни"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Максимальна кількість сторінок для сканування. За замовчуванням `10000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Виключити шляхи"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Список регулярних виразів для шляхів URL-адрес; відповідні URL-адреси виключаються зі сканування (наприклад, `^/admin/.*`, `\\.pdf$`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.display_name": {
-          "source": "Include Paths",
+          "source": "Include paths",
           "message": "Включити шляхи"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Необов'язковий AI-промпт для фільтрації або обробки результатів сканування"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.display_name": {
-          "source": "Max Discovery Depth",
+          "source": "Max discovery depth",
           "message": "Максимальна глибина виявлення"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Лише"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ігнорувати параметри запиту"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Якщо `True`, URL-адреси з різними параметрами запиту вважаються однією сторінкою"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.display_name": {
-          "source": "Deduplicate Similar URLs",
+          "source": "Deduplicate similar URLs",
           "message": "Дедуплікувати схожі URL-адреси"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Якщо `True`, варіанти URL-адрес (`www.`/без `www.`, `http`/`https`, кінцеві слеші, `index.html`) нормалізуються і вважаються дублікатами. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.display_name": {
-          "source": "Crawl Entire Domain",
+          "source": "Crawl entire domain",
           "message": "Сканувати весь домен"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Якщо `True`, сканується весь домен, включно з усіма піддоменами"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.display_name": {
-          "source": "Allow External Links",
+          "source": "Allow external links",
           "message": "Дозволити зовнішні посилання"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Якщо `True`, виконується перехід за посиланнями на зовнішні домени"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.display_name": {
-          "source": "Allow Subdomains",
+          "source": "Allow subdomains",
           "message": "Дозволити піддомени"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Затримка в секундах між запитами під час сканування"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Максимальна паралельність"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "URL для надсилання сповіщень вебхуків. Отримує події життєвого циклу операції (почато, зібрано сторінку, завершено, помилка)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.display_name": {
-          "source": "Regex on Full URL",
+          "source": "Regex on full URL",
           "message": "Регулярні вирази для повної URL-адреси"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Якщо `True`, шаблони `includePaths` та `excludePaths` зіставляються з повною URL-адресою разом із параметрами запиту. Якщо `False` (за замовчуванням), шаблони зіставляються лише зі шляхом"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Параметри скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Параметри, що застосовуються під час скрейпінгу кожної просканованої сторінки, як-от `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Якщо `True`, реклама блокується під час скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Аудіо"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Відстеження змін"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -2308,7 +2308,7 @@
           "message": "Список тегів HTML, які потрібно включити у вихідні дані (наприклад, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Максимальний вік"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Максимальний вік кешованого вмісту в мілісекундах. За замовчуванням `172800000` (48 годин)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Мінімальний вік"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Якщо `True`, сторінки збираються з використанням мобільного user agent"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Лише очищений вміст"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Якщо `True`, до кожної сторінки застосовується очищення на основі LLM для видалення навігації, реклами та шаблонного тексту. За замовчуванням `False`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "Названий профіль браузера для повторного використання стану сесії (cookies, локальне сховище) між запитами збору даних"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Назва профілю"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "Назва профілю браузера для використання. Перший збір даних з певною назвою створює профіль; подальші збори використовують стан сесії (cookies, локальне сховище)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Зберегти зміни"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Автоматично"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Якщо `True`, закодовані в base64 зображення видаляються з виводу"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "Якщо `True`, перевірка TLS-сертифіката пропускається"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Зберігати в кеші"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "Максимальний час очікування завершення кожного збору в мілісекундах. Діапазон: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Час очікування"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "Час очікування в мілісекундах для завантаження кожної сторінки перед збором даних"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "Якщо `True`, сканування ігнорує директиви `robots.txt`. Функція Enterprise — зверніться до служби підтримки Firecrawl для ввімкнення"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.display_name": {
-          "source": "robots.txt User Agent",
+          "source": "robots.txt user agent",
           "message": "User-Agent для robots.txt"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "Рядок User-Agent, який використовується під час перевірки правил `robots.txt`. Функція Enterprise — зверніться до служби підтримки Firecrawl, щоб увімкнути"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Максимальна кількість посилань для повернення. За замовчуванням `5000`"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Включати піддомени"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "Лише"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ігнорувати параметри запиту"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "Якщо `True`, URL-адреси з різними параметрами запиту вважаються однією сторінкою"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.display_name": {
-          "source": "Ignore Cache",
+          "source": "Ignore cache",
           "message": "Ігнорувати кеш"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "Максимальна кількість результатів для повернення. За замовчуванням `5`, максимум `100`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.display_name": {
-          "source": "Time Filter",
+          "source": "Time filter",
           "message": "Фільтр за часом"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "Максимальний час у мілісекундах для очікування завершення пошуку"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ігнорувати недійсні URL-адреси"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Параметри скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2960,7 +2960,7 @@
           "message": "Параметри, що застосовуються під час скрейпінгу кожної сторінки результатів пошуку, наприклад `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "Якщо `True`, реклама блокується під час скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "Аудіо"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Відстеження змін"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3064,7 +3064,7 @@
           "message": "Список тегів HTML, які потрібно включити у вихідні дані (наприклад, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Максимальний вік"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Максимальний вік кешованого вмісту в мілісекундах. За замовчуванням `172800000` (48 годин)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Мінімальний вік"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3100,7 +3100,7 @@
           "message": "Якщо `True`, сторінки збираються з використанням мобільного user agent"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Лише очищений вміст"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "Якщо `True`, до кожної сторінки застосовується очищення на основі LLM для видалення навігації, реклами та шаблонного тексту. За замовчуванням `False`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.short_desc": {
@@ -3200,7 +3200,7 @@
           "message": "Названий профіль браузера для повторного використання стану сесії (cookies, локальне сховище) між запитами збору даних"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Назва профілю"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.short_desc": {
@@ -3212,7 +3212,7 @@
           "message": "Назва профілю браузера для використання. Перший збір даних з певною назвою створює профіль; подальші збори використовують стан сесії (cookies, локальне сховище)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Зберегти зміни"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Автоматично"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Якщо `True`, закодовані в base64 зображення видаляються з виводу"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3272,7 +3272,7 @@
           "message": "Якщо `True`, перевірка TLS-сертифіката пропускається"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Зберігати в кеші"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3296,7 +3296,7 @@
           "message": "Максимальний час очікування завершення кожного збору в мілісекундах. Діапазон: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Час очікування"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3308,7 +3308,7 @@
           "message": "Час очікування в мілісекундах для завантаження кожної сторінки перед збором даних"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3332,11 +3332,11 @@
           "message": "Корпоративні параметри пошуку для нульового збереження даних (ZDR). Повинно бути ввімкнено для вашої команди"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOnpkcg.display_name": {
-          "source": "End-to-End Zero Data Retention",
+          "source": "End-to-end zero data retention",
           "message": "Наскрізне нульове збереження даних (Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOmFub24.display_name": {
-          "source": "Anonymized Zero Data Retention",
+          "source": "Anonymized zero data retention",
           "message": "Анонімізоване нульове збереження даних (Zero Data Retention)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.display_name": {
@@ -3388,7 +3388,7 @@
           "message": "Об'єкт JSON Schema, що визначає структуру даних для вилучення. Використовується для керування вилученням і перевірки вихідного формату.\n\n**Приклад**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.display_name": {
-          "source": "Enable Web Search",
+          "source": "Enable web search",
           "message": "Увімкнути вебпошук"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Якщо `True`, вебпошук увімкнено для доповнення вилучення додатковими даними з результатів пошуку"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.display_name": {
-          "source": "Ignore Sitemap",
+          "source": "Ignore sitemap",
           "message": "Ігнорувати карту сайту"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Якщо `True`, карта сайту ігнорується під час пошуку сторінок для вилучення"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Включати піддомени"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "Якщо `True`, URL-адреси піддоменів включаються у вилучення"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.display_name": {
-          "source": "Show Sources",
+          "source": "Show sources",
           "message": "Показувати джерела"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "Якщо `True`, вихідні URL-адреси, використані для вилучення, включаються у відповідь"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ігнорувати недійсні URL-адреси"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "Якщо `True`, недійсні URL-адреси в списку пропускаються замість викликання помилки"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Параметри скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "Параметри, що застосовуються під час скрейпінгу кожної сторінки під час вилучення, такі як `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Якщо `True`, реклама блокується під час скрейпінгу"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Аудіо"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Відстеження змін"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "Список тегів HTML, які потрібно включити у вихідні дані (наприклад, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Максимальний вік"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Максимальний вік кешованого вмісту в мілісекундах. За замовчуванням `172800000` (48 годин)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Мінімальний вік"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Якщо `True`, сторінки збираються з використанням мобільного user agent"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Лише очищений вміст"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Якщо `True`, до кожної сторінки застосовується очищення на основі LLM для видалення навігації, реклами та шаблонного тексту. За замовчуванням `False`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "Названий профіль браузера для повторного використання стану сесії (cookies, локальне сховище) між запитами збору даних"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Назва профілю"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "Назва профілю браузера для використання. Перший збір даних з певною назвою створює профіль; подальші збори використовують стан сесії (cookies, локальне сховище)"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Зберегти зміни"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Автоматично"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Якщо `True`, закодовані в base64 зображення видаляються з виводу"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "Якщо `True`, перевірка TLS-сертифіката пропускається"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Зберігати в кеші"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "Максимальний час очікування завершення кожного збору в мілісекундах. Діапазон: `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Час очікування"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "Час очікування в мілісекундах для завантаження кожної сторінки перед збором даних"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Об'єкт JSON Schema, що визначає структуру вихідних даних. Використовується для спрямування агента та валідації формату виводу.\n\n**Приклад**: `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.display_name": {
-          "source": "Max Credits",
+          "source": "Max credits",
           "message": "Максимум кредитів"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "Максимальна кількість кредитів API для цього завдання агента. За замовчуванням — `2500`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.display_name": {
-          "source": "Strict Constrain to URLs",
+          "source": "Strict constrain to URLs",
           "message": "Суворе обмеження URL-адресами"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.short_desc": {
@@ -4008,7 +4008,7 @@
           "message": "Документ для завантаження та розбору. Підтримувані типи файлів: `.html`, `.htm`, `.pdf`, `.docx`, `.doc`, `.odt`, `.rtf`, `.xlsx`, `.xls`. Максимальний розмір: 50 МБ"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "JSON"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Лише основний вміст"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "Список HTML-тегів для включення у вивід (наприклад, `article`, `main`). Повертається лише вміст у межах цих тегів"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Виключити теги"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Список конфігурацій парсерів для обробки PDF. Кожен запис визначає тип парсера та параметри обробки"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Максимальна кількість сторінок"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -4292,7 +4292,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Пропустити перевірку TLS"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Якщо `True`, перевірка сертифіката TLS пропускається для отримання будь-яких вбудованих ресурсів під час розбору. За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Видалити зображення Base64"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "Якщо `True`, зображення у форматі base64 видаляються з виводу (альтернативний текст зберігається). За замовчуванням `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Блокувати рекламу"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.short_desc": {
@@ -4348,7 +4348,7 @@
           "message": "Авто"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Нульове збереження даних"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {

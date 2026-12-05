@@ -105,7 +105,7 @@ public class RedisListPopRequestDataType inherits DataProvider::HashDataType {
                 "example_value": "mylist",
             },
             "right": {
-                "display_name": "Pop Right?",
+                "display_name": "Pop right?",
                 "short_desc": "Pop from right side (RPOP)",
                 "desc": "Pop from right side (`RPOP`) instead of left (`LPOP`)",
                 "type": SoftBoolOrNothingType,

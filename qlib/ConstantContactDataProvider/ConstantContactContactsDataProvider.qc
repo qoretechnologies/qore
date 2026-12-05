@@ -81,17 +81,17 @@ public class ConstantContactContactsDataProvider inherits ConstantContactDataPro
                     },
                     <AllowedValueInfo>{
                         "value": "not_set",
-                        "display_name": "Not Set",
+                        "display_name": "Not set",
                         "desc": "Contacts with no status set",
                     },
                     <AllowedValueInfo>{
                         "value": "pending_confirmation",
-                        "display_name": "Pending Confirmation",
+                        "display_name": "Pending confirmation",
                         "desc": "Contacts pending confirmation",
                     },
                     <AllowedValueInfo>{
                         "value": "temp_hold",
-                        "display_name": "Temporary Hold",
+                        "display_name": "Temporary hold",
                         "desc": "Contacts on temporary hold",
                     },
                     <AllowedValueInfo>{

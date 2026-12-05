@@ -8,7 +8,7 @@
           "message": "與 [Jina AI](https://jina.ai) 的 REST API 連接，用於嵌入、重排序、分類、內容提取及批次處理。\n\n需要 API 金鑰進行 Bearer 認證。請從 [Jina AI 控制台](https://jina.ai/?sui=apikey) 取得您的 API 金鑰。\n\n當此連接被選用於嵌入或重排序時，所使用的模型可分別透過 `embedding-model` 和 `rerank-model` 選項獨立設定。連接 ping 檢查會使用小型帳戶批次清單進行認證，不會產生嵌入結果。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Jina AI REST Connection",
+          "source": "Jina AI REST connection",
           "message": "Jina AI REST 連接"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {

@@ -364,8 +364,8 @@
           "message": "Public URL of the audio file to transcribe.  Deepgram fetches the file from this URL; it must be reachable from the public internet.\n\nExactly one of `url` or `audio` must be provided."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.display_name": {
-          "source": "Audio File",
-          "message": "Audio File"
+          "source": "Audio file",
+          "message": "Audio file"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.short_desc": {
           "source": "Audio file to upload for transcription",
@@ -376,8 +376,8 @@
           "message": "The audio file to transcribe, uploaded as the request body; used when `url` is not given.  The file's `mime_type` (e.g. `audio/wav`, `audio/mpeg`, `audio/flac`) is sent as the request `Content-Type`; when it is `auto`, it is derived from the file `name`, falling back to `application/octet-stream`.  Upstream steps can pass either a file hash (`name`, `content`, `mime_type`) or the raw audio bytes as a `binary` value.\n\nExactly one of `url` or `audio` must be provided."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -540,8 +540,8 @@
           "message": "BCP-47 language code.  Pass `multi` to enable Nova-3's multilingual mode.  Default is `en` (English)."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.display_name": {
-          "source": "Smart Format",
-          "message": "Smart Format"
+          "source": "Smart format",
+          "message": "Smart format"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.short_desc": {
           "source": "Apply punctuation, capitalization, and number formatting",
@@ -592,8 +592,8 @@
           "message": "v2 (abstractive)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.display_name": {
-          "source": "Detect Language",
-          "message": "Detect Language"
+          "source": "Detect language",
+          "message": "Detect language"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.short_desc": {
           "source": "Auto-detect the spoken language",
@@ -664,8 +664,8 @@
           "message": "The text to synthesize into speech.  Maximum length depends on the model — typically up to ~2000 characters per request."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.display_name": {
-          "source": "Voice Model",
-          "message": "Voice Model"
+          "source": "Voice model",
+          "message": "Voice model"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.short_desc": {
           "source": "Deepgram TTS voice model",
@@ -676,8 +676,8 @@
           "message": "The Deepgram TTS voice model — e.g. `aura-asteria-en` (female, English), `aura-luna-en`, `aura-stella-en`, `aura-athena-en`, `aura-hera-en`, `aura-orion-en` (male), `aura-arcas-en`, `aura-perseus-en`, `aura-angus-en` (Irish English), `aura-orpheus-en`, `aura-helios-en`, `aura-zeus-en`."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Audio Encoding",
-          "message": "Audio Encoding"
+          "source": "Audio encoding",
+          "message": "Audio encoding"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.short_desc": {
           "source": "Output audio encoding",

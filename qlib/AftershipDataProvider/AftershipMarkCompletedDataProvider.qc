@@ -44,11 +44,11 @@ public class AftershipMarkCompletedRequestDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "DELIVERED", "display_name": "Delivered"},
                     <AllowedValueInfo>{"value": "LOST", "display_name": "Lost"},
-                    <AllowedValueInfo>{"value": "RETURNED_TO_SENDER", "display_name": "Returned to Sender"},
+                    <AllowedValueInfo>{"value": "RETURNED_TO_SENDER", "display_name": "Returned to sender"},
                 ),
             },
             "event_datetime": {
-                "display_name": "Event Date/Time",
+                "display_name": "Event date/time",
                 "short_desc": "When the event occurred",
                 "desc": "Timestamp of when the completion event occurred. If not provided, "
                     "the current time is used",

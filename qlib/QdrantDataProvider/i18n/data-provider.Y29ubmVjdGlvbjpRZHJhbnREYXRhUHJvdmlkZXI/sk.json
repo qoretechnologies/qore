@@ -8,7 +8,7 @@
           "message": "Spojenie s serverom pre vektorové databázy Qdrant"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Qdrant REST Connection",
+          "source": "Qdrant REST connection",
           "message": "Spojenie REST Qdrant"
         },
         "connection.UWRyYW50RGF0YVByb3ZpZGVy.scheme.UWRyYW50UmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

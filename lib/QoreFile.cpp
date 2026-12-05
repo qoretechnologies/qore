@@ -37,6 +37,7 @@
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_File.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ModuleInfo.h"
@@ -1732,9 +1733,12 @@ QoreDbgStandardRefillPlan* qore_dbg_set_standard_refill_plan(QoreDbgStandardRefi
     return old;
 }
 
-//! the record of the last call of qore_refill_standard_descriptors() and its lock (qore#8533)
-static std::mutex qore_dbg_standard_refill_record_lock;
-static QoreDbgStandardRefillRecord qore_dbg_standard_refill_record;
+//! the record of the last call of qore_refill_standard_descriptors() and its lock (qore#8533); never destroyed, as a
+//! sandbox can be activated while the static objects of the process are destroyed (qore#8450)
+static QoreNeverDestroyed<std::mutex> qore_dbg_standard_refill_record_lock_storage;
+static std::mutex& qore_dbg_standard_refill_record_lock = qore_dbg_standard_refill_record_lock_storage.value;
+static QoreNeverDestroyed<QoreDbgStandardRefillRecord> qore_dbg_standard_refill_record_storage;
+static QoreDbgStandardRefillRecord& qore_dbg_standard_refill_record = qore_dbg_standard_refill_record_storage.value;
 
 QoreDbgStandardRefillRecord qore_dbg_last_standard_refill() {
     std::lock_guard<std::mutex> lg(qore_dbg_standard_refill_record_lock);

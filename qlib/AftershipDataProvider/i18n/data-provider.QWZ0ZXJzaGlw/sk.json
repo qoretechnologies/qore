@@ -364,7 +364,7 @@
           "message": "Číslo sledovania prepravcu (4 – 100 znakov)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kód kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Kód krajiny pôvodu ISO Alpha-3"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "Štát pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Štát alebo provincia pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "Mesto pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Mesto pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "PSČ pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Poštové smerovacie číslo pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Cieľová krajina"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Cieľový štát alebo provincia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "Cieľové mesto"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -568,15 +568,15 @@
           "message": "Spôsob doručenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "Vyzdvihnutie v predajni"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "Od dverí k dverám"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "Vyzdvihnutie u kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.display_name": {
@@ -640,7 +640,7 @@
           "message": "Dátum vytvorenia objednávky"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "Prisľúbený dátum doručenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Očakávaný dátum doručenia prisľúbený zákazníkovi"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "Skupina kuriérov"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2x1Z19ncm91cA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Kód skupiny kuriérov pre detekciu viacerých slugov (napr. `fedex-group`)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Spôsob dopravy"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Vlastné reťazcové páry kľúč – hodnota pre dodatočné údaje sledovania"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "Miesto vyzdvihnutia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Podrobnosti o mieste vyzdvihnutia príjemcom"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "Poznámka k vyzdvihnutiu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Zoznam značiek, ktoré sa majú priradiť k zásielke na účely kategorizácie"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.display_name": {
-          "source": "Courier Connection ID",
+          "source": "Courier connection ID",
           "message": "ID kuriérskeho prepojenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y291cmllcl9jb25uZWN0aW9uX2lk.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Vyhľadávacie kľúčové slovo na filtrovanie sledovaní podľa čísla zásielky, názvu, ID objednávky atď."
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kód kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2x1Zw.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Filtrovať sledovania podľa kódu kuriéra (napr. `fedex`, `ups`)"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.display_name": {
-          "source": "Status Tag",
+          "source": "Status tag",
           "message": "Značka stavu"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.short_desc": {
@@ -824,19 +824,19 @@
           "message": "Čakajúce"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluZm9SZWNlaXZlZA.display_name": {
-          "source": "Info Received",
+          "source": "Info received",
           "message": "Informácie prijaté"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkluVHJhbnNpdA.display_name": {
-          "source": "In Transit",
+          "source": "In transit",
           "message": "V preprave"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOk91dEZvckRlbGl2ZXJ5.display_name": {
-          "source": "Out for Delivery",
+          "source": "Out for delivery",
           "message": "Doručuje sa"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF0dGVtcHRGYWls.display_name": {
-          "source": "Attempt Failed",
+          "source": "Attempt failed",
           "message": "Neúspešný pokus"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkRlbGl2ZXJlZA.display_name": {
@@ -844,7 +844,7 @@
           "message": "Doručené"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkF2YWlsYWJsZUZvclBpY2t1cA.display_name": {
-          "source": "Available for Pickup",
+          "source": "Available for pickup",
           "message": "Pripravené na vyzdvihnutie"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dGFn.allowed-value.c3RyaW5nOkV4Y2VwdGlvbg.display_name": {
@@ -856,7 +856,7 @@
           "message": "Expirované"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.display_name": {
-          "source": "Tracking Numbers",
+          "source": "Tracking numbers",
           "message": "Sledovacie čísla"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dHJhY2tpbmdfbnVtYmVycw.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Filtrovať sledovania podľa ID objednávky"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.display_name": {
-          "source": "Shipment Tags",
+          "source": "Shipment tags",
           "message": "Značky zásielky"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.c2hpcG1lbnRfdGFncw.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Značky zásielok oddelené čiarkou na filtrovanie"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.display_name": {
-          "source": "Return to Sender",
+          "source": "Return to sender",
           "message": "Vrátenie odosielateľovi"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.cmV0dXJuX3RvX3NlbmRlcg.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Filtrovať sledovania podľa stavu vrátenia odosielateľovi. Nastavte na `True` na zobrazenie iba zásielok vrátených odosielateľovi, `False` na ich vylúčenie"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Vytvorené po"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Filtrovať sledovania vytvorené po tomto dátume"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Filtrovať sledovania vytvorené pred týmto dátumom"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Aktualizované po"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Filtrovať sledovania aktualizované po tomto dátume"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Aktualizované pred"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Kódy krajín pôvodu ISO Alpha-3, oddelené čiarkou"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Cieľová krajina"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.ZGVzdGluYXRpb24.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Vlastné reťazcové páry kľúč – hodnota pre dodatočné údaje sledovania"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Promised Delivery Date",
+          "source": "Promised delivery date",
           "message": "Prisľúbený dátum doručenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfcHJvbWlzZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -1132,19 +1132,19 @@
           "message": "Spôsob doručenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9zdG9yZQ.display_name": {
-          "source": "Pickup at Store",
+          "source": "Pickup at store",
           "message": "Vyzdvihnutie v predajni"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOmRvb3JfdG9fZG9vcg.display_name": {
-          "source": "Door to Door",
+          "source": "Door to door",
           "message": "Od dverí k dverám"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.allowed-value.c3RyaW5nOnBpY2t1cF9hdF9jb3VyaWVy.display_name": {
-          "source": "Pickup at Courier",
+          "source": "Pickup at courier",
           "message": "Vyzdvihnutie u kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kód kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2x1Zw.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Prihlasovací údaj sledovania pre určitých prepravcov"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.display_name": {
-          "source": "Pickup Location",
+          "source": "Pickup location",
           "message": "Miesto vyzdvihnutia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX2xvY2F0aW9u.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Podrobnosti o mieste vyzdvihnutia príjemcom"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.display_name": {
-          "source": "Pickup Note",
+          "source": "Pickup note",
           "message": "Poznámka k vyzdvihnutiu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.cGlja3VwX25vdGU.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Kód krajiny pôvodu ISO Alpha-3"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.display_name": {
-          "source": "Origin State",
+          "source": "Origin state",
           "message": "Štát pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3N0YXRl.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Štát alebo provincia pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.display_name": {
-          "source": "Origin City",
+          "source": "Origin city",
           "message": "Mesto pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NpdHk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Mesto pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.display_name": {
-          "source": "Origin Postal Code",
+          "source": "Origin postal code",
           "message": "PSČ pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX3Bvc3RhbF9jb2Rl.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Poštové smerovacie číslo pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Cieľová krajina"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Cieľový štát alebo provincia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.display_name": {
-          "source": "Destination City",
+          "source": "Destination city",
           "message": "Cieľové mesto"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fY2l0eQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "ID lokality predajne; automaticky vyplní polia adresy pôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Spôsob dopravy"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -1452,11 +1452,11 @@
           "message": "Stratená"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.cmVhc29u.allowed-value.c3RyaW5nOlJFVFVSTkVEX1RPX1NFTkRFUg.display_name": {
-          "source": "Returned to Sender",
+          "source": "Returned to sender",
           "message": "Vrátené odosielateľovi"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.display_name": {
-          "source": "Event Date/Time",
+          "source": "Event date/time",
           "message": "Dátum/čas udalosti"
         },
         "app.QWZ0ZXJzaGlw.action.bWFyay1hcy1jb21wbGV0ZWQ.option.ZXZlbnRfZGF0ZXRpbWU.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Kód krajiny pôvodu ISO Alpha-3 na zvýšenie presnosti zistenia"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.display_name": {
-          "source": "Destination Country",
+          "source": "Destination country",
           "message": "Cieľová krajina"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fY291bnRyeV9yZWdpb24.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Kód cieľovej krajiny ISO Alpha-3 na zvýšenie presnosti zistenia"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.display_name": {
-          "source": "Courier Slugs",
+          "source": "Courier slugs",
           "message": "Kódy kuriérov (slugs)"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Zw.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Štát alebo provincia určenia na zvýšenie presnosti zistenia"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.display_name": {
-          "source": "Courier Group",
+          "source": "Courier group",
           "message": "Skupina kuriérov"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.c2x1Z19ncm91cA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Vyhľadávať a vypísať vrátenia s voliteľnými filtrami pre stav, e-mail, výsledok a rozsah dátumov"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.display_name": {
-          "source": "Approval Status",
+          "source": "Approval status",
           "message": "Stav schválenia"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.YXBwcm92YWxfc3RhdHVz.short_desc": {
@@ -1716,11 +1716,11 @@
           "message": "Upsell"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3V0Y29tZQ.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Kredit v obchode"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "Spôsob vrátenia"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1736,35 +1736,35 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "Štítok predajcu"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "Vyzdvihnutie dopravcom"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "Kuriér zákazníka"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "V predajni"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "Ekologické vrátenie"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.cmV0dXJuX21ldGhvZA.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "Odovzdanie dopravcovi"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.display_name": {
-          "source": "Order Name",
+          "source": "Order name",
           "message": "Názov objednávky"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.b3JkZXJfbmFtZQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "Filtrovať podľa názvu objednávky (napr. `#1001`)"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Vytvorené po"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "Filtrovať vrátenia vytvorené po tomto dátume"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Vytvorené pred"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "ID objednávky z platformy e-commerce (použité ako `order.external_id` v požiadavke API)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.display_name": {
-          "source": "Return Items",
+          "source": "Return items",
           "message": "Položky na vrátenie"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "ID položky na e-commerce platforme"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.display_name": {
-          "source": "Return Quantity",
+          "source": "Return quantity",
           "message": "Vrátiť množstvo"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.aW50ZW5kZWRfcmV0dXJuX3F1YW50aXR5.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "Počet položiek, ktoré sa majú vrátiť (musí byť >= `1`)"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.display_name": {
-          "source": "Refund Destination",
+          "source": "Refund destination",
           "message": "Cieľ vrátenia peňazí"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.short_desc": {
@@ -1896,11 +1896,11 @@
           "message": "Kam poslať vrátené peniaze"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOm9yaWdpbmFsX3BheW1lbnQ.display_name": {
-          "source": "Original Payment",
+          "source": "Original payment",
           "message": "Pôvodná platba"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVmdW5kX2Rlc3RpbmF0aW9u.allowed-value.c3RyaW5nOnN0b3JlX2NyZWRpdA.display_name": {
-          "source": "Store Credit",
+          "source": "Store credit",
           "message": "Kredit v obchode"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmVzb2x1dGlvbg.display_name": {
@@ -1920,7 +1920,7 @@
           "message": "Vrátenie peňazí"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.display_name": {
-          "source": "Return Method",
+          "source": "Return method",
           "message": "Spôsob vrátenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX21ldGhvZA.short_desc": {
@@ -1932,7 +1932,7 @@
           "message": "Dopravná metóda pre návrat"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.display_name": {
-          "source": "Return Method Type",
+          "source": "Return method type",
           "message": "Vrátiť typ metódy"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.short_desc": {
@@ -1944,11 +1944,11 @@
           "message": "Vrátiť typ dopravnej metódy"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbGVyX2xhYmVs.display_name": {
-          "source": "Retailer Label",
+          "source": "Retailer label",
           "message": "Štítok predajcu"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmN1c3RvbWVyX2NvdXJpZXI.display_name": {
-          "source": "Customer Courier",
+          "source": "Customer courier",
           "message": "Kuriér zákazníka"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmhhcHB5X3JldHVybnM.display_name": {
@@ -1956,27 +1956,27 @@
           "message": "Happy Returns"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmluX3N0b3Jl.display_name": {
-          "source": "In Store",
+          "source": "In store",
           "message": "V predajni"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmdyZWVuX3JldHVybg.display_name": {
-          "source": "Green Return",
+          "source": "Green return",
           "message": "Ekologické vrátenie"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOnJldGFpbF9yZXdvcmtz.display_name": {
-          "source": "Retail Reworks",
+          "source": "Retail reworks",
           "message": "Retail Reworks"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfcGlja3Vw.display_name": {
-          "source": "Carrier Pickup",
+          "source": "Carrier pickup",
           "message": "Vyzdvihnutie dopravcom"
         },
         "app.QWZ0ZXJzaGlw.type.YWN0aW9uOlkzSmxZWFJsTFhKbGRIVnliZzpBZnRlcnNoaXBSZXR1cm5NZXRob2REYXRhVHlwZToqaGFzaDxhdXRvPiM0ZmQ0NGM3MWUwNjFjYzJlMmRiZTE0NmQ4YTc3MjQxMDJkNmE1M2VkZmMwNGI3MDRmYmYzMmQxMTlmM2RkNDA2.field.dHlwZQ.allowed-value.c3RyaW5nOmNhcnJpZXJfZHJvcG9mZg.display_name": {
-          "source": "Carrier Dropoff",
+          "source": "Carrier dropoff",
           "message": "Odovzdanie dopravcovi"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.display_name": {
-          "source": "Return Reason",
+          "source": "Return reason",
           "message": "Vrátiť dôvod"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbg.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "Dôvod vrátenia položky"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.display_name": {
-          "source": "Return Reason Comment",
+          "source": "Return reason comment",
           "message": "Komentár k dôvodu"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3JlYXNvbl9jb21tZW50.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Ďalšie komentáre zákazníka k dôvodu vrátenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.display_name": {
-          "source": "Return Sub-Reason",
+          "source": "Return sub-reason",
           "message": "Vrátiť poddôvod"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.cmV0dXJuX3N1YnJlYXNvbg.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "Číslo sledovania pre spätnú zásielku"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
-          "source": "Courier Code",
+          "source": "Courier code",
           "message": "Kód kuriéra"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.short_desc": {

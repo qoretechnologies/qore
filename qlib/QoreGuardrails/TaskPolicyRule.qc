@@ -112,7 +112,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "policy_label": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
-                "display_name": "Policy Label",
+                "display_name": "Policy label",
                 "short_desc": "Short label for the semantic policy",
                 "desc": "Human-readable label included in the classifier "
                     "policy.  The label is diagnostic only; the actual "
@@ -123,7 +123,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "allowed_domains": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListType),),
-                "display_name": "Allowed Domains",
+                "display_name": "Allowed domains",
                 "short_desc": "Semantic domains this endpoint is allowed to handle",
                 "desc": "List of allowed subject domains.  The classifier "
                     "matches by meaning in the user's language, not by "
@@ -133,7 +133,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "allowed_tasks": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListType),),
-                "display_name": "Allowed Tasks",
+                "display_name": "Allowed tasks",
                 "short_desc": "Semantic task categories this endpoint may perform",
                 "desc": "List of task types that are in scope for the "
                     "endpoint, for example `troubleshooting`, `how-to`, "
@@ -142,7 +142,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "blocked_task_categories": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(AutoListType),),
-                "display_name": "Blocked Task Categories",
+                "display_name": "Blocked task categories",
                 "short_desc": "Semantic task categories that must be refused",
                 "desc": "List of task categories to refuse even if the "
                     "request mentions an allowed domain, for example "
@@ -152,7 +152,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "min_confidence": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "Minimum Confidence",
+                "display_name": "Minimum confidence",
                 "short_desc": "Minimum classifier confidence required to pass",
                 "desc": "Requests classified below this confidence fail when "
                     "`fail_uncertain` is true.  Default 0.65 is conservative "
@@ -163,7 +163,7 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             },
             "fail_uncertain": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(BoolType),),
-                "display_name": "Fail Uncertain",
+                "display_name": "Fail uncertain",
                 "short_desc": "Block low-confidence or unavailable classifications",
                 "desc": "When true, the rule fails if classification is "
                     "unavailable or confidence is below `min_confidence`.",

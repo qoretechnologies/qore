@@ -46,7 +46,7 @@ public class FirecrawlSearchRequestDataType inherits HashDataType {
                 "attr": {"preselected": True},
             },
             "tbs": {
-                "display_name": "Time Filter",
+                "display_name": "Time filter",
                 "short_desc": "Time-based search filter",
                 "desc": "Time-based search filter string (e.g., `qdr:d` for past day, "
                     "`qdr:w` for past week, `qdr:m` for past month)",
@@ -73,7 +73,7 @@ public class FirecrawlSearchRequestDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "ignoreInvalidURLs": {
-                "display_name": "Ignore Invalid URLs",
+                "display_name": "Ignore invalid URLs",
                 "short_desc": "Ignore invalid URLs",
                 "desc": "If `True`, invalid URLs in results are skipped instead of causing an error",
                 "type": SoftBoolOrNothingType,
@@ -102,7 +102,7 @@ public class FirecrawlSearchRequestDataType inherits HashDataType {
                 ),
             },
             "scrapeOptions": {
-                "display_name": "Scrape Options",
+                "display_name": "Scrape options",
                 "short_desc": "Options for scraping search results",
                 "desc": "Options applied when scraping each search result page, such as "
                     "`formats`, `onlyMainContent`, `includeTags`, `excludeTags`",
@@ -116,9 +116,9 @@ public class FirecrawlSearchRequestDataType inherits HashDataType {
                 "type": SoftListOrNothingType,
                 "element_allowed_values": (
                     <AllowedValueInfo>{"value": "zdr",
-                        "display_name": "End-to-End Zero Data Retention"},
+                        "display_name": "End-to-end zero data retention"},
                     <AllowedValueInfo>{"value": "anon",
-                        "display_name": "Anonymized Zero Data Retention"},
+                        "display_name": "Anonymized zero data retention"},
                 ),
             },
         };

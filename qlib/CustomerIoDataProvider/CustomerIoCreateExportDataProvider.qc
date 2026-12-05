@@ -31,7 +31,7 @@ public class CustomerIoCreateExportRequestDataType inherits HashDataType {
         const Fields = {
             "export_type": {
                 "type": StringType,
-                "display_name": "Export Type",
+                "display_name": "Export type",
                 "short_desc": "Export type",
                 "desc": "The type of export to create (customers or deliveries)",
                 "required": True,

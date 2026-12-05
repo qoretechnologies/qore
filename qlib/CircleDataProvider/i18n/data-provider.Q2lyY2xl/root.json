@@ -488,8 +488,8 @@
           "message": "Scheduled"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
-          "message": "Is Pinned"
+          "source": "Is pinned",
+          "message": "Is pinned"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
           "source": "Pin post to top of space",
@@ -500,8 +500,8 @@
           "message": "Whether to pin the post to the top of its space"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
-          "message": "Comments Enabled"
+          "source": "Comments enabled",
+          "message": "Comments enabled"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
           "source": "Enable comments on the post",
@@ -512,8 +512,8 @@
           "message": "Whether to enable comments on the post. Default: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
-          "message": "Liking Enabled"
+          "source": "Liking enabled",
+          "message": "Liking enabled"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
           "source": "Enable liking on the post",
@@ -536,8 +536,8 @@
           "message": "The date and time to publish the post in ISO 8601 format. Use with `status` set to `scheduled` to schedule a post for future publication. Example: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
-          "message": "Skip Notifications"
+          "source": "Skip notifications",
+          "message": "Skip notifications"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
           "source": "Skip sending notifications",
@@ -620,8 +620,8 @@
           "message": "Scheduled"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
-          "message": "Is Pinned"
+          "source": "Is pinned",
+          "message": "Is pinned"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
           "source": "Pin post to top of space",
@@ -632,8 +632,8 @@
           "message": "Whether to pin the post to the top of its space"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
-          "message": "Comments Enabled"
+          "source": "Comments enabled",
+          "message": "Comments enabled"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
           "source": "Enable comments on the post",
@@ -644,8 +644,8 @@
           "message": "Whether to enable comments on the post"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.display_name": {
-          "source": "Comments Closed",
-          "message": "Comments Closed"
+          "source": "Comments closed",
+          "message": "Comments closed"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.short_desc": {
           "source": "Close comments on the post",
@@ -656,8 +656,8 @@
           "message": "Whether to close comments on the post"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
-          "message": "Liking Enabled"
+          "source": "Liking enabled",
+          "message": "Liking enabled"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
           "source": "Enable liking on the post",
@@ -680,8 +680,8 @@
           "message": "The date and time to publish the post in ISO 8601 format. Example: `2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
-          "message": "Skip Notifications"
+          "source": "Skip notifications",
+          "message": "Skip notifications"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
           "source": "Skip sending notifications",
@@ -932,8 +932,8 @@
           "message": "The headline or tagline for the member's profile"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.display_name": {
-          "source": "Skip Invitation",
-          "message": "Skip Invitation"
+          "source": "Skip invitation",
+          "message": "Skip invitation"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.short_desc": {
           "source": "Skip sending the invitation email",
@@ -1092,8 +1092,8 @@
           "message": "Alphabetical"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmxhdGVzdF91cGRhdGVk.display_name": {
-          "source": "Latest Updated",
-          "message": "Latest Updated"
+          "source": "Latest updated",
+          "message": "Latest updated"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1148,8 +1148,8 @@
           "message": "The name of the space"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
-          "message": "Is Private"
+          "source": "Is private",
+          "message": "Is private"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
           "source": "Whether the space is private",
@@ -1160,8 +1160,8 @@
           "message": "Whether the space should be private. Default: `False`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
-          "message": "Hidden from Non-Members"
+          "source": "Hidden from non-members",
+          "message": "Hidden from non-members"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
           "source": "Whether the space is hidden from non-members",
@@ -1172,8 +1172,8 @@
           "message": "Whether the space is hidden from users who are not members of it"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
-          "message": "Is Hidden"
+          "source": "Is hidden",
+          "message": "Is hidden"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
           "source": "Whether the space is hidden",
@@ -1196,8 +1196,8 @@
           "message": "An emoji to use as the space icon"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
-          "message": "Space Type"
+          "source": "Space type",
+          "message": "Space type"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.short_desc": {
           "source": "Type of space",
@@ -1232,8 +1232,8 @@
           "message": "Image"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
-          "message": "Posts Disabled"
+          "source": "Posts disabled",
+          "message": "Posts disabled"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
           "source": "Whether posting is disabled",
@@ -1280,8 +1280,8 @@
           "message": "The name of the space"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
-          "message": "Is Private"
+          "source": "Is private",
+          "message": "Is private"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
           "source": "Whether the space is private",
@@ -1292,8 +1292,8 @@
           "message": "Whether the space should be private"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
-          "message": "Hidden from Non-Members"
+          "source": "Hidden from non-members",
+          "message": "Hidden from non-members"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
           "source": "Whether the space is hidden from non-members",
@@ -1304,8 +1304,8 @@
           "message": "Whether the space is hidden from users who are not members of it"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
-          "message": "Is Hidden"
+          "source": "Is hidden",
+          "message": "Is hidden"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
           "source": "Whether the space is hidden",
@@ -1328,8 +1328,8 @@
           "message": "An emoji to use as the space icon"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
-          "message": "Posts Disabled"
+          "source": "Posts disabled",
+          "message": "Posts disabled"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
           "source": "Whether posting is disabled",
@@ -1340,8 +1340,8 @@
           "message": "Whether member posting is disabled in this space"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.display_name": {
-          "source": "Hide Post Settings",
-          "message": "Hide Post Settings"
+          "source": "Hide post settings",
+          "message": "Hide post settings"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.short_desc": {
           "source": "Whether post settings are hidden",
@@ -1352,8 +1352,8 @@
           "message": "Whether to hide post settings in this space"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.display_name": {
-          "source": "Hide from Featured Areas",
-          "message": "Hide from Featured Areas"
+          "source": "Hide from featured areas",
+          "message": "Hide from featured areas"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.short_desc": {
           "source": "Whether to hide from featured areas",
@@ -1472,8 +1472,8 @@
           "message": "Adds a member to a specific space group in Circle"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
-          "message": "Space Group ID"
+          "source": "Space group ID",
+          "message": "Space group ID"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {
           "source": "Space group to add the member to",
@@ -1508,8 +1508,8 @@
           "message": "Removes a member from a space group in Circle"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
-          "message": "Space Group ID"
+          "source": "Space group ID",
+          "message": "Space group ID"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {
           "source": "Space group to remove the member from",

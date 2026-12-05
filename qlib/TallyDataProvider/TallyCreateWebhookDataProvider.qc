@@ -44,32 +44,32 @@ public class TallyCreateWebhookRequestDataType inherits HashDataType {
                 "example_value": "https://example.com/webhook",
             },
             "eventTypes": {
-                "display_name": "Event Types",
+                "display_name": "Event types",
                 "short_desc": "Event types to subscribe to",
                 "desc": "List of event types to subscribe to; the only valid value is "
                     "`FORM_RESPONSE`",
                 "type": new ListDataType(AbstractDataProviderTypeMap."string"),
                 "required": True,
                 "element_allowed_values": (
-                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form Response"},
+                    <AllowedValueInfo>{"value": "FORM_RESPONSE", "display_name": "Form response"},
                 ),
                 "example_value": ("FORM_RESPONSE",),
             },
             "signingSecret": {
-                "display_name": "Signing Secret",
+                "display_name": "Signing secret",
                 "short_desc": "Secret for payload signing",
                 "desc": "Optional secret used to sign webhook payloads for verification",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "httpHeaders": {
-                "display_name": "HTTP Headers",
+                "display_name": "HTTP headers",
                 "short_desc": "Custom HTTP headers",
                 "desc": "Optional list of custom HTTP header objects (name/value pairs) sent with "
                     "webhook requests",
                 "type": new ListDataType(new TallyHttpHeaderDataType(), True),
             },
             "externalSubscriber": {
-                "display_name": "External Subscriber",
+                "display_name": "External subscriber",
                 "short_desc": "External subscriber identifier",
                 "desc": "Optional identifier for the external subscriber",
                 "type": AbstractDataProviderTypeMap."*string",

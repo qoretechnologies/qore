@@ -34,7 +34,7 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
         const Fields = {
             "id": {
                 "type": StringType,
-                "display_name": "Promotional Credit ID",
+                "display_name": "Promotional credit ID",
                 "short_desc": "Unique promotional credit identifier",
                 "desc": "The unique identifier for the promotional credit entry in Chargebee",
                 "required": True,
@@ -95,12 +95,12 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "loyalty_credits",
-                        "display_name": "Loyalty Credits",
+                        "display_name": "Loyalty credits",
                         "desc": "Credits earned through a loyalty program",
                     },
                     <AllowedValueInfo>{
                         "value": "referral_rewards",
-                        "display_name": "Referral Rewards",
+                        "display_name": "Referral rewards",
                         "desc": "Credits earned through referrals",
                     },
                     <AllowedValueInfo>{
@@ -118,7 +118,7 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
             },
             "closing_balance": {
                 "type": IntOrNothingType,
-                "display_name": "Closing Balance",
+                "display_name": "Closing balance",
                 "short_desc": "Balance after operation",
                 "desc": "The customer's promotional credit balance after this operation (in cents)",
             },

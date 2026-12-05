@@ -44,6 +44,16 @@ public namespace HttpServerAsyncIo {
     socket I/O on the listener is not supported in async mode.
 */
 public class HttpAsyncTarget {
+    #! Replaces this target in the entries of the HTTP async I/O controllers that hold it, with a target that refuses
+    #! their requests (qore#8116)
+    /** A deleted object is no value for its class type: an HTTP/1.1 or HTTP/2 connection whose target is deleted
+        refuses its next requests (with \c 503, Service Unavailable) instead of leaving them unanswered.  Raises no
+        exception
+    */
+    destructor() {
+        Priv::HttpTargetRegistry::targetDestroyed(self);
+    }
+
     #! Called when an HTTP request is ready (header fully parsed)
     /** This is the main callback for handling HTTP requests. The implementation
         should:
@@ -262,6 +272,12 @@ public class HttpAsyncTarget {
         \c onHttpRequest() is not called, nor is @ref restoreDispatchContext(); the error is logged,
         @ref cancelPreparedHttpRequest() is called on the same thread, and the request's HTTP/1.1 connection (not an
         HTTP/3 connection) is closed without a response (qore#7769).  The exception is then raised as the error of the handler-pool task.
+
+        If the target is deleted (by another thread) after the handler-pool task of an HTTP/2 or HTTP/3 request or of
+        other work took it and before this method is called, the call raises an exception: the work then runs without
+        the target's dispatch context, as when the task finds its target deleted, so that the request is refused (503,
+        Service Unavailable; qore#8116).  An exception that this method raises for an HTTP/2 or HTTP/3 request of a
+        target that exists leaves the request without a response, and is the error of the handler-pool task.
 
         @return opaque save data to be passed to @ref restoreDispatchContext() at dispatch end
     */

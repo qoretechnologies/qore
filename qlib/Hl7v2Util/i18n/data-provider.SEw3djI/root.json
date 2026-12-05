@@ -40,8 +40,8 @@
           "message": "Path to a file containing one HL7 v2 message."
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
-          "message": "Encoding Errors"
+          "source": "Encoding errors",
+          "message": "Encoding errors"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
           "source": "What text that is not valid in its character encoding gives",
@@ -52,8 +52,8 @@
           "message": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an `INVALID-ENCODING` error, `latin1` reads the invalid text (a whole line, for data read by line) as `ISO-8859-1`, and `keep` keeps it in the input encoding without a check"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
-          "message": "Raise an Error"
+          "source": "Raise an error",
+          "message": "Raise an error"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
           "source": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
@@ -68,8 +68,8 @@
           "message": "Read text that is not valid (a whole line, for data read by line) as `ISO-8859-1`, with its bytes"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
-          "message": "Keep Without a Check"
+          "source": "Keep without a check",
+          "message": "Keep without a check"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
           "source": "Keep the text in the input encoding as read, without a check",
@@ -88,8 +88,8 @@
           "message": "Read HL7 v2 message data from an inline string and return one typed record per segment."
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
-          "message": "HL7 v2 Data"
+          "source": "HL7 v2 data",
+          "message": "HL7 v2 data"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
           "source": "HL7 v2 message data as a string",
@@ -136,8 +136,8 @@
           "message": "Load generated HL7 v2 schema metadata from a Qore value artifact. Use `path` for a specific artifact, or `version` with `schema_dir` when schemas are stored by version."
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
-          "message": "Schema Location"
+          "source": "Schema location",
+          "message": "Schema location"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
           "source": "Location of a generated HL7 v2 schema artifact",
@@ -148,8 +148,8 @@
           "message": "Path or FileLocationHandler-compatible location for a generated HL7 v2 schema artifact in Qore value format."
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
-          "message": "Schema Version"
+          "source": "Schema version",
+          "message": "Schema version"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
           "source": "HL7 v2 version to load",
@@ -160,8 +160,8 @@
           "message": "HL7 v2 version to load from `schema_dir`. Use this with `schema_dir` when schemas are stored as `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
-          "message": "Schema Directory"
+          "source": "Schema directory",
+          "message": "Schema directory"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
           "source": "Root directory containing generated schemas",
@@ -172,8 +172,8 @@
           "message": "Root directory containing generated HL7 v2 schemas organized by version."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
-          "message": "Summary Only"
+          "source": "Summary only",
+          "message": "Summary only"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
           "source": "Return summary only",
@@ -208,8 +208,8 @@
           "message": "Load only generated HL7 v2 schema metadata, counts, and segment tags."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
-          "message": "Schema Location"
+          "source": "Schema location",
+          "message": "Schema location"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
           "source": "Location of a generated HL7 v2 schema artifact",
@@ -220,8 +220,8 @@
           "message": "Path or FileLocationHandler-compatible location for a generated HL7 v2 schema artifact in Qore value format."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
-          "message": "Schema Version"
+          "source": "Schema version",
+          "message": "Schema version"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
           "source": "HL7 v2 version to load",
@@ -232,8 +232,8 @@
           "message": "HL7 v2 version to load from `schema_dir`. Use this with `schema_dir` when schemas are stored as `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
-          "message": "Schema Directory"
+          "source": "Schema directory",
+          "message": "Schema directory"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {
           "source": "Root directory containing generated schemas",

@@ -31,19 +31,19 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Wave data providers
         const BaseConstructorOptions = {
             "waverestclient": <DataProviderOptionInfo>{
-                "display_name": "Wave REST Client",
+                "display_name": "Wave REST client",
                 "short_desc": "The WaveRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("WaveRestClient::WaveRestClientIo")),
                 "desc": "The `WaveRestClientIo` object to use for API calls",
             },
             "waverestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Wave REST Client Options",
+                "display_name": "Wave REST client options",
                 "short_desc": "Options for creating a WaveRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `WaveRestClientIo` object if one is not provided directly",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "API Token",
+                "display_name": "API token",
                 "short_desc": "Wave API token",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Wave API token (OAuth2 access token) for authentication",
@@ -56,7 +56,7 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "desc": "The OAuth2 client ID for authentication",
             },
             "oauth2_client_secret": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client Secret",
+                "display_name": "OAuth2 client secret",
                 "short_desc": "The OAuth2 client secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The OAuth2 client secret for authentication",

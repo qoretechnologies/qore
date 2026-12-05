@@ -32,7 +32,7 @@ public class ConvertApiConvertPowerPointToPdfRequestDataType inherits HashDataTy
         const Fields = ConvertApiSingleSourceFields + {
             "PageRange": {
                 "type": StringOrNothingType,
-                "display_name": "Page Range",
+                "display_name": "Page range",
                 "short_desc": "The pages to convert",
                 "desc": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or "
                     "`1,2,5`; all pages are converted by default",
@@ -40,21 +40,21 @@ public class ConvertApiConvertPowerPointToPdfRequestDataType inherits HashDataTy
             },
             "Password": {
                 "type": StringOrNothingType,
-                "display_name": "Open Password",
+                "display_name": "Open password",
                 "short_desc": "The password to open a protected presentation",
                 "desc": "The password to open a protected presentation",
                 "sensitive": True,
             },
             "ConvertHiddenSlides": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Convert Hidden Slides",
+                "display_name": "Convert hidden slides",
                 "short_desc": "Include the hidden slides",
                 "desc": "Set to `True` to include the hidden slides in the PDF",
             },
             "IncludeMetadata": ConvertApiIncludeMetadataField,
             "ConvertSpeakerNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Convert Speaker Notes",
+                "display_name": "Convert speaker notes",
                 "short_desc": "How speaker notes are converted",
                 "desc": "How the speaker notes of the slides are converted",
                 "allowed_values": (
@@ -65,19 +65,19 @@ public class ConvertApiConvertPowerPointToPdfRequestDataType inherits HashDataTy
                     },
                     <AllowedValueInfo>{
                         "value": "SeparatePage",
-                        "display_name": "Convert to Separate Page",
+                        "display_name": "Convert to separate page",
                         "desc": "The notes of each slide on a separate page",
                     },
                     <AllowedValueInfo>{
                         "value": "PageComments",
-                        "display_name": "Convert to Page Comments",
+                        "display_name": "Convert to page comments",
                         "desc": "The notes as page comments",
                     },
                 ),
             },
             "EmbedFonts": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Embed Fonts",
+                "display_name": "Embed fonts",
                 "short_desc": "Embed the fonts in the PDF",
                 "desc": "Set to `False` to leave the fonts out of the PDF; they are embedded by default",
             },

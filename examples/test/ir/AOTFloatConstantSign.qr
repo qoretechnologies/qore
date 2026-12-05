@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the probe of AOTFloatConstantSign.qtest: prints the float constants whose sign the text of an AOT image must keep,
+# in every place a float constant can be written: inline and in a node (a negative NaN, and a finite negative float
+# whose bits are those of a tag of a value: -5e307), in expressions, in expression slots (find, switch), in
+# constants, in default arguments and in member initializers
+
+const CNegNan = -@nan@;
+const CNan = @nan@;
+const CNegInf = -@inf@;
+const CInf = @inf@;
+const CNegZero = -0.0;
+const CNegBig = -5e307;
+const CList = (-@nan@, @nan@, -@inf@, @inf@, -0.0, -5e307);
+const CHash = {"nn": -@nan@, "n": @nan@, "ni": -@inf@, "i": @inf@, "nz": -0.0, "nb": -5e307};
+
+float sub dNegNan(float v = -@nan@) { return v; }
+float sub dNan(float v = @nan@) { return v; }
+float sub dNegInf(float v = -@inf@) { return v; }
+float sub dInf(float v = @inf@) { return v; }
+float sub dNegZero(float v = -0.0) { return v; }
+float sub dNegBig(float v = -5e307) { return v; }
+auto sub dAutoNegNan(auto v = -@nan@) { return v; }
+auto sub dAutoNegInf(auto v = -@inf@) { return v; }
+auto sub dAutoNegZero(auto v = -0.0) { return v; }
+
+auto sub id(auto v) { return v; }
+
+class Holder {
+    public {
+        float negNan = -@nan@;
+        float negInf = -@inf@;
+        float negZero = -0.0;
+        auto aNegNan = -@nan@;
+        auto aNegInf = -@inf@;
+        auto aNegZero = -0.0;
+        const CNegNan = -@nan@;
+        const CNegZero = -0.0;
+    }
+}
+
+#! the text of a float with its sign: string() writes a NaN as "nan.0" or "-nan.0" by its sign bit
+string sub fmt(auto v) {
+    return sprintf("%s:%s", v.type(), string(v));
+}
+
+sub out(string name, auto v) {
+    printf("%s=%s\n", name, fmt(v));
+}
+
+sub outList(string name, softlist<auto> l) {
+    printf("%s=%s\n", name, (foldl $1 + "," + $2, (map fmt($1), l)) ?? "");
+}
+
+# inline constants in expressions
+out("inline-neg-nan", -@nan@);
+out("inline-nan", @nan@);
+out("inline-neg-inf", -@inf@);
+out("inline-inf", @inf@);
+out("inline-neg-zero", -0.0);
+out("inline-neg-big", -5e307);
+out("inline-id-neg-nan", id(-@nan@));
+out("inline-id-neg-inf", id(-@inf@));
+out("inline-id-neg-zero", id(-0.0));
+{
+    float f = -@nan@;
+    out("local-neg-nan", f);
+    f = -@inf@;
+    out("local-neg-inf", f);
+    f = -0.0;
+    out("local-neg-zero", f);
+    auto a = -@nan@;
+    out("auto-local-neg-nan", a);
+}
+
+# constants
+out("const-neg-nan", CNegNan);
+out("const-nan", CNan);
+out("const-neg-inf", CNegInf);
+out("const-inf", CInf);
+out("const-neg-zero", CNegZero);
+out("const-neg-big", CNegBig);
+outList("const-list", CList);
+outList("const-hash", (map CHash{$1}, keys CHash));
+out("class-const-neg-nan", Holder::CNegNan);
+out("class-const-neg-zero", Holder::CNegZero);
+
+# default arguments
+out("default-neg-nan", dNegNan());
+out("default-nan", dNan());
+out("default-neg-inf", dNegInf());
+out("default-inf", dInf());
+out("default-neg-zero", dNegZero());
+out("default-neg-big", dNegBig());
+out("default-auto-neg-nan", dAutoNegNan());
+out("default-auto-neg-inf", dAutoNegInf());
+out("default-auto-neg-zero", dAutoNegZero());
+
+# member initializers
+{
+    Holder h();
+    out("member-neg-nan", h.negNan);
+    out("member-neg-inf", h.negInf);
+    out("member-neg-zero", h.negZero);
+    out("member-auto-neg-nan", h.aNegNan);
+    out("member-auto-neg-inf", h.aNegInf);
+    out("member-auto-neg-zero", h.aNegZero);
+}
+
+# expression slots: the expressions of find and the case values of switch
+{
+    hash<auto> q = {"v": (1, 2)};
+    outList("find-neg-nan", find -@nan@ in q where (%v == 1));
+    outList("find-nan", find @nan@ in q where (%v == 1));
+    outList("find-neg-inf", find -@inf@ in q where (%v == 1));
+    outList("find-inf", find @inf@ in q where (%v == 1));
+    outList("find-neg-zero", find -0.0 in q where (%v == 1));
+    outList("find-neg-big", find -5e307 in q where (%v == 1));
+    outList("find-list", find (-@nan@, -@inf@, -0.0, @nan@, @inf@) in q where (%v == 2));
+    outList("find-cond-neg-inf", find %v in q where (%v > -@inf@ && -@inf@ < 0));
+    outList("find-cond-neg-zero", find %v in q where (string(-0.0) == "-0.0"));
+    outList("find-cond-neg-nan", find %v in q where (string(-@nan@) == "-nan.0"));
+}
+{
+    float big = -5e307;
+    auto r;
+    switch (big) {
+        case -@inf@: r = "inf"; break;
+        case -5e307: r = -@nan@; break;
+        default: r = 0;
+    }
+    out("switch-neg-big", r);
+    float ni = -@inf@;
+    switch (ni) {
+        case -5e307: r = "big"; break;
+        case -@inf@: r = -0.0; break;
+        default: r = 0;
+    }
+    out("switch-neg-inf", r);
+}

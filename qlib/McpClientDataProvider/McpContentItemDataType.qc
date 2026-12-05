@@ -83,7 +83,7 @@ public class McpContentItemDataType inherits HashDataType {
             },
             "isError": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Error",
+                "display_name": "Is error",
                 "short_desc": "Error indicator",
                 "desc": "Whether this content item represents an error",
             },

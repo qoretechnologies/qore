@@ -38,7 +38,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Hugging Face API Token",
+                "display_name": "Hugging Face API token",
                 "short_desc": "The API token required to communicate with Hugging Face",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Hugging Face API token used for authentication; sent as the "
@@ -64,7 +64,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                     "created for a call",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Path",
+                "display_name": "API path",
                 "short_desc": "The API base path to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API base path to use",

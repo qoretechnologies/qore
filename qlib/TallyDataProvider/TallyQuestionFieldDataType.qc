@@ -36,14 +36,14 @@ public class TallyQuestionFieldDataType inherits HashDataType {
                 "example_value": "21dd98ef-4c54-4e77-bcc6-7ec79409b3ea",
             },
             "type": {
-                "display_name": "Field Type",
+                "display_name": "Field type",
                 "short_desc": "The field block type",
                 "desc": "The block type of the field (e.g., `INPUT_FIELD`, `MULTIPLE_CHOICE_OPTION`, `CHECKBOX`)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "INPUT_FIELD",
             },
             "blockGroupUuid": {
-                "display_name": "Block Group UUID",
+                "display_name": "Block group UUID",
                 "short_desc": "Parent block group identifier",
                 "desc": "The UUID of the parent block group this field belongs to",
                 "type": AbstractDataProviderTypeMap."*string",

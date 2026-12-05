@@ -136,7 +136,7 @@ public class OpenSearchIndexReadRequestDataType inherits DataProvider::HashDataT
             },
             "allow_no_indices": {
                 "type": SoftBoolStringType,
-                "display_name": "Allow No Indices?",
+                "display_name": "Allow no indices?",
                 "short_desc": "Allow no matching indices",
                 "desc": "If `false`, the request returns an error if any wildcard expression, index alias, or `_all` "
                     "value targets only missing or closed indices. This behavior applies even if the request targets "
@@ -146,7 +146,7 @@ public class OpenSearchIndexReadRequestDataType inherits DataProvider::HashDataT
             },
             "expand_wildcards": {
                 "type": StringOrNothingType,
-                "display_name": "Expand Wildcards",
+                "display_name": "Expand wildcards",
                 "short_desc": "Wildcard expansion mode",
                 "desc": "Type of index that wildcard patterns can match. If the request can target data streams, "
                     "this argument determines whether wildcard expressions match hidden data streams. Supports "
@@ -170,28 +170,28 @@ public class OpenSearchIndexReadRequestDataType inherits DataProvider::HashDataT
             },
             "flat_settings": {
                 "type": SoftBoolStringType,
-                "display_name": "Flat Settings?",
+                "display_name": "Flat settings?",
                 "short_desc": "Return flat settings",
                 "desc": "If `true`, returns settings in flat format",
                 "example_value": False,
             },
             "include_defaults": {
                 "type": SoftBoolStringType,
-                "display_name": "Include Defaults?",
+                "display_name": "Include defaults?",
                 "short_desc": "Include default settings",
                 "desc": "If `true`, return all default settings in the response",
                 "example_value": False,
             },
             "ignore_unavailable": {
                 "type": SoftBoolStringType,
-                "display_name": "Ignore Unavailable?",
+                "display_name": "Ignore unavailable?",
                 "short_desc": "Ignore missing indices",
                 "desc": "If `false`, the request returns an error if it targets a missing or closed index",
                 "example_value": False,
             },
             "master_timeout": {
                 "type": StringOrNothingType,
-                "display_name": "Master Timeout",
+                "display_name": "Master timeout",
                 "short_desc": "Master node timeout",
                 "desc": "Period to wait for a connection to the master node. If no response is received before the "
                     "timeout expires, the request fails and returns an error",

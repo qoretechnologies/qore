@@ -43,7 +43,7 @@ public class AftershipAddReturnShipmentRequestDataType inherits HashDataType {
                 "required": True,
             },
             "courier_code": {
-                "display_name": "Courier Code",
+                "display_name": "Courier code",
                 "short_desc": "Return shipment courier",
                 "desc": "Courier code for the return shipment (e.g., `fedex`, `ups`)",
                 "type": AbstractDataProviderTypeMap."string",

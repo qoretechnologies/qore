@@ -436,7 +436,7 @@
           "message": "Впорядкувати повернуті сутності за вказаним полем і напрямком (`[ASC]` або `[DESC]`). Наприклад, `?order_by=id[ASC]`.\n\nДопустимі поля для сортування: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Упорядковує повернені сутності за вказаним полем і напрямком (`[ASC]` або `[DESC]`). Наприклад, `?order_by=id[ASC]`.\n\nДійсні поля для впорядкування: `created_at`, `custom_data`, `description`, `id`, `image_url`, `name`, `status`, `tax_category`, та `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.c2tpcF9jb3VudA.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Повертати сутності, у яких частота платіжного циклу ціни відповідає цьому значенню."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.c2tpcF9jb3VudA.short_desc": {
@@ -3092,7 +3092,7 @@
           "message": "Впорядкувати повернуті сутності за вказаним полем і напрямком (`[ASC]` або `[DESC]`). Наприклад, `?order_by=id[ASC]`.\n\nДопустимі поля для сортування: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.c2tpcF9jb3VudA.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "Упорядковує повернені сутності за вказаним полем і напрямком (`[ASC]` або `[DESC]`). Наприклад, `?order_by=id[ASC]`.\n\nДійсні поля для впорядкування: `billed_at`, `created_at`, `id`, та `updated_at`."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.c2tpcF9jb3VudA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "Впорядкувати повернуті сутності за вказаним полем і напрямком (`[ASC]` або `[DESC]`). Наприклад, `?order_by=id[ASC]`.\n\nДопустимі поля для сортування: `id`."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.display_name": {
-          "source": "Skip Count",
+          "source": "Skip count",
           "message": "Пропустити підрахунок"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.c2tpcF9jb3VudA.short_desc": {

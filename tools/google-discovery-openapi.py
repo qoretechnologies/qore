@@ -112,7 +112,8 @@ def schema(source):
         result["x-enum-descriptions"] = copy.deepcopy(source["enumDescriptions"])
     if "enum" in source:
         result["x-enumNames"] = [" ".join(word if word in {"OCR", "PDF", "GCS", "AI", "ID", "URI", "UTF8"}
-                                         else word.title() for word in str(v).split("_"))
+                                         else word.capitalize() if i == 0 else word.lower()
+                                         for i, word in enumerate(str(v).split("_")))
                                  for v in source["enum"]]
     if "enumDeprecated" in source:
         result["x-google-enum-deprecated"] = copy.deepcopy(source["enumDeprecated"])

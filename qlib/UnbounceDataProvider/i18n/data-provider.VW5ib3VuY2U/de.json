@@ -456,7 +456,7 @@
           "message": "Übergeordnete Konto-ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
+          "source": "Sub account ID",
           "message": "Unterkonto-ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c3ViX2FjY291bnRfaWQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Einzelnes Unterkonto nach ID abrufen"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXN1Yi1hY2NvdW50.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
+          "source": "Sub account ID",
           "message": "Unterkonto-ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXN1Yi1hY2NvdW50.option.c3ViX2FjY291bnRfaWQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "Alle Domains für ein bestimmtes Unterkonto auflisten"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
+          "source": "Sub account ID",
           "message": "Unterkonto-ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c3ViX2FjY291bnRfaWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "Alle Seitengruppen für ein bestimmtes Unterkonto auflisten"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c3ViX2FjY291bnRfaWQ.display_name": {
-          "source": "Sub Account ID",
+          "source": "Sub account ID",
           "message": "Unterkonto-ID"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c3ViX2FjY291bnRfaWQ.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Nach Seiten-ID filtern"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.d2l0aF9zdGF0cw.display_name": {
-          "source": "With Stats",
+          "source": "With stats",
           "message": "Mit Statistiken"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.d2l0aF9zdGF0cw.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Die ID der Seite, auf der der Lead erstellt werden soll"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.display_name": {
-          "source": "Form Submission",
+          "source": "Form submission",
           "message": "Formularübermittlung"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "Seiten-ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZGVsZXRpb25fcmVxdWVzdF9pZA.display_name": {
-          "source": "Deletion Request ID",
+          "source": "Deletion request ID",
           "message": "Löschanforderungs-ID"
         },
         "app.VW5ib3VuY2U.action.Z2V0LWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZGVsZXRpb25fcmVxdWVzdF9pZA.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Eine Liste bestimmter zu löschender Lead-IDs. Falls nicht angegeben, verwenden Sie stattdessen `all_leads` oder Datumsbereichsfilter"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.YWxsX2xlYWRz.display_name": {
-          "source": "All Leads",
+          "source": "All leads",
           "message": "Alle Leads"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.YWxsX2xlYWRz.short_desc": {

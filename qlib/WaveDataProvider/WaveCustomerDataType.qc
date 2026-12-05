@@ -87,7 +87,7 @@ public class WaveCustomerDataType inherits HashDataType {
             },
             "tollFree": {
                 "type": StringOrNothingType,
-                "display_name": "Toll Free",
+                "display_name": "Toll free",
                 "short_desc": "The toll-free number",
                 "desc": "The toll-free phone number of the customer",
                 "example_value": "1-800-555-0100",
@@ -114,7 +114,7 @@ public class WaveCustomerDataType inherits HashDataType {
             },
             "shippingDetails": {
                 "type": new WaveShippingDetailsRefDataType(),
-                "display_name": "Shipping Details",
+                "display_name": "Shipping details",
                 "short_desc": "The shipping details",
                 "desc": "The shipping details for the customer (name, phone, instructions, address)",
             },
@@ -209,7 +209,7 @@ public class WaveCustomerCreateDataType inherits HashDataType {
             },
             "tollFree": {
                 "type": StringOrNothingType,
-                "display_name": "Toll Free",
+                "display_name": "Toll free",
                 "short_desc": "The toll-free number",
                 "desc": "The toll-free phone number of the customer",
                 "example_value": "1-800-555-0100",
@@ -307,7 +307,7 @@ public class WaveCustomerUpdateDataType inherits HashDataType {
             },
             "tollFree": {
                 "type": StringOrNothingType,
-                "display_name": "Toll Free",
+                "display_name": "Toll free",
                 "short_desc": "The toll-free number",
                 "desc": "The new toll-free phone number of the customer",
                 "example_value": "1-800-555-0100",

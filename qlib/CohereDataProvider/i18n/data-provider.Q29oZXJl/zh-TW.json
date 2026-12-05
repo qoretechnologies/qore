@@ -992,7 +992,7 @@
           "message": "要產生的最大權杖數量。"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止序列"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1236,11 +1236,11 @@
           "message": "指定傳遞給模型的輸入類型。嵌入模型 v3 及更高版本所需。\n\n- `\"search_document\"`：用於儲存在向量資料庫中的嵌入，用於搜尋用例。\n- `\"search_query\"`：用於嵌入針對向量資料庫執行的搜尋查詢以尋找相關文件。\n- `\"classification\"`：用於透過文字分類器傳遞的嵌入。\n- `\"clustering\"`：用於透過聚類演算法運行的嵌入。\n- `\"image\"`：用於影像輸入的嵌入。"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "搜尋文件 - 要編入索引的文字"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "搜尋查詢 - 使用者查詢"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -1364,11 +1364,11 @@
           "message": "浮動"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Signed 8-Bit Integer",
+          "source": "Signed 8-bit integer",
           "message": "有符號 8 位元整數"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Unsigned 8-Bit Integer",
+          "source": "Unsigned 8-bit integer",
           "message": "無符號 8 位元整數"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
@@ -1376,7 +1376,7 @@
           "message": "二進位"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary",
+          "source": "Unsigned binary",
           "message": "無符號二進位"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.dHJ1bmNhdGU.display_name": {
@@ -1916,7 +1916,7 @@
           "message": "選擇回應中的頁面負載形狀。預設為 `\"markdown\"`。\n\n- `\"markdown\"`：每個頁面都包含 Markdown 內容。表格內聯為\n  HTML 和圖像被引用為 `![<description>](<image_id>)`\n  `page.markdown.images` 中的符合條目。\n- `\"blocks\"`：每個頁面都包含一個有序的 `blocks` 數組，其中包含文字、圖像、\n  和表格內容區域，包括可用的邊界框。"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmJsb2Nrcw.display_name": {
-          "source": "Structured Blocks",
+          "source": "Structured blocks",
           "message": "結構化區塊"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2052,7 +2052,7 @@
           "message": "要轉錄的音檔物件。支援的檔案副檔名包括 flac、mp3、mpeg、mpga、ogg 和 wav。"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "要上傳的檔案"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "要上傳的可選評估文件"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2472,51 +2472,51 @@
           "message": "資料集類型，用於驗證資料。唯一有效的類型是與 Embed Jobs API 結合使用的 `embed-input`。 ：資料集的類型"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "嵌入輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "嵌入結果"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "聚類結果"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "聚類異常值"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "重新排序微調輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "單標籤分類微調輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "聊天微調輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "多標籤分類微調輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "大量聊天輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "批量 OpenAI 聊天輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "批次嵌入 V2 輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "批次聊天V2輸入"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.a2VlcF9vcmlnaW5hbF9maWxl.display_name": {
@@ -2628,51 +2628,51 @@
           "message": "依資料集類型可選過濾器"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "嵌入輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "嵌入結果"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "聚類結果"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "聚類異常值"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "重新排序微調輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "單標籤分類微調輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "聊天微調輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "多標籤分類微調輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "大量聊天輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "批量 OpenAI 聊天輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "批次嵌入 V2 輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "批次聊天V2輸入"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.YmVmb3Jl.display_name": {
@@ -2900,11 +2900,11 @@
           "message": "指定傳遞給模型的輸入類型。嵌入模型 v3 及更高版本所需。\n\n- `\"search_document\"`：用於儲存在向量資料庫中的嵌入，用於搜尋用例。\n- `\"search_query\"`：用於嵌入針對向量資料庫執行的搜尋查詢以尋找相關文件。\n- `\"classification\"`：用於透過文字分類器傳遞的嵌入。\n- `\"clustering\"`：用於透過聚類演算法運行的嵌入。\n- `\"image\"`：用於影像輸入的嵌入。"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "搜尋文件 - 要編入索引的文字"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "搜尋查詢 - 使用者查詢"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {

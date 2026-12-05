@@ -38,7 +38,7 @@ public class GoogleCloudStorageCreateSignedUrlRequestDataType inherits HashDataT
                 "ref_data": "buckets",
             },
             "object": {
-                "display_name": "Object Name",
+                "display_name": "Object name",
                 "short_desc": "The object's name",
                 "desc": "The name of the object the signed URL should address, used verbatim",
                 "type": AbstractDataProviderTypeMap."string",
@@ -46,7 +46,7 @@ public class GoogleCloudStorageCreateSignedUrlRequestDataType inherits HashDataT
                 "example_value": "reports/2026/q1.csv",
             },
             "method": {
-                "display_name": "HTTP Method",
+                "display_name": "HTTP method",
                 "short_desc": "The HTTP method to sign for",
                 "desc": "The HTTP method the URL should be valid for.  A URL signed for `GET` grants "
                     "read access only; sign for `PUT` to grant an upload",
@@ -80,7 +80,7 @@ public class GoogleCloudStorageCreateSignedUrlRequestDataType inherits HashDataT
                 ),
             },
             "expires_in_seconds": {
-                "display_name": "Expires In (Seconds)",
+                "display_name": "Expires in (seconds)",
                 "short_desc": "How long the URL stays valid",
                 "desc": "The lifetime of the signed URL in seconds; Google Cloud Storage allows at "
                     "most 604800 (7 days) for a V4 signature",
@@ -89,7 +89,7 @@ public class GoogleCloudStorageCreateSignedUrlRequestDataType inherits HashDataT
                 "example_value": 3600,
             },
             "signer_email": {
-                "display_name": "Signer Email",
+                "display_name": "Signer email",
                 "short_desc": "The service account to sign with",
                 "desc": "The service account whose key should sign the URL.  When omitted the "
                     "connection's `gcp_signer_email` is used, and failing that the `client_email` "

@@ -51,7 +51,7 @@ public class RedisDataProvider inherits RedisDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "redis": <DataProviderOptionInfo>{
-                "display_name": "Redis Client",
+                "display_name": "Redis client",
                 "short_desc": "The Redis client for accessing the Redis server",
                 "type": AbstractDataProviderType::get(new Type("RedisDataProvider::RedisClient")),
                 "desc": "The Redis client for accessing the Redis server",

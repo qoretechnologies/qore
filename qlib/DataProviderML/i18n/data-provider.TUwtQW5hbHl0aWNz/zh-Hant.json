@@ -392,7 +392,7 @@
           "message": "透過從歷史資料中學習趨勢和季節性模式，預測每月收益、每日伺服器負載或每週庫存需求。例如，使用 `period=12`（每月資料），它會學習到收益在每年 12 月達到高峰且每年增長 5%%，然後預測下個月的值。在 2 x `period` 筆記錄的初始學習期之後，每筆新記錄都會產生預測。\n\n每筆記錄會收到：\n- `forecast` — 預測的下一個值\n- `trend` — 長期方向\n- `seasonal` — 週期性成分"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "透過將時間序列分解為其組成部分，回答「此增長是實質增長還是僅為季節性高峰？」例如，每月 12 萬美元的銷售額可分解為 10 萬美元的趨勢 + 2.5 萬美元的節慶季節性提升 - 5 千美元的隨機下降。\n\n記錄會在視窗中按欄位累積；當填滿時，所有數值都會被分解。每筆記錄都會接收到：\n- `trend` — 長期趨勢方向\n- `seasonal` — 週期性模式（例如節日購物週期）\n- `residual` — 移除趨勢與季節性後剩餘的隨機雜訊"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "欄位名稱"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

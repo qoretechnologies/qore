@@ -103,7 +103,7 @@ public class OpenAiThreadCreateRequestType inherits HashDataType {
                 "type": new ListDataType("Messages", OpenAiMessageDataType),
             },
             "tool_resources": {
-                "display_name": "Tool Resources",
+                "display_name": "Tool resources",
                 "short_desc": "A set of resources that are used by the thread's tools",
                 "desc": "A set of resources that are used by the thread's tools. The resources are specific to "
                     "the type of tool. For example, the `code_interpreter` tool requires a list of file IDs, while "
@@ -149,7 +149,7 @@ public class OpenAiThreadCreateResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the thread was created",
                 "desc": "The date and time the thread was created",
                 "type": AbstractDataProviderTypeMap."date",

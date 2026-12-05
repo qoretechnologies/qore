@@ -21,7 +21,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "ref_data": "order_statuses",
             },
             "date_add": {
-                "display_name": "Date Added",
+                "display_name": "Date added",
                 "short_desc": "Order creation timestamp",
                 "type": DateType,
                 "required": True,
@@ -47,7 +47,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "example_value": "Credit Card",
             },
             "payment_method_cod": {
-                "display_name": "Cash On Delivery",
+                "display_name": "Cash on delivery",
                 "short_desc": "Whether this is a COD order",
                 "type": SoftBoolOrNothingType,
                 "desc": "`True` marks the order as cash-on-delivery.",
@@ -59,12 +59,12 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "desc": "`True` marks the order as paid in full at creation time.",
             },
             "user_comments": {
-                "display_name": "Customer Comments",
+                "display_name": "Customer comments",
                 "short_desc": "Free-text comments from the buyer",
                 "type": SoftStringOrNothingType,
             },
             "admin_comments": {
-                "display_name": "Admin Comments",
+                "display_name": "Admin comments",
                 "short_desc": "Internal admin comments",
                 "type": SoftStringOrNothingType,
             },
@@ -81,7 +81,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "example_value": "+48 123 456 789",
             },
             "user_login": {
-                "display_name": "User Login",
+                "display_name": "User login",
                 "short_desc": "Customer login (marketplace username)",
                 "type": SoftStringOrNothingType,
             },
@@ -91,7 +91,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_price": {
-                "display_name": "Delivery Price",
+                "display_name": "Delivery price",
                 "short_desc": "Shipping cost (gross)",
                 "type": SoftFloatOrNothingType,
             },
@@ -101,7 +101,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_company": {
-                "display_name": "Delivery Company",
+                "display_name": "Delivery company",
                 "short_desc": "Recipient company name",
                 "type": SoftStringOrNothingType,
             },
@@ -111,17 +111,17 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_postcode": {
-                "display_name": "Delivery Postcode",
+                "display_name": "Delivery postcode",
                 "short_desc": "Postal code",
                 "type": SoftStringOrNothingType,
             },
             "delivery_city": {
-                "display_name": "Delivery City",
+                "display_name": "Delivery city",
                 "short_desc": "City",
                 "type": SoftStringOrNothingType,
             },
             "delivery_state": {
-                "display_name": "Delivery State/Province",
+                "display_name": "Delivery state/province",
                 "short_desc": "State or province",
                 "type": SoftStringOrNothingType,
             },
@@ -138,12 +138,12 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_company": {
-                "display_name": "Invoice Company",
+                "display_name": "Invoice company",
                 "short_desc": "Billing company name",
                 "type": SoftStringOrNothingType,
             },
             "invoice_nip": {
-                "display_name": "Invoice Tax ID",
+                "display_name": "Invoice tax ID",
                 "short_desc": "NIP / VAT / tax identifier",
                 "type": SoftStringOrNothingType,
             },
@@ -153,17 +153,17 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_postcode": {
-                "display_name": "Invoice Postcode",
+                "display_name": "Invoice postcode",
                 "short_desc": "Billing postal code",
                 "type": SoftStringOrNothingType,
             },
             "invoice_city": {
-                "display_name": "Invoice City",
+                "display_name": "Invoice city",
                 "short_desc": "Billing city",
                 "type": SoftStringOrNothingType,
             },
             "invoice_state": {
-                "display_name": "Invoice State/Province",
+                "display_name": "Invoice state/province",
                 "short_desc": "Billing state or province",
                 "type": SoftStringOrNothingType,
             },
@@ -173,33 +173,33 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_id": {
-                "display_name": "Delivery Point ID",
+                "display_name": "Delivery point ID",
                 "short_desc": "Pickup-point identifier",
                 "type": SoftStringOrNothingType,
                 "desc": "Identifier of the pickup point / parcel locker (e.g. InPost locker code).",
             },
             "delivery_point_name": {
-                "display_name": "Delivery Point Name",
+                "display_name": "Delivery point name",
                 "short_desc": "Pickup-point display name",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_address": {
-                "display_name": "Delivery Point Address",
+                "display_name": "Delivery point address",
                 "short_desc": "Pickup-point street address",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_postcode": {
-                "display_name": "Delivery Point Postcode",
+                "display_name": "Delivery point postcode",
                 "short_desc": "Pickup-point postal code",
                 "type": SoftStringOrNothingType,
             },
             "delivery_point_city": {
-                "display_name": "Delivery Point City",
+                "display_name": "Delivery point city",
                 "short_desc": "Pickup-point city",
                 "type": SoftStringOrNothingType,
             },
             "want_invoice": {
-                "display_name": "Wants Invoice",
+                "display_name": "Wants invoice",
                 "short_desc": "Whether the customer requested an invoice",
                 "type": SoftBoolOrNothingType,
             },
@@ -211,17 +211,17 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "desc": "Identifier of a custom personal order source (see `list-order-sources`).",
             },
             "extra_field_1": {
-                "display_name": "Extra Field 1",
+                "display_name": "Extra field 1",
                 "short_desc": "Free-form extra field",
                 "type": SoftStringOrNothingType,
             },
             "extra_field_2": {
-                "display_name": "Extra Field 2",
+                "display_name": "Extra field 2",
                 "short_desc": "Free-form extra field",
                 "type": SoftStringOrNothingType,
             },
             "custom_extra_fields": {
-                "display_name": "Custom Extra Fields",
+                "display_name": "Custom extra fields",
                 "short_desc": "Map of custom extra field ID to value",
                 "type": AutoHashOrNothingType,
                 "desc": "Map of `{\"<extra_field_id>\": <value>}`. Text fields take strings; "

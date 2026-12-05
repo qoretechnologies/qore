@@ -46,7 +46,7 @@ public class SGLangChatChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "desc": "Optional per-token log probability information (only returned when requested).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },

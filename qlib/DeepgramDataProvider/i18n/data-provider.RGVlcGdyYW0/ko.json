@@ -364,7 +364,7 @@
           "message": "텍스트로 변환할 오디오 파일의 공개 URL입니다. Deepgram이 이 URL에서 파일을 가져오므로 공용 인터넷에서 접근할 수 있어야 합니다.\n\n`url` 또는 `audio` 중 정확히 하나만 제공해야 합니다."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "오디오 파일"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.short_desc": {
@@ -420,7 +420,7 @@
           "message": "BCP-47 언어 코드입니다. Nova-3의 다국어 모드를 활성화하려면 `multi`을(를) 전달하세요. 기본값은 `en`(영어)입니다."
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.display_name": {
-          "source": "Smart Format",
+          "source": "Smart format",
           "message": "스마트 포맷팅"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.short_desc": {
@@ -472,7 +472,7 @@
           "message": "v2 (생성 요약)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.display_name": {
-          "source": "Detect Language",
+          "source": "Detect language",
           "message": "언어 감지"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "음성으로 합성할 텍스트입니다. 최대 길이는 모델에 따라 다르며 일반적으로 요청당 최대 약 2,000자입니다."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.display_name": {
-          "source": "Voice Model",
+          "source": "Voice model",
           "message": "음성 모델"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Deepgram TTS 음성 모델 — 예: `aura-asteria-en`(여성, 영어), `aura-luna-en`, `aura-stella-en`, `aura-athena-en`, `aura-hera-en`, `aura-orion-en`(남성), `aura-arcas-en`, `aura-perseus-en`, `aura-angus-en`(아일랜드 영어), `aura-orpheus-en`, `aura-helios-en`, `aura-zeus-en`."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Audio Encoding",
+          "source": "Audio encoding",
           "message": "오디오 인코딩"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.short_desc": {
@@ -644,7 +644,7 @@
           "message": "없음(원시)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {

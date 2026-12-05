@@ -44,6 +44,10 @@
 #include <cstdint>
 
 #include "qore/intern/QoreTypeOwner.h"
+
+// defined in QoreTypeInfo.h; CodeUnit holds one by std::unique_ptr, so the header does not need its definition (the
+// destructor of CodeUnit is defined in QoreJIT.cpp)
+class QoreTypeRefSet;
 #include <thread>
 #include <queue>
 #include <condition_variable>
@@ -1149,6 +1153,11 @@ public:
     //! For tests: the number of code units in the JIT, once the pending releases are processed
     size_t dbgGetCodeUnitCount();
 
+    //! For tests: makes the record of the next code unit that \a owner (a Program) owns fail with std::bad_alloc
+    //! after the unit took the types that its code embeds and referenced the units that it links to (nullptr: off);
+    //! returns true if a failure armed before had not happened yet (issue #6419)
+    static bool dbgFailNextCodeUnitRecord(const void* owner);
+
     //! Test hook: returns the number of entries of the GDB JIT interface's list (qore#5772)
     /** Each linked object of the JIT is registered there while the debugger support is enabled, and unregistered when
         its code is removed (see QoreGdbJitDeregistrationPlugin in QoreJIT.cpp)
@@ -1195,13 +1204,23 @@ public:
     //! For tests: the next background compile stops at the given point until dbgContinueBgCompile() is called
     /** The compile thread holds compile_mutex while it is stopped, as a compile that takes a long time does.
 
+        The hold belongs to \a owner: its teardown disarms the hold if it has not fired, and a wait for a compile held
+        there once \a owner is torn down (a Program teardown or waitForBgCompileQueue()) lets the compile go (see
+        dbgTeardownBgCompileHolds() and dbgReleaseOrphanedBgCompileHold(); qore#8597).
+
         @param point the hold point
         @param func if not empty, only the compile of the function with this name (the name of its IR function up to
         the \c "@" that precedes the address) stops; other compiles pass the point
+        @param owner the Program that armed the hold, if any
 
         @return false if a hold is already armed at this point
     */
-    bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func);
+    bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner);
+
+    //! For tests: disarms every hold that has not fired and lets a held compile go without waiting for it
+    /** @return true if a hold was armed or a compile was held (and not let go already)
+    */
+    bool dbgCancelBgCompileHolds();
 
     //! For tests: the next background compile of the function named that is accepted arms an epoch hold of type
     //! retirement, as the compile of a specialization does (see enqueueBgCompile(); qore#7549)
@@ -1243,7 +1262,9 @@ public:
 
     //! Lets a compile held at a debug hold point go and disarms the hold points; called by shutdown() before it waits
     //! for the compile thread, as stopping the compiler is a point where a compile ends (issue #6296)
-    void dbgReleaseBgCompileHolds();
+    /** @return true if a hold was armed or a compile was held (and not let go already)
+    */
+    bool dbgReleaseBgCompileHolds();
 
     //! For tests: waits until a Program teardown waits for the in-progress background compile
     /** Only a teardown that has to wait counts: one that finds the compile in the LLVM phase detaches it and does
@@ -1337,7 +1358,23 @@ private:
         std::vector<CodeUnit*> deps;
         //! the owners and the units that reference this unit; protected by cache_mutex
         unsigned refs = 0;
+        //! the mortal derived types that the unit's code embeds, kept while the code is (issue #6419): a unit can
+        //! outlive the Program of its code
+        std::unique_ptr<QoreTypeRefSet> type_refs;
+        //! the next unit of kept_units
+        CodeUnit* kept_next = nullptr;
+
+        DLLLOCAL CodeUnit();
+        //! defined where QoreTypeRefSet is complete
+        DLLLOCAL ~CodeUnit();
+        DLLLOCAL CodeUnit(const CodeUnit&) = delete;
+        DLLLOCAL CodeUnit& operator=(const CodeUnit&) = delete;
     };
+    //! The units whose record failed for lack of memory (see addCodeUnitLocked()): no symbol or owner refers to them,
+    //! and their code, the types that it embeds and the units that it links to (CodeUnit::deps, still referenced)
+    //! stay until the JIT is released; a list linked by
+    //! CodeUnit::kept_next, so that adding a unit allocates nothing; protected by cache_mutex
+    CodeUnit* kept_units = nullptr;
     //! The unit that defines each recorded symbol; protected by cache_mutex
     std::unordered_map<std::string, CodeUnit*> symbol_units;
     //! The units that each owner (a Program or a specialization) references; protected by cache_mutex
@@ -1599,6 +1636,33 @@ private:
     //! the function whose next accepted work arms an epoch hold, none if empty (dbgForceBgCompileEpochHold());
     //! protected by bg_queue_mutex
     std::string dbg_bg_force_epoch_hold;
+    //! for each hold point, the Program that armed the hold, if any; protected by bg_queue_mutex
+    /** Only compared, never dereferenced: it is cleared when the Program is torn down (dbgTeardownBgCompileHolds())
+    */
+    const QoreProgram* dbg_bg_hold_pgm[static_cast<int>(BgCompileHoldPoint::Count)] = {};
+    //! the Program that armed the hold where the compile thread is stopped, if any; protected by bg_queue_mutex
+    const QoreProgram* dbg_bg_held_pgm = nullptr;
+    //! true if the Program that armed the hold where the compile thread is stopped was torn down: nothing of the test
+    //! that armed it can let the compile go any more; protected by bg_queue_mutex
+    bool dbg_bg_held_orphaned = false;
+
+    //! Disarms the holds that \a pgm armed, and marks a compile held at one as orphaned; bg_queue_mutex is held
+    /** Called by the teardown of \a pgm (waitForBgCompileQueue(QoreProgram*)), so that a hold that it armed and that
+        never fired cannot stop a later compile for good, and a compile held at one is let go by the next wait for it
+        (qore#8597).  The waiters are woken when a compile is orphaned, so that one that waits already lets it go.
+    */
+    void dbgTeardownBgCompileHolds(const QoreProgram* pgm);
+
+    //! Lets a held compile go if nothing else can: bg_queue_mutex is held
+    /** Called by a wait for the in-progress compile (a Program teardown, waitForBgCompileQueue(),
+        stopBackgroundCompiler()) before each wait.  The compile is let go if its hold is orphaned
+        (dbgTeardownBgCompileHolds(), which wakes the waiters), or always if \a stopping (stopBackgroundCompiler(),
+        which no Qore thread can outlast); otherwise the wait waits for the test that holds it, which lets it go
+        (examples/test/ir/BgCompileTeardownDetach.qtest).  A compile held at a later point after it is let go is let
+        go again when the wait would wait again.  A thread that waits for the compile lock, which the held compile
+        keeps, does not let it go.
+    */
+    void dbgReleaseOrphanedBgCompileHold(bool stopping);
 
     //! Stops the compile thread at \a point if a test armed a hold there; bg_queue_mutex is held
     void dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldPoint point);

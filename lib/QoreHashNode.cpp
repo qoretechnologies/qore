@@ -367,7 +367,9 @@ uint64_t qore_hash_fold_key[4] = {0, 0, 0, 0};
 //! true once the key was created (qore_hash_ensure_process_key())
 std::atomic<bool> qore_hash_process_key_ready{false};
 //! serializes the creation of the key
-std::mutex qore_hash_process_key_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_hash_process_key_lock_storage;
+std::mutex& qore_hash_process_key_lock = qore_hash_process_key_lock_storage.value;
 //! acquires the lock of the key before fork() and releases it after it (qore#7750), so that a child created while
 //! another thread stores the key does not wait for the lock forever; registered once, at library initialization.
 //! Its holder only stores the key, and it can be taken under any lock of the library (a hash insert can create the
@@ -500,7 +502,9 @@ void qore_hash_ensure_process_key() {
 //! the debug registry of the sites of keyed containers (QORE_KEYED_HASH_SITE()): site -> the hash of the probe
 std::map<std::string, uint64_t>* qore_dbg_keyed_hash_sites = nullptr;
 //! the lock of qore_dbg_keyed_hash_sites
-std::mutex qore_dbg_keyed_hash_sites_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_keyed_hash_sites_lock_storage;
+std::mutex& qore_dbg_keyed_hash_sites_lock = qore_dbg_keyed_hash_sites_lock_storage.value;
 QoreNeverDestroyed<QoreForkStdMutex> qore_dbg_keyed_hash_sites_fork_handler(qore_dbg_keyed_hash_sites_lock,
     QFLR_KEYED_HASH_SITES, "dbg_keyed_hash_sites");
 #endif

@@ -31,7 +31,7 @@ public class LemlistCreateCampaignRequestDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Campaign Name",
+                "display_name": "Campaign name",
                 "short_desc": "Name for the new campaign",
                 "desc": "The name of the campaign to create",
                 "required": True,

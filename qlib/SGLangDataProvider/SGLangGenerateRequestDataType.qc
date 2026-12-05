@@ -30,7 +30,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "text": {
-                "display_name": "Prompt Text",
+                "display_name": "Prompt text",
                 "short_desc": "Raw prompt text (or list of prompts) to complete",
                 "desc": "The raw prompt(s) to send to the model.  Can be a single string or a list "
                     "of strings for batch completion.\n\n"
@@ -46,7 +46,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 ),
             },
             "input_ids": {
-                "display_name": "Input Token IDs",
+                "display_name": "Input token IDs",
                 "short_desc": "Pre-tokenized input as a list of integer token IDs",
                 "desc": "Alternative to `text` — pass a pre-tokenized list of integer token IDs "
                     "directly.  Useful when you've already run the tokenizer yourself and want to "
@@ -54,7 +54,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "sampling_params": {
-                "display_name": "Sampling Parameters",
+                "display_name": "Sampling parameters",
                 "short_desc": "Sampling configuration (temperature, max_new_tokens, constraints)",
                 "desc": "Hash of sampling parameters controlling how the model generates tokens.\n\n"
                     "**Decoding controls**:\n"
@@ -88,7 +88,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "example_value": 0.0,
             },
             "max_new_tokens": {
-                "display_name": "Max New Tokens",
+                "display_name": "Max new tokens",
                 "short_desc": "Maximum tokens to emit (merged into sampling_params)",
                 "desc": "Convenience field merged into `sampling_params.max_new_tokens`.  Maximum "
                     "number of tokens to generate.  Increase for long-form output; decrease to cap "
@@ -97,7 +97,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "example_value": 256,
             },
             "json_schema": {
-                "display_name": "JSON Schema Constraint",
+                "display_name": "JSON Schema constraint",
                 "short_desc": "JSON schema (as a string) the output must conform to",
                 "desc": "Convenience field merged into `sampling_params.json_schema`.\n\n"
                     "A JSON schema, serialized as a string, that the output is guaranteed to match. "
@@ -118,7 +118,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "regex": {
-                "display_name": "Regex Constraint",
+                "display_name": "Regex constraint",
                 "short_desc": "Regular expression the output must match",
                 "desc": "Convenience field merged into `sampling_params.regex`.\n\n"
                     "A regular expression that the generated output is guaranteed to match.  Useful "
@@ -129,7 +129,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "ebnf": {
-                "display_name": "EBNF Grammar Constraint",
+                "display_name": "EBNF grammar constraint",
                 "short_desc": "EBNF grammar the output must conform to",
                 "desc": "Convenience field merged into `sampling_params.ebnf`.\n\n"
                     "An EBNF grammar that the generated output must conform to.  Useful for "
@@ -147,7 +147,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "return_logprob": {
-                "display_name": "Return Log Probabilities",
+                "display_name": "Return log probabilities",
                 "short_desc": "Include per-token log probabilities in the response",
                 "desc": "When `True`, the response's `meta_info` includes per-token log "
                     "probabilities.  Useful for calibration and confidence estimation; adds response "
@@ -155,7 +155,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "logprob_start_len": {
-                "display_name": "Log Probability Start Length",
+                "display_name": "Log probability start length",
                 "short_desc": "Token offset at which log-probability reporting begins",
                 "desc": "Token offset at which log-probability reporting begins.  Use `-1` to report "
                     "from the first generated token onward (typical).  Has no effect unless "
@@ -163,14 +163,14 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "top_logprobs_num": {
-                "display_name": "Top Log Probabilities Count",
+                "display_name": "Top log probabilities count",
                 "short_desc": "Number of alternative tokens to include in each logprob entry",
                 "desc": "For each generated token, include the top N alternative tokens and their "
                     "log probabilities.  Has no effect unless `return_logprob` is `True`.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "return_text_in_logprobs": {
-                "display_name": "Return Text in Log Probabilities",
+                "display_name": "Return text in log probabilities",
                 "short_desc": "Include decoded token text alongside each logprob",
                 "desc": "When `True`, each log-probability entry includes the decoded token text in "
                     "addition to the token ID.  Easier to inspect but larger payload.",

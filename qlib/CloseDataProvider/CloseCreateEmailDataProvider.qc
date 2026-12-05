@@ -73,7 +73,7 @@ public class CloseCreateEmailRequestDataType inherits HashDataType {
             },
             "body_text": {
                 "type": StringOrNothingType,
-                "display_name": "Body Text",
+                "display_name": "Body text",
                 "short_desc": "Email body as plain text",
                 "desc": "The plain text body of the email",
             },

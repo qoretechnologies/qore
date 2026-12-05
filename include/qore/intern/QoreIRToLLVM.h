@@ -142,6 +142,12 @@ inline llvm::Instruction* qoreGetTerminator(llvm::BasicBlock& block) {
     return qoreGetTerminator(&block);
 }
 
+//! The mortal derived types that the JIT code being compiled in this thread embeds (issue #6419): the set that the
+//! innermost compile scope of the thread owns (QoreJITUnitTypeRefsScope in QoreJIT.cpp), which the code unit made from
+//! the module takes (QoreJIT::addCodeUnitLocked()); nullptr outside a compile, where no type is collected.  A pointer,
+//! so that no thread-local object has a destructor (qore#8424)
+DLLLOCAL extern thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
+
 class QoreIRToLLVM {
 public:
     explicit QoreIRToLLVM(llvm::LLVMContext& context) : ctx(context) {
@@ -549,6 +555,10 @@ private:
     llvm::Value* call_target_reload_orig = nullptr;
     //! the call that uses the call target read again from its slot; null if there is none
     const QoreIRInstruction* call_target_reload_call = nullptr;
+    //! the pin of the code of a call through a call reference (QoreIROpcode::PinCallTarget) that took over the spill of
+    //! the call target it pins, and the check count of that spill, until the pinned code is stored (qore#8409)
+    const QoreIRInstruction* call_target_pin_inst = nullptr;
+    uint64_t call_target_pin_check_count = 0;
 
     //! A call whose arguments check the targets of this many calls or more reads its own target again from memory
     //! for the check after the arguments and for the call (issue #6872)
@@ -568,6 +578,9 @@ private:
     void reloadCallTarget(const QoreIRInstruction* inst, const QoreIRInstruction* next);
     //! Restores the value of a call target read again for its call once the call \a inst is lowered (issue #6872)
     void endCallTargetReload(const QoreIRInstruction* inst);
+    //! Stores the code that the pin \a pin of a call target gave in the slot of the spill that the pin took over, so that
+    //! the call uses it after its arguments as it did the target (qore#8409)
+    void spillPinnedCallTarget(const QoreIRInstruction* pin, llvm::Function* llvm_func);
     //! Removes the stores of the call targets that were not read again (issue #6872)
     void dropCallTargetSpills();
     bool aot_direct_closure_fast_entry = true;
@@ -704,6 +717,9 @@ private:
     // Value mapping: QoreIR value IDs → LLVM values
     std::unordered_map<uint32_t, llvm::Value*> values;
     std::unordered_map<uint32_t, const QoreIRInstruction*> value_definitions;
+    // the string constants whose only use is the method name of a PinMemberCallTarget: the call passes the name as a
+    // constant C string (qore_rt_pin_member_call_target()), and the string is not made (qore#8419)
+    std::unordered_set<uint32_t> pin_name_constants;
 
     struct AOTHashStringExtractionCacheEntry {
         const QoreIRBasicBlock* block = nullptr;
@@ -1508,6 +1524,13 @@ private:
     //! the class of each value for the order of the release of a statement's temporaries by an exception (see
     //! qore_ir_build_exception_release_groups())
     std::vector<uint32_t> exception_release_groups;
+
+    //! Returns the cleanup slot of a Phi that owns its value (see consumable_phis and owning_phis), made on its
+    //! first use: the Phi's lowering, or a release lowered before the Phi (qore#8075)
+    llvm::AllocaInst* getPhiTempCleanupSlot(uint32_t phi_id, llvm::Function* llvm_func);
+    //! Returns true if \a phi is lowered as a Phi of QoreValues with a cleanup slot of its own (see
+    //! getPhiTempCleanupSlot())
+    bool isQoreValuePhiWithSlot(const QoreIRPhiInstruction* phi) const;
 
     //! Records the cleanup alloca of a value
     void setInvokeAlloca(uint32_t id, llvm::Value* alloca) {
@@ -2592,6 +2615,29 @@ private:
     */
     void emitNativeMethodBinding(llvm::Module& module, llvm::Function* llvm_func);
 
+    //! The blocks of a native unary method continuation (emitAotNameMethodNativeTry())
+    struct AotNameMethodNativeTry {
+        //! the block that ends the native call, with its boxed result in hit_boxed; nullptr if none was emitted
+        llvm::BasicBlock* hit_end = nullptr;
+        llvm::Value* hit_boxed = nullptr;
+        //! the block where the native call and the call of the runtime meet
+        llvm::BasicBlock* merge = nullptr;
+    };
+
+    //! Emits the native unary method continuation of a call that AOT code dispatches by name (#5578 step 5a-5)
+    /** For a call of a method that the code does not resolve, with one argument that the code holds as a native int
+        or float: the call first tries qore_rt_try_method_int_unary_v1() (qore_rt_try_method_float_unary_v1())
+        (weak), which calls the method's native entry if the call's dispatch cache admits it; the code then continues
+        in the block of the call of the runtime, which the caller emits, for a call that the helper does not make.
+        The caller ends both with finishAotNameMethodNativeTry().  Emits nothing for another call.
+    */
+    template <typename I>
+    AotNameMethodNativeTry emitAotNameMethodNativeTry(const I* inst, int32_t slot, llvm::Value* base_boxed,
+            llvm::Module& module, llvm::Function* llvm_func, std::string& error);
+
+    //! Joins the native call of a continuation (emitAotNameMethodNativeTry()) with the call of the runtime, whose
+    //! result is @p call_result, which becomes the result of either
+    void finishAotNameMethodNativeTry(const AotNameMethodNativeTry& native_try, llvm::Value*& call_result);
     //! Returns true if the native parameter of a fast entry has a run-time check of the exact type of a boxed argument
     //! (emitFastEntryNativeTypeGuard()): an int, float or bool parameter that the fast entry takes unboxed
     bool fastEntryParamHasNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index) const;
@@ -2705,6 +2751,15 @@ private:
     llvm::DIBuilder* active_di_builder = nullptr;
     llvm::DICompileUnit* di_cu = nullptr;
     llvm::DISubprogram* di_sp = nullptr;
+    //! the loads of the value layout in the entry block of a function of AOT code (see valueLayoutTable()): the table
+    //! and its fields by offset, by value handles, which are null once their loads are deleted
+    struct ValueLayoutLoads {
+        llvm::WeakVH table;
+        std::unordered_map<size_t, llvm::WeakVH> fields;
+    };
+    //! the loads of the value layout by function: an entry is reused only while its function and block match (see
+    //! getEntryLoad()), as a deleted function's address may be taken by another
+    std::unordered_map<llvm::Function*, ValueLayoutLoads> value_layout_loads;
     std::unordered_map<const char*, llvm::DIFile*> di_file_cache;
 
     // Runtime location tracking: per-function cached TLS pointers
@@ -2746,10 +2801,35 @@ private:
     //! Sets the location of a call instruction as the thread's call site, for the frame of the called code
     /** As QoreRcCallSiteHelper: the frame of the called code takes the location, so that it is located at the call
         expression, as for an AST call; emitCallSiteClear() clears it after the call.
+
+        @return the store of the call site, which placeCallSite() moves once the instruction is lowered, or nullptr
+        if the call has no location, and so no call site
     */
-    void emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module);
+    llvm::StoreInst* emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module);
     //! Clears the thread's call site after a call or when an exception leaves it; see emitCallSiteSet()
     void emitCallSiteClear();
+    //! Places the call site of a call instruction that has been lowered at the calls that take it
+    /** \a set is the store of the call site that emitCallSiteSet() emitted before the instruction was lowered; the
+        blocks created by its lowering follow \a last_before in the function.  The store is moved before each call
+        that can take the call site (a runtime helper that makes a frame of the callee), and the call site is cleared
+        after that call; a path that calls the callee's native entry with a frame located at the call
+        (qore_rt_push_native_call_frame_at(), the AOT frames, a frameless fast entry), or that makes no call, sets no
+        call site at all, so a call through a native fast path costs no store for it.  A call that takes no call
+        site is one of callTakesNoCallSite(), or a call made inside a native call frame that the lowering pushed
+        (between a qore_rt_push_native_*call_frame*() and qore_rt_pop_native_call_frame()), which took the call's
+        location: its callee runs with the call site clear; any other call takes it.
+    */
+    void placeCallSite(llvm::StoreInst* set, llvm::BasicBlock* last_before);
+    //! Returns true if a call made while lowering a call instruction takes no call site (see placeCallSite())
+    bool callTakesNoCallSite(const llvm::CallBase* call);
+    //! the names of the fast entries of the batch callees, which take no call site (see callTakesNoCallSite())
+    std::unordered_set<std::string> call_site_free_fast_entries;
+    //! the batch callees and their number when call_site_free_fast_entries was made, which is made again when they
+    //! change
+    const void* call_site_free_fast_entries_of = nullptr;
+    size_t call_site_free_fast_entries_count = 0;
+    //! the location of the call instruction being lowered, for the JIT's native call frames (emitPushNativeCallFrame())
+    const QoreProgramLocation* native_frame_call_loc = nullptr;
 
     // Initialize types and helpers
     void initTypes();
@@ -2881,6 +2961,11 @@ private:
     //! constructor of the code sets when the image is loaded, which gives a dereferenceable table, so that the loads
     //! of its fields are taken out of loops
     llvm::Value* valueLayoutTable(llvm::Module& module);
+    //! returns the load of \a handle if it is still in the entry block of \a func, else nullptr (see valueLayoutTable())
+    static llvm::LoadInst* getEntryLoad(const llvm::WeakVH& handle, llvm::Function* func);
+    //! gives the instruction \a inst of the entry block the debug location of the function's prologue: line 0 in the
+    //! scope of its subprogram, if it has one
+    static void setEntryDebugLoc(llvm::Instruction* inst);
     //! sets the insertion point of \a eb in the entry block of the function of the builder, where the loads of the
     //! layout are made once (see valueLayoutTable()): before the insertion point of the builder if it emits the entry
     //! block, else after the allocas

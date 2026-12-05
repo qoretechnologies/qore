@@ -55,7 +55,7 @@ public class DeelCreateAdjustmentRequestDataType inherits HashDataType {
             },
             "date_submitted": {
                 "type": StringType,
-                "display_name": "Date Submitted",
+                "display_name": "Date submitted",
                 "short_desc": "The adjustment date",
                 "desc": "The date for this adjustment entry (YYYY-MM-DD format)",
                 "required": True,

@@ -54,11 +54,11 @@ for locale, wait, faces in zip(LOCALES, WAIT, FACES):
         assert not re.search(r"ZXQ|LITERAL\d+XZ", value), (locale, key, "draft marker")
         assert value != source or not re.search(r"[a-z]+ [a-z]+", source), (locale, key, "copied English prose")
         by_source[source] = value
-    assert by_source["Wait for Result"] == wait, locale
-    assert by_source["Crop to Canvas"] == faces, locale
+    assert by_source["Wait for result"] == wait, locale
+    assert by_source["Crop to canvas"] == faces, locale
     billing = next(value for source, value in by_source.items()
                    if source.startswith("Use [Black Forest Labs]"))
-    assert "**" + by_source["Get Credit Balance"] + "**" in billing, (locale, "billing action label")
-    for source in ("Keyframes", "Creative Detail", "Maximum Download Size", "Draft Cache"):
+    assert "**" + by_source["Get credit balance"] + "**" in billing, (locale, "billing action label")
+    for source in ("Keyframes", "Creative detail", "Maximum download size", "Draft cache"):
         assert by_source[source] != source, (locale, source)
 print(f"{len(root)} messages x {len(LOCALES)} locales: exact IDs/sources, protected syntax, and targeted translations passed")

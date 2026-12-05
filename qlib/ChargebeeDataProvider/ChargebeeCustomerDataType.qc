@@ -72,7 +72,7 @@ public class ChargebeeCustomerDataType inherits HashDataType {
             },
             "auto_collection": {
                 "type": StringOrNothingType,
-                "display_name": "Auto Collection",
+                "display_name": "Auto collection",
                 "short_desc": "Auto-collection setting",
                 "desc": "Whether payments are automatically collected for this customer",
                 "allowed_values": (
@@ -90,7 +90,7 @@ public class ChargebeeCustomerDataType inherits HashDataType {
             },
             "net_term_days": {
                 "type": IntOrNothingType,
-                "display_name": "Net Term Days",
+                "display_name": "Net term days",
                 "short_desc": "Payment net term in days",
                 "desc": "The number of days within which the customer has to make payment for invoices",
             },
@@ -150,31 +150,31 @@ public class ChargebeeCustomerDataType inherits HashDataType {
             },
             "preferred_currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Preferred Currency Code",
+                "display_name": "Preferred currency code",
                 "short_desc": "Customer's preferred currency",
                 "desc": "The ISO 4217 currency code preferred by the customer",
             },
             "promotional_credits": {
                 "type": IntOrNothingType,
-                "display_name": "Promotional Credits",
+                "display_name": "Promotional credits",
                 "short_desc": "Available promotional credits",
                 "desc": "The promotional credits balance for the customer (in cents)",
             },
             "refundable_credits": {
                 "type": IntOrNothingType,
-                "display_name": "Refundable Credits",
+                "display_name": "Refundable credits",
                 "short_desc": "Available refundable credits",
                 "desc": "The refundable credits balance for the customer (in cents)",
             },
             "excess_payments": {
                 "type": IntOrNothingType,
-                "display_name": "Excess Payments",
+                "display_name": "Excess payments",
                 "short_desc": "Excess payment amount",
                 "desc": "The excess payments balance for the customer (in cents)",
             },
             "unbilled_charges": {
                 "type": IntOrNothingType,
-                "display_name": "Unbilled Charges",
+                "display_name": "Unbilled charges",
                 "short_desc": "Pending unbilled charges",
                 "desc": "The total unbilled charges for the customer (in cents)",
             },

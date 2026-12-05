@@ -600,8 +600,8 @@
           "message": "Maximum number of results to return"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
-          "message": "Sort Field"
+          "source": "Sort field",
+          "message": "Sort field"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.short_desc": {
           "source": "Field to sort by",
@@ -884,8 +884,8 @@
           "message": "Draft orders"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Created After",
-          "message": "Created After"
+          "source": "Created after",
+          "message": "Created after"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.short_desc": {
           "source": "Created after date",
@@ -896,24 +896,24 @@
           "message": "Return orders created at or after this timestamp (RFC 3339)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Created Before",
-          "message": "Created Before"
+          "source": "Created before",
+          "message": "Created before"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.short_desc": {
           "source": "Created before date",
           "message": "Created before date"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Updated After",
-          "message": "Updated After"
+          "source": "Updated after",
+          "message": "Updated after"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.short_desc": {
           "source": "Updated after date",
           "message": "Updated after date"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Updated Before",
-          "message": "Updated Before"
+          "source": "Updated before",
+          "message": "Updated before"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.short_desc": {
           "source": "Updated before date",
@@ -1100,8 +1100,8 @@
           "message": "The payment to complete"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.display_name": {
-          "source": "Version Token",
-          "message": "Version Token"
+          "source": "Version token",
+          "message": "Version token"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.short_desc": {
           "source": "Version token for concurrency",
@@ -1180,8 +1180,8 @@
           "message": "Filter by payment ID"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
-          "message": "Begin Time"
+          "source": "Begin time",
+          "message": "Begin time"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.short_desc": {
           "source": "Start of time range",
@@ -1296,8 +1296,8 @@
           "message": "The customer"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.display_name": {
-          "source": "Payment Type",
-          "message": "Payment Type"
+          "source": "Payment type",
+          "message": "Payment type"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.short_desc": {
           "source": "Payment request type",
@@ -1508,8 +1508,8 @@
           "message": "The location"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.display_name": {
-          "source": "Start At",
-          "message": "Start At"
+          "source": "Start at",
+          "message": "Start at"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.short_desc": {
           "source": "Start time",
@@ -1520,24 +1520,24 @@
           "message": "Start time of the booking (RFC 3339 format)"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
-          "message": "Team Member ID"
+          "source": "Team member ID",
+          "message": "Team member ID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
           "source": "Team member",
           "message": "Team member"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.display_name": {
-          "source": "Service Variation ID",
-          "message": "Service Variation ID"
+          "source": "Service variation ID",
+          "message": "Service variation ID"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.short_desc": {
           "source": "Service variation",
           "message": "Service variation"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.display_name": {
-          "source": "Service Version",
-          "message": "Service Version"
+          "source": "Service version",
+          "message": "Service version"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.short_desc": {
           "source": "Service variation version",
@@ -1552,8 +1552,8 @@
           "message": "The customer"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
-          "message": "Customer Note"
+          "source": "Customer note",
+          "message": "Customer note"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
           "source": "Note from customer",
@@ -1580,8 +1580,8 @@
           "message": "Filter by location"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.display_name": {
-          "source": "Start At Min",
-          "message": "Start At Min"
+          "source": "Start at min",
+          "message": "Start at min"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.short_desc": {
           "source": "Earliest start time",
@@ -1592,8 +1592,8 @@
           "message": "Return bookings starting at or after this timestamp (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.display_name": {
-          "source": "Start At Max",
-          "message": "Start At Max"
+          "source": "Start at max",
+          "message": "Start at max"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.short_desc": {
           "source": "Latest start time",
@@ -1604,8 +1604,8 @@
           "message": "Return bookings starting before this timestamp (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
-          "message": "Team Member ID"
+          "source": "Team member ID",
+          "message": "Team member ID"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
           "source": "Filter by team member",
@@ -1668,8 +1668,8 @@
           "message": "The booking to cancel"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.display_name": {
-          "source": "Booking Version",
-          "message": "Booking Version"
+          "source": "Booking version",
+          "message": "Booking version"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.short_desc": {
           "source": "Booking version",
@@ -1692,8 +1692,8 @@
           "message": "Change inventory counts in Square (adjustment or physical count)"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.display_name": {
-          "source": "Change Type",
-          "message": "Change Type"
+          "source": "Change type",
+          "message": "Change type"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.short_desc": {
           "source": "Type of change",
@@ -1712,8 +1712,8 @@
           "message": "Set absolute inventory count"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
-          "message": "Catalog Object ID"
+          "source": "Catalog object ID",
+          "message": "Catalog object ID"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
           "source": "Item variation",
@@ -1744,8 +1744,8 @@
           "message": "The quantity as a string (e.g. '5'). For ADJUSTMENT: delta. For PHYSICAL_COUNT: absolute count."
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.display_name": {
-          "source": "From State",
-          "message": "From State"
+          "source": "From state",
+          "message": "From state"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.short_desc": {
           "source": "Starting state",
@@ -1772,8 +1772,8 @@
           "message": "Waste / damaged"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.display_name": {
-          "source": "To State",
-          "message": "To State"
+          "source": "To state",
+          "message": "To state"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.short_desc": {
           "source": "Ending state",
@@ -1812,8 +1812,8 @@
           "message": "Get inventory counts for a catalog item variation in Square"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
-          "message": "Catalog Object ID"
+          "source": "Catalog object ID",
+          "message": "Catalog object ID"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
           "source": "Item variation ID",
@@ -1848,8 +1848,8 @@
           "message": "Search for catalog objects (items, variations, categories, etc.) in Square"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.display_name": {
-          "source": "Object Types",
-          "message": "Object Types"
+          "source": "Object types",
+          "message": "Object types"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.short_desc": {
           "source": "Filter by object types",
@@ -1860,8 +1860,8 @@
           "message": "Filter by catalog object types (ITEM, ITEM_VARIATION, CATEGORY, DISCOUNT, TAX, MODIFIER, MODIFIER_LIST, IMAGE)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
-          "message": "Begin Time"
+          "source": "Begin time",
+          "message": "Begin time"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.short_desc": {
           "source": "Updated after",
@@ -1924,8 +1924,8 @@
           "message": "List refunds in Square with optional filtering"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
-          "message": "Begin Time"
+          "source": "Begin time",
+          "message": "Begin time"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.short_desc": {
           "source": "Start of time range",
@@ -2000,8 +2000,8 @@
           "message": "Failed refunds"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
-          "message": "Source Type"
+          "source": "Source type",
+          "message": "Source type"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.short_desc": {
           "source": "Filter by source type",
@@ -2216,8 +2216,8 @@
           "message": "Fires when new events are detected via the Square Events API. Supports filtering by event type. Uses polling with 28-day event retention."
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
-          "message": "Event Types"
+          "source": "Event types",
+          "message": "Event types"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {
           "source": "Event types to watch",

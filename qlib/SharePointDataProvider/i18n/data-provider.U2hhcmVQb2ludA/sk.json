@@ -436,7 +436,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "ID priečinka, z ktorého sa majú vypísať položky. Ak je vynechané, vypíšu sa položky z koreňa knižnice"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhľadávací dopyt"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Jedinečný identifikátor položky na získanie. Zadajte buď `id` alebo `path`"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Cesta k položke"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Knižnica dokumentov, ktorú chcete adresovať. Akciu `list-drives` použite na zoznam knižníc na lokalite"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Názov priečinka"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Voliteľný popis priečinka"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadradeného priečinka"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -664,7 +664,7 @@
           "message": "ID nadradeného priečinka. Ak je vynechané, priečinok sa vytvorí v koreňovom adresári disku"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Správanie pri konflikte"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Súbor na nahranie do OneDrivu vrátane názvu súboru, obsahu a typu MIME. Pre súbory väčšie ako 4 MB použite namiesto toho akciu `create-upload-session`"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Názov súboru"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadradeného priečinka"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Názov súboru, ktorý sa má nahrať (napr. `large-file.zip`)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadradeného priečinka"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "ID nadradeného priečinka. Ak je vynechané, súbor sa nahrá do koreňového adresára disku"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Správanie pri konflikte"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Jedinečný identifikátor položky na aktualizáciu"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový názov"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Poskytuje popis položky viditeľný pre používateľa"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "ID nového nadradeného priečinka"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Jedinečný identifikátor súboru alebo priečinka, ktorý sa má skopírovať"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový názov"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Nový názov pre skopírovanú položku. Ak nie je zadaný, použije sa rovnaký názov ako pôvodný"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "ID cieľového priečinka"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "ID cieľového priečinka. Ak je vynechané, položka sa skopíruje do koreňového adresára disku"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "ID cieľového disku"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Jedinečný identifikátor cieľového disku. Vyžaduje sa pri kopírovaní na iný disk"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Správanie pri konflikte"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Jedinečný identifikátor položky, pre ktorú sa má vytvoriť odkaz na zdieľanie"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Typ odkazu"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Vložiteľný odkaz"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Rozsah odkazu"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
+          "source": "Include system lists",
           "message": "Zahrnúť systémové zoznamy"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Zahrnúť zoznamy, ktoré SharePoint udržiava pre vlastné interné potreby"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
+          "source": "Include document libraries",
           "message": "Zahrnúť knižnice dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Lokalita SharePoint, ktorú chcete adresovať. Akciu `list-sites` použite na vyhľadanie dostupných lokalít; koreňová lokalita tenanta je ponúkaná vždy"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
+          "source": "List name",
           "message": "Názov zoznamu"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "Šablóna SharePoint, na ktorej je zoznam založený; `genericList` je bežný zoznam záznamov a `documentLibrary` obsahuje súbory"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
+          "source": "Generic list",
           "message": "Všeobecný zoznam"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
@@ -1564,7 +1564,7 @@
           "message": "Bežný zoznam záznamov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Knižnica dokumentov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
@@ -1672,7 +1672,7 @@
           "message": "Zoznam, ktorý chcete adresovať. Akciu `list-lists` použite na zoznam zoznamov na lokalite"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
+          "source": "Writable only",
           "message": "Iba zapisovateľné"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Zoznam, ktorý chcete adresovať. Akciu `list-lists` použite na zoznam zoznamov na lokalite"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "Hodnoty stĺpcov"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Položka zoznamu, ktorú chcete adresovať"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "Hodnoty stĺpcov"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {

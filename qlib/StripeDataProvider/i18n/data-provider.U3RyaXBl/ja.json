@@ -536,7 +536,7 @@
           "message": "単一の残高取引を取得し、総額、Stripe が差し引いた手数料、および残高に到達した正味額を表示します。\n\n`source` フィールドは、その原因となったもの (支払い、返金、または不審請求の申し立て) にリンクしています。"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.display_name": {
-          "source": "Balance Transaction",
+          "source": "Balance transaction",
           "message": "残高トランザクション"
         },
         "app.U3RyaXBl.action.Z2V0LWJhbGFuY2UtdHJhbnNhY3Rpb24.option.aWQ.short_desc": {
@@ -656,7 +656,7 @@
           "message": "連結アカウントを取得します。これには `requirements`（アカウントが支払いを受け付けたり入金を受け取ったりする前にStripeが必要とする未提出の情報）が含まれます。\n\nオンボーディングフローでは、`requirements.currently_due` を確認することで、次にアカウント所有者に何を要求すべきかを把握できます。"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Z2V0LWNvbm5lY3RlZC1hY2NvdW50.option.ZXhwYW5k.display_name": {
@@ -684,7 +684,7 @@
           "message": "連結アカウントを更新します。指定されたフィールドのみが変更され、その他はすべてそのまま残ります。\n\nこれは、アカウントの `requirements`（`business_profile`、`company`、`individual` など）で Stripe が要求した詳細情報をオンボーディングフローが送信する方法です。"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.ZW1haWw.display_name": {
@@ -2252,7 +2252,7 @@
           "message": "請求書"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.ZGVmYXVsdF9hY2NvdW50X3RheF9pZHM.display_name": {
-          "source": "Default account tax ids",
+          "source": "Default account tax IDs",
           "message": "デフォルトのアカウント税ID"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbnZvaWNlcyM3YzU4ZjkxMDYwMGI4NTNlYjA2NmVjNjJiYjg4YzQxZWU0NDJhOTc3MjUyZjlhMmQ3MjUwNjExNGFmMmU2MmQw.field.aG9zdGVkX3BheW1lbnRfbWV0aG9kX3NhdmU.display_name": {
@@ -2428,7 +2428,7 @@
           "message": "連結アカウントを削除します。\n\n**この操作は元に戻せません。** Stripeでは、プラットフォーム自体が作成し残高が残っていないアカウントのみ削除が許可されます。資金を保持しているアカウントは、先に入金を行う必要があります。"
         },
         "app.U3RyaXBl.action.ZGVsZXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.display_name": {
@@ -2444,7 +2444,7 @@
           "message": "連結アカウント保有者を Stripe のホスト型オンボーディングに誘導し、Stripe が要求する身元情報や銀行口座情報を入力させる使い捨て URL を作成します。\n\nリンクは**作成後数分で期限切れ**になり、1 回しか使用できないため、保存するのではなくユーザーのリダイレクト準備が整った瞬間に作成してください。`refresh_url` は期限切れ時に Stripe が誘導する遷移先で、`return_url` は完了時の遷移先です。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtbGluaw.option.YWNjb3VudA.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "連結アカウント所有者が Express ダッシュボードにログインできる使い捨て URL を作成します。ダッシュボードでは入金の確認や詳細情報の更新が可能です。\n\nExpress アカウントでのみ機能します。リンクの有効期間は短いため、事前ではなくユーザーがクリックしたときに生成してください。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWxvZ2luLWxpbms.option.ZXhwYW5k.display_name": {
@@ -2608,7 +2608,7 @@
           "message": "連結アカウントの入金先である銀行口座とデビットカードを一覧表示します。\n\n1種類のみを表示するには、`object` を `bank_account` または `card` に設定します。"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.bGlzdC1leHRlcm5hbC1hY2NvdW50cw.option.b2JqZWN0.display_name": {
@@ -2692,7 +2692,7 @@
           "message": "入金先として銀行口座またはデビットカードを連結アカウントに関連付けます。\n\n詳細情報が自身のシステムを通過しないように、未加工の銀行口座番号やカード番号ではなく、Stripeのクライアントライブラリによって作成されたトークンを指定してください。その通貨での入金先にするには`default_for_currency`を設定します。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWV4dGVybmFsLWFjY291bnQ.option.ZXh0ZXJuYWxfYWNjb3VudA.display_name": {
@@ -2840,7 +2840,7 @@
           "message": "Stripeが連結アカウントの法人エンティティに保持している関係者（取締役、所有者、役員、代表者）を一覧表示します。\n\n規制により、アカウントが入金を受け取る前にこれらの関係者を特定することが義務付けられているため、オンボーディングフローで不足している関係者を確認する際にこれを使用します。"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.bGlzdC1hY2NvdW50LXBlb3BsZQ.option.cmVsYXRpb25zaGlw.display_name": {
@@ -2940,7 +2940,7 @@
           "message": "連結アカウントの法的エンティティに個人を追加し、そのエンティティに対する個人の `relationship` (取締役、所有者、役員、代表者など) を記録します。\n\nStripe が要求する詳細は国や個人の関係性によって異なります。アカウントの `requirements` に未完了の項目が示されます。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.YWNjb3VudA.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWFjY291bnQtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
@@ -6876,7 +6876,7 @@
           "message": "すべての請求書は指定された設定を使用して請求されます。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "アカウント納税者番号"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aW52b2ljZV9zZXR0aW5ncw.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
@@ -7824,7 +7824,7 @@
           "message": "オブジェクトに添付できる[キーと値のペア](https://docs.stripe.com/api/metadata)のセット。オブジェクトに関する追加情報を構造化された形式で保存するのに便利です。個々のキーは、空の値を送信することで設定解除できます。すべてのキーは、`metadata` に空の値を送信することで設定解除できます。"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "アカウント納税者番号"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {
@@ -8820,7 +8820,7 @@
           "message": "オブジェクトに添付できる[キーと値のペア](https://docs.stripe.com/api/metadata)のセット。オブジェクトに関する追加情報を構造化された形式で保存するのに便利です。個々のキーは、空の値を送信することで設定解除できます。すべてのキーは、`metadata` に空の値を送信することで設定解除できます。"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.display_name": {
-          "source": "Account tax ids",
+          "source": "Account tax IDs",
           "message": "アカウント納税者番号"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.YWNjb3VudF90YXhfaWRz.short_desc": {

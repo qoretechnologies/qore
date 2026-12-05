@@ -37,14 +37,14 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for PDF.co data providers
         const BaseConstructorOptions = {
             "pdfcorestclient": <DataProviderOptionInfo>{
-                "display_name": "PDF.co REST Client",
+                "display_name": "PDF.co REST client",
                 "short_desc": "The PdfCoRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("PdfCoRestClient::PdfCoRestClientIo")),
                 "desc": "The `PdfCoRestClientIo` object to use for API calls",
             },
             "pdfcorestclient_options": <DataProviderOptionInfo>{
-                "display_name": "PDF.co REST Client Options",
+                "display_name": "PDF.co REST client options",
                 "short_desc": "Options for creating a PdfCoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `PdfCoRestClientIo` object if one is not provided "

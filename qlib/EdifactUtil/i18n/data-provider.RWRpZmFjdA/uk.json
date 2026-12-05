@@ -28,7 +28,7 @@
           "message": "Зчитати дані повідомлення EDIFACT із зазначеного розташування файлу"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Location",
+          "source": "File location",
           "message": "Розташування файлу"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Абсолютний або відносний шлях до файлу EDIFACT. Підтримує стандартний синтаксис розташування файлів, зокрема file://, sftp:// тощо."
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Кодування символів"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -76,7 +76,7 @@
           "message": "ISO 8859-9 (турецьке)"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Помилки кодування"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Що дає вхідний текст, недійсний у своєму кодуванні символів: `raise` (за замовчуванням) викликає помилку `INVALID-ENCODING`, `latin1` читає недійсний текст (увесь рядок для даних, що читаються рядками) як `ISO-8859-1`, а `keep` залишає його у вхідному кодуванні без перевірки"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Викликати помилку"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -104,7 +104,7 @@
           "message": "Читати недійсний текст (увесь рядок для даних, що читаються рядками) як `ISO-8859-1` з його байтами"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Залишити без перевірки"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -112,7 +112,7 @@
           "message": "Залишити текст у вхідному кодуванні таким, як його прочитано, без перевірки"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.display_name": {
-          "source": "Skip Service Segments",
+          "source": "Skip service segments",
           "message": "Пропускати службові сегменти"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Абсолютний або відносний шлях для запису файлу EDIFACT. Підтримує стандартний синтаксис розташування файлів, зокрема file://, sftp:// тощо."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Кодування символів"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -184,7 +184,7 @@
           "message": "ISO 8859-9 (турецьке)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.display_name": {
-          "source": "Write UNA Segment",
+          "source": "Write UNA segment",
           "message": "Записати сегмент UNA"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Якщо `True`, записувати сегмент UNA на початку обміну даними, щоб явно визначити символи-розділювачі. Рекомендовано для сумісності."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.display_name": {
-          "source": "Add Line Breaks",
+          "source": "Add line breaks",
           "message": "Додавати розриви рядків"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Якщо `True`, додавати символ нового рядка після кожного розділювача сегментів. Це робить вихідні дані зручнішими для читання, але дещо збільшує розмір файлу."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
-          "source": "Syntax Identifier",
+          "source": "Syntax identifier",
           "message": "Ідентифікатор синтаксису"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Рівень Y — UTF-8 (рекомендовано для Юнікоду)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.display_name": {
-          "source": "Syntax Version",
+          "source": "Syntax version",
           "message": "Версія синтаксису"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Каталог, що містить плоскі файли EDMD/EDSD/EDCD/EDED/UNCL для релізу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Каталог кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Перевизначає QORE_EDIFACT_DIRCACHE для цього процесу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Пропустити читання кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -360,7 +360,7 @@
           "message": "Якщо `True`, пропускати читання кешу на диску."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Лише кеш"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Якщо `True`, завантажувати лише з кешу та викликати помилку в разі промаху кешу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Обробка помилок кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Як обробляти помилки розбору/типу кешу: ignore, warn або error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Лише зведення"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Якщо `True`, ігнорувати реєстр у пам'яті та перезавантажити."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Сувора валідація EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Каталог, що містить плоскі файли EDMD/EDSD/EDCD/EDED/UNCL для релізу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Каталог кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Перевизначає QORE_EDIFACT_DIRCACHE для цього процесу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Пропустити читання кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Якщо `True`, пропускати читання кешу на диску."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Лише кеш"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Якщо `True`, завантажувати лише з кешу та викликати помилку в разі промаху кешу."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Обробка помилок кешу"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Як обробляти помилки розбору/типу кешу: ignore, warn або error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Лише зведення"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Якщо `True`, ігнорувати реєстр у пам'яті та перезавантажити."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Сувора валідація EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.short_desc": {

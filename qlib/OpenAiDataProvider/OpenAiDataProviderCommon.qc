@@ -112,7 +112,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "OpenAi API Key",
+                "display_name": "OpenAi API key",
                 "short_desc": "The API key required to communicate with OpenAi servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API key required to communicate with OpenAi servers",
@@ -143,7 +143,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": DefaultOpenAiApiVersion,
             },
             "conversation_context_store": <DataProviderOptionInfo>{
-                "display_name": "Conversation Context Store",
+                "display_name": "Conversation context store",
                 "short_desc": "Optional store for persisting response conversation context",
                 "type": AbstractDataProviderType::get(new Type("OpenAiConversationContextStore"), NOTHING, {
                     DTT_ClientOnly: True,

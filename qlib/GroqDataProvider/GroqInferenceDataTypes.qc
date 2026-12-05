@@ -29,8 +29,8 @@ public class GroqFunctionDefinitionDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "The function to invoke in your application.",
                 "type": AbstractDataProviderTypeMap."string",
                 "example_value": "lookup_order",
@@ -81,7 +81,7 @@ public class GroqChatToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "preselected": True,
-                "allowed_values": (<AllowedValueInfo>{"value": "function", "display_name": "Function"}, <AllowedValueInfo>{"value": "browser_search", "display_name": "Browser Search"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code Interpreter"},),
+                "allowed_values": (<AllowedValueInfo>{"value": "function", "display_name": "Function"}, <AllowedValueInfo>{"value": "browser_search", "display_name": "Browser search"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code interpreter"},),
             },
             "function": {
                 "display_name": "Function",
@@ -141,11 +141,11 @@ public class GroqResponseToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "preselected": True,
-                "allowed_values": (<AllowedValueInfo>{"value": "function", "display_name": "Function"}, <AllowedValueInfo>{"value": "browser_search", "display_name": "Browser Search"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code Execution"}, <AllowedValueInfo>{"value": "mcp", "display_name": "Remote MCP Server"},),
+                "allowed_values": (<AllowedValueInfo>{"value": "function", "display_name": "Function"}, <AllowedValueInfo>{"value": "browser_search", "display_name": "Browser search"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code execution"}, <AllowedValueInfo>{"value": "mcp", "display_name": "Remote MCP Server"},),
             },
             "name": {
-                "display_name": "Function Name",
-                "short_desc": "Function Name",
+                "display_name": "Function name",
+                "short_desc": "Function name",
                 "desc": "Required for `function` tools.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "lookup_order",
@@ -176,8 +176,8 @@ public class GroqResponseToolDataType inherits HashDataType {
                 "type": new GroqCodeContainerDataType(True),
             },
             "server_label": {
-                "display_name": "Server Label",
-                "short_desc": "Server Label",
+                "display_name": "Server label",
+                "short_desc": "Server label",
                 "desc": "Required for `mcp` tools; identifies the server in results.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "OrderTools",
@@ -190,29 +190,29 @@ public class GroqResponseToolDataType inherits HashDataType {
                 "example_value": "https://example.com/mcp",
             },
             "server_description": {
-                "display_name": "Server Description",
-                "short_desc": "Server Description",
+                "display_name": "Server description",
+                "short_desc": "Server description",
                 "desc": "Help the model decide when to call this MCP server.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "example_value": "Retrieve customer order status.",
             },
             "headers": {
-                "display_name": "Server Headers",
-                "short_desc": "Server Headers",
+                "display_name": "Server headers",
+                "short_desc": "Server headers",
                 "desc": "Authentication and other HTTP headers sent by Groq to the MCP server.",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "sensitive": True,
             },
             "allowed_tools": {
-                "display_name": "Allowed Tools",
-                "short_desc": "Allowed Tools",
+                "display_name": "Allowed tools",
+                "short_desc": "Allowed tools",
                 "desc": "Restrict MCP execution to named tools from your server. Omit to expose all discovered tools.",
                 "type": new ListDataType("GroqAllowedTools", AbstractDataProviderTypeMap."string", True),
                 "example_value": ("lookup_order",),
             },
             "require_approval": {
-                "display_name": "Require Approval",
-                "short_desc": "Require Approval",
+                "display_name": "Require approval",
+                "short_desc": "Require approval",
                 "desc": "Choose whether MCP calls need approval. With `always`, inspect the response and explicitly supply approval results in a later request.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (<AllowedValueInfo>{"value": "never", "display_name": "Never"}, <AllowedValueInfo>{"value": "always", "display_name": "Always"},),
@@ -243,22 +243,22 @@ public class GroqSearchSettingsDataType inherits HashDataType {
                 "example_value": "us",
             },
             "include_domains": {
-                "display_name": "Include Domains",
-                "short_desc": "Include Domains",
+                "display_name": "Include domains",
+                "short_desc": "Include domains",
                 "desc": "Restrict web results to these domains.",
                 "type": new ListDataType("GroqIncludeDomains", AbstractDataProviderTypeMap."string", True),
                 "example_value": ("qore.org",),
             },
             "exclude_domains": {
-                "display_name": "Exclude Domains",
-                "short_desc": "Exclude Domains",
+                "display_name": "Exclude domains",
+                "short_desc": "Exclude domains",
                 "desc": "Exclude these domains from web results.",
                 "type": new ListDataType("GroqExcludeDomains", AbstractDataProviderTypeMap."string", True),
                 "example_value": ("example.com",),
             },
             "include_images": {
-                "display_name": "Include Images",
-                "short_desc": "Include Images",
+                "display_name": "Include images",
+                "short_desc": "Include images",
                 "desc": "Include image URLs in search results.",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
@@ -281,8 +281,8 @@ public class GroqCompoundModelsDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "answering_model": {
-                "display_name": "Answering Model",
-                "short_desc": "Answering Model",
+                "display_name": "Answering model",
+                "short_desc": "Answering model",
                 "desc": "Select a model for this role in Compound inference.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values_creatable": True,
@@ -291,8 +291,8 @@ public class GroqCompoundModelsDataType inherits HashDataType {
                 },
             },
             "reasoning_model": {
-                "display_name": "Reasoning Model",
-                "short_desc": "Reasoning Model",
+                "display_name": "Reasoning model",
+                "short_desc": "Reasoning model",
                 "desc": "Select a model for this role in Compound inference.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values_creatable": True,
@@ -319,8 +319,8 @@ public class GroqWolframSettingsDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "authorization": {
-                "display_name": "Wolfram Authorization",
-                "short_desc": "Wolfram Authorization",
+                "display_name": "Wolfram authorization",
+                "short_desc": "Wolfram authorization",
                 "desc": "Authorization credential for Wolfram Alpha computations.",
                 "type": AbstractDataProviderTypeMap."*string",
                 "sensitive": True,
@@ -344,15 +344,15 @@ public class GroqCompoundToolsDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "enabled_tools": {
-                "display_name": "Enabled Tools",
-                "short_desc": "Enabled Tools",
+                "display_name": "Enabled tools",
+                "short_desc": "Enabled tools",
                 "desc": "Limit the tools Compound can execute. `visit_website` and `wolfram_alpha` require the `latest` Compound version; set `Groq-Model-Version` in connection headers.",
                 "type": new ListDataType("GroqEnabledTools", AbstractDataProviderTypeMap."string", True),
-                "element_allowed_values": (<AllowedValueInfo>{"value": "web_search", "display_name": "Web Search"}, <AllowedValueInfo>{"value": "visit_website", "display_name": "Visit Website"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code Execution"}, <AllowedValueInfo>{"value": "wolfram_alpha", "display_name": "Wolfram Alpha"},),
+                "element_allowed_values": (<AllowedValueInfo>{"value": "web_search", "display_name": "Web search"}, <AllowedValueInfo>{"value": "visit_website", "display_name": "Visit website"}, <AllowedValueInfo>{"value": "code_interpreter", "display_name": "Code execution"}, <AllowedValueInfo>{"value": "wolfram_alpha", "display_name": "Wolfram Alpha"},),
             },
             "wolfram_settings": {
-                "display_name": "Wolfram Settings",
-                "short_desc": "Wolfram Settings",
+                "display_name": "Wolfram settings",
+                "short_desc": "Wolfram settings",
                 "desc": "Credentials for the Wolfram Alpha tool.",
                 "type": new GroqWolframSettingsDataType(True),
             },
@@ -405,8 +405,8 @@ public class GroqTextDocumentSourceDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "type": {
-                "display_name": "Source Type",
-                "short_desc": "Source Type",
+                "display_name": "Source type",
+                "short_desc": "Source type",
                 "desc": "Inline text document.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -441,13 +441,13 @@ public class GroqJsonDocumentSourceDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "type": {
-                "display_name": "Source Type",
-                "short_desc": "Source Type",
+                "display_name": "Source type",
+                "short_desc": "Source type",
                 "desc": "Inline JSON document.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "preselected": True,
-                "allowed_values": (<AllowedValueInfo>{"value": "json", "display_name": "Json"},),
+                "allowed_values": (<AllowedValueInfo>{"value": "json", "display_name": "JSON"},),
             },
             "data": {
                 "display_name": "Data",
@@ -513,8 +513,8 @@ public class GroqJsonSchemaDataType inherits HashDataType {
         #! Input field definitions
         const Fields = {
             "name": {
-                "display_name": "Schema Name",
-                "short_desc": "Schema Name",
+                "display_name": "Schema name",
+                "short_desc": "Schema name",
                 "desc": "A name for the structured output contract.",
                 "type": AbstractDataProviderTypeMap."string",
                 "example_value": "order_status",
@@ -565,7 +565,7 @@ public class GroqChatResponseFormatDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "preselected": True,
-                "allowed_values": (<AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "json_object", "display_name": "JSON Object"}, <AllowedValueInfo>{"value": "json_schema", "display_name": "JSON Schema"},),
+                "allowed_values": (<AllowedValueInfo>{"value": "text", "display_name": "Text"}, <AllowedValueInfo>{"value": "json_object", "display_name": "JSON object"}, <AllowedValueInfo>{"value": "json_schema", "display_name": "JSON Schema"},),
             },
             "json_schema": {
                 "display_name": "JSON Schema",

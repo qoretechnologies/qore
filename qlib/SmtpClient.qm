@@ -2658,13 +2658,13 @@ public class SmtpSendEmailAttachmentDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "data": {
-                "display_name": "Attachment Data",
+                "display_name": "Attachment data",
                 "type": DataType,
                 "short_desc": "The data for the attachment",
                 "desc": "The data for the attachment",
             },
             "encoding": {
-                "display_name": "Attachment Encoding",
+                "display_name": "Attachment encoding",
                 "type": StringType,
                 "short_desc": "The encoding to use for the attachment",
                 "desc": "The encoding to use for the attachment",
@@ -2692,7 +2692,7 @@ public class SmtpSendEmailAttachmentDataType inherits HashDataType {
                 "desc": "Optional headers to send with the attachment",
             },
             "mime-type": {
-                "display_name": "Mime Type",
+                "display_name": "MIME type",
                 "type": StringType,
                 "short_desc": "The MIME type of the attachment",
                 "desc": "The MIME type of the attachment",
@@ -2742,21 +2742,21 @@ public class SmtpSendEmailRequestDataType inherits HashDataType {
             },
             "body": {
                 "metadata": {"message_role": "text"},
-                "display_name": "Message Body",
+                "display_name": "Message body",
                 "type": DataType,
                 "short_desc": "The message body",
                 "desc": "The message body",
             },
             "plain-body": {
                 "metadata": {"message_role": "text"},
-                "display_name": "Plain-Text Alternative",
+                "display_name": "Plain-text alternative",
                 "type": StringOrNothingType,
                 "short_desc": "Plain-text representation of the HTML body",
                 "desc": "With a nonempty text/html string body, send this nonempty plain text first in a "
                     "multipart/alternative message. Omit it to send the body by itself.",
             },
             "body-encoding": {
-                "display_name": "Body Encoding",
+                "display_name": "Body encoding",
                 "type": StringType,
                 "short_desc": "The encoding to use for the body",
                 "desc": "The encoding to use for the message body",
@@ -2779,7 +2779,7 @@ public class SmtpSendEmailRequestDataType inherits HashDataType {
             },
             "body-mime-type": {
                 "metadata": {"message_role": "selector"},
-                "display_name": "Body Mime Type",
+                "display_name": "Body MIME type",
                 "type": StringOrNothingType,
                 "short_desc": "The MIME type of the message body",
                 "desc": "The MIME type of the message body",

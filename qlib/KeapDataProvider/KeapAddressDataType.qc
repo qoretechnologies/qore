@@ -52,14 +52,14 @@ public class KeapAddressDataType inherits HashDataType {
             },
             "region": {
                 "type": StringOrNothingType,
-                "display_name": "State/Region",
+                "display_name": "State/region",
                 "short_desc": "The state or region",
                 "desc": "The state, province, or region of the address",
                 "example_value": "CA",
             },
             "zip_code": {
                 "type": StringOrNothingType,
-                "display_name": "ZIP Code",
+                "display_name": "ZIP code",
                 "short_desc": "The postal code",
                 "desc": "The ZIP or postal code of the address",
                 "example_value": "94105",
@@ -73,7 +73,7 @@ public class KeapAddressDataType inherits HashDataType {
             },
             "field": {
                 "type": StringOrNothingType,
-                "display_name": "Address Type",
+                "display_name": "Address type",
                 "short_desc": "The address type",
                 "desc": "The type of address",
                 "allowed_values": (

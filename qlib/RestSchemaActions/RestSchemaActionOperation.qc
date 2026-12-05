@@ -1573,12 +1573,12 @@ public class RestSchemaActionOperation {
     private AbstractDataProviderType makeResponseEnvelopeType(*AbstractDataProviderType body_type) {
         HashDataType result("RestSchemaResponseEnvelope");
         result.addQoreFields({
-            "status_code": {"type": IntType, "display_name": "HTTP Status",
+            "status_code": {"type": IntType, "display_name": "HTTP status",
                 "desc": "HTTP response status code."},
-            "headers": {"type": AutoHashType, "display_name": "Response Headers",
+            "headers": {"type": AutoHashType, "display_name": "Response headers",
                 "desc": "Response headers, including job locations and retry guidance."},
             "body": {"type": body_type ?? AbstractDataProviderType::get(new Type("nothing")),
-                "display_name": "Response Body", "desc": "The typed response body, when present."},
+                "display_name": "Response body", "desc": "The typed response body, when present."},
         });
         return result;
     }

@@ -231,7 +231,7 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
             },
             "MobileNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Mobile Number",
+                "display_name": "Mobile number",
                 "short_desc": "Mobile phone number",
                 "desc": "Customer's mobile phone number",
             },

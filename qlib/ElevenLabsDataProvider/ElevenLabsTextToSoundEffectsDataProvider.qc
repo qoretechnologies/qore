@@ -103,14 +103,14 @@ public class ElevenLabsTextToSoundEffectsRequestType inherits HashDataType {
                 "example_value": "Dog barking in a park on a sunny day",
             },
             "duration_seconds": {
-                "display_name": "Duration (Seconds)",
+                "display_name": "Duration (seconds)",
                 "short_desc": "Duration of the sound effect in seconds",
                 "desc": "The duration of the generated sound effect in seconds. Range: `0.5` to `22.0`",
                 "type": AbstractDataProviderTypeMap."*float",
                 "attr": {"preselected": True},
             },
             "prompt_influence": {
-                "display_name": "Prompt Influence",
+                "display_name": "Prompt influence",
                 "short_desc": "How much the text prompt influences the output",
                 "desc": "How much the text prompt influences the generated sound effect. Range: `0.0` to `1.0`. "
                     "Higher values make the output more closely match the prompt",

@@ -86,7 +86,7 @@ public class LinearCommentDataType inherits HashDataType {
             },
             "archivedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Archived At",
+                "display_name": "Archived at",
                 "short_desc": "When the comment was archived",
                 "desc": "The date and time when the comment was archived (if archived)",
             },

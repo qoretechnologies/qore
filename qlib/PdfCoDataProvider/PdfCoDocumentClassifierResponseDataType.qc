@@ -99,7 +99,7 @@ public class PdfCoDocumentClassifierResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },

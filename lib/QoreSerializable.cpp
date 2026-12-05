@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -68,11 +69,13 @@ static int qore_check_deserialized_name(const QoreString& name, const char* what
 static constexpr char QoreSerializationTypeString[] = "QS";
 static constexpr char QoreSerializationVersionString[] = "1.2";
 
-static std::vector<std::string> serialization_versions = {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<std::string>> serialization_versions_storage(std::vector<std::string>{
     "1.0",
     "1.1",
     "1.2",
-};
+});
+static std::vector<std::string>& serialization_versions = serialization_versions_storage.value;
 
 typedef std::set<std::string> strset_t;
 

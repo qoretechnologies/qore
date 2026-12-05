@@ -364,7 +364,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -632,7 +632,7 @@
           "message": "백그라운드 작업으로 실행하고 `jobId`을(를) 받으려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bmFtZQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "테이블 셀 내의 줄바꿈을 해제하려면 `True`(으)로 설정하세요."
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.display_name": {
-          "source": "Extraction Area",
+          "source": "Extraction area",
           "message": "추출 영역"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.cmVjdA.short_desc": {
@@ -692,7 +692,7 @@
           "message": "추출 영역 좌표"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.display_name": {
-          "source": "OCR Language",
+          "source": "OCR language",
           "message": "OCR 언어"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGFuZw.short_desc": {
@@ -704,7 +704,7 @@
           "message": "OCR 언어 코드(기본값: `eng`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.display_name": {
-          "source": "Line Grouping",
+          "source": "Line grouping",
           "message": "줄 그룹화"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.bGluZUdyb3VwaW5n.short_desc": {
@@ -760,7 +760,7 @@
           "message": "변환된 출력을 Base64로 인코딩된 콘텐츠로 반환"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -772,7 +772,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -832,7 +832,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.bmFtZQ.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "PDF로 변환할 HTML 파일입니다. 제공된 경우 파일이 업로드되어 URL을 통해 변환됩니다."
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "사용자 지정 페이지 여백(예: `5mm`, 지원 단위: `px`, `mm`, `cm`, `in`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.display_name": {
-          "source": "Paper Size",
+          "source": "Paper size",
           "message": "용지 크기"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFwZXJTaXpl.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "페이지 바닥글용 사용자 지정 HTML입니다.\n\n특수 CSS 클래스를 지원합니다: `pageNumber`(현재 페이지) 및 `totalPages`(전체 페이지 수).\n\n**예시**: `<div style=\"text-align:center\"><span class=\"pageNumber\"></span> of <span class=\"totalPages\"></span></div>`"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.display_name": {
-          "source": "Print Background",
+          "source": "Print background",
           "message": "배경 인쇄"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cHJpbnRCYWNrZ3JvdW5k.short_desc": {
@@ -1464,7 +1464,7 @@
           "message": "배경색 및 이미지를 포함하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.display_name": {
-          "source": "Media Type",
+          "source": "Media type",
           "message": "미디어 유형"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bWVkaWFUeXBl.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bmFtZQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.display_name": {
-          "source": "Do Not Wait Full Load",
+          "source": "Do not wait full load",
           "message": "전체 로드 대기 안 함"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.RG9Ob3RXYWl0RnVsbExvYWQ.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "페이지가 완전히 로드될 때까지 기다리지 않고 변환하려면 `True`(으)로 설정하세요. 오래 실행되는 스크립트나 분석 요청으로 인해 유휴 상태에 도달하지 않는 페이지에 유용합니다."
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.display_name": {
-          "source": "Render Timeout",
+          "source": "Render timeout",
           "message": "렌더링 제한 시간"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cmVuZGVyVGltZW91dA.short_desc": {
@@ -1560,7 +1560,7 @@
           "message": "페이지 렌더링을 대기할 최대 시간(밀리초, 최대 `177000`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.display_name": {
-          "source": "Legacy Rendition",
+          "source": "Legacy rendition",
           "message": "레거시 렌더링"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.bGVnYWN5UmVuZGl0aW9u.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "변환된 파일을 base64로 인코딩된 콘텐츠로 반환"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "이미지 파일의 소스 URL(JPEG, PNG 또는 TIFF)"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.bmFtZQ.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2036,7 +2036,7 @@
           "message": "소스 문서(DOC, DOCX, XLS, XLSX, PPT, PPTX, CSV, EML, MSG 또는 이미지)의 URL"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.bmFtZQ.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "병합할 PDF 파일의 원본 URL"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.bmFtZQ.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.display_name": {
-          "source": "Rename Matching Fields During Merge",
+          "source": "Rename matching fields during merge",
           "message": "병합 중 일치하는 필드 이름 변경"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.UmVuYW1lTWF0Y2hpbmdGaWVsZHNEdXJpbmdNZXJnZQ.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "병합 중 일치하는 양식 필드 이름을 변경하려면 `True`(으)로 설정하십시오(기본값: `True`)."
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.display_name": {
-          "source": "Generate Bookmarks",
+          "source": "Generate bookmarks",
           "message": "책갈피 생성"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.R2VuZXJhdGVCb29rbWFya3M.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "병합된 각 문서에 책갈피를 추가하려면 `True`(으)로 설정하십시오."
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.display_name": {
-          "source": "Merged Document Title",
+          "source": "Merged document title",
           "message": "병합된 문서 제목"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.TWVyZ2VkRG9jdW1lbnRUaXRsZQ.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "병합된 문서의 사용자 지정 제목"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.bmFtZQ.short_desc": {
@@ -2612,7 +2612,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2684,7 +2684,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "소스 PDF 파일의 URL"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.display_name": {
-          "source": "JPEG Quality",
+          "source": "JPEG quality",
           "message": "JPEG 품질"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.SlBFR1F1YWxpdHk.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "백그라운드 작업으로 실행하고 `jobId`을(를) 즉시 반환하려면 `True`(으)로 설정하세요. 결과를 폴링하려면 `job-check` 작업을 사용하세요."
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.bmFtZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "압축된 파일을 Base64로 인코딩된 콘텐츠로 반환"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.display_name": {
-          "source": "Annotations String",
+          "source": "Annotations string",
           "message": "주석 문자열"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnNTdHJpbmc.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "세미콜론으로 구분된 텍스트 객체(`annotations`의 대안).\n\n**형식**: `x;y;pages;text;size+styles;fontName;color`\n\n스타일: `bold`, `italic`, `underline`, `strikeout`(`+`로 결합됨)\n\n**예시**: `100;200;0;Hello;14+bold;Arial;#FF0000`"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.display_name": {
-          "source": "Images String",
+          "source": "Images string",
           "message": "이미지 문자열"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2VzU3RyaW5n.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "PDF에 추가할 텍스트 및 양식 주석"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.display_name": {
-          "source": "Rotation Angle",
+          "source": "Rotation angle",
           "message": "회전 각도"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Um90YXRpb25BbmdsZQ.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "이텔릭 텍스트를 위해 `True`로 설정"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "글꼴 이름"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "페이지 인덱스(예: `0, 2-5`). 기본값: 모든 페이지"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "글꼴 크기"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "투명한 배경을 사용하려면 `False`로 설정하세요 (기본값: `True`)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Annotation Type",
+          "source": "Annotation type",
           "message": "주석 유형"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "일반 텍스트"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -3380,7 +3380,7 @@
           "message": "단일 줄 텍스트 입력 필드"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "다중 줄 텍스트 필드"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -3396,7 +3396,7 @@
           "message": "체크되지 않은 체크박스"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "선택된 체크박스"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -3416,7 +3416,7 @@
           "message": "텍스트 상자 너비(포인트) (텍스트 줄바꿈 활성화)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "왼쪽 가장자리에서의 포인트 단위 수평 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -3500,7 +3500,7 @@
           "message": "이미지 너비(포인트 단위, 생략 시 자동 스케일링)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eA.short_desc": {
@@ -3512,7 +3512,7 @@
           "message": "왼쪽 가장자리에서의 포인트 단위 수평 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 위치"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aW1hZ2Vz.field.eQ.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.bmFtZQ.short_desc": {
@@ -3572,7 +3572,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -3584,7 +3584,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -3644,7 +3644,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3764,7 +3764,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.display_name": {
-          "source": "Form Fields",
+          "source": "Form fields",
           "message": "양식 필드"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "이텔릭 텍스트를 위해 `True`로 설정"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "글꼴 이름"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.Zm9udE5hbWU.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "페이지 인덱스(예: `0, 2-5`). 기본값: 모든 페이지"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "글꼴 크기"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.c2l6ZQ.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "필드에 대한 기본 텍스트 값"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.display_name": {
-          "source": "Title / Label",
+          "source": "Title / label",
           "message": "제목 / 라벨"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGl0bGU.short_desc": {
@@ -3956,7 +3956,7 @@
           "message": "이텔릭 텍스트를 위해 `True`로 설정"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.display_name": {
-          "source": "Font Name",
+          "source": "Font name",
           "message": "글꼴 이름"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.Zm9udE5hbWU.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "`True`로 설정하여 밑줄 표시 텍스트"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.display_name": {
-          "source": "Font Size",
+          "source": "Font size",
           "message": "글꼴 크기"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.c2l6ZQ.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "포인트 단위 글꼴 크기 (기본값: `12`)"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.display_name": {
-          "source": "Title Text",
+          "source": "Title text",
           "message": "제목 텍스트"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.dGV4dA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "폼 필드 위에 표시할 라벨 텍스트"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 위치"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eA.short_desc": {
@@ -4028,7 +4028,7 @@
           "message": "포인트 단위의 사용자 정의 수평 위치 (기본값: 필드와 동일)"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 위치"
         },
         "app.UGRmQ28.type.YWN0aW9uOlkzSmxZWFJsTFdacGJHeGhZbXhsTFdadmNtMDpQZGZDb0Zvcm1GaWVsZFRpdGxlRGF0YVR5cGU6KlBkZkNvRm9ybUZpZWxkVGl0bGUjZTZjMmFmMjIzZWIzYzMwZDcyMDNjMmFiZTdkNGJiOTdkMzU0MjNmNjM3OWRmOGNiMzNlNjMxNjlhZTA5OTk5Mg.field.eQ.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "포인트 단위의 사용자 정의 수직 위치 (기본값: 필드 위)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.display_name": {
-          "source": "Field Type",
+          "source": "Field type",
           "message": "필드 유형"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "생성할 양식 필드 유형"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "텍스트 필드"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZA.desc": {
@@ -4060,7 +4060,7 @@
           "message": "단일 줄 텍스트 입력"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.display_name": {
-          "source": "Multi-line Text Field",
+          "source": "Multi-line text field",
           "message": "다중 줄 텍스트 필드"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOlRleHRGaWVsZE11bHRpbGluZQ.desc": {
@@ -4076,7 +4076,7 @@
           "message": "체크되지 않은 체크박스"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.display_name": {
-          "source": "Checked Checkbox",
+          "source": "Checked checkbox",
           "message": "선택된 체크박스"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dHlwZQ.allowed-value.c3RyaW5nOkNoZWNrYm94Q2hlY2tlZA.desc": {
@@ -4096,7 +4096,7 @@
           "message": "필드 너비(포인트)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.display_name": {
-          "source": "X Position",
+          "source": "X position",
           "message": "X 위치"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eA.short_desc": {
@@ -4108,7 +4108,7 @@
           "message": "왼쪽 가장자리에서의 포인트 단위 수평 위치"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.display_name": {
-          "source": "Y Position",
+          "source": "Y position",
           "message": "Y 위치"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.eQ.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.bmFtZQ.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4252,7 +4252,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "원본 PDF 양식의 URL"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.display_name": {
-          "source": "Fields String",
+          "source": "Fields string",
           "message": "필드 문자열"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRzU3RyaW5n.short_desc": {
@@ -4468,7 +4468,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.bmFtZQ.short_desc": {
@@ -4492,7 +4492,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4504,7 +4504,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4564,7 +4564,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4720,7 +4720,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -4732,7 +4732,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "소스 PDF 파일의 URL"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.display_name": {
-          "source": "Regex Search",
+          "source": "Regex search",
           "message": "정규식 검색"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.cmVnZXhTZWFyY2g.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "`searchString`을(를) 정규식으로 해석하려면 `True`(으)로 설정합니다(기본값: `False`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.display_name": {
-          "source": "Word Matching Mode",
+          "source": "Word matching mode",
           "message": "단어 일치 모드"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.short_desc": {
@@ -4968,7 +4968,7 @@
           "message": "정확한 부분 문자열 일치(기본값)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.display_name": {
-          "source": "Smart Match",
+          "source": "Smart match",
           "message": "스마트 일치"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOlNtYXJ0TWF0Y2g.desc": {
@@ -4976,7 +4976,7 @@
           "message": "유연한 단어 경계 일치"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.display_name": {
-          "source": "Exact Match",
+          "source": "Exact match",
           "message": "정확히 일치"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.d29yZE1hdGNoaW5nTW9kZQ.allowed-value.c3RyaW5nOkV4YWN0TWF0Y2g.desc": {
@@ -5032,7 +5032,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5128,7 +5128,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "검색 문자열"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5284,7 +5284,7 @@
           "message": "`searchStrings`의 각 항목을 정규식으로 해석하려면 `True`(으)로 설정하십시오(기본값: `False`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "대소문자 구분"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "대소문자 구분 매칭을 비활성화하려면 `False`(으)로 설정하십시오(기본값: `True`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "교체 한도"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5308,7 +5308,7 @@
           "message": "각 항목에 대해 수행할 최대 삭제 횟수입니다. `0`은(는) 무제한을 의미합니다(기본값: `0`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.display_name": {
-          "source": "Make Unsearchable",
+          "source": "Make unsearchable",
           "message": "검색 불가능하게 만들기"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.TWFrZVVuc2VhcmNoYWJsZQ.short_desc": {
@@ -5356,7 +5356,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.bmFtZQ.short_desc": {
@@ -5380,7 +5380,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5392,7 +5392,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5452,7 +5452,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.display_name": {
-          "source": "Search Strings",
+          "source": "Search strings",
           "message": "검색 문자열"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.c2VhcmNoU3RyaW5ncw.short_desc": {
@@ -5584,7 +5584,7 @@
           "message": "PDF 문서에서 검색할 문자열 배열입니다. 각 항목은 인덱스별로 `replaceStrings`의 해당 항목과 일치합니다."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.display_name": {
-          "source": "Replace Strings",
+          "source": "Replace strings",
           "message": "대체 문자열"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZVN0cmluZ3M.short_desc": {
@@ -5620,7 +5620,7 @@
           "message": "`searchStrings`의 각 항목을 정규식으로 해석하려면 `True`(으)로 설정하십시오(기본값: `False`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "대소문자 구분"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "대소문자 구분 매칭을 비활성화하려면 `False`(으)로 설정하십시오(기본값: `True`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "교체 한도"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.bmFtZQ.short_desc": {
@@ -5704,7 +5704,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -5716,7 +5716,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "검색할 텍스트 문자열"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.display_name": {
-          "source": "Replace Image",
+          "source": "Replace image",
           "message": "대체 이미지"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZUltYWdl.short_desc": {
@@ -5944,7 +5944,7 @@
           "message": "`searchString`을(를) 정규식으로 해석하려면 `True`(으)로 설정합니다(기본값: `False`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "대소문자 구분"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": "대소문자 구분 매칭을 비활성화하려면 `False`(으)로 설정하십시오(기본값: `True`)."
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.display_name": {
-          "source": "Replacement Limit",
+          "source": "Replacement limit",
           "message": "교체 한도"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.cmVwbGFjZW1lbnRMaW1pdA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.bmFtZQ.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "원본 인보이스 파일(PDF, 이미지 또는 스캔 문서)의 URL"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.display_name": {
-          "source": "Line Item Structure",
+          "source": "Line item structure",
           "message": "품목 구조"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.bGluZUl0ZW1TdHJ1Y3R1cmU.short_desc": {
@@ -6268,7 +6268,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6280,7 +6280,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6340,7 +6340,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6580,7 +6580,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.bmFtZQ.short_desc": {
@@ -6604,7 +6604,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6616,7 +6616,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6676,7 +6676,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -6820,7 +6820,7 @@
           "message": "CSV 형식의 사용자 지정 분류 규칙입니다.\n\n**형식**: `className,logicType,keyword1,keyword2,...`\n\n- `className` — 일치 시 반환되는 클래스 이름\n- `logicType` — `OR` (아무 키워드나 일치, 기본값) 또는 `AND` (모두 일치)\n- 키워드는 정규식을 지원합니다: `/pattern/flags`\n\n**예시**:\n`Invoice,OR,Invoice Number,Invoice #,Tax Invoice`\n`Purchase Order,OR,PO Number,Order Number`\n`Bank Statement,OR,/Account Statement/i,Business Checking`"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.display_name": {
-          "source": "Case Sensitive",
+          "source": "Case sensitive",
           "message": "대소문자 구분"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.Y2FzZVNlbnNpdGl2ZQ.short_desc": {
@@ -6880,7 +6880,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -6892,7 +6892,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -6940,7 +6940,7 @@
           "message": "지정된 형식으로 바코드 이미지를 생성합니다.\n\n지원되는 유형: QRCode, Code128, Code39, Datamatrix, PDF417, EAN13, EAN8, UPCA, UPCE."
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "바코드 유형"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.short_desc": {
@@ -6952,7 +6952,7 @@
           "message": "생성할 바코드 유형입니다. PDF.co는 다양한 선형, 2차원 및 우편 바코드 형식을 지원합니다."
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QR 코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7176,7 +7176,7 @@
           "message": "GS1-128 바코드(이전 명칭: UCC/EAN-128)"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar Omnidirectional"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7184,7 +7184,7 @@
           "message": "GS1 DataBar 전방향 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar Stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7192,7 +7192,7 @@
           "message": "GS1 DataBar 다단형 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar Limited"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7200,7 +7200,7 @@
           "message": "GS1 DataBar 한정형 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar Expanded"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7208,7 +7208,7 @@
           "message": "GS1 DataBar 확장형 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar Expanded Stacked"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7216,7 +7216,7 @@
           "message": "GS1 DataBar 확장 다단형 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7232,7 +7232,7 @@
           "message": "USPS PostNet 우편번호 바코드"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7240,7 +7240,7 @@
           "message": "Royal Mail 4-state 바코드(RM4SCC)"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7276,7 +7276,7 @@
           "message": "바코드 내에 인코딩할 문자열 값"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.display_name": {
-          "source": "Decoration Image",
+          "source": "Decoration image",
           "message": "장식 이미지"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.ZGVjb3JhdGlvbkltYWdl.short_desc": {
@@ -7300,7 +7300,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.bmFtZQ.short_desc": {
@@ -7336,7 +7336,7 @@
           "message": "바코드 이미지를 인라인으로 반환하려면 `True`로 설정"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7348,7 +7348,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.Z2VuZXJhdGUtYmFyY29kZQ.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7408,7 +7408,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -7528,7 +7528,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.display_name": {
-          "source": "Barcode Type",
+          "source": "Barcode type",
           "message": "바코드 유형"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "감지할 기본 바코드 유형입니다. 한 번에 여러 유형을 감지하려면 `types`을(를) 사용하세요."
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.display_name": {
-          "source": "QR Code",
+          "source": "QR code",
           "message": "QR 코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlFSQ29kZQ.desc": {
@@ -7764,7 +7764,7 @@
           "message": "GS1-128 바코드(이전 명칭: UCC/EAN-128)"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.display_name": {
-          "source": "GS1 DataBar Omnidirectional",
+          "source": "GS1 DataBar omnidirectional",
           "message": "GS1 DataBar Omnidirectional"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJPbW5pZGlyZWN0aW9uYWw.desc": {
@@ -7772,7 +7772,7 @@
           "message": "GS1 DataBar 전방향 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.display_name": {
-          "source": "GS1 DataBar Stacked",
+          "source": "GS1 DataBar stacked",
           "message": "GS1 DataBar Stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJTdGFja2Vk.desc": {
@@ -7780,7 +7780,7 @@
           "message": "GS1 DataBar 다단형 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.display_name": {
-          "source": "GS1 DataBar Limited",
+          "source": "GS1 DataBar limited",
           "message": "GS1 DataBar Limited"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJMaW1pdGVk.desc": {
@@ -7788,7 +7788,7 @@
           "message": "GS1 DataBar 한정형 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.display_name": {
-          "source": "GS1 DataBar Expanded",
+          "source": "GS1 DataBar expanded",
           "message": "GS1 DataBar Expanded"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZA.desc": {
@@ -7796,7 +7796,7 @@
           "message": "GS1 DataBar 확장형 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.display_name": {
-          "source": "GS1 DataBar Expanded Stacked",
+          "source": "GS1 DataBar expanded stacked",
           "message": "GS1 DataBar Expanded Stacked"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkdTMURhdGFCYXJFeHBhbmRlZFN0YWNrZWQ.desc": {
@@ -7804,7 +7804,7 @@
           "message": "GS1 DataBar 확장 다단형 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.display_name": {
-          "source": "Intelligent Mail",
+          "source": "Intelligent mail",
           "message": "Intelligent Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOkludGVsbGlnZW50TWFpbA.desc": {
@@ -7820,7 +7820,7 @@
           "message": "USPS PostNet 우편번호 바코드"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.display_name": {
-          "source": "Royal Mail",
+          "source": "Royal mail",
           "message": "Royal Mail"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbA.desc": {
@@ -7828,7 +7828,7 @@
           "message": "Royal Mail 4-state 바코드(RM4SCC)"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.display_name": {
-          "source": "Royal Mail KIX",
+          "source": "Royal mail KIX",
           "message": "Royal Mail KIX"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZQ.allowed-value.c3RyaW5nOlJveWFsTWFpbEtJWA.desc": {
@@ -7864,7 +7864,7 @@
           "message": "바코드가 포함된 소스 파일의 URL"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.display_name": {
-          "source": "Additional Barcode Types",
+          "source": "Additional barcode types",
           "message": "추가 바코드 유형"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.dHlwZXM.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -7912,7 +7912,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -7972,7 +7972,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8092,7 +8092,7 @@
           "message": "파일 이름"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.display_name": {
-          "source": "Owner Password",
+          "source": "Owner password",
           "message": "소유자 비밀번호"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.b3duZXJQYXNzd29yZA.short_desc": {
@@ -8116,7 +8116,7 @@
           "message": "소스 PDF 파일의 URL"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.display_name": {
-          "source": "User Password",
+          "source": "User password",
           "message": "사용자 비밀번호"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.dXNlclBhc3N3b3Jk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "문서를 여는 데 필요한 사용자 비밀번호"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.display_name": {
-          "source": "Encryption Algorithm",
+          "source": "Encryption algorithm",
           "message": "암호화 알고리즘"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZW5jcnlwdGlvbkFsZ29yaXRobQ.short_desc": {
@@ -8172,7 +8172,7 @@
           "message": "AES 256비트(가장 강력함)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.display_name": {
-          "source": "Allow Printing",
+          "source": "Allow printing",
           "message": "인쇄 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dQcmludERvY3VtZW50.short_desc": {
@@ -8184,7 +8184,7 @@
           "message": "문서 인쇄를 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.display_name": {
-          "source": "Allow Filling Forms",
+          "source": "Allow filling forms",
           "message": "양식 작성 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dGaWxsRm9ybXM.short_desc": {
@@ -8196,7 +8196,7 @@
           "message": "대화형 양식 필드 작성을 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.display_name": {
-          "source": "Allow Modifying Document",
+          "source": "Allow modifying document",
           "message": "문서 수정 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlEb2N1bWVudA.short_desc": {
@@ -8208,7 +8208,7 @@
           "message": "문서 수정을 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.display_name": {
-          "source": "Allow Content Extraction",
+          "source": "Allow content extraction",
           "message": "콘텐츠 추출 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dDb250ZW50RXh0cmFjdGlvbg.short_desc": {
@@ -8220,7 +8220,7 @@
           "message": "문서에서 텍스트 및 그래픽 복사를 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.display_name": {
-          "source": "Allow Modifying Annotations",
+          "source": "Allow modifying annotations",
           "message": "주석 수정 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dNb2RpZnlBbm5vdGF0aW9ucw.short_desc": {
@@ -8232,7 +8232,7 @@
           "message": "주석 및 양식 필드와의 상호작용을 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.display_name": {
-          "source": "Allow Accessibility Support",
+          "source": "Allow accessibility support",
           "message": "접근성 지원 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBY2Nlc3NpYmlsaXR5U3VwcG9ydA.short_desc": {
@@ -8244,7 +8244,7 @@
           "message": "접근성 도구를 위한 콘텐츠 추출을 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.display_name": {
-          "source": "Allow Assembling Document",
+          "source": "Allow assembling document",
           "message": "문서 조합 허용"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.YWxsb3dBc3NlbWJseURvY3VtZW50.short_desc": {
@@ -8256,7 +8256,7 @@
           "message": "페이지 삽입, 회전, 삭제 및 책갈피와 썸네일 생성을 허용하려면 `True`(으)로 설정하세요(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.display_name": {
-          "source": "Print Quality",
+          "source": "Print quality",
           "message": "인쇄 품질"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.short_desc": {
@@ -8268,7 +8268,7 @@
           "message": "허용되는 최대 인쇄 품질(`ownerPassword` 필요)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.display_name": {
-          "source": "High Resolution",
+          "source": "High resolution",
           "message": "고해상도"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkhpZ2hSZXNvbHV0aW9u.desc": {
@@ -8276,7 +8276,7 @@
           "message": "고해상도 인쇄 허용됨"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.display_name": {
-          "source": "Low Resolution",
+          "source": "Low resolution",
           "message": "저해상도"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.cHJpbnRRdWFsaXR5.allowed-value.c3RyaW5nOkxvd1Jlc29sdXRpb24.desc": {
@@ -8296,7 +8296,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8320,7 +8320,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8332,7 +8332,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8392,7 +8392,7 @@
           "message": "처리할 파일입니다. 이 항목 또는 소스 URL 중 하나를 제공하세요."
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "백그라운드 작업으로 실행하려면 `True`(으)로 설정하세요"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.bmFtZQ.short_desc": {
@@ -8572,7 +8572,7 @@
           "message": "출력 링크 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8692,7 +8692,7 @@
           "message": "SMTP 서버 주소(예: `smtp.gmail.com`)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.display_name": {
-          "source": "SMTP Port",
+          "source": "SMTP port",
           "message": "SMTP 포트"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBvcnQ.short_desc": {
@@ -8704,7 +8704,7 @@
           "message": "SMTP 서버 포트 번호(예: TLS의 경우 `587`, SSL의 경우 `465`)"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.display_name": {
-          "source": "SMTP Username",
+          "source": "SMTP username",
           "message": "SMTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHVzZXJuYW1l.short_desc": {
@@ -8716,7 +8716,7 @@
           "message": "SMTP 인증 사용자 이름입니다.\n\n**참고:** 이 자격 증명은 이메일 전송을 위해 PDF.co 서버로 전송됩니다."
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.display_name": {
-          "source": "SMTP Password",
+          "source": "SMTP password",
           "message": "SMTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.c210cHBhc3N3b3Jk.short_desc": {
@@ -8728,7 +8728,7 @@
           "message": "SMTP 인증 비밀번호입니다.\n\n**참고:** 이 자격 증명은 이메일 전송을 위해 PDF.co 서버로 전송됩니다."
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.Ym9keXRleHQ.short_desc": {
@@ -8764,7 +8764,7 @@
           "message": "이메일을 백그라운드 작업으로 보내려면 `True`(으)로 설정합니다."
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -8776,7 +8776,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.c2VuZC1lbWFpbA.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -8836,7 +8836,7 @@
           "message": "PDF.co 임시 스토리지에 업로드할 파일입니다. 이 파일 또는 소스 URL을 제공하세요."
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "파일 데이터"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -8968,7 +8968,7 @@
           "message": "PDF.co 임시 스토리지에 업로드할 파일의 URL입니다. 이 URL 또는 파일 콘텐츠를 제공하세요."
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.display_name": {
-          "source": "Output Filename",
+          "source": "Output filename",
           "message": "출력 파일 이름"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.bmFtZQ.short_desc": {
@@ -8992,7 +8992,7 @@
           "message": "업로드된 파일의 만료 시간(분 단위, 기본값: `60`)"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.display_name": {
-          "source": "HTTP Username",
+          "source": "HTTP username",
           "message": "HTTP 사용자 이름"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHVzZXJuYW1l.short_desc": {
@@ -9004,7 +9004,7 @@
           "message": "소스 `url`에 인증이 필요한 경우의 HTTP 기본 인증 사용자 이름"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.display_name": {
-          "source": "HTTP Password",
+          "source": "HTTP password",
           "message": "HTTP 비밀번호"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.aHR0cHBhc3N3b3Jk.short_desc": {
@@ -9064,7 +9064,7 @@
           "message": "비동기 API 호출에 의해 반환된 작업 식별자"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.display_name": {
-          "source": "Force Check",
+          "source": "Force check",
           "message": "강제 확인"
         },
         "app.UGRmQ28.action.am9iLWNoZWNr.option.Zm9yY2U.short_desc": {

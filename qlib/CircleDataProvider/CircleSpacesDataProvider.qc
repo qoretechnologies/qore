@@ -61,7 +61,7 @@ public class CircleSpacesDataProvider inherits CircleDataProviderBase {
                     <AllowedValueInfo>{"value": "oldest", "display_name": "Oldest"},
                     <AllowedValueInfo>{"value": "alphabetical", "display_name": "Alphabetical"},
                     <AllowedValueInfo>{"value": "latest_updated",
-                        "display_name": "Latest Updated"},
+                        "display_name": "Latest updated"},
                 ),
             },
             "limit": <DataProviderOptionInfo>{

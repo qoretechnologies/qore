@@ -352,7 +352,7 @@
           "message": "Надіслати вимірювання до екземпляра EmpathicBuilding"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.display_name": {
-          "source": "Measurement Data",
+          "source": "Measurement data",
           "message": "Дані вимірювань"
         },
         "app.RW1wYXRoaWNCdWlsZGluZw.action.Y3JlYXRlLW1lYXN1cmVtZW50cw.option.ZGF0YQ.short_desc": {

@@ -44,7 +44,7 @@ public class SystemeIoContactFieldsDataProvider inherits SystemeIoDataProviderBa
 
         const SearchOptions = {
             "slug": <DataProviderOptionInfo>{
-                "display_name": "Contact Field Slug",
+                "display_name": "Contact field slug",
                 "short_desc": "Get a specific contact field by slug",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "The contact field slug to retrieve. When provided, returns a single record",

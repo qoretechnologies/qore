@@ -52,7 +52,7 @@ public class FirecrawlMapRequestDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "includeSubdomains": {
-                "display_name": "Include Subdomains",
+                "display_name": "Include subdomains",
                 "short_desc": "Include subdomain URLs",
                 "desc": "If `True`, subdomain URLs are included in the results",
                 "type": SoftBoolOrNothingType,
@@ -69,13 +69,13 @@ public class FirecrawlMapRequestDataType inherits HashDataType {
                 ),
             },
             "ignoreQueryParameters": {
-                "display_name": "Ignore Query Parameters",
+                "display_name": "Ignore query parameters",
                 "short_desc": "Ignore URL query parameters",
                 "desc": "If `True`, URLs with different query parameters are treated as the same page",
                 "type": SoftBoolOrNothingType,
             },
             "ignoreCache": {
-                "display_name": "Ignore Cache",
+                "display_name": "Ignore cache",
                 "short_desc": "Ignore cached results",
                 "desc": "If `True`, cached results are ignored and a fresh map is generated",
                 "type": SoftBoolOrNothingType,

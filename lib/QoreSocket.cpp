@@ -1641,8 +1641,7 @@ private:
             }
             case Action::SetSslVerifyMode: {
                 qore_socket_private* priv = qore_socket_private::get(*sock);
-                priv->setSslVerifyMode(static_cast<int>(value));
-                rc = 0;
+                rc = priv->setSslVerifyMode(static_cast<int>(value), xsink);
                 break;
             }
             case Action::GetSslVerifyMode: {
@@ -1652,8 +1651,7 @@ private:
             }
             case Action::SetAcceptAllCertificates: {
                 qore_socket_private* priv = qore_socket_private::get(*sock);
-                priv->acceptAllCertificates(value != 0);
-                rc = 0;
+                rc = priv->acceptAllCertificates(value != 0, xsink);
                 break;
             }
             case Action::GetAcceptAllCertificates: {
@@ -2681,8 +2679,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (input_stream && !need_reassign) {
-                input_stream->unassignThread(xsink);
+            if (input_stream) {
+                stream_claim.release(*input_stream, xsink);
             }
             input_stream = nullptr;
             delete this;
@@ -2694,8 +2692,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
         current_chunk = nullptr;
@@ -2710,10 +2708,10 @@ public:
         QoreHashNode* rv = continuePollIntern(xsink);
         // a failed operation releases the stream in the thread that holds it, as the stream cannot be
         // released from another thread
-        if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+        if ((*xsink || phase == Phase::Error) && input_stream) {
             // the error of the operation is reported; an error releasing the stream cannot be handled further
             ExceptionSink release_xsink;
-            input_stream->unassignThread(&release_xsink);
+            stream_claim.release(*input_stream, &release_xsink);
             release_xsink.clear();
             input_stream = nullptr;
         }
@@ -2723,10 +2721,9 @@ public:
 private:
     //! Continues the operation; see continuePoll()
     DLLLOCAL QoreHashNode* continuePollIntern(ExceptionSink* xsink) {
-        if (need_reassign) {
-            need_reassign = false;
+        if (stream_claim.startClaim()) {
             if (input_stream) {
-                input_stream->reassignThread(xsink);
+                stream_claim.claim(*input_stream, xsink);
                 if (*xsink) {
                     phase = Phase::Error;
                     return nullptr;
@@ -2913,8 +2910,8 @@ private:
     }
 
     DLLLOCAL void complete(ExceptionSink* xsink) {
-        if (input_stream && !need_reassign) {
-            input_stream->unassignThread(xsink);
+        if (input_stream) {
+            stream_claim.release(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return;
@@ -2951,7 +2948,7 @@ private:
     int64 wait_deadline_ms = 0;
     int stream_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     bool socket_data_sent = false;
     Phase phase = Phase::ReadChunk;
     SimpleRefHolder<BinaryNode> current_chunk;
@@ -2977,8 +2974,8 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             poll_state.reset();
-            if (output_stream && !need_reassign) {
-                output_stream->unassignThread(xsink);
+            if (output_stream) {
+                stream_claim.release(*output_stream, xsink);
             }
             output_stream = nullptr;
             delete this;
@@ -2990,8 +2987,8 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
         }
         bool close_socket = bytes_received > 0 || current_chunk;
         output_stream = nullptr;
@@ -3007,10 +3004,10 @@ public:
         QoreHashNode* rv = continuePollIntern(xsink);
         // a failed operation releases the stream in the thread that holds it, as the stream cannot be
         // released from another thread
-        if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+        if ((*xsink || phase == Phase::Error) && output_stream) {
             // the error of the operation is reported; an error releasing the stream cannot be handled further
             ExceptionSink release_xsink;
-            output_stream->unassignThread(&release_xsink);
+            stream_claim.release(*output_stream, &release_xsink);
             release_xsink.clear();
             output_stream = nullptr;
         }
@@ -3020,10 +3017,9 @@ public:
 private:
     //! Continues the operation; see continuePoll()
     DLLLOCAL QoreHashNode* continuePollIntern(ExceptionSink* xsink) {
-        if (need_reassign) {
-            need_reassign = false;
+        if (stream_claim.startClaim()) {
             if (output_stream) {
-                output_stream->reassignThread(xsink);
+                stream_claim.claim(*output_stream, xsink);
                 if (*xsink) {
                     phase = Phase::Error;
                     return nullptr;
@@ -3203,8 +3199,8 @@ private:
     }
 
     DLLLOCAL void complete(ExceptionSink* xsink) {
-        if (output_stream && !need_reassign) {
-            output_stream->unassignThread(xsink);
+        if (output_stream) {
+            stream_claim.release(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return;
@@ -3241,7 +3237,7 @@ private:
     int64 wait_deadline_ms = 0;
     int output_fd = -1;
     bool is_pollable = true;
-    bool need_reassign = true;
+    PollOperationStreamClaim stream_claim;
     Phase phase = Phase::RecvChunk;
     SimpleRefHolder<BinaryNode> current_chunk;
     size_t write_offset = 0;
@@ -6311,16 +6307,7 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
 
     // set verification mode
     if (qs.ssl_verify_mode != SSL_VERIFY_NONE) {
-        int rc = setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target);
-        if (rc == VERIFY_HOST_ERROR) {
-            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
-                "as the host that the certificate of the peer must be valid for", mname, qs.client_target.c_str());
-            return -1;
-        }
-        if (rc) {
-            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
-                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
-            assert(*xsink);
+        if (applyVerifyMode(xsink, mname, qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target)) {
             return -1;
         }
     }
@@ -6828,9 +6815,11 @@ long SSLSocketHelper::verifyPeerCertificate() const {
         return -1;
     }
 
-    long rc = SSL_get_verify_result(ssl);
     X509_free(cert);
-    return rc;
+    if (verify_setup_failed.load(std::memory_order_acquire)) {
+        return X509_V_ERR_APPLICATION_VERIFICATION;
+    }
+    return SSL_get_verify_result(ssl);
 }
 
 my_socket_priv::my_socket_priv(QoreSocket* s, QoreSSLCertificate* c, QoreSSLPrivateKey* p)
@@ -7066,6 +7055,27 @@ static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ct
     return preverify_ok;
 }
 
+static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+
+    // issue #3512: get remote certificate if applicable
+    qore_socket_private::captureRemoteCert(x509_ctx);
+
+    if (preverify_ok) {
+        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+    }
+
+    SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    if (ssl) {
+        qore_socket_private* qs = reinterpret_cast<qore_socket_private*>(SSL_get_ex_data(ssl, qore_ssl_data_index));
+        if (qs) {
+            qs->setSslErrorString(new QoreStringNode("TLS certificate verification setup failed"));
+        }
+    }
+
+    return 0;
+}
+
 QoreStringNode* q_ssl_get_verify_error_desc(X509_STORE_CTX* x509_ctx) {
     X509* err_cert = X509_STORE_CTX_get_current_cert(x509_ctx);
     int err = X509_STORE_CTX_get_error(x509_ctx);
@@ -7094,7 +7104,7 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
     printd(5, "SSLSocketHelper::setVerifyMode() mode: %d accept_all_certs: %d target: %s\n", mode,
         (int)accept_all_certs, target.c_str());
     int rc = 0;
-    if (!accept_all_certs) {
+    if (mode != SSL_VERIFY_NONE && !accept_all_certs) {
         if (QoreSSLTrustStore* ts = qs.getEffectiveTrustStore()) {
             // an in-memory trust store: the connection takes a reference of its own on the shared, immutable store;
             // no file is read and the environment is not consulted (qoretechnologies/qore#7248); that of the CA
@@ -7114,21 +7124,81 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             SSL_CTX_set_default_verify_paths(ctx);
         }
 
-        // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates are
-        // accepted, even if the hostname does not match; see:
-        // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
-        SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!qore_ssl_set1_host(ssl, target.c_str()) && !rc) {
-            // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that earlier
-            // versions take, such as a fully qualified name with its trailing dot); the connection must fail, as
-            // without the expected host any certificate issued by a trusted CA would be accepted (qore#8464)
-            rc = VERIFY_HOST_ERROR;
+        if (!rc) {
+            // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates
+            // are accepted, even if the hostname does not match; see:
+            // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
+            SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+            if (!qore_ssl_set1_host(ssl, target.c_str())) {
+                // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that
+                // earlier versions take, such as a fully qualified name with its trailing dot); the connection must
+                // fail, as without the expected host any certificate issued by a trusted CA would be accepted
+                // (qore#8464)
+                rc = VERIFY_HOST_ERROR;
+            }
         }
     }
 
-    SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+    verify_setup_failed.store(rc != 0, std::memory_order_release);
+    if (rc) {
+        // fail closed: refuse any subsequent certificate verification on this session rather than verifying without
+        // the requested host name or CA configuration (qore#8538)
+        SSL_set_verify(ssl, mode, q_ssl_verify_reject_setup_error);
+    } else {
+        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+    }
     return rc;
 }
+
+int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
+        const std::string& target) {
+    SSLSocketReferenceHelper ssrh(this);
+    QoreOpenSSLErrorScope err_scope;
+    int rc = setVerifyMode(mode, accept_all_certs, target);
+    if (!rc) {
+        return 0;
+    }
+    if (xsink) {
+        if (rc == VERIFY_HOST_ERROR) {
+            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
+                "as the host that the certificate of the peer must be valid for", mname, target.c_str());
+        } else {
+            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
+                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
+            assert(*xsink);
+        }
+    }
+    return -1;
+}
+
+#ifdef DEBUG
+int SSLSocketHelper::dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error,
+        ExceptionSink* xsink) {
+    SSLSocketReferenceHelper ssrh(this);
+    auto cb = SSL_get_verify_callback(ssl);
+    if (!cb) {
+        has_callback = false;
+        out_error = X509_V_OK;
+        return preverify_ok;
+    }
+    has_callback = true;
+    std::unique_ptr<X509, decltype(&X509_free)> peer_cert(SSL_get_peer_certificate(ssl), &X509_free);
+    std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> x509_ctx(
+        X509_STORE_CTX_new(), &X509_STORE_CTX_free);
+    if (!x509_ctx) {
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_new() failed");
+        return -1;
+    }
+    if (!X509_STORE_CTX_init(x509_ctx.get(), nullptr, peer_cert.get(), nullptr)) {
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_init() failed");
+        return -1;
+    }
+    X509_STORE_CTX_set_ex_data(x509_ctx.get(), SSL_get_ex_data_X509_STORE_CTX_idx(), ssl);
+    int rv = cb(preverify_ok, x509_ctx.get());
+    out_error = X509_STORE_CTX_get_error(x509_ctx.get());
+    return rv;
+}
+#endif
 
 bool SSLSocketHelper::captureRemoteCert() const {
     if (!qore_socket_private::current_socket && qs.ssl_capture_remote_cert) {
@@ -7226,9 +7296,13 @@ void qore_network_init_once() {
 std::atomic<int> qore_dbg_cares_lost_query_count{0};
 
 //! guards @ref qore_dbg_cares_servers
-static std::mutex qore_dbg_cares_servers_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_servers_lock_storage;
+static std::mutex& qore_dbg_cares_servers_lock = qore_dbg_cares_servers_lock_storage.value;
 //! the DNS servers of the c-ares channels made from now on; empty for the system's servers
-static std::string qore_dbg_cares_servers;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_servers_storage;
+static std::string& qore_dbg_cares_servers = qore_dbg_cares_servers_storage.value;
 
 std::string qore_dbg_cares_set_servers(const std::string& servers) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7239,7 +7313,9 @@ std::string qore_dbg_cares_set_servers(const std::string& servers) {
 
 //! the query options of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers();
 //! under qore_dbg_cares_servers_lock
-static QoreDbgCaresQueryOptions qore_dbg_cares_query_options;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresQueryOptions> qore_dbg_cares_query_options_storage;
+static QoreDbgCaresQueryOptions& qore_dbg_cares_query_options = qore_dbg_cares_query_options_storage.value;
 
 QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQueryOptions& opts) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7250,7 +7326,9 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 
 //! the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers(); under
 //! qore_dbg_cares_servers_lock
-static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgCaresLocalTransport> qore_dbg_cares_local_transport_storage;
+static QoreDbgCaresLocalTransport& qore_dbg_cares_local_transport = qore_dbg_cares_local_transport_storage.value;
 
 //! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
 static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
@@ -7267,9 +7345,13 @@ QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCares
 }
 
 //! guards @ref qore_dbg_cares_hosts_file
-static std::mutex qore_dbg_cares_hosts_file_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_dbg_cares_hosts_file_lock_storage;
+static std::mutex& qore_dbg_cares_hosts_file_lock = qore_dbg_cares_hosts_file_lock_storage.value;
 //! the hosts file of the name lookups started from now on; empty for the system's hosts file
-static std::string qore_dbg_cares_hosts_file;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> qore_dbg_cares_hosts_file_storage;
+static std::string& qore_dbg_cares_hosts_file = qore_dbg_cares_hosts_file_storage.value;
 
 std::string qore_dbg_cares_set_hosts_file(const std::string& path) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_hosts_file_lock);
@@ -7525,8 +7607,12 @@ QoreSharedDescriptor::~QoreSharedDescriptor() {
 
 namespace {
 //! The owned descriptors that holds can be taken of, by number; see qore_owned_descriptor_create()
-std::mutex qore_owned_fd_lock;
-std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>> qore_owned_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> qore_owned_fd_lock_storage;
+std::mutex& qore_owned_fd_lock = qore_owned_fd_lock_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
+std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;
 }
 
 std::shared_ptr<QoreSharedDescriptor> qore_owned_descriptor_create(int fd) {
@@ -13229,10 +13315,19 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
             }
             // the same error as a failed write of the transport without staging (SSL_ERROR_SYSCALL in
             // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
-            // or reset the connection can be read
+            // or reset the connection can be read, unless OpenSSL refuses that after a failed write that it made
+            // itself (QORE_TLS_READ_AFTER_WRITE_FAILURE): the socket is then closed here too, so that a failed write
+            // has the same result whether its ciphertext was staged or not (qore#8477)
             write_failed.store(true, std::memory_order_release);
+            int sockerr = sock_get_error();
             ERR_clear_error();
-            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "could not send a buffered TLS record");
+            xsink->raiseErrnoException("SOCKET-SSL-ERROR", sockerr, "could not send a buffered TLS record");
+#if !QORE_TLS_READ_AFTER_WRITE_FAILURE
+            if (!qs.h2_session) {
+                SSLSocketReferenceHelper ssrh(this);
+                qore_socket_close_private_from_controller(&qs);
+            }
+#endif
             return -1;
         }
         int consumed = BIO_nread(staged->network, &data, sent);
@@ -13307,6 +13402,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    bool dbg_forced_read_refused = false;
     // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
     // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
     // qore#8065)
@@ -13328,6 +13424,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         ERR_clear_error();
         switch (action) {
             case READ:
+#ifdef DEBUG
+                // test hook: the read fails as OpenSSL 4.0 refuses an operation on a connection that an earlier fatal
+                // error ended: SSL_ERROR_SSL without a queued reason (dbg_force_ssl_read_refused(); qore#8477)
+                if (qs.dbg_force_ssl_read_refused.exchange(false)) {
+                    rc = 0;
+                    dbg_forced_read_refused = true;
+                    break;
+                }
+#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
                 break;
             case WRITE:
@@ -13414,6 +13519,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             dbg_forced_want_write = false;
             err = SSL_ERROR_WANT_WRITE;
         }
+        if (dbg_forced_read_refused) {
+            err = SSL_ERROR_SSL;
+            ERR_clear_error();
+        }
         if (dbg_forced_error_ssl) {
             // a real TLS protocol error, as SSL_write_ex() queues it for a bad record, so the error path for a
             // queued TLS-library error runs; errno holds a stale peer-close error, which must not be taken for the
@@ -13470,10 +13579,13 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         } else if (err == SSL_ERROR_SYSCALL) {
             // A write that fails because the peer closed or reset the connection leaves the socket open, as a plain
             // socket's does: what the peer sent before it closed - an early HTTP response, say - is still in the
-            // receive buffer and can be read.  OpenSSL puts no TLS alert on the connection for a failed write of the
-            // transport, so its read side stays usable.
-            bool keep_open = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
-            if (keep_open) {
+            // receive buffer and can be read.  OpenSSL 3 puts no TLS alert on the connection for a failed write of
+            // the transport and lets it be read; OpenSSL 4.0 refuses every operation on the connection after it, so
+            // the socket is closed then, as after any other fatal error (QORE_TLS_READ_AFTER_WRITE_FAILURE,
+            // qore#8477).
+            bool peer_close = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
+            bool keep_open = QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close;
+            if (peer_close) {
                 // the connection had a fatal error: no close_notify alert is sent when it is closed (see
                 // sendCloseNotify())
                 write_failed.store(true, std::memory_order_release);
@@ -13506,9 +13618,15 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // transport is SSL_ERROR_SYSCALL, above)
             // must call sslError() before closing; close_internal() derefs ssl, which would
             // bring refs down to 1, violating sslError()'s assert(refs > 1) invariant
-            if (!sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport)) {
-                xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "error in Socket::%s(): the " \
-                    "openssl library reported a fatal I/O error while calling %s()", mname, get_action_method(action));
+            sslError(xsink, mname, get_action_method(action), action == WRITE, SslCall::Transport);
+            // the failure is always raised: an error code is never returned without an exception.  sslError() raises
+            // nothing for a read with an empty error queue, which it takes for the end of the connection; OpenSSL 4.0
+            // reports an operation on a connection that an earlier fatal error ended as SSL_ERROR_SSL without
+            // queueing a reason (qore#8477)
+            if (!*xsink) {
+                xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): %s() failed with a protocol error "
+                    "for which the openssl library gave no reason; the TLS connection cannot be used", mname,
+                    get_action_method(action));
             }
             // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
             if (!qs.h2_session) {
@@ -15250,7 +15368,7 @@ DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const 
 #ifdef __APPLE__
 #ifdef DEBUG
 //! debug builds: true if the per-thread working directory is not used, so that the fallback is tested (qore#7518)
-std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd{false};
+DLLLOCAL std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd{false};
 #endif
 
 int (*qore_pthread_fchdir_np())(int) {
@@ -19850,8 +19968,7 @@ QoreHashNode* SocketSetupPollOperation::continuePollIntern(ExceptionSink* xsink)
         }
         case Action::SetSslVerifyMode: {
             qore_socket_private* sp = qore_socket_private::get(*sock->priv->socket);
-            sp->setSslVerifyMode(static_cast<int>(value));
-            rc = 0;
+            rc = sp->setSslVerifyMode(static_cast<int>(value), xsink);
             break;
         }
         case Action::GetSslVerifyMode: {
@@ -19861,8 +19978,7 @@ QoreHashNode* SocketSetupPollOperation::continuePollIntern(ExceptionSink* xsink)
         }
         case Action::SetAcceptAllCertificates: {
             qore_socket_private* sp = qore_socket_private::get(*sock->priv->socket);
-            sp->acceptAllCertificates(value != 0);
-            rc = 0;
+            rc = sp->acceptAllCertificates(value != 0, xsink);
             break;
         }
         case Action::GetAcceptAllCertificates: {
@@ -20247,8 +20363,8 @@ int64 SocketSendInputStreamPollOperation::getNextChunkSize() const {
 }
 
 void SocketSendInputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (input_stream && !need_reassign) {
-        input_stream->unassignThread(xsink);
+    if (input_stream) {
+        stream_claim.release(*input_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20281,10 +20397,10 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePoll(ExceptionSink* xs
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -20292,10 +20408,9 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePoll(ExceptionSink* xs
 }
 
 QoreHashNode* SocketSendInputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -20532,8 +20647,8 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::getPollInfo(Excepti
 }
 
 void SocketSendHttpChunkedInputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (input_stream && !need_reassign) {
-        input_stream->unassignThread(xsink);
+    if (input_stream) {
+        stream_claim.release(*input_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20566,10 +20681,10 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePoll(Except
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -20577,10 +20692,9 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePoll(Except
 }
 
 QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -20831,8 +20945,8 @@ int64 SocketRecvOutputStreamPollOperation::getNextChunkSize() const {
 }
 
 void SocketRecvOutputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (output_stream && !need_reassign) {
-        output_stream->unassignThread(xsink);
+    if (output_stream) {
+        stream_claim.release(*output_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -20865,10 +20979,10 @@ QoreHashNode* SocketRecvOutputStreamPollOperation::continuePoll(ExceptionSink* x
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && output_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        output_stream->unassignThread(&release_xsink);
+        stream_claim.release(*output_stream, &release_xsink);
         release_xsink.clear();
         output_stream = nullptr;
     }
@@ -20876,10 +20990,9 @@ QoreHashNode* SocketRecvOutputStreamPollOperation::continuePoll(ExceptionSink* x
 }
 
 QoreHashNode* SocketRecvOutputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (output_stream) {
-            output_stream->reassignThread(xsink);
+            stream_claim.claim(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -21060,8 +21173,8 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::getPollInfo(ExceptionSink* x
 }
 
 void SocketWriteOutputStreamPollOperation::complete(ExceptionSink* xsink) {
-    if (output_stream && !need_reassign) {
-        output_stream->unassignThread(xsink);
+    if (output_stream) {
+        stream_claim.release(*output_stream, xsink);
         if (*xsink) {
             phase = Phase::Error;
             return;
@@ -21094,10 +21207,10 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::continuePoll(ExceptionSink* 
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && output_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && output_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        output_stream->unassignThread(&release_xsink);
+        stream_claim.release(*output_stream, &release_xsink);
         release_xsink.clear();
         output_stream = nullptr;
     }
@@ -21105,10 +21218,9 @@ QoreHashNode* SocketWriteOutputStreamPollOperation::continuePoll(ExceptionSink* 
 }
 
 QoreHashNode* SocketWriteOutputStreamPollOperation::continuePollIntern(ExceptionSink* xsink) {
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (output_stream) {
-            output_stream->reassignThread(xsink);
+            stream_claim.claim(*output_stream, xsink);
             if (*xsink) {
                 phase = Phase::Error;
                 return nullptr;
@@ -23190,10 +23302,10 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePoll(Exception
     QoreHashNode* rv = continuePollIntern(xsink);
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
     // released from another thread
-    if ((*xsink || phase == Phase::Error) && input_stream && !need_reassign) {
+    if ((*xsink || phase == Phase::Error) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThread(&release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -23235,11 +23347,10 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
 
             case Phase::StreamBody: {
                 // Handle InputStream thread reassignment (must be outside socket lock)
-                if (need_reassign) {
-                    need_reassign = false;
+                if (stream_claim.startClaim()) {
                     al.unlock();
                     if (input_stream) {
-                        input_stream->reassignThread(xsink);
+                        stream_claim.claim(*input_stream, xsink);
                         if (*xsink) {
                             phase = Phase::Error;
                             return nullptr;
@@ -23274,7 +23385,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 if (chunked_encoding ? sent_terminal_chunk : (bytes_sent >= content_length)) {
                     // All data sent; unassign InputStream thread
                     if (input_stream) {
-                        input_stream->unassignThread(xsink);
+                        stream_claim.release(*input_stream, xsink);
                         input_stream = nullptr;
                     }
                     if (fused) {
@@ -23325,7 +23436,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     if (count <= 0) {
                         // poll said readable but readNonBlock returned 0 → true EOF
                         if (input_stream) {
-                            input_stream->unassignThread(xsink);
+                            stream_claim.release(*input_stream, xsink);
                             input_stream = nullptr;
                         }
                         if (chunked_encoding) {
@@ -23377,7 +23488,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     if (!raw_chunk || !raw_chunk->size()) {
                         // EOF from non-pollable InputStream
                         if (input_stream) {
-                            input_stream->unassignThread(xsink);
+                            stream_claim.release(*input_stream, xsink);
                             input_stream = nullptr;
                         }
                         if (chunked_encoding) {
@@ -24225,10 +24336,11 @@ SocketHttp2SendStreamingResponsePollOperation::SocketHttp2SendStreamingResponseP
     //   1. Handler thread creates the InputStream (owns thread affinity)
     //   2. QPP method startPollSendHttp2StreamingResponse() constructs this operation,
     //      then calls body->unassignThread() to release affinity from the handler thread
-    //   3. On first continuePoll() call (from the I/O worker thread), need_reassign triggers
-    //      input_stream->reassignThread() to claim affinity on the worker thread
+    //   3. On first continuePoll() call (from the I/O worker thread), stream_claim assigns the
+    //      stream to the worker thread (PollOperationStreamClaim)
     //   4. Headers are submitted, and all subsequent reads happen on that worker
-    //      thread until completion.
+    //      thread until completion; the stream is released for that thread when the operation
+    //      is done, fails, or is aborted or released (from any thread, qore#8512).
 }
 
 SocketHttp2SendStreamingResponsePollOperation::~SocketHttp2SendStreamingResponsePollOperation() {
@@ -24252,10 +24364,10 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
     // a failed operation releases the stream at once, in the thread that holds it; so does one that is done, which a
     // wrapping operation can abort later from another thread (qore#7280); an abort or a release in another thread
     // releases the stream for the thread that holds it (qore#8496)
-    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && claim_tid >= 0) {
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
-        input_stream->unassignThreadOf(claim_tid, &release_xsink);
+        stream_claim.release(*input_stream, &release_xsink);
         release_xsink.clear();
         input_stream = nullptr;
     }
@@ -24405,12 +24517,10 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
     // Reassign the input stream to the current (worker) thread on first call
-    if (need_reassign) {
-        need_reassign = false;
+    if (stream_claim.startClaim()) {
         if (input_stream) {
-            input_stream->reassignThread(xsink);
+            stream_claim.claim(*input_stream, xsink);
             if (*xsink) return nullptr;
-            claim_tid = q_gettid();
         }
     }
 

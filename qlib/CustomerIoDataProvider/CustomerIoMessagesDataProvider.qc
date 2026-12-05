@@ -69,13 +69,13 @@ public class CustomerIoMessagesDataProvider inherits CustomerIoDataProviderBase 
                 ),
             },
             "start": <DataProviderOptionInfo>{
-                "display_name": "Start Timestamp",
+                "display_name": "Start timestamp",
                 "short_desc": "Filter from this Unix timestamp",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter messages sent on or after this Unix timestamp",
             },
             "end": <DataProviderOptionInfo>{
-                "display_name": "End Timestamp",
+                "display_name": "End timestamp",
                 "short_desc": "Filter until this Unix timestamp",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter messages sent on or before this Unix timestamp",

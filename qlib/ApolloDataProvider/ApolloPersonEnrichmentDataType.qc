@@ -50,7 +50,7 @@ public class ApolloPersonEnrichmentDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "Full name",
                 "desc": "The full name of the person",
             },

@@ -40,8 +40,8 @@
           "message": "The mailbox to search; the mailbox is selected before the search runs"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
           "source": "The IMAP search criteria",
@@ -64,8 +64,8 @@
           "message": "An optional charset for the search criteria; needed only when the criteria contain non-ASCII text"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
-          "message": "Read Only?"
+          "source": "Read only?",
+          "message": "Read only?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
           "source": "Open the mailbox read-only?",
@@ -112,8 +112,8 @@
           "message": "The UID of the message to retrieve, as returned by a search"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
-          "message": "Mark as Seen?"
+          "source": "Mark as seen?",
+          "message": "Mark as seen?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
           "source": "Set the \\Seen flag after retrieving?",
@@ -160,8 +160,8 @@
           "message": "The UID of the message holding the part"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
-          "message": "MIME Part"
+          "source": "MIME part",
+          "message": "MIME part"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
           "source": "The MIME part specifier to retrieve",
@@ -208,8 +208,8 @@
           "message": "The reference name; normally left empty"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
-          "message": "Subscribed Only?"
+          "source": "Subscribed only?",
+          "message": "Subscribed only?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
           "source": "List only subscribed mailboxes?",
@@ -316,8 +316,8 @@
           "message": "Move or copy messages to another mailbox.\n\nMoving processed mail into an archive mailbox keeps the working mailbox small and makes it obvious what has already been handled. Servers without the `MOVE` capability are handled with the equivalent copy-and-delete sequence"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
-          "message": "Source Mailbox"
+          "source": "Source mailbox",
+          "message": "Source mailbox"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
           "source": "The mailbox holding the messages",
@@ -340,8 +340,8 @@
           "message": "The UIDs of the messages to move"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
-          "message": "Target Mailbox"
+          "source": "Target mailbox",
+          "message": "Target mailbox"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
           "source": "The mailbox to move the messages to",
@@ -352,8 +352,8 @@
           "message": "The mailbox to move the messages to; it must already exist"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
-          "message": "Copy Only?"
+          "source": "Copy only?",
+          "message": "Copy only?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
           "source": "Copy the messages instead of moving them?",
@@ -448,8 +448,8 @@
           "message": "The mailbox to watch for new messages"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
           "source": "The IMAP search criteria for matching messages",
@@ -472,8 +472,8 @@
           "message": "How often to check for new messages, in seconds.\n\nOn servers that support `IDLE` this only bounds how long the connection waits before checking again; new mail is still reported as soon as the server pushes it"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
-          "message": "Mark as Seen?"
+          "source": "Mark as seen?",
+          "message": "Mark as seen?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
           "source": "Set the \\Seen flag on reported messages?",
@@ -484,8 +484,8 @@
           "message": "Set the `\\Seen` flag on each reported message.\n\nUseful with an `UNSEEN` criterion so that a message is not considered again after it has been handled"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
-          "message": "Delete Messages?"
+          "source": "Delete messages?",
+          "message": "Delete messages?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
           "source": "Delete reported messages once their event has been raised?",
@@ -520,8 +520,8 @@
           "message": "The mailbox to watch for new messages"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
-          "message": "Search Criteria"
+          "source": "Search criteria",
+          "message": "Search criteria"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
           "source": "The IMAP search criteria for matching messages",
@@ -544,8 +544,8 @@
           "message": "How often to check for new messages, in seconds.\n\nOn servers that support `IDLE` this only bounds how long the connection waits before checking again; new mail is still reported as soon as the server pushes it"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
-          "message": "Mark as Seen?"
+          "source": "Mark as seen?",
+          "message": "Mark as seen?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
           "source": "Set the \\Seen flag on reported messages?",
@@ -556,8 +556,8 @@
           "message": "Set the `\\Seen` flag on each reported message.\n\nUseful with an `UNSEEN` criterion so that a message is not considered again after it has been handled"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
-          "message": "Delete Messages?"
+          "source": "Delete messages?",
+          "message": "Delete messages?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
           "source": "Delete reported messages once their event has been raised?",
@@ -568,8 +568,8 @@
           "message": "Flag each reported message `\\Deleted` and expunge it once its event has been raised.\n\n**This removes mail from the server permanently**; prefer `mark_seen` or a move to another mailbox unless the mailbox is a queue that is meant to be drained.\n\nThe message is expunged as soon as its event has been **raised**, which is not the same as the consumer having **processed** it. Raising the event throwing an exception leaves the message in place for the next sweep, but a consumer that receives the event and then fails, times out, or is restarted mid-processing has already lost the only copy. For a workload that must not lose the source message, leave this option unset and act from the consumer once processing has succeeded: every event carries its `uid`, and the `set-flags` and `move-messages` actions take it"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
-          "message": "Attachment File Pattern"
+          "source": "Attachment file pattern",
+          "message": "Attachment file pattern"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
           "source": "An optional filename pattern for matching attachments",
@@ -580,8 +580,8 @@
           "message": "An optional filename pattern (glob) for matching attachments.\n\nWhen unset, every attachment is reported; when set, only attachments whose filename matches are reported, so a mailbox carrying mixed content can be narrowed to just the files of interest (ex: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
-          "message": "Ignore Pattern Case?"
+          "source": "Ignore pattern case?",
+          "message": "Ignore pattern case?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
           "source": "Match the filename pattern case-insensitively?",
@@ -592,8 +592,8 @@
           "message": "Match the filename pattern case-insensitively; ignored when `attachment_glob` is not set"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
-          "message": "Retrieve Attachment Data?"
+          "source": "Retrieve attachment data?",
+          "message": "Retrieve attachment data?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {
           "source": "Include the attachment content in the event?",

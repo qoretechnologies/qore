@@ -62,13 +62,13 @@ public class BigCommerceUpdateOrderRequestDataType inherits HashDataType {
                 ),
             },
             "staff_notes": {
-                "display_name": "Staff Notes",
+                "display_name": "Staff notes",
                 "short_desc": "Internal staff notes",
                 "type": StringOrNothingType,
                 "desc": "Internal staff notes for the order",
             },
             "customer_message": {
-                "display_name": "Customer Message",
+                "display_name": "Customer message",
                 "short_desc": "Customer message",
                 "type": StringOrNothingType,
                 "desc": "Message from the customer",

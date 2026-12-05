@@ -60,7 +60,7 @@ public class OpenApi3DataProvider inherits OpenApi3DataProviderCommon {
         #! Constructor options
         const ConstructorOptions = {
             "lax_parsing": <DataProviderOptionInfo>{
-                "display_name": "OpenAPI 3 Lax Parsing",
+                "display_name": "OpenAPI 3 lax parsing",
                 "short_desc": "Sets lax parsing for OpenAPI 3 schemas",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` then common errors in OpenAPI 3 schemas will be ignored; some schemas with "

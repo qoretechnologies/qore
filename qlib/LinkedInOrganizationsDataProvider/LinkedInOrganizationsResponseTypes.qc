@@ -72,7 +72,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "organizational_page": {
-                "display_name": "Organizational Page URN",
+                "display_name": "Organizational page URN",
                 "short_desc": "The URN of the organization's page",
                 "desc": "The URN of the organization's page (`urn:li:organizationalPage:{id}`), "
                     "which is what the analytics and follows APIs address rather than the "
@@ -104,7 +104,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "vanity_name": {
-                "display_name": "Vanity Name",
+                "display_name": "Vanity name",
                 "short_desc": "The organization's vanity name",
                 "desc": "The organization's vanity name, the last segment of its public page URL",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -122,7 +122,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "staff_count_range": {
-                "display_name": "Company Size",
+                "display_name": "Company size",
                 "short_desc": "The organization's size band",
                 "desc": "The organization's size band, e.g. `SIZE_1001_TO_5000`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -158,19 +158,19 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "cover_photo_url": {
-                "display_name": "Cover Photo URL",
+                "display_name": "Cover photo URL",
                 "short_desc": "A URL of the organization's cover photo",
                 "desc": "A URL of the organization's cover photo; the URL expires",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "call_to_action_url": {
-                "display_name": "Call-To-Action URL",
+                "display_name": "Call-to-action URL",
                 "short_desc": "The URL the page's call-to-action button opens",
                 "desc": "The URL the page's call-to-action button opens",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "call_to_action_type": {
-                "display_name": "Call-To-Action Type",
+                "display_name": "Call-to-action type",
                 "short_desc": "The label on the page's call-to-action button",
                 "desc": "The label on the page's call-to-action button",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -182,7 +182,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "auto_created": {
-                "display_name": "Auto Created",
+                "display_name": "Auto created",
                 "short_desc": "True if LinkedIn created the page automatically",
                 "desc": "True if LinkedIn created the page automatically rather than an "
                     "administrator creating it",
@@ -195,7 +195,7 @@ public class LinkedInOrganizationDataType inherits HashDataType {
                 "type": LinkedInAuditStampDataType,
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When an administrator last modified the page",
                 "desc": "When an administrator last modified the page",
                 "type": LinkedInAuditStampDataType,
@@ -253,7 +253,7 @@ public class LinkedInOrgPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "lifecycle_state": {
-                "display_name": "Lifecycle State",
+                "display_name": "Lifecycle state",
                 "short_desc": "The publication state of the post",
                 "desc": "The publication state of the post: `PUBLISHED`, `DRAFT`, "
                     "`PUBLISH_REQUESTED` or `PUBLISH_FAILED`",
@@ -267,13 +267,13 @@ public class LinkedInOrgPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "feed_distribution": {
-                "display_name": "Feed Distribution",
+                "display_name": "Feed distribution",
                 "short_desc": "Where the post is distributed",
                 "desc": "Where the post is distributed",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "third_party_distribution_channels": {
-                "display_name": "Third-Party Distribution Channels",
+                "display_name": "Third-party distribution channels",
                 "short_desc": "External channels the post is distributed to",
                 "desc": "External channels the post is distributed to",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -285,13 +285,13 @@ public class LinkedInOrgPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "is_reshare_disabled_by_author": {
-                "display_name": "Reshare Disabled",
+                "display_name": "Reshare disabled",
                 "short_desc": "True if the author disabled resharing",
                 "desc": "True if the author disabled resharing",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "is_edited_by_author": {
-                "display_name": "Edited By Author",
+                "display_name": "Edited by author",
                 "short_desc": "True if the author edited the post after publishing it",
                 "desc": "True if the author edited the post after publishing it",
                 "type": AbstractDataProviderTypeMap."*bool",
@@ -303,25 +303,25 @@ public class LinkedInOrgPostDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "content_call_to_action_label": {
-                "display_name": "Call-To-Action Label",
+                "display_name": "Call-to-action label",
                 "short_desc": "The call-to-action label shown with the content",
                 "desc": "The call-to-action label shown with the content",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "content_landing_page": {
-                "display_name": "Landing Page",
+                "display_name": "Landing page",
                 "short_desc": "The URL the call to action opens",
                 "desc": "The URL the call to action opens",
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "reshare_parent": {
-                "display_name": "Reshared Post URN",
+                "display_name": "Reshared post URN",
                 "short_desc": "The URN of the post this post reshares",
                 "desc": "The URN of the post this post reshares",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "reshare_root": {
-                "display_name": "Reshare Root URN",
+                "display_name": "Reshare root URN",
                 "short_desc": "The URN of the original post at the root of the reshare chain",
                 "desc": "The URN of the original post at the root of the reshare chain",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -346,7 +346,7 @@ public class LinkedInOrgPostDataType inherits HashDataType {
                 "type": LinkedInAuditStampDataType,
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the post was last modified and by whom",
                 "desc": "When the post was last modified and by whom",
                 "type": LinkedInAuditStampDataType,
@@ -369,7 +369,7 @@ public class LinkedInOrgPostListDataType inherits HashDataType {
                 "type": new ListDataType("LinkedInOrgPosts", LinkedInOrgPostDataType, True),
             },
             "cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "The cursor that resumes this listing",
                 "desc": "Pass this back in `cursor` to retrieve the next page.  It is **absent** at "
                     "the end of the collection, which is the only reliable way to know the listing "
@@ -401,13 +401,13 @@ public class LinkedInCommentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Commented Entity URN",
+                "display_name": "Commented entity URN",
                 "short_desc": "The URN of the post or comment being commented on",
                 "desc": "The URN of the post or comment being commented on",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "parent_comment": {
-                "display_name": "Parent Comment URN",
+                "display_name": "Parent comment URN",
                 "short_desc": "The URN of the comment this replies to",
                 "desc": "The URN of the comment this replies to; absent for a top-level comment",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -433,7 +433,7 @@ public class LinkedInCommentDataType inherits HashDataType {
                 "type": LinkedInAuditStampDataType,
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the comment was last modified and by whom",
                 "desc": "When the comment was last modified and by whom",
                 "type": LinkedInAuditStampDataType,
@@ -456,7 +456,7 @@ public class LinkedInCommentListDataType inherits HashDataType {
                 "type": new ListDataType("LinkedInComments", LinkedInCommentDataType, True),
             },
             "cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "The cursor that resumes this listing",
                 "desc": "Pass this back in `cursor` to retrieve the next page; absent at the end "
                     "of the collection",
@@ -501,7 +501,7 @@ public class LinkedInReactionDataType inherits HashDataType {
                 "type": LinkedInAuditStampDataType,
             },
             "last_modified": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the reaction was last changed",
                 "desc": "When the reaction was last changed",
                 "type": LinkedInAuditStampDataType,
@@ -528,7 +528,7 @@ public class LinkedInReactionListDataType inherits HashDataType {
                 "type": new ListDataType("LinkedInReactions", LinkedInReactionDataType, True),
             },
             "cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "The cursor that resumes this listing",
                 "desc": "Pass this back in `cursor` to retrieve the next page; absent at the end "
                     "of the collection",
@@ -581,13 +581,13 @@ public class LinkedInSocialMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "reaction_count": {
-                "display_name": "Total Reactions",
+                "display_name": "Total reactions",
                 "short_desc": "The total number of reactions of every type",
                 "desc": "The total number of reactions of every type",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "reactions": {
-                "display_name": "Reactions By Type",
+                "display_name": "Reactions by type",
                 "short_desc": "The count of each reaction type",
                 "desc": "The count of each reaction type; only types with at least one reaction "
                     "appear",
@@ -601,13 +601,13 @@ public class LinkedInSocialMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "top_level_comment_count": {
-                "display_name": "Top-Level Comments",
+                "display_name": "Top-level comments",
                 "short_desc": "The number of comments, excluding replies",
                 "desc": "The number of comments, excluding replies",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "comments_state": {
-                "display_name": "Comments State",
+                "display_name": "Comments state",
                 "short_desc": "Whether the comment thread is open",
                 "desc": "Whether the comment thread is `OPEN`, `CLOSED`, `FROZEN`, `PROCESSING` or "
                     "`DELETED`",
@@ -658,14 +658,14 @@ public class LinkedInFollowDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "edge_type": {
-                "display_name": "Edge Type",
+                "display_name": "Edge type",
                 "short_desc": "Whether the follower is a member or an organizational page",
                 "desc": "Whether the follower is a member (`MEMBER_FOLLOWS_ORGANIZATIONAL_PAGE`) or "
                     "another page (`ORGANIZATIONAL_PAGE_FOLLOWS_ORGANIZATIONAL_PAGE`)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_modified_at": {
-                "display_name": "Last Modified",
+                "display_name": "Last modified",
                 "short_desc": "When the follow relationship last changed",
                 "desc": "When the follow relationship last changed",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -688,7 +688,7 @@ public class LinkedInFollowListDataType inherits HashDataType {
                 "type": new ListDataType("LinkedInFollows", LinkedInFollowDataType, True),
             },
             "cursor": {
-                "display_name": "Next Cursor",
+                "display_name": "Next cursor",
                 "short_desc": "The cursor that resumes this listing",
                 "desc": "Pass this back in `cursor` to retrieve the next page; absent at the end "
                     "of the collection",
@@ -713,7 +713,7 @@ public class LinkedInAnalyticsRowDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "dimension_type": {
-                "display_name": "Dimension Type",
+                "display_name": "Dimension type",
                 "short_desc": "The breakdown this row belongs to",
                 "desc": "The breakdown this row belongs to",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -728,13 +728,13 @@ public class LinkedInAnalyticsRowDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "analytics_type": {
-                "display_name": "Analytics Type",
+                "display_name": "Analytics type",
                 "short_desc": "Whether the row counts followers or visitors",
                 "desc": "Whether the row counts followers or visitors",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "source_type": {
-                "display_name": "Page Section",
+                "display_name": "Page section",
                 "short_desc": "The page section the visits were made to",
                 "desc": "The page section the visits were made to; visitor analytics only",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -765,7 +765,7 @@ public class LinkedInAnalyticsRowDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "organizational_page": {
-                "display_name": "Organizational Page URN",
+                "display_name": "Organizational page URN",
                 "short_desc": "The page the row belongs to",
                 "desc": "The page the row belongs to",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -836,7 +836,7 @@ public class LinkedInDmaMemberDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "raw": {
-                "display_name": "Raw Profile",
+                "display_name": "Raw profile",
                 "short_desc": "The profile exactly as LinkedIn returned it",
                 "desc": "The profile exactly as LinkedIn returned it, for fields this type does not "
                     "name",

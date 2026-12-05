@@ -38,7 +38,7 @@ public class DeepSeekDataProviderCommon inherits DataProvider::AbstractDataProvi
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "DeepSeek API Key",
+                "display_name": "DeepSeek API key",
                 "short_desc": "DeepSeek API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The DeepSeek API key used for Bearer authentication.  Get your API key "
