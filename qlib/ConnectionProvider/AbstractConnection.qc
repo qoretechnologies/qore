@@ -1062,13 +1062,67 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Returns @ref True if a string equals or contains any sensitive value
+    /** Normalizes strings to UTF-8 before comparing; fails closed (returns @ref True) if encoding conversion
+        fails so info and redaction paths never throw.
+    */
     private:internal static bool stringMatchesSecret(string candidate, list<string> sensitive_values) {
+        try {
+            if (candidate.encoding() != "UTF-8") {
+                candidate = convert_encoding(candidate, "UTF-8");
+            }
+            foreach string sv in (sensitive_values) {
+                string sv_u = sv.encoding() != "UTF-8" ? convert_encoding(sv, "UTF-8") : sv;
+                if (candidate == sv_u) {
+                    return True;
+                }
+                # Byte threshold applies to each raw and derived form
+                if (sv_u.size() >= MinimumRedactedSecretLength && candidate.find(sv_u) >= 0) {
+                    return True;
+                }
+            }
+        } catch () {
+            # Info and redaction paths must never throw; fail closed on encoding conversion failure
+            return True;
+        }
+        return False;
+    }
+
+    #! Returns @ref True if raw decoded bytes equal or contain the bytes of any sensitive value
+    private:internal static bool binaryMatchesSecret(binary raw_bin, list<string> sensitive_values) {
+        string raw_iso = binary_to_string(raw_bin, "ISO-8859-1");
         foreach string sv in (sensitive_values) {
-            if (candidate == sv) {
+            binary sv_bin = binary(sv);
+            string sv_iso = binary_to_string(sv_bin, "ISO-8859-1");
+            if (raw_iso == sv_iso) {
                 return True;
             }
             # Byte threshold applies to each raw and derived form
-            if (sv.size() >= MinimumRedactedSecretLength && candidate.find(sv) >= 0) {
+            if (sv_bin.size() >= MinimumRedactedSecretLength && raw_iso.find(sv_iso) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Matches a string against sensitive values across up to 3 percent-decoding passes (plus raw-byte fallback)
+    private:internal static bool matchesPercentDecodedSecret(string s, list<string> sensitive_values) {
+        string cur = s;
+        for (int pass = 0; pass < 3; ++pass) {
+            if (cur.find("%") < 0) {
+                break;
+            }
+            hash<auto> dec = decodeUrlComponentSafe(cur);
+            if (dec.raw_bin && binaryMatchesSecret(dec.raw_bin, sensitive_values)) {
+                return True;
+            }
+            if (!dec.decoded.val() || dec.decoded == cur) {
+                break;
+            }
+            cur = dec.decoded;
+            if (stringMatchesSecret(cur, sensitive_values)) {
+                return True;
+            }
+            if (cur.find("+") >= 0 && stringMatchesSecret(replace(cur, "+", " "), sensitive_values)) {
                 return True;
             }
         }
@@ -1076,6 +1130,11 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Returns @ref True if a header value equals or contains any sensitive value
+    /** Compares the raw value, a \c '+'-to-space copy, and up to 3 percent-decoded passes (plus a raw-byte
+        fallback when the value contains invalid UTF-8 percent-escapes) using the same exact-match and
+        @ref MinimumRedactedSecretLength substring threshold rule. Normalizes non-UTF-8 strings to UTF-8 and
+        fails closed (returns @ref True) on encoding conversion failure so info and ping paths never throw.
+    */
     private:internal static bool headerValueContainsSecret(auto val, *list<string> sensitive_values) {
         if (!sensitive_values) {
             return False;
@@ -1091,31 +1150,31 @@ class MyDataProvider inherits AbstractDataProvider {
         if (val.typeCode() != NT_STRING || !val.val()) {
             return False;
         }
-        if (stringMatchesSecret(val, sensitive_values)) {
-            return True;
-        }
-        # Match against +-to-space and best-effort non-throwing percent-decoded copies of the header value so any
-        # encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex) is redacted without
-        # throwing on malformed percent-escapes.
-        bool has_pct = val.find("%") >= 0;
-        bool has_plus = val.find("+") >= 0;
-        if (has_pct) {
-            hash<auto> dec = decodeUrlComponentSafe(val);
-            if (dec.decoded.val() && dec.decoded != val && stringMatchesSecret(dec.decoded, sensitive_values)) {
+        string s = val;
+        if (s.encoding() != "UTF-8") {
+            try {
+                s = convert_encoding(s, "UTF-8");
+            } catch () {
+                # Info and redaction paths must never throw; fail closed on encoding conversion failure
                 return True;
             }
         }
-        if (has_plus) {
-            string plus_space = replace(val, "+", " ");
+        if (stringMatchesSecret(s, sensitive_values)) {
+            return True;
+        }
+        # Match against +-to-space and bounded multi-pass percent-decoded copies of the header value so any
+        # encoder spelling (JS encodeURIComponent, HTML form +, Python quote(), lower-case hex, double-encoded
+        # copies, or multibyte secrets alongside invalid UTF-8 escapes) is redacted without throwing.
+        if (s.find("%") >= 0 && matchesPercentDecodedSecret(s, sensitive_values)) {
+            return True;
+        }
+        if (s.find("+") >= 0) {
+            string plus_space = replace(s, "+", " ");
             if (stringMatchesSecret(plus_space, sensitive_values)) {
                 return True;
             }
-            if (has_pct) {
-                hash<auto> dec_plus = decodeUrlComponentSafe(plus_space);
-                if (dec_plus.decoded.val() && dec_plus.decoded != plus_space
-                        && stringMatchesSecret(dec_plus.decoded, sensitive_values)) {
-                    return True;
-                }
+            if (plus_space.find("%") >= 0 && matchesPercentDecodedSecret(plus_space, sensitive_values)) {
+                return True;
             }
         }
         return False;
