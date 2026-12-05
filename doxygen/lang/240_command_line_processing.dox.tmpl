@@ -25,7 +25,11 @@
     (<tt>#!/usr/bin/qore -b --exec-mode=jit</tt>).  There, an option that takes a mandatory value takes the rest of the
     argument after the blanks that follow it (<tt>"-b --exec-mode jit"</tt>, <tt>"-b -c UTF-8"</tt>), or the next
     argument if nothing follows them; a value after \c = or \c : is taken as above; the options go on after an option
-    without a value (<tt>"-b --allow-bare-refs -G"</tt>).
+    without a value (<tt>"-b --allow-bare-refs -G"</tt>).  As an option with a value takes the rest of the argument,
+    no option can follow it there, and every word after a blank must be an option (<tt>"-b --exec-class Foo"</tt> is
+    an error: give <tt>--exec-class=Foo</tt>); \c - and \c -- do not end the options there.  An argument that starts
+    with a long option is one option (<tt>"--exec-mode=ir -b"</tt> gives \c --exec-mode the value <tt>ir -b</tt>), so
+    the options of a \c #! line start with a short option.
 
     @note When no script file is given and the \c --exec option is not used, %Qore will automatically enter
     interactive REPL (Read-Eval-Print Loop) mode if standard input is a terminal. Use \c --no-repl to disable

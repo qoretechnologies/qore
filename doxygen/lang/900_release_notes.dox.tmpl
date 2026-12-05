@@ -3524,8 +3524,8 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8528">issue 8528</a>)
 
     - a long option of the \c qore command line after short options and blanks in one argument, as a \c #! line gives
-      them (<tt>-b --exec-mode=jit</tt>, see @ref cmdline_grouped_options), is recognized, and trailing blanks there
-      no longer set \c --exec-mode
+      them (<tt>-b --exec-mode=jit</tt>, see @ref cmdline_grouped_options), is recognized, and trailing blanks or a
+      lone \c - there no longer read past the argument and set \c --exec-mode
       (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from

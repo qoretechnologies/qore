@@ -168,6 +168,17 @@ class CommandLineLongOptionsTest inherits QUnit::Test {
         r = run(quote("-b -") + " " + quote(probe));
         assertNeq(0, r[1]);
         assertRegex("error: '-' is not followed by an option", r[0]);
+        # a word that is not an option: --exec-class takes no value after a blank
+        r = run(quote("-b --exec-class Other") + " " + quote(probe));
+        assertNeq(0, r[1]);
+        assertRegex("error: 'Other' in an argument of options is not an option", r[0]);
+        r = run(quote("-b foo") + " " + quote(probe));
+        assertNeq(0, r[1]);
+        assertRegex("error: 'foo' in an argument of options is not an option", r[0]);
+        # -- does not end the options there
+        r = run(quote("-b --") + " " + quote(probe));
+        assertNeq(0, r[1]);
+        assertRegex("error: '--' is not a valid long option", r[0]);
         r = run(quote("-b -q") + " " + quote(probe));
         assertNeq(0, r[1]);
         assertRegex("error: '-q' is not a valid short option", r[0]);

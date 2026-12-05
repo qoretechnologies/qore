@@ -1497,7 +1497,7 @@ static const char* get_arg(char* argv[], unsigned *i, unsigned *j, unsigned argc
 
 // skips the blanks at *j in the argument *i
 static void skip_blanks(char* argv[], unsigned i, unsigned* j) {
-   while (isblank(argv[i][*j]))
+   while (isblank(static_cast<unsigned char>(argv[i][*j])))
       ++(*j);
 }
 
@@ -1511,7 +1511,7 @@ static void skip_blanks(char* argv[], unsigned i, unsigned* j) {
 static int process_grouped_str_opt(char* argv[], unsigned *i, unsigned *j, unsigned argc) {
    const char* str = argv[*i];
    unsigned end = *j;
-   while (str[end] && !is_assign_char(str[end]) && !isblank(str[end]))
+   while (str[end] && !is_assign_char(str[end]) && !isblank(static_cast<unsigned char>(str[end])))
       ++end;
    std::string opt(&str[*j], end - *j);
 
@@ -1571,24 +1571,29 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
    unsigned x;
 
    // blanks in an argument of short options separate further options, as when a #! line gives them (qore#8557)
-   if (isblank(argv[*i][*j])) {
+   if (isblank(static_cast<unsigned char>(argv[*i][*j]))) {
       skip_blanks(argv, *i, j);
       // trailing blanks
       if (!argv[*i][*j])
          return 1;
-      if (argv[*i][*j] == '-') {
-         if (argv[*i][*j + 1] == '-') {
-            *j += 2;
-            return process_grouped_str_opt(argv, i, j, argc);
-         }
-         (*j)++;
+      // a word that is not an option, such as the value of an option that takes none after blanks (the value of
+      // --exec-class follows an assignment character)
+      if (argv[*i][*j] != '-') {
+         printe("error: '%s' in an argument of options is not an option.\n", &argv[*i][*j]);
+         opt_errors++;
+         return 1;
       }
+      if (argv[*i][*j + 1] == '-') {
+         *j += 2;
+         return process_grouped_str_opt(argv, i, j, argc);
+      }
+      (*j)++;
    }
 
    char c = argv[*i][*j];
 
    // the options with no short form have '\0' as their short option, which is not an option character
-   if (c && !isblank(c)) {
+   if (c && !isblank(static_cast<unsigned char>(c))) {
       for (x = 0; x < NUM_OPTS; x++)
          if (options[x].short_opt == c) {
             //printf("found '%c' %s (%d)\n", c, options[x].long_opt, options[x].arg);
