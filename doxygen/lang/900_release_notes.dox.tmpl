@@ -3519,6 +3519,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
+      path on HTTP 401 responses, and @ref RestClientIo::RestClientIo "RestClientIo" preserves the server's HTTP
+      status code and decoded response body on custom token errors
+      (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
+
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()

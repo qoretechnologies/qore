@@ -1,0 +1,246 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires HttpServer
+%requires Logger
+%requires Mime
+%requires json
+
+%exec-class CustomTokenAuthErrorTest
+
+class MockTokenAuthHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int status_code = 401;
+        string content_type = MimeTypeJson;
+        string response_body = make_json({"message": "Invalid credentials from server"});
+        int token_hits = 0;
+    }
+
+    configure(int code, string ct, string body) {
+        AutoLock al(m);
+        status_code = code;
+        content_type = ct;
+        response_body = body;
+        token_hits = 0;
+    }
+
+    int getTokenHits() {
+        AutoLock al(m);
+        return token_hits;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "/";
+        if (path[0] != "/") {
+            path = "/" + path;
+        }
+        if (path == "/auth/token") {
+            int code;
+            string ct;
+            string rbody;
+            {
+                AutoLock al(m);
+                ++token_hits;
+                code = status_code;
+                ct = content_type;
+                rbody = response_body;
+            }
+            return makeResponse(code, rbody, {"Content-Type": ct});
+        }
+        if (path == "/api/ping") {
+            if (hdr.authorization == "Bearer valid-token-42") {
+                return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+            }
+            return makeResponse(401, make_json({"message": "Unauthorized"}), {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(404, make_json({"message": "Not found"}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Verifies that failed custom token requests do not recurse and preserve server status/message (qore#8637)
+public class CustomTokenAuthErrorTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MockTokenAuthHandler handler;
+        int port;
+    }
+
+    constructor() : Test("CustomTokenAuthError", "1.0") {
+        addTestCase("sync and async body-direct 401 do not recurse and preserve JSON message", \bodyDirect401Test());
+        addTestCase("sync and async body-plain 401 do not recurse and preserve text body", \bodyPlain401Test());
+        addTestCase("sync and async 403 preserve status code and JSON message", \status403Test());
+        addTestCase("recovery after 401 and concurrent 401 requests stay clean", \recoveryAndConcurrencyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new MockTokenAuthHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("token", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private hash<auto> makeOpts(string location) {
+        return {
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "data": "json",
+            "username": "admin",
+            "password": "wrong-password",
+            "oauth2_grant_type": "none",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_location": location,
+            "custom_token_method": "POST",
+            "custom_token_path": "/auth/token",
+        };
+    }
+
+    bodyDirect401Test() {
+        handler.configure(401, MimeTypeJson, make_json({"message": "Invalid credentials from server"}));
+
+        # Sync RestClient: must fail once without STACK-LIMIT-EXCEEDED and preserve status + body.message
+        bool sync_threw = False;
+        try {
+            RestClient rc(makeOpts("body-direct"));
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            sync_threw = True;
+            assertNeq("STACK-LIMIT-EXCEEDED", ex.err, "sync token 401 must not recurse");
+            assertEq(401, ex.arg.status_code, "sync preserves HTTP 401 status_code");
+            assertEq("Invalid credentials from server", ex.arg.deserialized_body.message,
+                "sync preserves server JSON message");
+        }
+        assertTrue(sync_threw, "sync client must throw on 401 token response");
+        assertEq(1, handler.getTokenHits(), "sync client must hit token endpoint exactly once (no auth retry)");
+
+        # Async RestClientIo: must fail once and preserve status_code + decoded body + message in desc
+        handler.configure(401, MimeTypeJson, make_json({"message": "Invalid credentials from server"}));
+        bool async_threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            async_threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code, "async preserves HTTP 401 status_code");
+            assertEq("Invalid credentials from server", ex.arg.body.message, "async preserves server JSON message");
+            assertEq("Invalid credentials from server", ex.arg.deserialized_body.message,
+                "async sets deserialized_body");
+            assertRegex("Invalid credentials from server", ex.desc, "async desc includes server message");
+        }
+        assertTrue(async_threw, "async client must throw on 401 token response");
+        assertEq(1, handler.getTokenHits(), "async client must hit token endpoint exactly once");
+    }
+
+    bodyPlain401Test() {
+        handler.configure(401, MimeTypeText, "Token endpoint refused login");
+
+        bool sync_threw = False;
+        try {
+            RestClient rc(makeOpts("body-plain"));
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            sync_threw = True;
+            assertNeq("STACK-LIMIT-EXCEEDED", ex.err, "sync body-plain token 401 must not recurse");
+            assertEq(401, ex.arg.status_code);
+            assertRegex("Token endpoint refused login", ex.desc);
+        }
+        assertTrue(sync_threw);
+        assertEq(1, handler.getTokenHits());
+
+        handler.configure(401, MimeTypeText, "Token endpoint refused login");
+        bool async_threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-plain"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            async_threw = True;
+            assertEq("REST-TOKEN-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+            assertRegex("Token endpoint refused login", string(ex.arg.deserialized_body ?? ex.arg.body));
+            assertRegex("Token endpoint refused login", ex.desc);
+        }
+        assertTrue(async_threw);
+        assertEq(1, handler.getTokenHits());
+    }
+
+    status403Test() {
+        handler.configure(403, MimeTypeJson, make_json({"message": "Two-Factor Authentication required"}));
+
+        bool sync_threw = False;
+        try {
+            RestClient rc(makeOpts("body-direct"));
+            rc.get("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            sync_threw = True;
+            assertEq(403, ex.arg.status_code);
+            assertEq("Two-Factor Authentication required", ex.arg.deserialized_body.message);
+        }
+        assertTrue(sync_threw);
+        assertEq(1, handler.getTokenHits());
+
+        handler.configure(403, MimeTypeJson, make_json({"message": "Two-Factor Authentication required"}));
+        bool async_threw = False;
+        try {
+            RestClientIo rcio(makeOpts("body-direct"));
+            rcio.restGet("/api/ping");
+        } catch (hash<ExceptionInfo> ex) {
+            async_threw = True;
+            assertEq(403, ex.arg.status_code);
+            assertEq("Two-Factor Authentication required", ex.arg.deserialized_body.message);
+            assertRegex("Two-Factor Authentication required", ex.desc);
+        }
+        assertTrue(async_threw);
+        assertEq(1, handler.getTokenHits());
+    }
+
+    recoveryAndConcurrencyTest() {
+        # Concurrent 401s on separate threads must each get the real server message with no spurious guard error
+        handler.configure(401, MimeTypeJson, make_json({"message": "Concurrent 401 message"}));
+        Queue q();
+        list<int> tids = ();
+        for (int i = 0; i < 4; ++i) {
+            tids += background sub () {
+                try {
+                    RestClient rc(makeOpts("body-direct"));
+                    rc.get("/api/ping");
+                    q.push({"ok": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push({"err": ex.err, "status": ex.arg.status_code, "msg": ex.arg.deserialized_body.message});
+                }
+            }();
+        }
+        on_exit map thread_join($1), tids;
+        for (int i = 0; i < 4; ++i) {
+            hash<auto> r = q.get(30s);
+            assertNeq("STACK-LIMIT-EXCEEDED", r.err);
+            assertEq(401, r.status);
+            assertEq("Concurrent 401 message", r.msg);
+        }
+        assertEq(4, handler.getTokenHits());
+
+        # Recovery: once server returns 200 with a valid token, both sync and async succeed
+        handler.configure(200, MimeTypeJson, make_json("valid-token-42"));
+        RestClient rc(makeOpts("body-direct"));
+        assertTrue(rc.get("/api/ping").body.ok);
+
+        RestClientIo rcio(makeOpts("body-direct"));
+        hash<RestClient::RestResponseInfo> resp = rcio.restGet("/api/ping");
+        assertEq(200, resp.status_code);
+        assertTrue(resp.body.ok);
+    }
+}

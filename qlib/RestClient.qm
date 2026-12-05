@@ -3751,7 +3751,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # clear serialization for the request
             setSerialization("text");
 
-            resp = doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr);
+            resp = doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr, NOTHING,
+                NOTHING, NOTHING, True);
             trim resp.body;
             if (!resp.body) {
                 throw "REST-TOKEN-ERROR", "No body returned from custom get token operation";
@@ -3760,7 +3761,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             auth_hdr = {
                 "Accept": MimeTypeJson,
             };
-            resp = doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr);
+            resp = doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr, NOTHING,
+                NOTHING, NOTHING, True);
             if (resp.body.typeCode() != NT_STRING) {
                 throw "REST-TOKEN-ERROR", sprintf("REST body type expected to be \"string\"; got %y instead",
                     resp.body.fullType());
