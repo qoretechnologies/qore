@@ -18060,6 +18060,24 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->po = apply_runtime_po_override(td, state->po);
 }
 
+void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
+        const QoreParseOptions& value) {
+    ThreadData* td = thread_data.get();
+    assert(!state);
+    state = &td->runtime_po_state;
+    old = *state;
+    state->override_mask = mask;
+    state->override_value = value;
+    // the code called is not the module's own: the module call state, which lifts the module's own options and its
+    // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
+    // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
+    // caller's restrictions as it does in a direct call (qore#8670)
+    state->override_replace = false;
+    state->module_pgm = nullptr;
+    state->override_pgm = nullptr;
+    state->po = apply_runtime_po_override(td, state->po);
+}
+
 void RuntimeParseOptionsOverrideHelper::setCleared() {
     setCleared(thread_data.get());
 }
@@ -18179,7 +18197,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     rv.override.value = td->runtime_po_state.override_value;
     rv.override.replace = td->runtime_po_state.override_replace
         ? QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS) : QoreParseOptions();
-    rv.override.caller_restrictions = td->runtime_po_state.caller_restrictions;
+    // the caller restrictions of the override apply to the code of its module Program only: those that a reflection
+    // call keeps without one (RuntimeParseOptionsOverrideHelper::setReflectionCall(), qore#8670) are restrictions of
+    // the calling code, which caller_domain_restrictions below carries to the thread
+    rv.override.caller_restrictions = td->runtime_po_state.module_pgm
+        ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
     rv.override.module_pgm = td->runtime_po_state.module_pgm;
     rv.override.app_pgm_id = td->runtime_po_state.app_pgm_id;
     rv.override.sandboxed = td->runtime_po_state.sandboxed;
@@ -18191,7 +18213,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     // the code that loads it; one that the code of an object or call reference that restricted code created starts
     // runs for that code (qore#6520); one that trusted code starts in a host grant does not run for the code that
     // established it in the lent domains
-    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td, false);
+    // the restrictions of a sandboxed caller that a reflection call keeps without a module Program (qore#8670) are not
+    // in the override above: they are counted here, with the rule of host grants that the checks of the calling code
+    // apply to them
+    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td,
+        !td->runtime_po_state.module_pgm && td->runtime_po_state.caller_restrictions);
     // and as the checks that a lent object's method does not lend see them: a thread that such a method starts runs
     // for the borrower there (qore#6844)
     rv.lent_to_domain_restrictions = qore_get_lent_to_restrictions(td);

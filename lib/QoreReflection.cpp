@@ -1248,8 +1248,12 @@ struct QoreReflectionCallCheckPriv {
     //! keeps the thread's runtime parse options (no override)
     QoreReflectionCallCheckPriv() = default;
 
-    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value)
-            : override(mask, value) {
+    //! sets the caller's restrictions as the override
+    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value) {
+        // keeps the state of a sandboxed caller, so that the module code that the call runs inherits its restrictions
+        // as it does in a direct call, but not the module call state, which would give the module's own options and
+        // its declared domains to code that is not the module's (qore#8670)
+        override.setReflectionCall(mask, value);
     }
 };
 
