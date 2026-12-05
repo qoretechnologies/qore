@@ -552,6 +552,20 @@ class TokenizerTest inherits QUnit::Test {
         assertTrue(!exists enc2.overflowing || enc2.overflowing.size() == 0,
             "no overflow when input fits");
 
+        # --- Zero stride with return_overflowing_tokens produces non-overlapping chunks (issue #8623) ---
+        hash<auto> enc_zero = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "stride": 0,
+            "return_overflowing_tokens": True,
+        });
+        assertEq(10, enc_zero.input_ids.size(), "zero-stride primary has max_length tokens");
+        assertTrue(exists enc_zero.overflowing && enc_zero.overflowing.size() > 0,
+            "zero-stride produces non-overlapping overflow chunks");
+        # Primary content tokens (1..8) and first overflow content tokens (1..8) must not overlap at boundary
+        assertNeq(enc_zero.input_ids[enc_zero.input_ids.size() - 2], enc_zero.overflowing[0].input_ids[1],
+            "zero-stride overflow starts after primary without repeating last token");
+
         # --- No overflow without return_overflowing_tokens ---
         hash<auto> enc3 = tok.encodeAdvanced(long_text, {
             "max_length": 10,

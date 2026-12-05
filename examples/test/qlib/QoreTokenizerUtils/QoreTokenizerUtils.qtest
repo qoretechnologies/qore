@@ -247,6 +247,64 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
 
         assertEq(15, chunker.getChunkSize());
         assertEq(5, chunker.getChunkOverlap());
+
+        # Deterministic WordPiece whitespace tokenizer to verify exact stride = chunk_size - chunk_overlap (issue #8623)
+        hash<auto> det_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "vocab": {
+                    "[UNK]": 0,
+                    "t0": 1, "t1": 2, "t2": 3, "t3": 4, "t4": 5,
+                    "t5": 6, "t6": 7, "t7": 8, "t8": 9, "t9": 10,
+                },
+                "unk_token": "[UNK]",
+            },
+            "pre_tokenizer": {
+                "type": "WhitespaceSplit",
+            },
+        };
+        string doc = "t0 t1 t2 t3 t4 t5 t6 t7 t8 t9";
+
+        # chunk_size=4, chunk_overlap=0 -> step=4: [t0..t3], [t4..t7], [t8..t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 0,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "zero overlap advances by chunk_size (4)");
+            assertEq("t0 t1 t2 t3", chunks[0].text);
+            assertEq("t4 t5 t6 t7", chunks[1].text);
+            assertEq("t8 t9", chunks[2].text);
+        }
+
+        # chunk_size=4, chunk_overlap=1 -> step=3: [t0..t3], [t3..t6], [t6..t9], [t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 4,
+                "chunk_overlap": 1,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(4, chunks.size(), "overlap=1 advances by chunk_size - chunk_overlap (3)");
+            assertEq("t0 t1 t2 t3", chunks[0].text);
+            assertEq("t3 t4 t5 t6", chunks[1].text);
+            assertEq("t6 t7 t8 t9", chunks[2].text);
+            assertEq("t9", chunks[3].text);
+        }
+
+        # chunk_size=6, chunk_overlap=2 -> step=4: [t0..t5], [t4..t9], [t8..t9]
+        {
+            QoreTokenizerUtils::DocumentChunker c(det_cfg, {
+                "chunk_size": 6,
+                "chunk_overlap": 2,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "overlap=2 advances by chunk_size - chunk_overlap (4)");
+            assertEq("t0 t1 t2 t3 t4 t5", chunks[0].text);
+            assertEq("t4 t5 t6 t7 t8 t9", chunks[1].text);
+            assertEq("t8 t9", chunks[2].text);
+        }
     }
 
     chunkerErrorTest() {

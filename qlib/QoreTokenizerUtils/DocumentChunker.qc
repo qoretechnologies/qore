@@ -139,12 +139,12 @@ list<hash<auto>> chunks = chunker.chunkText("Very long document text...");
             return ();
         }
 
-        # Use tokenizer's sliding window
-        int stride = chunk_size - chunk_overlap;
+        # Use tokenizer's sliding window: HFTokenizer's stride is the overlap between
+        # consecutive windows (step = window - stride), so pass chunk_overlap directly
         hash<auto> enc = tokenizer.encodeAdvanced(text, {
             "max_length": chunk_size,
             "truncation": "longest_first",
-            "stride": stride,
+            "stride": chunk_overlap,
             "return_overflowing_tokens": True,
             "add_special_tokens": add_special_tokens,
         });

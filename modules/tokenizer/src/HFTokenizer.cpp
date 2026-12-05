@@ -668,7 +668,7 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
         int total = (int)enc_a.ids.size() + (int)enc_b.ids.size();
         if (total > available) {
             // Save full encodings for overflow
-            if (return_overflowing && stride > 0) {
+            if (return_overflowing && stride >= 0) {
                 enc_a_full = enc_a;
                 enc_b_full = enc_b;
             }
@@ -787,7 +787,7 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
     }
 
     // Generate overflow chunks if sliding window is requested
-    if (return_overflowing && stride > 0 && truncated && available > 0) {
+    if (return_overflowing && stride >= 0 && truncated && available > 0) {
         ReferenceHolder<QoreListNode> overflow_list(new QoreListNode(autoTypeInfo), xsink);
 
         // Sliding window over sequence A (the primary truncation target)

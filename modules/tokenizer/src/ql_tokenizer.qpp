@@ -37,7 +37,7 @@ hashdecl Qore::Tokenizer::TokenizerEncoding {
     */
     *list<*int> word_ids;
     //! Overflowing token chunks from sliding window truncation
-    /** Present only when encodeAdvanced is called with \c stride > 0 and
+    /** Present only when encodeAdvanced is called with \c stride >= 0 and
         \c return_overflowing_tokens = True, and truncation actually discards
         tokens. Each element is an encoding result for one overflow chunk.
 

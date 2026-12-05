@@ -428,9 +428,9 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
             "chunk_overlap": 0,
         });
         list<hash<auto>> chunks = chunker.chunkText("café résumé naïve world");
-        assertTrue(chunks.size() >= 2, "DocumentChunker produces multiple chunks");
+        assertEq(2, chunks.size(), "DocumentChunker with chunk_size=2, chunk_overlap=0 produces 2 non-overlapping chunks");
         assertEq("café résumé", chunks[0].text, "first chunk slices UTF-8 bytes accurately without right-shift");
-        assertEq("résumé naïve", chunks[1].text, "second chunk slices UTF-8 bytes accurately without right-shift");
+        assertEq("naïve world", chunks[1].text, "second chunk advances by chunk_size - chunk_overlap and slices UTF-8 bytes accurately");
 
         # Scaling check: UTF-8 byte conversion is hoisted once in chunkText() (not per chunk in buildChunk()),
         # so doubling a multi-hundred-chunk ASCII document scales linearly rather than quadratically
