@@ -5065,14 +5065,6 @@ public class HttpAsyncSocketIoController {
         # that decides the match, so that the connection is handed off with that registration's configuration
         *hash<HttpListenerInfo> matched;
 
-        # an accept that failed on a listener socket that is not open is not submitted again: it would fail at once,
-        # in a loop (qore#7011)
-        if (result.ex && !listener.isOpen()) {
-            log(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no connections: %s: %s",
-                owner, result.ex.err, result.ex.desc);
-            return;
-        }
-
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
         bool do_replenish = False;
@@ -5136,6 +5128,32 @@ public class HttpAsyncSocketIoController {
         if (has_listener && (!listener || (result.ex && result.ex.err == "OBJECT-ALREADY-DELETED"))) {
             refuseAcceptOfDeletedObject(result, owner, "listening socket", registration);
             return;
+        }
+
+        # an accept that failed on a listening socket that is not open is not submitted again: it would fail at once,
+        # in a loop (qore#7011).  Decided after the path of a deleted listening socket above, which takes a socket that
+        # is no value and an accept that failed with OBJECT-ALREADY-DELETED (qore#8199).  A socket whose deletion is in
+        # progress has given up its private data, so its isOpen() raises OBJECT-ALREADY-DELETED: it is a deleted
+        # socket, whose accepts end as above (a listener without an entry has its accept error logged below)
+        if (result.ex && listener) {
+            bool open;
+            try {
+                open = listener.isOpen();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+                if (has_listener) {
+                    refuseAcceptOfDeletedObject(result, owner, "listening socket", registration);
+                    return;
+                }
+                open = True;
+            }
+            if (!open) {
+                logAcceptSafe(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no "
+                    "connections: %s: %s", owner, result.ex.err, result.ex.desc);
+                return;
+            }
         }
 
         if (do_replenish) {
