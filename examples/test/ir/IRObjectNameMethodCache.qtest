@@ -110,12 +110,20 @@ class IRObjectNameMethodCacheTest inherits QUnit::Test {
     #! checks the lookup counts of the fixture's sites that use a cache: 120 calls of each
     /** @param megamorphic the lookups of the megamorphic site: 40, as 40 of the 120 calls are of the two classes of
         six that the site's cache does not hold, or 20 in the IR interpreter, whose call site also inlines the calls
-        of the first class that it sees (and so its cache holds four of the other five)
+        of the first class that it sees (and so its cache holds four of the other five: the entry that the site
+        recorded for the class that it inlines makes room for another class, qore#8534)
     */
     private checkCounts(string out, string label, int megamorphic = 40) {
         assertRegex("\nlookups: 0\n", out, label);
+        assertRegex("\nresolved lookups: 0\n", out, label);
+        # a site that ran the method inline on the IR tier recorded it for the native code of its function
+        # (qore#8534)
+        assertRegex("\nseeded lookups: 0\n", out, label);
         assertRegex("\npolymorphic lookups: 0\n", out, label);
         assertRegex("\nmegamorphic lookups: " + megamorphic + "\n", out, label);
+        # the same for a megamorphic site whose cache is filled by the counted calls: the entry that the IR
+        # interpreter's site recorded for the class that it inlines makes room for another class (qore#8534)
+        assertRegex("\nseeded megamorphic lookups: " + megamorphic + "\n", out, label);
         assertRegex("\nstatic lookups: 0\n", out, label);
         assertRegex("\ngate lookups: 120\n", out, label);
         assertRegex("\nmember lookups: 120\n", out, label);

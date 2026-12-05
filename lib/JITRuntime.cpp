@@ -28577,7 +28577,8 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
         int nargs, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false, bool found = false) {
+        const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false, bool found = false,
+        const QoreClass* inline_class = nullptr) {
     // only an entry of a call made by name has no method (qore#8163)
     if (!cache || !receiver_class || (!method && !by_name) || (!variant && !pseudo && !by_name && !found)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
@@ -28622,6 +28623,34 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         // can hold it; before, every replaced entry was kept until the process ended, and as entries are keyed by
         // Program IDs, which are never reused, and destroying a class makes all of them stale, every Program created
         // and destroyed added an entry for each call target reached (qore#7459)
+        // replaces the entry in \a slot, which is retired
+        auto replace = [&](std::atomic<const QoreAOTMethodDispatchCacheEntry*>& slot,
+                const QoreAOTMethodDispatchCacheEntry* current) {
+            auto i = std::find_if(cache->owned_entries.begin(), cache->owned_entries.end(),
+                [current](const std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>& owned) {
+                    return owned.get() == current;
+                });
+            if (i == cache->owned_entries.end()) {
+                // not possible: every entry in a slot is owned
+                assert(false);
+                return;
+            }
+            // allocated before the slot is replaced: the replaced entry must not be freed at once
+            retirement.emplace();
+            const QoreAOTMethodDispatchCacheEntry* stored = entry.get();
+            [[maybe_unused]] const QoreAOTMethodDispatchCacheEntry* released = i->release();
+            assert(released == current);
+            *i = std::move(entry);
+            if (stored->native_scalar_uvb.load(std::memory_order_relaxed)) {
+                cache->native_scalar_entries.fetch_add(1, std::memory_order_relaxed);
+            }
+            // the admission of the entry replaced leaves the count once: a call may clear it as well (#5578 5a-5)
+            if (current->native_scalar_uvb.exchange(nullptr, std::memory_order_relaxed)) {
+                cache->native_scalar_entries.fetch_sub(1, std::memory_order_relaxed);
+            }
+            slot.store(stored, std::memory_order_release);
+            replaced = current;
+        };
         for (auto& slot : cache->entries) {
             const QoreAOTMethodDispatchCacheEntry* current =
                 slot.load(std::memory_order_relaxed);
@@ -28635,31 +28664,19 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
                 return;
             }
             if (current->dispatch_epoch != dispatch_epoch) {
-                auto i = std::find_if(cache->owned_entries.begin(), cache->owned_entries.end(),
-                    [current](const std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>& owned) {
-                        return owned.get() == current;
-                    });
-                if (i == cache->owned_entries.end()) {
-                    // not possible: every entry in a slot is owned
-                    assert(false);
-                    return;
-                }
-                // allocated before the slot is replaced: the replaced entry must not be freed at once
-                retirement.emplace();
-                const QoreAOTMethodDispatchCacheEntry* stored = entry.get();
-                [[maybe_unused]] const QoreAOTMethodDispatchCacheEntry* released = i->release();
-                assert(released == current);
-                *i = std::move(entry);
-                if (stored->native_scalar_uvb.load(std::memory_order_relaxed)) {
-                    cache->native_scalar_entries.fetch_add(1, std::memory_order_relaxed);
-                }
-                // the admission of the entry replaced leaves the count once: a call may clear it as well
-                if (current->native_scalar_uvb.exchange(nullptr, std::memory_order_relaxed)) {
-                    cache->native_scalar_entries.fetch_sub(1, std::memory_order_relaxed);
-                }
-                slot.store(stored, std::memory_order_release);
-                replaced = current;
+                replace(slot, current);
                 break;
+            }
+        }
+        // no slot is free or stale: the entry of the class that the IR interpreter's call site runs inline, whose
+        // calls do not read the cache while the site runs on the IR tier, makes room (qore#8534)
+        if (!replaced && entry && inline_class) {
+            for (auto& slot : cache->entries) {
+                const QoreAOTMethodDispatchCacheEntry* current = slot.load(std::memory_order_relaxed);
+                if (current->receiver_class == inline_class && current->found) {
+                    replace(slot, current);
+                    break;
+                }
             }
         }
     }
@@ -29022,13 +29039,95 @@ void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {
     delete cache;
 }
 
+//! the class context with which a call by name of \a o is looked up and keyed in its site's dispatch cache: the
+//! thread's, if it can access \a o's class privately (qore#8163)
+static QORE_INTERN_ALWAYS_INLINE const qore_class_private* qore_rt_object_site_class_ctx(QoreObject* o,
+        const QoreAOTDispatchThreadContext& thread_ctx) {
+    const qore_class_private* class_ctx = thread_ctx.class_ctx;
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
+        return nullptr;
+    }
+    return class_ctx;
+}
+
+//! returns true if a call by name of \a o can use its site's dispatch cache; then acquires the thread's record in
+//! \a thread_ctx if it has none yet
+/** A deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
+    Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters it
+    once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
+    (qore#8163)
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_object_site_cacheable(QoreObject* o,
+        QoreAOTDispatchThreadContext& thread_ctx) {
+    if (!o->isValid()
+            || qore_class_private::get(*o->getClass())->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm,
+                o->getProgram())) {
+        return false;
+    }
+    if (!thread_ctx.reader) {
+        thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
+    }
+    return true;
+}
+
+//! a call by name of an object is keyed without its arguments: the choice depends on the class, the class context
+//! and the Programs, not on the arguments
+static constexpr std::array<const QoreTypeInfo*, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_types{};
+static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
+    qore_rt_object_site_no_arg_states{};
+
+// documented in QoreJITIncludes.h
+void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+        const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch) {
+    assert(method);
+    // the calls that qore_rt_dot_eval_object_pseudo_site() makes without its cache are not recorded
+    if (!strcmp(method_name, "copy")) {
+        return;
+    }
+    QoreAOTMethodDispatchCache* cache = qore_rt_get_method_dispatch_cache(site);
+    if (!cache) {
+        return;
+    }
+    QoreAOTDispatchThreadContext thread_ctx;
+    qore_get_aot_dispatch_thread_context(thread_ctx);
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
+    if (!qore_rt_object_site_cacheable(o, thread_ctx)) {
+        return;
+    }
+    // the entry that the site records for the method that its own lookup finds (qore#8162); a change of the dispatch
+    // epoch since the lookup leaves the cache as it is
+    qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr, class_ctx,
+        qore_rt_aot_dispatch_program_id(thread_ctx.pgm), qore_rt_aot_dispatch_program_id(o->getProgram()),
+        thread_ctx.parse_options, dispatch_epoch, qore_rt_object_site_no_arg_types,
+        qore_rt_object_site_no_arg_states, 0, method, nullptr, false, false, true);
+}
+
+//! returns true if \a cache holds the entry of a method found for \a inline_class of the dispatch epoch
+//! \a dispatch_epoch, which qore_rt_add_aot_method_dispatch_cache_entry() replaces when given the class (qore#8534)
+static bool qore_rt_method_dispatch_cache_has_inline_entry(const QoreAOTMethodDispatchCache* cache,
+        const QoreClass* inline_class, uint64_t dispatch_epoch) {
+    for (const auto& slot : cache->entries) {
+        const QoreAOTMethodDispatchCacheEntry* entry = slot.load(std::memory_order_acquire);
+        if (entry && entry->receiver_class == inline_class && entry->found
+                && entry->dispatch_epoch == dispatch_epoch) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! the code of qore_rt_dot_eval_object_pseudo_site(); \a OBJECT: \a base is known to be an object (the copy that
 //! qore_rt_ir_dot_eval_by_name() calls)
+/** \a inline_class: for a call site of the IR interpreter, the class whose calls the site runs inline, or nullptr:
+    its entry, which the site records for the native code of its function (qore#8534), makes room for another class
+    in a full cache, as the site does not read it for the calls that it runs inline
+*/
 template <bool OBJECT>
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_impl(
         std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation, const QoreClass* inline_class) {
     assert(!OBJECT || base.getType() == NT_OBJECT);
     QoreAOTMethodDispatchCache* cache = nullptr;
     // copy() creates an object (see dot_eval_fallback_with_args()); a call with explicit type arguments is resolved
@@ -29050,23 +29149,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
     QoreObject* o = base.get<QoreObject>();
     QoreAOTDispatchThreadContext thread_ctx;
     qore_get_aot_dispatch_thread_context(thread_ctx);
-    const qore_class_private* class_ctx = thread_ctx.class_ctx;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
-        class_ctx = nullptr;
-    }
+    const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
     RuntimeConfig& rc = rc_get_current_ref();
     const qore_class_private* priv = qore_class_private::get(*o->getClass());
-    // a deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
-    // Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters
-    // it once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
-    // (qore#8163)
-    if (o->isValid() && !priv->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm, o->getProgram())) {
-        if (!thread_ctx.reader) {
-            thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
-        }
-        // the choice depends on the class, the class context and the Programs, not on the arguments
-        static constexpr std::array<const QoreTypeInfo*, QoreAOTMethodDispatchCacheEntry::MAX_ARGS> no_arg_types{};
-        static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS> no_arg_states{};
+    if (qore_rt_object_site_cacheable(o, thread_ctx)) {
+        const auto& no_arg_types = qore_rt_object_site_no_arg_types;
+        const auto& no_arg_states = qore_rt_object_site_no_arg_states;
         qore_program_id_t caller_program_id = qore_rt_aot_dispatch_program_id(thread_ctx.pgm);
         qore_program_id_t object_program_id = qore_rt_aot_dispatch_program_id(o->getProgram());
         uint64_t dispatch_epoch = qore_get_method_dispatch_epoch();
@@ -29075,6 +29163,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
             o->getClass(), nullptr, class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options,
             dispatch_epoch, no_arg_types, no_arg_states, 0, &full);
         const QoreMethod* pseudo = hit.pseudo ? hit.method : nullptr;
+        if (full && inline_class && o->getClass() != inline_class) {
+            full = !qore_rt_method_dispatch_cache_has_inline_entry(cache, inline_class, dispatch_epoch);
+        }
         if (!hit.matched() && !full) {
             // the lookup of evalMethod(), which raises the same exception
             const QoreMethod* method = priv->getMethodForEval(method_name, o->getProgram(), class_ctx, xsink);
@@ -29089,7 +29180,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
             qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr,
                 class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
                 no_arg_types, no_arg_states, 0, method ? method : pseudo, nullptr, pseudo != nullptr,
-                !method && !pseudo, method != nullptr);
+                !method && !pseudo, method != nullptr, o->getClass() != inline_class ? inline_class : nullptr);
         } else if (hit.found) {
             // the method that the lookup found for the key, called as evalMethod() calls it (qore#8162)
             if (arg_cleanups) {
@@ -29116,28 +29207,56 @@ DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodD
         QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
         ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
     return qore_rt_dot_eval_object_pseudo_site_impl<false>(site, base, method_name, args, arg_cleanups, nargs, xsink,
-        explicit_type_param_instantiation);
+        explicit_type_param_instantiation, nullptr);
+}
+
+//! the dispatch cache of the call site by name of the IR instruction \a inst, and the class whose calls the site runs
+//! inline, or nullptr (qore#8534)
+static QORE_INTERN_ALWAYS_INLINE std::atomic<QoreAOTMethodDispatchCache*>& qore_rt_ir_object_site(
+        const QoreIRInstruction& inst, const QoreClass*& inline_class) {
+    // the cached class is read only behind an eligible state, which publishes it (see
+    // tryExecuteInterpreterInlineIRDotEvalMethod())
+    if (inst.opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+        const auto& i = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction&>(inst);
+        inline_class = i.inline_ir_state.load(std::memory_order_acquire) > 0 ? i.cached_object_class : nullptr;
+        return i.object_pseudo_cache;
+    }
+    assert(inst.opcode == QoreIROpcode::DotEvalMethodDirect);
+    const auto& i = static_cast<const QoreIRDotEvalMethodDirectInstruction&>(inst);
+    inline_class = i.inline_ir_state.load(std::memory_order_acquire) > 0 ? i.cached_object_class : nullptr;
+    return i.object_pseudo_cache;
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t qore_rt_ir_dot_eval_object_site(const QoreIRInstruction& inst, QoreValue base,
+        const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    const QoreClass* inline_class;
+    std::atomic<QoreAOTMethodDispatchCache*>& site = qore_rt_ir_object_site(inst, inline_class);
+    return qore_rt_dot_eval_object_pseudo_site_impl<false>(site, base, method_name, args, arg_cleanups, nargs, xsink,
+        explicit_type_param_instantiation, inline_class);
 }
 
 //! qore_rt_dot_eval_object_pseudo_site() for an object (see qore_rt_ir_dot_eval_by_name())
-static QORE_INTERN_NOINLINE uint64_t qore_rt_ir_dot_eval_object_pseudo_site(
-        std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
-        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+static QORE_INTERN_NOINLINE uint64_t qore_rt_ir_dot_eval_object_pseudo_site(const QoreIRInstruction& inst,
+        QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    const QoreClass* inline_class;
+    std::atomic<QoreAOTMethodDispatchCache*>& site = qore_rt_ir_object_site(inst, inline_class);
     return qore_rt_dot_eval_object_pseudo_site_impl<true>(site, base, method_name, args, arg_cleanups, nargs, xsink,
-        explicit_type_param_instantiation);
+        explicit_type_param_instantiation, inline_class);
 }
 
 // documented in QoreJITIncludes.h
 DLLLOCAL uint64_t qore_rt_ir_dot_eval_by_name(QoreValue base, const char* method_name, uint64_t* args, int nargs,
         ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
-        std::atomic<QoreAOTMethodDispatchCache*>& site) {
+        const QoreIRInstruction& inst) {
     // the test of QoreValue::getType() == NT_OBJECT, inline: an object is a node, held by a pointer or by an opaque
     // reference (an enum value is never one); so no address of base escapes, and both calls are tail calls, whose
     // arguments take no more stack than this function's
     const AbstractQoreNode* n = base.isPointer() ? base.getPtr() : nullptr;
     if (n && n->getType() == NT_OBJECT) {
-        return qore_rt_ir_dot_eval_object_pseudo_site(site, base, method_name, args, nullptr, nargs, xsink,
+        return qore_rt_ir_dot_eval_object_pseudo_site(inst, base, method_name, args, nullptr, nargs, xsink,
             explicit_type_param_instantiation);
     }
     return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink,
