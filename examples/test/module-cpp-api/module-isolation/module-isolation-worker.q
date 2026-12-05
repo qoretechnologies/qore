@@ -5,7 +5,8 @@
 # the worker of module-isolation.qtest: loads the isomod test modules named in its arguments in that order (a name or
 # the path of a module file), then prints for each module a line with its name, the result of its version() and of
 # its isolated(), whether Qore isolates a module that declares it in this process (isolation_expected() of a module
-# that is not isolated), and the results of its default_encoding() and string_encoding(); a module that cannot be
+# that is not isolated), the results of its default_encoding() and string_encoding(), and of its stack_guard(), how it
+# sees the guard of the stack protector compared to the executable (qore#8558); a module that cannot be
 # loaded gives a line with its name, "error" and the error code and description
 
 %new-style
@@ -52,6 +53,7 @@ foreach string name in (names) {
         continue;
     }
     string ns = Namespaces{name};
-    printf("%s %d %y %y %s %s\n", name, call_function(ns + "::version"), call_function(ns + "::isolated"), expected,
-        call_function(ns + "::default_encoding"), call_function(ns + "::string_encoding"));
+    printf("%s %d %y %y %s %s %s\n", name, call_function(ns + "::version"), call_function(ns + "::isolated"),
+        expected, call_function(ns + "::default_encoding"), call_function(ns + "::string_encoding"),
+        call_function(ns + "::stack_guard"));
 }
