@@ -209,7 +209,7 @@ try {
         string path = writeOriginal(tmp.path, "data.csv");
         chmod(path, 0640);
         string script = writeScript(tmp.path, EncodingScript);
-        hash<string, string> res = runChild(tmp.path, "export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
+        hash<string, string> res = runChild("export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
         assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised: " + res.output);
         assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
@@ -218,7 +218,7 @@ try {
 
         # a new file is not created
         string new_path = tmp.path + DirSep + "new.csv";
-        res = runChild(tmp.path, "export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
+        res = runChild("export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
         assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised for a new file: " + res.output);
         assertFalse(is_file(new_path), "no file is created");
@@ -233,7 +233,7 @@ try {
         # a limit of 64 blocks (32 KiB or 64 KiB, as the shell counts blocks of 512 or 1024 bytes) is much smaller
         # than the file and much larger than what the interpreter writes elsewhere; SIGXFSZ is ignored, so that the
         # write fails with EFBIG instead of the signal ending the process
-        hash<string, string> res = runChild(tmp.path, "ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+        hash<string, string> res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
         assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised: " + res.output);
         assertRegex(strerror(EFBIG), res.desc ?? "", "the error has the text of EFBIG");
@@ -241,7 +241,7 @@ try {
         assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left");
 
         string new_path = tmp.path + DirSep + "new.csv";
-        res = runChild(tmp.path, "ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+        res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
             quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
         assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised for a new file: " + res.output);
         assertFalse(is_file(new_path), "no file is created");
@@ -296,8 +296,8 @@ try {
             try {
                 b = f.readBinary(16, FifoTimeout);
             } catch (hash<ExceptionInfo> ex) {
-                # the writer may still open the FIFO: see drainFifo()
-                drainFifo(f, result);
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(f, result, FifoTimeout);
                 rethrow;
             }
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
@@ -375,7 +375,14 @@ try {
             # does not block if the writer fails before it opens the FIFO; each read has a time limit
             File rw();
             rw.open2(fifo, O_RDWR);
-            *binary b = rw.readBinary(16, FifoTimeout);
+            *binary b;
+            try {
+                b = rw.readBinary(16, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(rw, result, FifoTimeout);
+                rethrow;
+            }
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
             total += b.size();
             # the writer has opened the FIFO, so this open does not wait; the rest is read with this descriptor
@@ -471,29 +478,6 @@ sub write_csv(string path) {
         assertEq(("data.csv",), getEntries(dir), "no temporary file is left");
     }
 
-    #! reads the output of the writer of a FIFO until it has ended, before the reader closes the FIFO
-    /** The writer opens the FIFO for writing, which waits for a reader; while this descriptor, open for reading and
-        writing, is open, the open does not wait, so it is closed only after the writer has ended, and the writer
-        cannot be left waiting for a reader when the reader gives up.  Each read waits at most FifoTimeout, and the
-        writer writes a limited amount of data, so the reads end; the wait for the result of the writer is also
-        limited.
-    */
-    private drainFifo(File rw, Queue result) {
-        try {
-            while (rw.readBinary(65536, FifoTimeout)) {
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # the writer wrote nothing for FifoTimeout, or the read failed
-        }
-        try {
-            result.get(FifoTimeout);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "QUEUE-TIMEOUT") {
-                rethrow;
-            }
-        }
-    }
-
     #! returns the result of a writer of a FIFO within the time limit
     private string getResult(Queue result) {
         try {
@@ -541,12 +525,11 @@ sub write_csv(string path) {
 
     #! runs a shell command in a child process with a time limit, and returns the "name=value" lines that it prints,
     #! and its output as "output"
-    /** @param dir the directory of the test case, where the PID file of the child process is written and removed
-        @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
+    /** @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
         @param cmd the command, which the shell runs with \c exec
     */
-    private hash<string, string> runChild(string dir, string setup, string cmd) {
-        hash<ChildResult> child = run_bounded_child(dir, setup, cmd, ChildTimeout);
+    private hash<string, string> runChild(string setup, string cmd) {
+        hash<ChildResult> child = run_bounded_child(setup, cmd, ChildTimeout);
         assertTrue(child.done, "the child process ended within the time limit: " + child.output);
         hash<string, string> res = {"output": child.output};
         foreach string line in (child.output.split("\n")) {

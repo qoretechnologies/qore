@@ -1,0 +1,243 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - process groups, setsid() and SIGKILL of child processes, loopback sockets and FIFOs
+
+/*  dataframe-test-child.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ../../../examples/test/TestInterpreter.qm
+%requires ./DataFrameTestChild.qm
+%requires FsUtil
+
+%exec-class DataFrameTestChildTest
+
+#! the helper that runs the child processes of the dataframe tests (DataFrameTestChild::run_bounded_child())
+/** Each case that checks that processes have ended gives them a FIFO that they keep open for writing (descriptor 3,
+    which they inherit): the test holds the FIFO open for reading and writing, so that their opens do not wait, and
+    then reads it with a descriptor that is open for reading only, which returns the end of the file when the last
+    writer has ended.  The checks therefore wait for an event, with a limit, not for a time.
+*/
+class DataFrameTestChildTest inherits QUnit::Test {
+    private {
+        #! the limit of a wait for a line of a FIFO, for the end of a FIFO and for the result of a thread
+        const WaitLimit = 120s;
+    }
+
+    constructor() : QUnit::Test("DataFrameTestChild", "1.0") {
+        addTestCase("output and exit status", \outputTest());
+        addTestCase("status of a command that a signal ends", \signalTest());
+        addTestCase("a hanging command is killed at the time limit", \hangingTest());
+        addTestCase("a slow setup with a tiny time limit", \tinyTimeoutTest());
+        addTestCase("a process that the command leaves behind holding its output", \grandchildTest());
+        addTestCase("the child dies with its parent", \parentDeathTest());
+        addTestCase("a time limit that is not positive", \badTimeoutTest());
+        set_return_value(main());
+    }
+
+    #! the output of the setup and the command, and the exit status of the command
+    outputTest() {
+        hash<ChildResult> res = run_bounded_child("export DFTC_VALUE=abc",
+            "sh -c 'echo out=$DFTC_VALUE; echo err >&2; exit 3' 2>&1", WaitLimit);
+        assertTrue(res.done, "the command ends within the limit");
+        assertEq("out=abc\nerr\n", res.output, "the output of the command, with its redirected standard error");
+        assertEq(3, res.rc, "the exit status of the command");
+        # the variables of the launcher are not passed to the command
+        res = run_bounded_child("", "env", WaitLimit);
+        assertEq(0, res.rc);
+        assertNRegex("DATAFRAME_TEST_CHILD_", res.output, "the command does not see the launcher's variables");
+    }
+
+    #! a command that a signal ends has the status that a shell gives it
+    signalTest() {
+        hash<ChildResult> res = run_bounded_child("", "sh -c 'kill -9 $$'", WaitLimit);
+        assertTrue(res.done);
+        assertEq(128 + SIGKILL, res.rc, "128 + the signal");
+    }
+
+    #! a command that does not end is killed at the time limit, with every process of its group
+    hangingTest() {
+        TmpDir tmp("dftc-hang");
+        string fifo = tmp.path + DirSep + "watch.fifo";
+        File rw = openWatch(fifo);
+        hash<ChildResult> res = run_bounded_child("exec 3>" + quote_shell(fifo) + " && echo ready >&3",
+            "sh -c 'sleep 1000000 & sleep 1000000'", 3s);
+        assertFalse(res.done, "the command is killed");
+        assertEq(-1, res.rc, "no exit status");
+        assertTrue(writersEnded(rw, fifo), "every process of the command has ended");
+    }
+
+    #! with a time limit that ends before the launcher has sent its PID, nothing is killed by PID, the launcher runs
+    #! nothing, and every process ends
+    tinyTimeoutTest() {
+        TmpDir tmp("dftc-tiny");
+        string fifo = tmp.path + DirSep + "watch.fifo";
+        File rw = openWatch(fifo);
+        # whether the launcher sends its PID within 1 ms depends on the machine: either outcome must end every process
+        try {
+            hash<ChildResult> res = run_bounded_child("exec 3>" + quote_shell(fifo) + " && sleep 1000000",
+                "sleep 1000000", 1);
+            assertFalse(res.done, "the command is killed");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATAFRAME-TEST-CHILD-ERROR", ex.err);
+            assertRegex("did not send its PID within 1 ms", ex.desc);
+        }
+        assertTrue(writersEnded(rw, fifo), "every process of the command has ended");
+    }
+
+    #! a process that the command started and left behind, which holds its output, is killed when the command ends,
+    #! so the call returns at once with the output and status of the command
+    grandchildTest() {
+        TmpDir tmp("dftc-grandchild");
+        string fifo = tmp.path + DirSep + "watch.fifo";
+        File rw = openWatch(fifo);
+        hash<ChildResult> res = run_bounded_child("exec 3>" + quote_shell(fifo),
+            "sh -c 'sleep 1000000 & echo out'", WaitLimit);
+        assertTrue(res.done, "the command ends within the limit");
+        assertEq("out\n", res.output);
+        assertEq(0, res.rc);
+        assertTrue(writersEnded(rw, fifo), "the process left behind has ended");
+    }
+
+    #! a parent process that is killed (SIGKILL) while its child runs: the child's launcher kills its group
+    /** The parent records its PID in the FIFO, and the setup of the child records the PID of the command (\c $$ of
+        the shell that \c exec makes the command) and of the launcher (\c $PPID, the ID of the group); the parent is
+        killed by its PID, and the end of the FIFO shows that the command has ended.  If it does not end, the group is
+        killed by its recorded ID, so that the test leaves no process behind.
+    */
+    parentDeathTest() {
+        TmpDir tmp("dftc-parent");
+        string fifo = tmp.path + DirSep + "watch.fifo";
+        string script = tmp.path + DirSep + "parent.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("%%modern
+%%requires %s
+File f();
+f.open2(ARGV[0], O_WRONLY);
+f.write(sprintf(\"parent %%d\\n\", getpid()));
+f.close();
+run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID >&3\", \"sleep 1000000\", 600s);
+", realpath(get_script_dir() + DirSep + "DataFrameTestChild.qm")));
+            f.close();
+        }
+        File rw = openWatch(fifo);
+        string cmd = sprintf("exec %s %s %s 2>&1", quote_shell(TestInterpreter::qore_interpreter()),
+            quote_shell(script), quote_shell(fifo));
+        Queue result();
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            try {
+                result.push(backquote(cmd));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+            # a parent that ended before it recorded its PIDs ends the wait for them at once; when the test no longer
+            # reads the FIFO, the open fails (no reader) and nothing is written
+            try {
+                File f();
+                f.open2(fifo, O_WRONLY | O_NONBLOCK);
+                f.write("ended\n");
+                f.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        *int parent_pid;
+        *int group;
+        # nothing is left behind: the parent and the group of the child are killed by their recorded IDs unless the
+        # child was seen to end
+        on_error {
+            if (parent_pid) {
+                kill(parent_pid, SIGKILL);
+            }
+        }
+        on_exit {
+            if (group) {
+                kill(-group, SIGKILL);
+            }
+        }
+        {
+            date deadline = now_us() + WaitLimit;
+            string line = readFifoLine(rw, deadline);
+            *list<*string> m = (line =~ x/^parent ([0-9]+)$/);
+            if (!m) {
+                throw "PARENT-ERROR", sprintf("the parent did not record its PID: %y; output: %y", line,
+                    result.get(WaitLimit));
+            }
+            parent_pid = m[0].toInt();
+            line = readFifoLine(rw, deadline);
+            m = (line =~ x/^ready ([0-9]+) ([0-9]+)$/);
+            if (!m) {
+                throw "PARENT-ERROR", sprintf("the child did not record its PIDs: %y; output: %y", line,
+                    result.get(WaitLimit));
+            }
+            group = m[1].toInt();
+            assertEq(0, kill(parent_pid, SIGKILL), "the parent is killed");
+            bool ended = writersEnded(rw, fifo);
+            assertTrue(ended, "the child has ended with its parent");
+            if (ended) {
+                group = NOTHING;
+            }
+        }
+        # the parent was killed, so its output ends; its thread is joined with a limit
+        try {
+            result.get(WaitLimit);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            fail("the thread of the parent did not end");
+        }
+        assertEq(0, running.waitForZero(WaitLimit), "the thread of the parent has ended");
+    }
+
+    #! a time limit that is not positive is an error
+    badTimeoutTest() {
+        assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", 0));
+        assertThrows("DATAFRAME-TEST-CHILD-ERROR", "must be positive", \run_bounded_child(), ("", "true", -1));
+    }
+
+    #! makes a FIFO and opens it for reading and writing, which does not wait for a writer
+    private File openWatch(string fifo) {
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        File rw();
+        rw.open2(fifo, O_RDWR);
+        return rw;
+    }
+
+    #! returns True when every writer of a FIFO other than \a rw has ended, False if one did not end within the limit
+    /** A descriptor that is open for reading only is opened while \a rw holds the FIFO (so the open does not wait);
+        after \a rw is closed, its reads return the end of the file when the other writers have closed the FIFO.
+    */
+    private bool writersEnded(File rw, string fifo) {
+        ReadOnlyFile r(fifo);
+        rw.close();
+        try {
+            while (r.readBinary(65536, WaitLimit)) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "FILE-READ-TIMEOUT") {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
+    }
+
+    #! returns a line of a FIFO without its newline
+    /** Each line is written with one write, which is atomic for a pipe, so the line is whole once data is available.
+    */
+    private string readFifoLine(File rw, date deadline) {
+        int ms = (deadline - now_us()).durationMilliseconds();
+        if (ms <= 0 || !rw.isDataAvailable(ms)) {
+            throw "FIFO-TIMEOUT", "no line within the limit";
+        }
+        return rw.readLine(False);
+    }
+}
