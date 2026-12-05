@@ -1646,7 +1646,8 @@ private:
         }
     };
     DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
-    //! Releases thread assignments (and cancels pending io_uring reads) for all active body InputStreams on destruction
+    //! Releases thread assignments for all active body InputStreams and clears stream tracking maps and active flag
+    //! on destruction (pending io_uring reads expire through PendingRead's weak_ptr)
     DLLLOCAL void cleanupStreamInputStreams();
     DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
         ExceptionSink* xsink);

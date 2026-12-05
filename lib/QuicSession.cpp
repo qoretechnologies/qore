@@ -8853,6 +8853,7 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
             if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
                 it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                assert(!tmp);
                 tmp.clear();
                 it->second.claim_tid = -1;
             }
@@ -8946,6 +8947,7 @@ void QuicSession::cleanupStreamInputStreams() {
         if (info.claim_tid >= 0) {
             ExceptionSink tmp;
             info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            assert(!tmp);
             info.claim_tid = -1;
             if (tmp) {
                 tmp.clear();

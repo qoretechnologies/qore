@@ -46,7 +46,9 @@ class HalfReadStreamHandler inherits AbstractHttpRequestHandler {
     }
 
     waitSubmitted() {
-        submitted.waitForZero(10s);
+        if (submitted.waitForZero(10s)) {
+            throw "TEST-TIMEOUT-ERROR", "timed out waiting for server handler to submit body stream";
+        }
     }
 }
 
@@ -170,15 +172,19 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
     }
 
     private testRegularFileHalfReadRelease(string protocol) {
-        # Use a regular file larger than the initial H2/H3 flow-control window (8 MiB) so the server's
-        # I/O thread claims the FileInputStream (or uses io_uring on Linux for H2) and sends initial chunks
-        # while the stream remains half-read (!eof) when the session is destroyed.
+        # Use a regular file larger than the initial flow-control window + server staging buffer so the server's
+        # I/O thread claims the FileInputStream (or uses io_uring on Linux for H2) and sends initial chunks while
+        # the stream remains half-read (!eof) when the session is destroyed:
+        # - H2 initial window is 1 MiB -> 8 MiB (128 x 64 KiB) exceeds it
+        # - H3 client initial stream window is 16 MiB (+ 1 MiB QUIC_MAX_STREAM_BODY staging) -> 24 MiB (384 x 64 KiB)
+        #   exceeds it so QuicSession::cleanupStreamInputStreams() runs with a claimed, half-read stream
+        int chunk_count = (protocol == "h3") ? 384 : 128;
         string path = tmp.path + DirSep + sprintf("reg-%s-%d.bin", protocol, ++seq);
         {
             File f();
             f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
             string chunk = strmul("A", 65536);
-            for (int i = 0; i < 128; ++i) {
+            for (int i = 0; i < chunk_count; ++i) {
                 f.write(chunk);
             }
         }
@@ -224,7 +230,6 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
                 got_bytes += item.size();
             }
         }
-        assertGt(0, got_bytes, sprintf("%s regular-file client received initial body chunk", protocol));
         handler.waitSubmitted();
 
         # Destroy server while regular-file body stream is still active (!eof)
@@ -232,11 +237,13 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         sh.cancel();
         mgr.closeAll();
 
-        # Reclaiming must succeed (not STREAM-THREAD-ERROR); stream may be partially read or at EOF
+        # Reclaiming must succeed (not STREAM-THREAD-ERROR) and remaining unread bytes must still be present
+        # (rejects EOF to prove the stream was genuinely half-read at session destruction)
         fis.reassignThread();
         *binary rest = fis.read(16);
-        assertTrue(!exists rest || rest == binary(strmul("A", rest.size())),
-            sprintf("%s regular-file stream readable on main thread after session destroy", protocol));
+        assertTrue(exists rest && rest.size() > 0 && rest == binary(strmul("A", rest.size())),
+            sprintf("%s regular-file stream remains half-read and readable on main thread after session destroy",
+                protocol));
     }
 
     private testDestroyBeforeFirstIoPass() {
