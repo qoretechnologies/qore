@@ -1721,8 +1721,9 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       (@ref Qore::Program::getCallerCapabilityMask() "Program::getCallerCapabilityMask()"); what the module does for its
       own work (its threads, waits and thread data) needs no such declaration.  The module's own code may use the
       builtin functionality of the declared domains also when a call is resolved at run time
-      (@ref Qore::call_function() "call_function()", a method call on an untyped value, or a call reference that the
-      module's code creates, whether called by the module or by any other code), and may create the objects of the
+      (@ref Qore::call_function() "call_function()", a method call on an untyped value, a call of the reflection
+      module (<tt>Function::call()</tt>) of the module's own Program, or a call reference that the module's code
+      creates, whether called by the module or by any other code), and may create the objects of the
       classes of the declared domains by name (@ref Qore::create_object() "create_object()",
       @ref Qore::create_object_args() "create_object_args()" or the reflection module's
       <tt>Class::newObject()</tt>) as with \c new (a call reference to
