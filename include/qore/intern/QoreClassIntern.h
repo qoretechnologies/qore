@@ -3451,8 +3451,11 @@ public:
     //! the class was added with QoreClass::addBuiltinBaseClass(): its own ancestors are not in the list of ancestors
     //! of the subclass (qore#7614)
     bool parent_only : 1;
-    //! the node references its class (see holdUnreferencedClass()), released with the node (qore#8504)
-    bool held_ref : 1 = false;
+    //! the node references its class (see holdUnreferencedClass()), released with the node (qore#8504); not a
+    //! bit-field: it is set by the thread that completes a parent class under the lock of the registry of ancestries
+    //! (qore_class_private::rebuildAncestors()) while other threads read the other fields of the node, and by the
+    //! thread that initializes the class, which can then be registered already
+    std::atomic<bool> held_ref{false};
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
             is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
@@ -3490,10 +3493,12 @@ public:
     //! makes the node reference its class if the list of ancestors of \a cls, the class of the node, does not
     //! (qore#8504)
     /** The node otherwise relies on the reference of the list of ancestors, which keeps one class for each class ID:
-        a user class that inherits the import copy of a class and, through another parent class, the class itself (or
-        another copy of it) has only one of them in its list, and the node of the other one would name a class that
-        can be released first (its Program deleted), and that the list of ancestors of the class, built again from
-        its nodes (qore_class_private::rebuildAncestors()), walks afterwards
+        a class that inherits the import copy of a class and the class itself (or another copy of it), directly or
+        through another parent class, has only one of them in its list, and the node of the other one would name a
+        class that can be released first (its Program deleted), and that the list of ancestors of the class, built
+        again from its nodes (qore_class_private::rebuildAncestors()), walks afterwards.  The node of a user class keeps
+        naming its class: the AOT image of a class names its base classes by the paths of the classes of its nodes
+        (the node of a builtin class names the class of its list instead; see qore_class_private::linkBaseClass())
     */
     DLLLOCAL void holdUnreferencedClass(const QoreClass* cls);
 
@@ -8414,10 +8419,12 @@ public:
         of ancestors before an error or an exception stay in it (each is referenced), until the list is built again
         from the base classes (rebuildAncestors()).
 
-        @param node if not nullptr, the new node of a builtin base class, which the class takes ownership of; it is
-        added to the class's base classes if \a qc is added to its list of ancestors, naming the class of the list
-        with the ID of \a qc, and freed if not; the node of a user class is in its base classes already, and
-        references its class if the list does not (BCNode::holdUnreferencedClass())
+        @param node if not nullptr, the new node of the base class (QoreClass::addBaseClass(), also called by the AOT
+        loader for user classes), which the class takes ownership of; it is added to the class's base classes if
+        \a qc is added to its list of ancestors or deduplicated by its ID, and freed if not; a node is in the base
+        classes of a parsed class already.  If the list does not have \a qc but another class with its ID, the node
+        of a builtin class names that class, and the node of a user class references \a qc
+        (BCNode::holdUnreferencedClass())
         @return 0 for OK, -1 for error (the Builtin and ParentOnly modes raise their errors as parse errors, and their
         callers ignore the return value)
     */

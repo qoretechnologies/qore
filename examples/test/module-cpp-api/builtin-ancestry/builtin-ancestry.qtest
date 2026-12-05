@@ -1133,7 +1133,7 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
     }
 
     #! X inherits B, or C, a subclass of B, and the import copy of B, which has the class ID of B: X is registered
-    #! only with the classes that it references, and the copy that it does not reference can be released before A is
+    #! only with the classes that its list of ancestors has, and the Program of the copy can be released before A is
     #! complete (qore#8504)
     linkImportCopyTest() {
         foreach bool diamond in ((False, True)) {
@@ -1153,15 +1153,19 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
                 }
                 assertTrue(h.copy_same_id, label);
                 assertTrue(h.copy_linked_a, label);
-                # the list of ancestors of X keeps the class of the ID of B that is added first: X references and is
-                # registered with C, and with B or the copy, whichever it gets first; before qore#8504 was fixed, X
-                # was registered with the other one too, without a reference to it, and the release of the copy then
-                # failed an assertion of a debug build (qore_class_private::dropAncestryLinks())
+                # the list of ancestors of X keeps the class of the ID of B that is added first: X is registered with
+                # C, and with B or the copy, whichever its list keeps; before qore#8504 was fixed, X was registered
+                # with the other one too, which nothing referenced, and the release of the copy then failed an
+                # assertion of a debug build (qore_class_private::dropAncestryLinks())
                 bool orig_kept = diamond || !copy_first;
-                assertEq(orig_kept, h.orig_referenced, label);
+                assertEq(orig_kept, h.orig_kept, label);
                 assertEq(orig_kept, h.orig_linked, label);
-                assertEq(copy_first, h.copy_referenced, label);
+                assertEq(copy_first, h.copy_kept, label);
                 assertEq(copy_first, h.copy_linked, label);
+                # X references only the classes that its list keeps: the node of the other one names the class that
+                # the list keeps for its ID
+                assertEq(orig_kept, h.orig_referenced, label);
+                assertEq(copy_first, h.copy_referenced, label);
                 if (diamond) {
                     assertEq("", h.x_instantiate_error, label);
                     assertTrue(h.x_has_b, label);

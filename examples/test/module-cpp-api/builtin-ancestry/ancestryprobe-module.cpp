@@ -5187,13 +5187,15 @@ QoreValue f_link_circular(const QoreListNode* args, RuntimeConfig&, ExceptionSin
     return rv.release();
 }
 
-//! adds \a parent to \a x and records whether \a x is registered with it and whether it took a reference to it, with
-//! the prefix \a prefix
+//! adds \a parent to \a x and records, with the prefix \a prefix, whether \a x is registered with it, whether the
+//! list of ancestors of \a x has it for its class ID (\c _kept), and whether \a x took a reference to it (with its
+//! list or with the node of the base class)
 void link_and_record(QoreClass* x, const QoreClass* parent, const std::string& prefix, class_ref_count_t ref_count,
         linked_query_t is_linked, QoreHashNode* rv, ExceptionSink* xsink) {
     int64 refs = ref_count(parent);
     x->addBaseClass(const_cast<QoreClass*>(parent), false);
     rv->setKeyValue(prefix + "_linked", is_linked(x, parent), xsink);
+    rv->setKeyValue(prefix + "_kept", x->getClass(parent->getID()) == parent, xsink);
     rv->setKeyValue(prefix + "_referenced", ref_count(parent) > refs, xsink);
 }
 
@@ -5205,9 +5207,9 @@ void link_and_record(QoreClass* x, const QoreClass* parent, const std::string& p
     inherits the copy \c LinkB and either \c B itself or, if \a diamond, \c C, a subclass of \c B; \c X gets the copy
     first if \a copy_first.  Its list of ancestors has one entry for the class ID of \c B and of the copy: the class
     of the ID added first.  Returns, with the prefixes \c orig (\c B or \c C) and \c copy, whether \c X is registered
-    with each and took a reference to it.  Then \a release is called, to release \a target and with it the copy
-    unless \c X references it, and \c A is completed, which builds the lists of ancestors of \c B, \c C and \c X
-    again from their base classes.  A class that inherits \c B and the copy directly is refused when it is initialized,
+    with each, whether its list has it, and whether \c X took a reference to it.  Then \a release is called, to
+    release \a target and with it the copy unless \c X references it, and \c A is completed, which builds the lists
+    of ancestors of \c B, \c C and \c X again from their base classes.  A class that inherits \c B and the copy directly is refused when it is initialized,
     with a parse error in the Program of the caller (it inherits one class twice).  Returns nothing in a release build
 */
 QoreValue f_link_import_copy(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {

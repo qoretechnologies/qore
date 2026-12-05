@@ -5287,9 +5287,9 @@ BCNode::BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), scla
     assert(!old.cstr);
     assert(!old.parsed_type);
     assert(old.sclass);
-    if (old.held_ref) {
+    if (old.held_ref.load(std::memory_order_acquire)) {
         qore_class_private::refClass(*sclass);
-        held_ref = true;
+        held_ref.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -5299,25 +5299,30 @@ BCNode::~BCNode() {
         free(cstr);
     }
     delete parsed_type;
-    if (held_ref) {
+    if (held_ref.load(std::memory_order_acquire)) {
         assert(sclass);
         qore_release_base_class(sclass);
     }
 }
 
 void BCNode::holdUnreferencedClass(const QoreClass* cls) {
-    if (held_ref || !sclass || qore_class_private::get(*cls)->referencesAncestor(*sclass->priv)) {
+    if (held_ref.load(std::memory_order_acquire) || !sclass
+            || qore_class_private::get(*cls)->referencesAncestor(*sclass->priv)) {
         return;
     }
-    qore_class_private::refClass(*sclass);
-    held_ref = true;
+    // the thread that initializes the class and the thread that completes a parent class can both get here for the
+    // node: one reference is taken
+    bool expected = false;
+    if (held_ref.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        qore_class_private::refClass(*sclass);
+    }
 }
 
 void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
     QoreClass* old = sclass;
     assert(old->priv->new_copy);
     sclass = old->priv->new_copy;
-    if (held_ref) {
+    if (held_ref.load(std::memory_order_acquire)) {
         // the caller made room in the vector
         qore_class_private::refClass(*sclass);
         released.push_back(old);
@@ -7267,7 +7272,9 @@ void BCList::parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache) 
 void BCList::resolveCopy(std::vector<QoreClass*>& released) {
     // room is made first for the classes released by the list of ancestors and by the nodes that reference their
     // classes (qore#8504), so that the nodes are repointed without an allocation once the list is
-    size_t held = std::count_if(begin(), end(), [](const BCNode* n) { return n->held_ref; });
+    size_t held = std::count_if(begin(), end(), [](const BCNode* n) {
+        return n->held_ref.load(std::memory_order_acquire);
+    });
     released.reserve(released.size() + sml.size() + held);
     sml.resolveCopy(released);
     for (BCNode* n : *this) {
@@ -9344,16 +9351,25 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
         r->unlink(parent, this, was_final);
     }
     // the node of a base class that is refused is not added; the node of a base class that the list does not have
-    // names the class that the list has with its ID: the node does not reference its class, which the reference of the
-    // list keeps
+    // (deduplicated by its class ID) does not reference its class, which the list does not keep:
+    // - the node of a builtin class names the class that the list has with the ID instead: the members, the abstract
+    //   methods and the registry of data of a builtin class are taken from the classes of its nodes
+    //   (BCNode::initializeMembers(), mergeAbstract(), finalizeBuiltinData()), which must be those of its list
+    // - the node of a user class (the AOT loader adds the base classes of user classes here) keeps naming its class,
+    //   which the AOT image of the class names by its path, and references it, as the node of a parsed class does
+    //   (BCNode::holdUnreferencedClass())
+    // does not throw
     if (node && !rc) {
-        if (!refs) {
+        if (!refs && sys) {
             const QoreClass* held = scl->sml.getClass(parent->classID);
             assert(held);
             node->setClassPointer(const_cast<QoreClass*>(held));
         }
         scl->push_back(node);
         node_holder.release();
+        if (!refs && !sys) {
+            node->holdUnreferencedClass(cls);
+        }
     }
     if (al.owns_lock()) {
         al.unlock();
@@ -9363,8 +9379,19 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
 }
 
 bool qore_class_private::referencesAncestor(const qore_class_private& p) const {
-    const QoreClass* c = scl ? scl->sml.getClass(p.classID) : nullptr;
-    return c && c->priv == &p;
+    if (!scl) {
+        return false;
+    }
+    // the list has one entry for each class ID; it is searched from its end, where a base class is, after its own
+    // ancestors, so that the check of a class of a deep hierarchy does not take time that grows with its depth
+    // (issue #6106)
+    BCSMList::View v = scl->sml.view();
+    for (auto i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (i->first->getID() == p.classID) {
+            return i->first->priv == &p;
+        }
+    }
+    return false;
 }
 
 void qore_class_private::closeBuiltinAncestry() {
