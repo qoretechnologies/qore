@@ -98,6 +98,19 @@ class ExportListTest(unittest.TestCase):
         for name in ("my_dbg_x", "qore_debug_x", "dbg::x", "debug_x"):
             self.assertFalse(checker.is_hook(name), name)
 
+    def test_other_hook_names(self):
+        # qore#8563: the builtin functions, the camelCase methods and the classes of debug-only code
+        for name in ("f_dbg_node_info", "qore_intern_dbg_keyed_hash_site", "QoreJIT::dbgBgHold", "dbgX",
+                     "QoreDbgProcessEndProbe::callback", "QoreDbgStartHold::QoreDbgStartHold",
+                     "DbgMemberInitializer::parseInit", "QoreAOTDbgScheduleResult::operator=",
+                     "QoreDbgProcessEndProbe"):
+            self.assertTrue(checker.is_hook(name), name)
+        # the debugger's own classes and the names of other libraries are no hooks
+        for name in ("QoreDebugProgram::onStep", "QoreIRBuilder::createDebugStatement", "QoreJIT::dbgmeasure",
+                     "QoreJIT::debug", "f_debug_x", "llvm::BasicBlock::getFirstNonPHIOrDbgOrAlloca",
+                     "std::dbgX", "QoreDbgless::f"):
+            self.assertFalse(checker.is_hook(name), name)
+
     @unittest.skipUnless(shutil.which("c++filt"), "no c++filt")
     def test_demangled_hooks(self):
         names = checker.demangle(checker.parse_nm(ELF_NM, "elf"))

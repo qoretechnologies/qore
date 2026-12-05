@@ -392,7 +392,7 @@ static void dni(ExceptionSink* xsink, QoreStringNode* s, nset_t& nset, const Qor
     s->sprintf("don't know how to print type %d: '%s' :-(", ntype, n.getTypeName());
 }
 
-QoreValue f_dbg_node_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink *xsink) {
+static QoreValue f_dbg_node_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink *xsink) {
     assert(xsink);
     bool shallow = get_param_value(params, 1).getAsBool();
     QoreStringNodeHolder s(new QoreStringNode);
@@ -28435,7 +28435,7 @@ static QoreValue f_dbg_partial_args_only(const QoreListNode* params, RuntimeConf
 static qore_classid_t dbg_partial_args_class_id = 0;
 
 //! the private data of a DbgPartialArgs object, which its builtin normal method needs
-class DbgPartialArgsPriv : public AbstractPrivateData {
+class DLLLOCAL DbgPartialArgsPriv : public AbstractPrivateData {
 };
 
 //! Debug-only: DbgPartialArgs::constructor(*int a, *int b) with QCF_NO_PARTIAL_ARGS (qore#7990)
@@ -28527,7 +28527,7 @@ static qore_classid_t dbg_conditional_access_class_id = 0;
 static qore_classid_t dbg_conditional_access_nc_class_id = 0;
 
 //! the private data of a DbgConditionalAccess or DbgConditionalAccessNoCheck object: the name of its constructor
-class DbgConditionalAccessPriv : public AbstractPrivateData {
+class DLLLOCAL DbgConditionalAccessPriv : public AbstractPrivateData {
 public:
     DLLLOCAL DbgConditionalAccessPriv(const char* ctor) : ctor(ctor) {
     }
@@ -46929,7 +46929,7 @@ static QoreValue f_dbg_release_http1_connection_on_close(const QoreListNode* par
     @return the number of checks that were still to find the query lost from the previous call
 */
 //! A process-end callback of the tests (qore#7191); see f_dbg_register_process_end_probe()
-struct QoreDbgProcessEndProbe {
+struct DLLLOCAL QoreDbgProcessEndProbe {
     std::string path;
     std::string label;
     int64 behavior;
@@ -48265,7 +48265,7 @@ static QoreValue f_dbg_make_program_flag_only(const QoreListNode* params, Runtim
 }
 
 //! A counted string sentinel whose initializer copies the member descriptor and then resolves to a scalar.
-class DbgMemberInitializer : public QoreStringNode {
+class DLLLOCAL DbgMemberInitializer : public QoreStringNode {
 public:
     DbgMemberInitializer(QoreMemberInfo& source, std::optional<QoreMemberInfo>& child,
             std::optional<QoreMemberInfo>& leaf, bool resolve)

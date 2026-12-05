@@ -4,13 +4,14 @@
 """Check that libqore exports no debug hook except the ones that are exported deliberately (qore#8546).
 
 The debug builds of libqore define test hooks (functions and variables named qore_dbg_*, qore_rt_dbg_* and dbg_*)
-that the debug functions of lib/ql_debug.cpp, the JIT and the tests use.  A hook that only libqore uses is hidden
+that the debug functions of lib/ql_debug.cpp, the JIT and the tests use, and other debug-only code (the camelCase
+methods QoreJIT::dbg*, the builtin function f_dbg_node_info, the QoreDbg* classes; qore#8563).  A hook that only libqore uses is hidden
 (DLLLOCAL at its definition and at every declaration of it); one that code outside libqore calls (the native code that
 the JIT and qcc generate, or a test program) is exported deliberately with extern "C" DLLEXPORT, and is listed in the
 allowlist (examples/test/runner/libqore-exported-debug-hooks.txt by default).  This script reads the dynamic export
 list of the built library (ELF: "nm -D --defined-only", Mach-O: "nm -gU"), demangles it with c++filt, and fails for
-each exported symbol whose unqualified name starts with qore_dbg_, qore_rt_dbg_ or dbg_ and whose qualified name
-(without parameters) is not in the allowlist.
+each exported symbol that is a debug hook (see is_hook()) and whose qualified name (without parameters) is not in the
+allowlist.
 
 A line of the allowlist is the qualified name of one symbol; "#" starts a comment.  An entry that the library does not
 export is not an error: a release build defines no debug hook.  examples/test/runner/test_libqore_exports.py runs it
@@ -29,8 +30,16 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_ALLOWLIST = os.path.join(ROOT, "examples", "test", "runner", "libqore-exported-debug-hooks.txt")
 
-#: the unqualified names of debug hooks
-HOOK_NAME = re.compile(r"^(qore_dbg_|qore_rt_dbg_|dbg_)")
+#: the unqualified names of debug hooks: functions and variables (qore_dbg_x, qore_rt_dbg_x, qore_intern_dbg_x, dbg_x, the
+#: builtin functions f_dbg_x, and the camelCase methods dbgX)
+HOOK_NAME = re.compile(r"^(qore_dbg_|qore_rt_dbg_|qore_intern_dbg_|dbg_|f_dbg_|dbg[A-Z])")
+
+#: the names of classes and structs of debug hooks (QoreDbgX, DbgX), which a member of exports; the debugger's own
+#: classes (QoreDebugProgram, ...) are not debug hooks
+HOOK_CLASS = re.compile(r"^(Qore)?(AOT)?Dbg[A-Z]")
+
+#: namespaces of the libraries that libqore links in: their names are not ours
+FOREIGN_NAMESPACES = ("llvm", "std", "__gnu_cxx")
 
 ELF_MAGIC = b"\x7fELF"
 MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
@@ -124,7 +133,13 @@ def qualified_name(sig):
 
 
 def is_hook(qname):
-    return bool(HOOK_NAME.match(qname.split("::")[-1]))
+    """Returns true for the qualified name of a debug hook: a function or variable of a hook name, or a member of a
+    class of a debug hook"""
+    parts = qname.split("::")
+    if parts[0] in FOREIGN_NAMESPACES:
+        return False
+    return bool(HOOK_NAME.match(parts[-1])) or any(HOOK_CLASS.match(part) for part in parts[:-1]) \
+        or (len(parts) == 1 and bool(HOOK_CLASS.match(parts[0])))
 
 
 def read_allowlist(path):

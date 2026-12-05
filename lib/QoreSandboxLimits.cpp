@@ -207,7 +207,7 @@ public:
 
 #ifdef DEBUG
     //! Returns the CPU time in nanoseconds that the threads of a budget have used (debug builds, for tests)
-    static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
+    DLLLOCAL static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
         AutoLocker al(qore_watchdog.lck);
         return measure(budget);
     }

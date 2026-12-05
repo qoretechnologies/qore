@@ -191,7 +191,7 @@ void qore_program_private::dbgNoteLockedEntry() {
 
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
-struct QoreDbgFinishHold {
+struct DLLLOCAL QoreDbgFinishHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next finishing thread is held, if positive
@@ -216,7 +216,7 @@ static QoreNeverDestroyed<QoreForkStdMutex> dbg_finish_hold_fork_handler(dbg_fin
     the destroyed counter, as it did when exit() ran the static destructors under it.  It waits a moment for the
     released thread, which aborts the process on the destroyed counter's lock in a debug build.
 */
-struct QoreDbgFinishHoldReleaser {
+struct DLLLOCAL QoreDbgFinishHoldReleaser {
     ~QoreDbgFinishHoldReleaser() {
         std::unique_lock<std::mutex> l(dbg_finish_hold->m);
         if (!dbg_finish_hold->held) {
@@ -230,7 +230,7 @@ struct QoreDbgFinishHoldReleaser {
 static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser;
 
 //! The state of the debug hold of a starting thread before it registers (qore#6469); never freed, as dbg_finish_hold
-struct QoreDbgStartHold {
+struct DLLLOCAL QoreDbgStartHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next starting thread is held, if positive
