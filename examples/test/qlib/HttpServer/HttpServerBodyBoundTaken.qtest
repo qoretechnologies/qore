@@ -159,6 +159,8 @@ class HttpServerBodyBoundTakenTest inherits QUnit::Test {
         addTestCase("HTTP/2: the connection of a body whose END_STREAM frame is never written is ended",
             \testTailNotWritten());
         addTestCase("HTTP/2: a client that stops reading a buffered body has it ended", \testStopsReadingBuffered());
+        addTestCase("HTTP/2: RawHttp2Client treats a peer close mid-frame as connection close",
+            \testRawClientMidFrameClose());
         set_return_value(main());
     }
 
@@ -328,5 +330,154 @@ class HttpServerBodyBoundTakenTest inherits QUnit::Test {
         assertEq(NOTHING, r.reset_code, "no RST_STREAM was written");
         assertFalse(r.ended, "the body did not end");
         assertLt(h.huge_body.size(), r.data_bytes, "the client did not get the whole body");
+    }
+
+    #! starts a raw TLS HTTP/2 server that responds with 200 OK, one 16-byte DATA frame, and @p trailing_bytes,
+    #! then closes the socket (after waiting on @p hold_open if given)
+    private hash<auto> startTruncatedTlsH2Server(binary trailing_bytes, *Counter hold_open) {
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.setAlpnProtocols(("h2",));
+        listener.bind("127.0.0.1:0", True);
+        listener.listen(1);
+        int port = listener.getSocketInfo().port;
+        Counter done(1);
+        background sub () {
+            on_exit {
+                listener.close();
+                done.dec();
+            }
+            *Socket srv;
+            try {
+                srv = listener.acceptSSL(10s);
+                if (!srv) {
+                    return;
+                }
+                on_exit srv.close();
+                # read client connection preface (24 bytes)
+                srv.recvBinary(24, 5s);
+                # read frames until client HEADERS (acknowledge client SETTINGS without sending a server SETTINGS
+                # that would require a client ACK after the server closes)
+                int req_stream_id = 0;
+                while (!req_stream_id) {
+                    binary fhdr = srv.recvBinary(9, 5s);
+                    int flen = (fhdr[0] << 16) | (fhdr[1] << 8) | fhdr[2];
+                    int ftype = fhdr[3];
+                    int fflags = fhdr[4];
+                    int fsid = ((fhdr[5] & 0x7f) << 24) | (fhdr[6] << 16) | (fhdr[7] << 8) | fhdr[8];
+                    if (flen) {
+                        srv.recvBinary(flen, 5s);
+                    }
+                    if (ftype == FrameSettings && !(fflags & FlagAck)) {
+                        srv.send(RawHttp2Client::frame(FrameSettings, FlagAck, 0, binary()), 5s);
+                    } else if (ftype == FrameHeaders) {
+                        req_stream_id = fsid;
+                    }
+                }
+                # send 200 OK HEADERS (HPACK indexed :status 200 = 0x88), one complete 16-byte DATA frame, then
+                # trailing_bytes (truncated frame header or payload)
+                binary resp = RawHttp2Client::frame(FrameHeaders, FlagEndHeaders, req_stream_id, <88>)
+                    + RawHttp2Client::frame(FrameData, 0, req_stream_id, binary(strmul("a", 16)))
+                    + trailing_bytes;
+                srv.send(resp, 5s);
+                if (hold_open) {
+                    hold_open.waitForZero(10s);
+                }
+            } catch () {
+                # client may close before hold_open finishes
+            }
+        }();
+        return {"port": port, "done": done};
+    }
+
+    #! deterministic repro for qore#8638: when the server closes a TLS HTTP/2 connection mid-frame (e.g. after
+    #! HTTP2-SEND-BOUND-ERROR on a full TCP send buffer), RawHttp2Client::readFrame() must report the peer close
+    #! rather than raising SOCKET-CLOSED from recvBinary(), while still raising SOCKET-TIMEOUT when open
+    testRawClientMidFrameClose() {
+        # 1. Mid-payload close via readStream() (exact #8638 byte counts: 16285 of 16384 payload bytes)
+        {
+            binary trunc_payload = parse_hex_string(sprintf("%06x%02x%02x%08x", 16384, FrameData, 0, 1))
+                + binary(strmul("x", 16285));
+            hash<auto> srv = startTruncatedTlsH2Server(trunc_payload);
+            on_exit srv.done.waitForZero(5s);
+            RawHttp2Client c(srv.port);
+            on_exit c.close();
+            c.credit_data = False;
+            int stream_id = c.get("/mid-payload");
+            hash<RawHttp2StreamResult> r = c.readStream(stream_id, 5s);
+            assertTrue(r.closed, "readStream() reports closed when peer closes mid-payload");
+            assertFalse(r.ended, "readStream() does not mark stream ended on mid-payload close");
+            assertEq(NOTHING, r.reset_code, "readStream() records no RST_STREAM on mid-payload close");
+            assertEq(16, r.data_bytes, "premise: complete DATA frame before truncated frame was received");
+        }
+
+        # 2. Mid-header close via readStream() (5 of 9 frame header bytes)
+        {
+            binary trunc_hdr = parse_hex_string(sprintf("%06x%02x%02x", 16384, FrameData, 0));
+            hash<auto> srv = startTruncatedTlsH2Server(trunc_hdr);
+            on_exit srv.done.waitForZero(5s);
+            RawHttp2Client c(srv.port);
+            on_exit c.close();
+            c.credit_data = False;
+            int stream_id = c.get("/mid-header");
+            hash<RawHttp2StreamResult> r = c.readStream(stream_id, 5s);
+            assertTrue(r.closed, "readStream() reports closed when peer closes mid-header");
+            assertFalse(r.ended, "readStream() does not mark stream ended on mid-header close");
+            assertEq(16, r.data_bytes, "premise: complete DATA frame before truncated header was received");
+        }
+
+        # 3. Negative control: mid-payload stall WITHOUT close must still raise SOCKET-TIMEOUT
+        {
+            Counter hold_open(1);
+            binary trunc_payload = parse_hex_string(sprintf("%06x%02x%02x%08x", 16384, FrameData, 0, 1))
+                + binary(strmul("x", 16285));
+            hash<auto> srv = startTruncatedTlsH2Server(trunc_payload, hold_open);
+            on_exit {
+                hold_open.dec();
+                srv.done.waitForZero(5s);
+            }
+            RawHttp2Client c(srv.port);
+            on_exit c.close();
+            c.credit_data = False;
+            int stream_id = c.get("/mid-payload-timeout");
+            *string got_err;
+            try {
+                c.readStream(stream_id, 200ms);
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+            }
+            assertEq("SOCKET-TIMEOUT", got_err,
+                "readStream() still raises SOCKET-TIMEOUT when peer stalls mid-payload without closing");
+        }
+
+        # 4. Mid-payload close via readUntil() (and waitClosed())
+        {
+            binary trunc_payload = parse_hex_string(sprintf("%06x%02x%02x%08x", 16384, FrameData, 0, 1))
+                + binary(strmul("x", 16285));
+            hash<auto> srv = startTruncatedTlsH2Server(trunc_payload);
+            on_exit srv.done.waitForZero(5s);
+            RawHttp2Client c(srv.port);
+            on_exit c.close();
+            c.credit_data = False;
+            c.get("/wait-closed");
+            *hash<auto> matched = c.readUntil(bool sub (hash<auto> f) { return False; }, 5s);
+            assertNothing(matched, "readUntil() returns NOTHING on mid-payload close");
+        }
+
+        # 5. Mid-payload close via readStreamsPaced()
+        {
+            binary trunc_payload = parse_hex_string(sprintf("%06x%02x%02x%08x", 16384, FrameData, 0, 1))
+                + binary(strmul("x", 16285));
+            hash<auto> srv = startTruncatedTlsH2Server(trunc_payload);
+            on_exit srv.done.waitForZero(5s);
+            RawHttp2Client c(srv.port, True, 0);
+            on_exit c.close();
+            int stream_id = c.get("/paced");
+            hash<string, hash<RawHttp2StreamResult>> res = c.readStreamsPaced((stream_id,), 1024 * 1024, 5s);
+            assertEq(16, res{stream_id}.data_bytes,
+                "readStreamsPaced() preserves DATA bytes received before mid-payload close");
+            assertFalse(res{stream_id}.ended, "readStreamsPaced() does not mark stream ended on mid-payload close");
+        }
     }
 }

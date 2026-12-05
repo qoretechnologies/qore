@@ -421,7 +421,7 @@ public class RawHttp2Client {
         }
     }
 
-    #! Reads one frame; returns NOTHING if the server closed the connection
+    #! Reads one frame; returns NOTHING if the server closed the connection (including mid-frame)
     private *hash<auto> readFrame(timeout read_timeout) {
         binary hdr;
         try {
@@ -433,11 +433,24 @@ public class RawHttp2Client {
             rethrow;
         }
         int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+        binary payload;
+        if (len) {
+            try {
+                payload = sock.recvBinary(len, read_timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                if (isPeerClose(ex)) {
+                    return;
+                }
+                rethrow;
+            }
+        } else {
+            payload = binary();
+        }
         return {
             "type": hdr[3],
             "flags": hdr[4],
             "stream_id": u32val(hdr, 5) & 0x7fffffff,
-            "payload": len ? sock.recvBinary(len, read_timeout) : binary(),
+            "payload": payload,
         };
     }
 
