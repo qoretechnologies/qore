@@ -3080,9 +3080,8 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
-        if (target) {
-            target.cancelPreparedHttpRequest(info);
-        }
+        # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+        Priv::HttpTaskHandoff::callTarget(target, sub () { target.cancelPreparedHttpRequest(info); });
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
@@ -3173,10 +3172,9 @@ public class HttpAsyncSocketIoController {
         }
         on_exit {
             Priv::running_dispatch = NOTHING;
-            # a target that the request deleted (qore#7996) is no value: it has no context to restore
-            if (target) {
-                target.restoreDispatchContext(save);
-            }
+            # a target that the request deleted (qore#7996) or another thread deletes has no context to restore (see
+            # Priv::HttpTaskHandoff::callTarget())
+            Priv::HttpTaskHandoff::callTarget(target, sub () { target.restoreDispatchContext(save); });
         }
         body();
     }
@@ -3273,10 +3271,9 @@ public class HttpAsyncSocketIoController {
         *code<nothing()> body = handoff.take().body;
         on_exit {
             Priv::running_dispatch = NOTHING;
-            # a target that the request deleted (qore#7996) is no value: it has no context to restore
-            if (target) {
-                target.restoreDispatchContext(save);
-            }
+            # a target that the request deleted (qore#7996) or another thread deletes has no context to restore (see
+            # Priv::HttpTaskHandoff::callTarget())
+            Priv::HttpTaskHandoff::callTarget(target, sub () { target.restoreDispatchContext(save); });
         }
         body();
     }
@@ -11454,6 +11451,39 @@ class HttpTaskHandoff {
         return rv;
     }
 
+    #! Makes a call of a method of a target that the application can delete at any time; returns False if the target
+    #! was deleted, before or during the call (qore#8600)
+    /** The target belongs to the application, which can delete it at any time, also in another thread between the
+        check that it is a value and the call, or during the call, whose access of the deleted object then raises
+        \c OBJECT-ALREADY-DELETED.  A deleted target has no dispatch context to restore and no preparation to cancel:
+        the caller goes on without it.  Any other exception, and \c OBJECT-ALREADY-DELETED while the target is still a
+        value (raised for another object), is raised.
+
+        Every call of the restoreDispatchContext() and cancelPreparedHttpRequest() of a target whose task or request
+        can outlive it is made with it: HttpAsyncSocketIoController::abortMultiplexedRequest(),
+        HttpAsyncSocketIoController::runDispatchBody(), HttpAsyncSocketIoController::runHandlerBody() and
+        runAbortedItem().
+
+        @param target the target; a deleted one is no value (qore#7760)
+        @param call the call of the target's method
+
+        @return True if the call was made, False if the target was deleted before or during it
+    */
+    static bool callTarget(*HttpAsyncTarget target, code call) {
+        if (!target) {
+            return False;
+        }
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && !target) {
+                return False;
+            }
+            rethrow;
+        }
+        return True;
+    }
+
     #! Ends the work item that a task left here because its target's dispatch context could not be saved (qore#8116,
     #! qore#7011)
     /** Called by the pool's task error callback (HttpHandlerPool::taskError()) in the worker of a task that raised an
@@ -11610,10 +11640,9 @@ class HttpTaskHandoff {
         }
         on_exit {
             running_dispatch = NOTHING;
-            # a target that the body deleted (qore#7996) is no value: it has no context to restore
-            if (target) {
-                target.restoreDispatchContext(save);
-            }
+            # a target that the body deleted (qore#7996) or another thread deletes has no context to restore (see
+            # callTarget())
+            callTarget(target, sub () { target.restoreDispatchContext(save); });
         }
         if (kind == HttpHandlerTaskKind::SelfEnding) {
             aborting_task = True;
