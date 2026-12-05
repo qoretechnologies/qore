@@ -453,7 +453,7 @@ QoreHashNode* QoreClassList::getInfo() {
     return h.release();
 }
 
-void QoreClassList::clearConstants(QoreListNode& l) {
+void QoreClassList::clearConstants(ConstantReleaseList& l) {
     ns_const = true;
     for (auto& i : hm) {
         if (i.second.consts) {

@@ -18,21 +18,39 @@ that use them, and where the teardown can still wait for ever.  The code is in `
    a class of the Program called from a Program sharing the class); no thread but this one can enter it afterwards,
    except a thread that is in it, whose nested calls into it the teardown waits for as well
    (`qore_program_private::canEnterIntern()`);
-4. deletes the objects of the Program's own classes that its constants hold (#6791), while all of its data is there;
+4. deletes the objects that its constants hold (#6791, qore#8590), while all of its data is there; this comes after
+   the cleanup callback and after `ptid` is set, so only this thread runs then (before qore#8590, the objects that
+   only a constant held were destroyed with the constants, before the callback);
 5. deletes the data: thread resources, the exec-class object, saved objects, opaque targets, local and global
    variables, then the constants, the namespaces (which release the values of the static class variables, see
    below), the code.
+
+If a foreign thread is still in the Program, `waitForTerminationAndClear()` returns after step 1 (`leave`) and
+deletes nothing, so that the data that the thread uses stays valid: the destructors of the objects that the
+constants hold do not run then either (before qore#8590, the constants were cleared before that return).
 
 The constants outlive every destructor run by the release of the variables: the code refers to a constant whose
 value is made at run time (`RuntimeConstantRefNode`, which holds the `ConstantEntry`), and a destructor that read
 such a constant after the constants were cleared read a freed entry (qore#8590,
 `examples/test/qore/vars/constant-teardown-destructors.qtest`).  The objects held by the constants are deleted before
-the variables (`collectOwnedConstantObjects()` visits the values of the constants, which are left intact, and
-`deleteOwnedConstantObjects()` deletes them), so their destructors run in a Program whose data is all there: first
-the objects that only a constant holds, of any class and in the order of the constants (releasing the constants
-destroyed them at this point before), then the objects of the Program's own classes that something else holds too
-(#6791; `module-teardown.qtest` checks the order); the constants that hold them are released after the variables.  `del()` keeps the same order for a Program that never
-ran `waitForTerminationAndClear()`.
+the variables (`collectOwnedConstantObjects()` visits the values of the constants, which are left intact: their lists,
+hashes and closures, whose captured variables and receiver it visits, and `deleteOwnedConstantObjects()` deletes
+them), so their destructors run in a Program whose data is all there: first the objects that only a constant holds,
+of any class and in the order of the constants (releasing the constants destroyed them at this point before), then
+the objects of the Program's own classes that something else holds too (#6791; `module-teardown.qtest` checks the
+order); the constants that hold them are released after the variables.  `del()` keeps the same order for a Program
+that never ran `waitForTerminationAndClear()`.
+
+Releasing the constants can still run destructors: of the objects that the collection does not see (an object in a
+queue or in another builtin object, a value that a constant retired, an object that a variable's destructor stored
+in a constant's value) or that something else held until the variables were released.  Such a destructor can read a
+constant as well, also one released before it, so the entries of the constants are deleted only after all of their
+values are released (`ConstantReleaseList`, which `ConstantList::clear()` moves the values and the entries to): a
+constant released before reads as no value (`ConstantEntry::released`; no initializer runs for it, such as the first
+read of a lazily initialized AOT constant), never as a freed entry.  Code compiled ahead of time resolves a
+reference to a constant by name when the code first runs; a reference that first runs then, after the constants are
+cleared, is not found, and raises an exception (`describeUnresolvedAOTSymbol()`), also not a read of freed memory.  The
+namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their constants in the same way.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
 reference, and the thread runs the teardown when it leaves the Program's code (`decThreadCount()`).

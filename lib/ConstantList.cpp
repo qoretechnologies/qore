@@ -338,6 +338,10 @@ void ConstantEntry::del(QoreListNode& l) {
     delRuntimeRef();
     //printd(5, "ConstantEntry::del(l) this: %p '%s' node: %p (%d) %s %d (saved_val: %s)\n", this, name.c_str(),
     //  node, get_node_type(node), get_type_name(node), node->reference_count(), saved_val.getTypeName());
+    // the entry is deleted only after the values are released, which can run destructors that read it: it has no
+    // value from now on, and no initializer runs for it (qore#8590)
+    released = true;
+    delayed_eval = false;
     if (rt_retired) {
         for (QoreValue& v : *rt_retired) {
             l.push(v, nullptr);
@@ -345,35 +349,23 @@ void ConstantEntry::del(QoreListNode& l) {
         rt_retired.reset();
     }
     aot_init_expr.discard(nullptr);
+    aot_init_expr.clear();
+    aot_parse_shell_value_set = false;
     if (aot_parse_shell_value.needsRef()) {
         l.push(aot_parse_shell_value, nullptr);
-    } else {
-        aot_parse_shell_value.clear();
     }
-#ifdef DEBUG
-    aot_init_expr.clear();
     aot_parse_shell_value.clear();
-#endif
     if (saved_val_set) {
+        saved_val_set = false;
         val.discard(nullptr);
         if (saved_val.needsRef()) {
             l.push(saved_val, nullptr);
-        } else {
-            saved_val.clear();
         }
-#ifdef DEBUG
-        val.clear();
         saved_val.clear();
-#endif
-    } else {
-        if (val.needsRef()) {
-            l.push(val, nullptr);
-            val.clear();
-        }
-#ifdef DEBUG
-        val.clear();
-#endif
+    } else if (val.needsRef()) {
+        l.push(val, nullptr);
     }
+    val.clear();
 }
 
 void ConstantEntry::collectValue(std::vector<QoreValue>& l) {
@@ -1077,8 +1069,30 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     cnemap.clear();
 }
 
+ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink) : xsink(xsink),
+        values(new QoreListNode(autoTypeInfo)) {
+}
+
+ConstantReleaseList::~ConstantReleaseList() {
+    // the values first: their destructors can read the constants, whose entries are deleted afterwards
+    values->deref(xsink);
+    for (ConstantEntry* ce : entries) {
+        delete ce;
+    }
+}
+
+void ConstantReleaseList::retire(ConstantEntry* ce) {
+    try {
+        entries.push_back(ce);
+    } catch (std::bad_alloc&) {
+        // the entry has no values any more; deleting it now only exposes it to a destructor run by the release of
+        // the values, which is the order before qore#8590
+        delete ce;
+    }
+}
+
 // called at runtime
-void ConstantList::clear(QoreListNode& l) {
+void ConstantList::clear(ConstantReleaseList& l) {
     for (auto& i : cnemap) {
         if (i.second) {
             i.second->deref(l);

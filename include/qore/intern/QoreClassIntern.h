@@ -6129,7 +6129,7 @@ public:
 
     DLLLOCAL int initMember(QoreObject& o, bool& need_scan, const char* member_name, const QoreMemberInfo& info, const qore_class_private* member_class_ctx, ExceptionSink* xsink) const;
 
-    DLLLOCAL void clearConstants(QoreListNode& l) {
+    DLLLOCAL void clearConstants(ConstantReleaseList& l) {
         if (const_refs.ROdereference()) {
             constlist.clear(l);
         }

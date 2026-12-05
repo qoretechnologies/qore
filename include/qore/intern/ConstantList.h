@@ -145,8 +145,43 @@ DLLLOCAL bool qore_constant_deep_resolve_in_flight(const ConstantEntry* ce);
 */
 DLLLOCAL uint64_t qore_next_constant_init_seq();
 
+//! The values and the entries of the constants that a Program, a namespace or a class releases (qore#8590)
+/** Clearing constants at run time moves their values here, and the entries that it releases too; the values are
+    released when the list is destroyed, and the entries are deleted only after that.  Releasing a value can run a
+    destructor that reads a constant through a reference compiled into the code (a RuntimeConstantRefNode, which
+    holds its entry), also one released here: that read finds the entry, which has no value then (see
+    ConstantEntry::released), and never a freed entry.
+*/
+class ConstantReleaseList {
+public:
+    //! @param xsink for the exceptions of the destructors run when the values are released
+    DLLLOCAL ConstantReleaseList(ExceptionSink* xsink);
+
+    //! Releases the values, then deletes the entries
+    DLLLOCAL ~ConstantReleaseList();
+
+    //! The list that the values of the constants are appended to
+    DLLLOCAL QoreListNode& getValues() {
+        return *values;
+    }
+
+    //! Takes an entry whose values were moved to getValues(), to delete it after the values are released
+    DLLLOCAL void retire(ConstantEntry* ce);
+
+private:
+    ExceptionSink* xsink;
+    QoreListNode* values;
+    std::vector<ConstantEntry*> entries;
+
+    // not implemented
+    ConstantReleaseList(const ConstantReleaseList&) = delete;
+    ConstantReleaseList& operator=(const ConstantReleaseList&) = delete;
+};
+
 class ConstantEntry : public QoreReferenceCounter {
     friend class ConstantEntryInitHelper;
+    // deletes the entries whose values it released (qore#8590)
+    friend class ConstantReleaseList;
     friend class RuntimeConstantRefNode;
     friend class ConstantList;
 
@@ -181,6 +216,9 @@ public:
     std::atomic<bool> aot_shell_pending;         // AOT-deserialized shell whose init-func has not run
     std::atomic<bool> rt_in_init;                // runtime value evaluation in progress (parseCommitRuntimeInit)
     std::atomic<bool> aot_parse_shell_value_set; // a preloaded `.qo` shell supplied a compile-time value
+    //! the values were moved to a ConstantReleaseList, which deletes the entry only after releasing them: a
+    //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)
+    std::atomic<bool> released{false};
 
     //! deferred AOT initializer for an unpopulated shell, or nullptr; owned by the AOT runtime
     /** Copied with the entry so that every Program importing the same AOT module can run the initializer from
@@ -207,10 +245,11 @@ public:
         }
     }
 
-    DLLLOCAL void deref(QoreListNode& l) {
+    //! Releases a reference; the last one moves the values to \a l, which deletes the entry after releasing them
+    DLLLOCAL void deref(ConstantReleaseList& l) {
         if (ROdereference()) {
-            del(l);
-            delete this;
+            del(l.getValues());
+            l.retire(this);
         }
     }
 
@@ -692,7 +731,7 @@ public:
 
     DLLLOCAL QoreHashNode* getInfo();
     DLLLOCAL void parseDeleteAll();
-    DLLLOCAL void clear(QoreListNode& l);
+    DLLLOCAL void clear(ConstantReleaseList& l);
     //! Appends the values of the constants whose entries the caller holds last to \a l, leaving them (qore#8590)
     DLLLOCAL void collectValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void deleteAll(ExceptionSink* xsink);
@@ -866,6 +905,9 @@ protected:
         // handled above); any other eval path is a programmer error (typically
         // parse-time fold of an unpopulated pending constant) and must raise
         // rather than loop.
+        if (ce->released) {
+            return QoreValue();
+        }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",
                 "cannot evaluate external stub constant '%s'; the runtime host "
@@ -944,6 +986,9 @@ public:
         if (ce->hasAOTParseShellValue()) {
             return ce->aot_parse_shell_value.getAsString(str, foff, xsink);
         }
+        if (ce->released) {
+            return 0;
+        }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",
                 "cannot convert external stub constant '%s' to a string; the runtime host "
@@ -972,6 +1017,10 @@ public:
         }
         if (ce->hasAOTParseShellValue()) {
             return ce->aot_parse_shell_value.getAsString(del, foff, xsink);
+        }
+        if (ce->released) {
+            del = true;
+            return new QoreString;
         }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",

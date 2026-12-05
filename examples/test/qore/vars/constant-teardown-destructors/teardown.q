@@ -49,12 +49,61 @@ class Reporter {
     }
 }
 
+# an object whose destructor reads a constant when the constants' values are released: the entries of the constants
+# exist then, though the constant that it reads may have no value any more (qore#8590)
+class LateReader {
+    private {
+        string what;
+    }
+
+    constructor(string what) {
+        self.what = what;
+        # the code that reads the constant runs once before the teardown: code compiled ahead of time resolves a
+        # constant reference by name when it first runs, which fails once the constants are released
+        read();
+    }
+
+    destructor() {
+        *string v = read();
+        printf("%s: %s\n", what, !exists v || v.equalPartial(tmp_location()) ? "ok" : "wrong: " + v);
+    }
+
+    # the constant itself, as the method returning it requires a string
+    private *string read() {
+        return Ledger::Path;
+    }
+}
+
+# returns a closure that holds an object whose destructor reads a constant
+code sub make_closure() {
+    Reporter r("constant closure", \Ledger::path());
+    return string sub () { return r ? "held" : "none"; };
+}
+
+# returns a builtin object holding an object whose destructor reads a constant: the objects in the queue are not seen
+# before the constants are released
+Queue sub make_queue() {
+    Queue q();
+    q.push(new LateReader("constant queue"));
+    return q;
+}
+
 class Holder {
     public {
         # a class static variable whose destructor reads a class constant
         static Reporter Static = new Reporter("class static", \Ledger::path());
         # a constant that holds an object whose destructor reads constants (#6791)
         const Held = new Reporter("constant object", string sub () { return Ledger::path() + TopName; });
+        # a constant that is the only holder of an object whose destructor reads constants
+        # its destructor runs before the variables are released
+        const Sole = new Reporter("sole constant object", string sub () {
+            return exists Global ? Ledger::path() + TopName : "the variables were released";
+        });
+        # a constant holding a closure that holds an object whose destructor reads a constant
+        const Closure = make_closure();
+        # a constant holding a builtin object, also held by a global variable, that holds an object whose destructor
+        # reads a constant
+        const Q = make_queue();
     }
 }
 
@@ -68,6 +117,9 @@ our list<Reporter> Globals = (new Reporter("global list", \Store::name()),);
 
 # keeps the constant object alive beyond the constant
 our Reporter HeldRef = Holder::Held;
+
+# the queue is held by the constant and by this variable, so it is released with the constants' values
+our Queue QueueRef = Holder::Q;
 
 # a child Program, deleted here, whose global's destructor reads its constants
 {

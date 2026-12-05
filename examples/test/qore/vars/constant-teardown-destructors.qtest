@@ -34,10 +34,13 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
         const Expected = (
             "child global: ok",
             "class static: ok",
+            "constant closure: ok",
             "constant object: ok",
+            "constant queue: ok",
             "global list: ok",
             "global: ok",
             "namespace variable: ok",
+            "sole constant object: ok",
             "top-level local: ok",
         );
     }
