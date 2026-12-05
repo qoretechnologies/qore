@@ -1720,7 +1720,9 @@ hash<UrlInfo> h = parse_url(url_string, True);
     @see parseURL() for a version of this function that does not throw exceptions if the URL cannot be parsed
 
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
-    character
+    character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
+    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously the text up to
+    the last \c ":" was dropped
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1772,7 +1774,9 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     - parseURL() for a version of this function that does not throw exceptions if the URL cannot be parsed
 
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
-    character
+    character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
+    there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously the text up to
+    the last \c ":" was dropped
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
