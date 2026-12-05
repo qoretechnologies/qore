@@ -6563,13 +6563,16 @@ static QORE_INTERN_ALWAYS_INLINE const QoreStackLocation* push_native_call_stack
     runtime_loc = td->runtime_loc;
     if (call_loc) {
         frame_loc = call_loc;
-    } else if (td->call_site_loc) {
-        frame_loc = td->call_site_loc;
+        // the caller of a frame given its location sets no call site (QoreIRToLLVM::placeCallSite()): one left by
+        // other code is cleared without a store on the usual path
+        if (__builtin_expect(td->call_site_loc != nullptr, 0)) {
+            td->call_site_loc = nullptr;
+        }
     } else {
-        frame_loc = runtime_loc;
+        frame_loc = td->call_site_loc ? td->call_site_loc : runtime_loc;
+        // the location of the call is the location of this frame, not of the frames of calls that the callee makes
+        td->call_site_loc = nullptr;
     }
-    // the location of the call is the location of this frame, not of the frames of calls that the callee makes
-    td->call_site_loc = nullptr;
 
     const QoreStackLocation* prev = publish_pushed_stack_location<StackPushKind::Native>(td, stack_loc);
     if (callee_loc) {
