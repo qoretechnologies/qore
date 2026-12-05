@@ -549,6 +549,10 @@ private:
     llvm::Value* call_target_reload_orig = nullptr;
     //! the call that uses the call target read again from its slot; null if there is none
     const QoreIRInstruction* call_target_reload_call = nullptr;
+    //! the pin of the code of a call through a call reference (QoreIROpcode::PinCallTarget) that took over the spill of
+    //! the call target it pins, and the check count of that spill, until the pinned code is stored (qore#8409)
+    const QoreIRInstruction* call_target_pin_inst = nullptr;
+    uint64_t call_target_pin_check_count = 0;
 
     //! A call whose arguments check the targets of this many calls or more reads its own target again from memory
     //! for the check after the arguments and for the call (issue #6872)
@@ -568,6 +572,9 @@ private:
     void reloadCallTarget(const QoreIRInstruction* inst, const QoreIRInstruction* next);
     //! Restores the value of a call target read again for its call once the call \a inst is lowered (issue #6872)
     void endCallTargetReload(const QoreIRInstruction* inst);
+    //! Stores the code that the pin \a pin of a call target gave in the slot of the spill that the pin took over, so that
+    //! the call uses it after its arguments as it did the target (qore#8409)
+    void spillPinnedCallTarget(const QoreIRInstruction* pin, llvm::Function* llvm_func);
     //! Removes the stores of the call targets that were not read again (issue #6872)
     void dropCallTargetSpills();
     bool aot_direct_closure_fast_entry = true;
@@ -704,6 +711,9 @@ private:
     // Value mapping: QoreIR value IDs → LLVM values
     std::unordered_map<uint32_t, llvm::Value*> values;
     std::unordered_map<uint32_t, const QoreIRInstruction*> value_definitions;
+    // the string constants whose only use is the method name of a PinMemberCallTarget: the call passes the name as a
+    // constant C string (qore_rt_pin_member_call_target()), and the string is not made (qore#8419)
+    std::unordered_set<uint32_t> pin_name_constants;
 
     struct AOTHashStringExtractionCacheEntry {
         const QoreIRBasicBlock* block = nullptr;
@@ -1508,6 +1518,13 @@ private:
     //! the class of each value for the order of the release of a statement's temporaries by an exception (see
     //! qore_ir_build_exception_release_groups())
     std::vector<uint32_t> exception_release_groups;
+
+    //! Returns the cleanup slot of a Phi that owns its value (see consumable_phis and owning_phis), made on its
+    //! first use: the Phi's lowering, or a release lowered before the Phi (qore#8075)
+    llvm::AllocaInst* getPhiTempCleanupSlot(uint32_t phi_id, llvm::Function* llvm_func);
+    //! Returns true if \a phi is lowered as a Phi of QoreValues with a cleanup slot of its own (see
+    //! getPhiTempCleanupSlot())
+    bool isQoreValuePhiWithSlot(const QoreIRPhiInstruction* phi) const;
 
     //! Records the cleanup alloca of a value
     void setInvokeAlloca(uint32_t id, llvm::Value* alloca) {
@@ -2705,6 +2722,15 @@ private:
     llvm::DIBuilder* active_di_builder = nullptr;
     llvm::DICompileUnit* di_cu = nullptr;
     llvm::DISubprogram* di_sp = nullptr;
+    //! the loads of the value layout in the entry block of a function of AOT code (see valueLayoutTable()): the table
+    //! and its fields by offset, by value handles, which are null once their loads are deleted
+    struct ValueLayoutLoads {
+        llvm::WeakVH table;
+        std::unordered_map<size_t, llvm::WeakVH> fields;
+    };
+    //! the loads of the value layout by function: an entry is reused only while its function and block match (see
+    //! getEntryLoad()), as a deleted function's address may be taken by another
+    std::unordered_map<llvm::Function*, ValueLayoutLoads> value_layout_loads;
     std::unordered_map<const char*, llvm::DIFile*> di_file_cache;
 
     // Runtime location tracking: per-function cached TLS pointers
@@ -2881,6 +2907,11 @@ private:
     //! constructor of the code sets when the image is loaded, which gives a dereferenceable table, so that the loads
     //! of its fields are taken out of loops
     llvm::Value* valueLayoutTable(llvm::Module& module);
+    //! returns the load of \a handle if it is still in the entry block of \a func, else nullptr (see valueLayoutTable())
+    static llvm::LoadInst* getEntryLoad(const llvm::WeakVH& handle, llvm::Function* func);
+    //! gives the instruction \a inst of the entry block the debug location of the function's prologue: line 0 in the
+    //! scope of its subprogram, if it has one
+    static void setEntryDebugLoc(llvm::Instruction* inst);
     //! sets the insertion point of \a eb in the entry block of the function of the builder, where the loads of the
     //! layout are made once (see valueLayoutTable()): before the insertion point of the builder if it emits the entry
     //! block, else after the allocas

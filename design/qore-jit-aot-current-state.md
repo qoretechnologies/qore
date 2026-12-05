@@ -418,6 +418,48 @@ example) starts on AST. Functions are promoted by call count:
   of 1 every call runs on the IR tier.
 - IR -> JIT after `--jit-jit-threshold` calls.
 
+IR lowering recurses with the nesting of the code, so it stops while the thread's
+IR lowering stack reserve remains above the thread's stack limit
+(`q_thread_ir_lowering_stack_reserve_exceeded()`, also checked by the walks of
+the code that lowering and IR optimization make), and the function runs on the
+AST tier, which checks the stack itself. The reserve of a thread
+(`qore_ir_lowering_stack_reserve()`) is a quarter of the stack that the thread
+can use above its stack limit, at most `QORE_IR_LOWERING_STACK_RESERVE`
+(128 KB) and at least `QORE_IR_LOWERING_STACK_MIN_RESERVE` (16 KB), set in its
+TLS with the parse stack reserve (see design/qore-module-structure.md); with
+AddressSanitizer, whose frames are much larger, it is always the largest one.
+As with the parse stack reserve, the stack guard below the limit is what keeps
+the thread from overflowing its stack; the reserve makes lowering stop before
+the stack that it uses between two checks reaches the limit: at most 7 KB
+measured (x86_64, release and debug builds, code nested as deeply as the parser
+accepts), so walks of the code made while lowering either check the stack
+(`qore_ir_walk_stack_reserve_reached()`) or are loops
+(`collectAllStatementLocals()`, the string concatenation chain of `lowerPlus()`),
+never unchecked recursions.
+
+A lowering stopped for lack of stack (`QoreIRLowering::stackLimitReached()`,
+also when a nested lowering of a handler, a background expression or a callee,
+or a walk of the code, stopped) is not a failure of the function: its gate
+(`QoreIRLoweringGate`, which serializes the lowerings of a variant as
+`std::call_once()` did, but stays open until a lowering is final) is opened
+again, and the variant records the stack that a new lowering needs: one and a
+half times the stack that the stopped one could use above the reserve
+(`q_thread_ir_lowering_stack_budget()`, `qore_ir_lowering_retry_budget()`), at
+least 16 KB more. A later call with that much stack lowers it again
+(`UserVariantBase::lowerIR()`); a call with less returns after a comparison, so
+that a function called at every level of a deep recursion is lowered again only
+a few times as the recursion returns, not at every level. The trade-off: a
+function whose lowering stopped with more than two thirds of the most stack that
+any of its calls has (all its calls run in threads of one small size, and the
+first one deep in the stack) stays on the AST tier. A lowering that would stop
+at its first check stops before it starts (`attemptIRLowering()`). A lowering
+that failed for another reason after a walk of the code stopped at the reserve
+(and gave its conservative answer) is taken as stopped for lack of stack too,
+so it does not raise `IR-COMPILATION-ERROR`; this can only happen near the
+reserve. The reserve's minimum was measured on x86_64; on the platforms with a
+small stack guard (ppc64, sparc, parisc) it is the same, as the stack used
+between two checks does not depend on the guard.
+
 The code lowered at commit (`eagerlyCompileAllFunctions()` in `lib/QoreProgram.cpp`, in the ir, jit and tiered
 modes) is the code that the committing Program defined: the variants whose `UserVariantBase::pgm` it is and the
 classes it declared (`qore_class_private::declaredBy()`), without the variants that have code compiled ahead of time;
@@ -425,9 +467,10 @@ a Program that imports a module never lowers the module's code.  A user module's
 nothing at commit: a function or method of a user module is lowered on its first call (an IR threshold of 1 in the
 AST tier of `UserVariantBase::evalTiered()`; closures keep the threshold of a script's closures), so that loading a
 module from its source lowers only the code that runs (qore#5719: lowering the whole HttpServer source stack at commit
-tripled its load time).  The calls made at the same time as the first one wait for its lowering in
-`std::call_once(ir_lower_once)` and run the IR that it published; `QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the
-lowering of a function wait for a second call, which `examples/test/ir/module-code-ir-tier.qtest` uses, and
+tripled its load time).  The calls made at the same time as the first one wait for its lowering in the variant's
+lowering gate (`QoreIRLoweringGate`, see below) and run the IR that it published;
+`QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the lowering of a function wait for a second call, which
+`examples/test/ir/module-code-ir-tier.qtest` uses, and
 `QORE_IR_TRACE_LAZY_LOWERING` reports each first-call lowering.  The compiler (`qcc`) thus does not lower a module's
 code at commit, as before, and the code it generates does not change.  A script's code that cannot be lowered is a
 parse error; a module's, and the code parsed in a module's context by a Program that the module creates, runs on the

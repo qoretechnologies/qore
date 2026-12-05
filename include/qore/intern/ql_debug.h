@@ -597,9 +597,17 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
-    //! an HTTP/3 client poll operation took buffered responses for a stream being registered and is about to
-    //! dispatch them on the registering thread (qore#8513)
+    //! a read pass of an HTTP/3 client poll operation found the connection closed, recorded the error, and released
+    //! the state of the requests that are not registered (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8200)
+    Http3ReadClosed,
+    //! an HTTP/3 client poll operation registered a request that took buffered responses and is about to dispatch them
+    //! (the registering thread, after registerStream() released stream_lock; a later response or a reset of the stream
+    //! that arrives meanwhile is queued behind them; qore#8220, qore#8513)
     Http3BufferedDispatch,
+    //! an HTTP/3 client poll operation took a stream's action on the I/O thread in handleReading() and is about to
+    //! dispatch the response outside stream_lock (the I/O thread; qore#8221)
+    Http3IoDispatch,
     //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
     //! operation's socket takes it over (the I/O thread)
     Http3RaceWinner,

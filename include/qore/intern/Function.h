@@ -1904,16 +1904,27 @@ protected:
     //! the location of the body of the AOT-compiled function, which its image holds (QoreAOTFunc::body_loc)
     const QoreProgramLocation* aot_body_loc = nullptr;
     mutable std::atomic<QoreAOTContext*> cached_aot_ctx{nullptr};
-    //! the lowering of the variant to IR, once, unless a request pending for its thread stops it (qore#8321)
+    //! the lowering of the variant to IR, once, unless it did not complete: a lowering stopped by a request pending
+    //! for its thread (qore#8321) or for lack of stack (qore#8033) is made again by a later call (see lowerIR())
     mutable QoreRetryableOnce ir_lower_once;
+    //! the stack that a lowering stopped for lack of stack needs before it is made again; 0 if none stopped
+    /** Set by the thread that ran the lowering, from the stack that it could use (q_thread_ir_lowering_stack_budget())
+        with qore_ir_lowering_retry_budget(); see lowerIR()
+    */
+    mutable std::atomic<size_t> ir_lower_retry_budget{0};
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
     /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
-        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994)
+        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994); a claim whose split copy's
+        lowering stopped for lack of stack, or that a thread with less stack than jit_split_retry_budget took, goes
+        back from 1 to 0 as well (releaseJITClaim(), qore#8033)
     */
     mutable std::atomic<int> jit_compile_state{0};
     //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
     //! QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994); set by the thread that held the claim before it released it
     mutable std::atomic<bool> jit_split_next{false};
+    //! the stack that a lowering of the split of the function that stopped for lack of stack needs before it is made
+    //! again (attemptJITCompilation(), qore#8033); 0 if none stopped
+    mutable std::atomic<size_t> jit_split_retry_budget{0};
     mutable std::atomic_bool ir_lower_failed{false};
     //! True when native JIT compilation is permanently unavailable for this variant
     mutable std::atomic<bool> jit_compile_failed{false};
@@ -1930,6 +1941,8 @@ protected:
         @param instructions the size of the IR that was compiled
     */
     DLLLOCAL bool retryJITCompilationSplit(size_t instructions) const;
+    //! Releases the claim of a JIT compilation (state 1 to 0) if this thread still holds it (qore#8033)
+    DLLLOCAL void releaseJITClaim() const;
     bool is_closure = false;  //!< true for closure variants
     //! true for a closure parsed in a member default of a generic hashdecl, which names the type parameters of the
     //! hashdecl and runs with an instantiation of it as the receiver; a call of it with such a receiver runs the IR
@@ -1937,6 +1950,9 @@ protected:
     bool generic_hashdecl_code = false;
     //! the functional domains declared in Qore source with \c [dom=...] (QDOM_* bits; QDOM_DEFAULT = none)
     int64 declared_domain = QDOM_DEFAULT;
+    //! the message of the \c deprecated("...") modifier of a deprecated variant; set only when one was given in Qore
+    //! source, and only read when a call to the variant gives the DEPRECATED warning or by reflection (qore#96)
+    QoreStringNodeHolder deprecation_message;
     //! Deopt counter: incremented on JIT guard failure, triggers recompilation
     mutable std::atomic<uint32_t> deopt_count{0};
     //! JIT recompilation state: 0=not started, 1=submitted, 2=done
@@ -2040,16 +2056,17 @@ protected:
     template <typename Completion = QoreCallCompletion>
     DLLLOCAL QoreValue evalTiered(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
             ExceptionSink* xsink, bool caller_has_frame_boundary = false, Completion completion = {}) const;
-    //! Attempt to lower to IR; called through \a ir_lower_once
+    //! Attempt to lower to IR; called through \a ir_lower_once (see lowerIR())
     /** If @p raise_on_failure is true and lowering fails, a parseException
         is raised describing the gap.  Used for parse-time eager compilation
         under --exec-mode=ir/jit/tiered so IR gaps surface as parse errors
         rather than silently falling back to AST.
 
-        @return true if the attempt is complete (the IR was published, or the lowering failed for good), false if a
-        request pending for the thread (a Program interrupt, a sandbox limit, a thread cancellation) stopped the
-        lowering: it is not a failure of the lowering, which a later call tries again; with @p raise_on_failure, a
-        request that is still pending is raised as a parse exception (qore#8321)
+        @return true if the outcome is final (the variant was lowered, or it can never be lowered), false if the
+        lowering stopped without failing: for lack of stack, which a later call with more stack makes again (see
+        lowerIR(), qore#8033), or because a request pending for the thread (a Program interrupt, a sandbox limit, a
+        thread cancellation) stopped it, which a later call tries again; with @p raise_on_failure, a request that is
+        still pending is raised as a parse exception (qore#8321)
     */
     DLLLOCAL bool attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
@@ -2058,17 +2075,31 @@ protected:
         code do not enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
     */
     DLLLOCAL void promoteToIRTier(const char* name, bool lazy_module_code) const;
-    //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
-    //! regions of the outliner fail
-    //! @param stopped if not null, set to true when the lowering failed because a request pending for the thread
-    //! stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
-    //! (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
-    //! exception instead of IR-COMPILATION-ERROR (qore#8321)
+    //! Lowers the variant to IR
+    /** @param native_throw_terminates see the JIT split (qore#7994)
+        @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
+        regions of the outliner fail
+        @param stack_limited if not nullptr, set to true when lowering stopped for lack of stack (see
+        QoreIRLowering::stackLimitReached()); such a failure is not recorded with \a mark_failure (qore#8033)
+        @param stopped if not null, set to true when the lowering failed because a request pending for the thread
+        stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
+        (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
+        exception instead of IR-COMPILATION-ERROR (qore#8321)
+    */
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
             bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false,
-            bool enable_licm = true, bool* stopped = nullptr) const;
+            bool enable_licm = true, bool* stack_limited = nullptr, bool* stopped = nullptr) const;
+    //! Returns true if a lowering of the variant stopped for lack of stack and this thread has no more stack for it
+    DLLLOCAL bool irLoweringStackBlocked(size_t retry_budget) const;
+    //! Records a lowering of the variant that stopped for lack of stack with the given stack; returns false
+    /** @param name the name of the variant
+        @param budget the stack that the lowering could use (q_thread_ir_lowering_stack_budget())
+        @param at_start true if the lowering stopped before it started: the IR fallback that a stopped lowering
+        records (see lowerIRFunction()) is recorded
+    */
+    DLLLOCAL bool irLoweringStackStop(const char* name, size_t budget, bool at_start) const;
     //! Returns true if a lowering that failed was stopped by a request pending for the thread (qore#8321)
     /** @param found_count qore_get_cancel_found_count() when the lowering started
         @param raise_on_failure true if a request that is still pending is raised as a parse exception
@@ -2128,6 +2159,24 @@ public:
     //! Sets the functional domains declared on this variant; must be called before the variant is added to its function
     DLLLOCAL void setDeclaredDomain(int64 dom) {
         declared_domain = dom;
+    }
+
+    //! Returns the message of the \c deprecated("...") modifier of this variant, or nullptr if none was given
+    /** the message is only set on a variant flagged QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL const QoreStringNode* getDeprecationMessage() const {
+        return *deprecation_message;
+    }
+
+    //! Sets the message of the \c deprecated("...") modifier of this variant; takes ownership of \a msg
+    /** must be called at parse time, before the variant is added to its function; the variant must be flagged
+        QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL void setDeprecationMessage(QoreStringNode* msg) {
+        assert(msg);
+        assert(getAbstractFunctionVariant()->getFlags() & QCF_DEPRECATED);
+        assert(!deprecation_message);
+        deprecation_message = msg;
     }
 
     //! Marks a closure parsed in a member default of a generic hashdecl (see \a generic_hashdecl_code)
@@ -2533,6 +2582,31 @@ public:
         return const_cast<void*>(static_cast<const void*>(&deopt_count));
     }
 
+    //! Lowers the variant to IR unless a lowering is final or one stopped for lack of stack that this call cannot make
+    /** One thread at a time lowers the variant (see \a ir_lower_once), until a lowering is final.  A lowering that
+        stopped for lack of stack (QoreIRLowering::stackLimitReached()) is not: it is made again by a call that has at
+        least ir_lower_retry_budget of stack for it (qore#8033), which is one and a half times the stack that the
+        stopped lowering had (see qore_ir_lowering_retry_budget()), so that a function called at every level of a recursion is not lowered again at every level; a call
+        with less returns at once
+    */
+    DLLLOCAL void lowerIR(const char* name, bool raise_on_failure = false, bool promote_to_ir = true) const {
+        if (ir_lower_once.isDone()) {
+            return;
+        }
+        size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+            return;
+        }
+        ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() -> bool {
+            // another thread's lowering can have stopped for lack of stack while this thread waited for it
+            size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+            if (budget && irLoweringStackBlocked(budget)) {
+                return false;
+            }
+            return attemptIRLowering(name, raise_on_failure, promote_to_ir);
+        });
+    }
+
     //! Lowers the variant to a new IR function that is not cached or published, with the passes of the variant's own
     //! lowering; for the debug hooks that observe a lowering (qore#8353)
     /** @param name the name of the function
@@ -2544,14 +2618,12 @@ public:
         return lowerIRFunction(name, unique_name, nullptr, nullptr, false, false);
     }
 
-    //! Force IR lowering (thread-safe via \a ir_lower_once).  Used by batch compilation
+    //! Force IR lowering (see lowerIR()).  Used by batch compilation
     //! to ensure callees have IR before the root function is JIT-compiled.  Set
     //! promote_to_ir=false when the IR is only an internal batch body.
     DLLLOCAL void forceIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const {
-        ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() {
-            return attemptIRLowering(name, raise_on_failure, promote_to_ir);
-        });
+        lowerIR(name, raise_on_failure, promote_to_ir);
     }
 
     //! Eagerly compile to IR and optionally JIT when --exec-mode is specified
@@ -3096,7 +3168,8 @@ public:
         all_priv(true) {
         ilist.push_back(INode(this, Public));
         //printd(5, "QoreFunction::QoreFunction() this: %p %s\n", this, name.c_str());
-        const char* mod_name = get_module_context_name();
+        // the methods of a class that a binary module creates have the owner of their class (qore#7858)
+        const char* mod_name = qore_get_new_member_owner_module();
         if (mod_name) {
             from_module = mod_name;
         }
@@ -3383,6 +3456,14 @@ public:
     DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr) const {
         return getUniqueFlags(parse_get_parse_options(), 0, class_ctx, true);
     }
+
+    //! returns the message of the deprecated("...") modifier that all variants a call can resolve to share
+    /** the variants are the candidates whose flags parseGetUniqueCallFlags() combines for \a class_ctx (qore#8201);
+        returns nullptr if any of them has no message or if their messages differ; only called for the DEPRECATED
+        warning of a call that is not resolved to one variant at parse time (qore#96)
+    */
+    DLLLOCAL const QoreStringNode* parseGetUniqueDeprecationMessage(const qore_class_private* class_ctx = nullptr)
+            const;
 
     // object takes ownership of variant or deletes it if it can't be added
     DLLLOCAL int addPendingVariant(AbstractQoreFunctionVariant* variant);

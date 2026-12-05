@@ -1,0 +1,130 @@
+%modern
+%no-child-restrictions
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a call reference to a member that holds code (\a.mc()) is called with the member that it holds when the call starts:
+# the call reads the member before it evaluates the arguments, so an argument that removes or replaces the member
+# does not change what is called (qore#8409)
+
+class A {
+    public {
+        auto mc;
+        int runs = 0;
+    }
+
+    constructor() {
+        mc = string sub(*int x) { return "first"; };
+    }
+
+    int unset() {
+        ++runs;
+        remove mc;
+        return 1;
+    }
+
+    int replace() {
+        ++runs;
+        mc = string sub(*int x) { return "second"; };
+        return 2;
+    }
+
+    int plain() {
+        ++runs;
+        return 3;
+    }
+}
+
+sub show(string name, code f, A a) {
+    try {
+        printf("%s: %y (argument runs: %d)\n", name, f(), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s (argument runs: %d)\n", name, ex.err, ex.desc, a.runs);
+    }
+}
+
+sub removed() {
+    A a();
+    code c = \a.mc();
+    try {
+        printf("removed: %y (argument runs: %d)\n", c(a.unset()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("removed: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+sub replaced() {
+    A a();
+    code c = \a.mc();
+    try {
+        printf("replaced: %y (argument runs: %d)\n", c(a.replace()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("replaced: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+sub untouched() {
+    A a();
+    code c = \a.mc();
+    try {
+        printf("untouched: %y (argument runs: %d)\n", c(a.plain()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("untouched: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+# the member is read when the call starts, not when the reference is made
+sub replacedBeforeCall() {
+    A a();
+    code c = \a.mc();
+    a.replace();
+    try {
+        printf("replacedBeforeCall: %y (argument runs: %d)\n", c(a.plain()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("replacedBeforeCall: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+# a call with no argument that can change the member
+sub noArgument() {
+    A a();
+    code c = \a.mc();
+    printf("noArgument: %y\n", c());
+}
+
+# the direct form of the call (qore#8419): the same choice of the member before the arguments
+sub directRemoved() {
+    A a();
+    try {
+        printf("directRemoved: %y (argument runs: %d)\n", a.mc(a.unset()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("directRemoved: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+sub directReplaced() {
+    A a();
+    try {
+        printf("directReplaced: %y (argument runs: %d)\n", a.mc(a.replace()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("directReplaced: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+sub directUntouched() {
+    A a();
+    try {
+        printf("directUntouched: %y (argument runs: %d)\n", a.mc(a.plain()), a.runs);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("directUntouched: %s: %s (argument runs: %d)\n", ex.err, ex.desc, a.runs);
+    }
+}
+
+removed();
+replaced();
+directRemoved();
+directReplaced();
+directUntouched();
+untouched();
+replacedBeforeCall();
+noArgument();

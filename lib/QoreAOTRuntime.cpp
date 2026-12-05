@@ -2380,6 +2380,18 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
     return qc;
 }
 
+const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreClass* module_qc, const char* module) {
+    // the class of the module's Program is refused only when it is another class than the consumer's and is not the
+    // module's own: the class is the same when the private data is (not the wrapper: a binary module such as jni gives
+    // each Program its own wrapper of a class that it creates once, sharing its private data, qore#7858); a class with
+    // other private data (also one of the same name and path, or of another class loader) stays a different class
+    if (module_qc && (!qc || qore_class_private::get(*module_qc) != qore_class_private::get(*qc))
+            && (!module_qc->getModuleName() || strcmp(module, module_qc->getModuleName()))) {
+        return nullptr;
+    }
+    return module_qc;
+}
+
 const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         const char* class_ref, bool pseudo) {
     AOTSlotResolutionCache* cache = current_aot_slot_resolution_cache;
@@ -2408,13 +2420,8 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
             // that the module's Program has is the module's class whatever its
             // tag (issue #6971)
             if (QoreAbstractModule* module = QMM.findModule(ref.module)) {
-                const QoreClass* module_qc = resolveAOTClassRefInProgram(module->getModuleProgram(), ref,
-                    pseudo);
-                if (module_qc && module_qc != qc
-                        && (!module_qc->getModuleName() || ref.module_storage != module_qc->getModuleName())) {
-                    module_qc = nullptr;
-                }
-                qc = module_qc;
+                qc = qore_aot_select_module_class(qc, resolveAOTClassRefInProgram(module->getModuleProgram(), ref,
+                    pseudo), ref.module);
             } else if (owner) {
                 // the module is not loaded yet: the class is the module's own if the module is the one being loaded
                 // into the Program (a compiled module referring to its own class, #6971)
@@ -2553,10 +2560,18 @@ const FunctionEntry* qore_aot_resolve_function_entry_for_static_call_fallback(
 
     if (qc) {
         qore_class_private* qcp = qore_class_private::get(*const_cast<QoreClass*>(qc));
-        if (qcp && qcp->ns) {
+        // the path is read under the lock that is taken before the namespace is destroyed; no reference to the
+        // Program that owns it is taken, as its release could delete the Program under a resolver lock (qore#8155)
+        if (qcp) {
             std::string ns_path;
-            qcp->ns->getPath(ns_path);
-            addAOTFunctionCandidate(candidates, std::move(ns_path), method_name);
+            bool found = false;
+            qcp->withNamespaceLocked([&ns_path, &found](const qore_ns_private& cns) {
+                cns.getPath(ns_path);
+                found = true;
+            });
+            if (found) {
+                addAOTFunctionCandidate(candidates, std::move(ns_path), method_name);
+            }
         }
     }
 
@@ -2643,13 +2658,22 @@ static const QoreClass* findAOTClassByPathInContext(QoreProgram* pgm, const char
     }
 
     AOTClassRef ref = decodeAOTClassRef(class_path);
-    if (class_ctx && class_ctx->ns && isAOTUnqualifiedRelativeClassRef(ref)) {
-        for (const qore_ns_private* ns = class_ctx->ns; ns; ns = ns->parent) {
+    if (class_ctx && isAOTUnqualifiedRelativeClassRef(ref)) {
+        // the paths of the namespace of the class context and of its parents are read under the lock that is taken
+        // before the namespace is destroyed, and used after it is released; no reference to the Program that owns it
+        // is taken, as its release could delete the Program under a resolver lock (qore#8155)
+        std::vector<std::string> ns_paths;
+        class_ctx->withNamespaceLocked([&ns_paths](const qore_ns_private& ctx_ns) {
+            for (const qore_ns_private* ns = &ctx_ns; ns; ns = ns->parent) {
+                std::string ns_path;
+                ns->getPath(ns_path);
+                ns_paths.push_back(std::move(ns_path));
+            }
+        });
+        for (std::string& ns_path : ns_paths) {
             if (qore_check_cancel(nullptr, "AOT contextual class lookup")) {
                 return nullptr;
             }
-            std::string ns_path;
-            ns->getPath(ns_path);
             if (ns_path.empty()) {
                 continue;
             }
@@ -4958,8 +4982,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                 if (ref1 && method_name) {
                     if (trace_slot_reg) {
                         std::string ctx_ns_path;
-                        if (call_class_ctx && call_class_ctx->ns) {
-                            call_class_ctx->ns->getPath(ctx_ns_path, true);
+                        // read under the lock that is taken before the namespace is destroyed (qore#8155)
+                        if (call_class_ctx) {
+                            call_class_ctx->withNamespaceLocked([&ctx_ns_path](const qore_ns_private& ctx_ns) {
+                                ctx_ns.getPath(ctx_ns_path, true);
+                            });
                         }
                         fprintf(stderr, "[aot-slot-reg] '%s': expr[%d] STATIC_METHOD_CALL context class='%s' "
                             "ns='%s' receiver='%s'\n", name, i,
@@ -6272,15 +6299,77 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                 }
                 bool closure_sig_has_varargs = false;
-                bool closure_needs_extra_args = false;
+                bool closure_synced = false;
+                int64 closure_code_flags = QCF_NO_FLAGS;
+                const char* closure_deprecation_msg = nullptr;
+                const uint8_t* slot_boundary = entry_end ? entry_end : end;
+                auto slotHave = [&](size_t n) -> bool {
+                    return ptr <= slot_boundary && n <= static_cast<size_t>(slot_boundary - ptr);
+                };
                 if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0) {
+                    if (!slotHave(2)) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i) + " truncated closure flags");
+                        delete ctx;
+                        return nullptr;
+                    }
                     uint16_t closure_flags = QoreAOTBinaryReader::readU16(ptr);
-                    closure_needs_extra_args = (closure_flags & 0x0001) != 0;
-                    closure_sig_has_varargs = (closure_flags & 0x0004) != 0;
+                    if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " unknown closure flags");
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                            && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " deprecation message on non-deprecated closure");
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
+                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
+                    }
+                    closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
+                    closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+                        closure_code_flags |= QCF_DEPRECATED;
+                    }
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                        if (!slotHave(4)) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
+                            }
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " truncated closure deprecation message");
+                            delete ctx;
+                            return nullptr;
+                        }
+                        closure_deprecation_msg = reader.readStringRef(ptr);
+                        if (!closure_deprecation_msg) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
+                            }
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " invalid closure deprecation message string ref");
+                            delete ctx;
+                            return nullptr;
+                        }
+                    }
                 } else {
                     bool old_varargs = QoreAOTBinaryReader::readU8(ptr) != 0;
                     closure_sig_has_varargs = old_varargs;
-                    closure_needs_extra_args = old_varargs;
+                    if (old_varargs) {
+                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
+                    }
                 }
 
                 // Read captured variable names and parent slot indices
@@ -6351,9 +6440,13 @@ static QoreAOTContext* buildContextFromSlotMap(
 
                 // Construct UserClosureFunction + UserClosureVariant FIRST
                 // so signature locals are available for IR deserialization.
-                auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr);
+                auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr,
+                    closure_synced, closure_code_flags);
                 auto* closure_variant = static_cast<UserClosureVariant*>(
                     const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
+                if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
+                    closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+                }
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)
                 closure_sig->enclosing_signature = closure_type_param_owner;
@@ -6366,9 +6459,6 @@ static QoreAOTContext* buildContextFromSlotMap(
                     closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
                     std::vector<uint8_t>(), local_owner_pgm);
                 closure_variant->setAOTBlockLocation(closure_loc);
-                if (closure_needs_extra_args) {
-                    closure_variant->setFlag(QCF_USES_EXTRA_ARGS);
-                }
 
                 // Build enclosing locals map so IR deserialization reuses the same
                 // LocalVar* objects that the parent function and closure signature use.
@@ -8107,6 +8197,9 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
                 case QoreIROpcode::PushImplicitArg:
                 case QoreIROpcode::SetImplicitArgv:
                 case QoreIROpcode::PushImplicitElement:
+                // the implicit-argument context of a loop and its element (qore#7917)
+                case QoreIROpcode::PushImplicitLoopContext:
+                case QoreIROpcode::SetImplicitLoopElement:
                 case QoreIROpcode::IteratorCreate:
                 case QoreIROpcode::IteratorCreateReverse:
                 case QoreIROpcode::IteratorCreateIterate:

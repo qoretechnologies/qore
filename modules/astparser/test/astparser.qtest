@@ -507,6 +507,7 @@ sub test() {
         addTestCase("Expression chains", \testExpressionChains());
         addTestCase("Hover signatures with return types", \testHoverReturnTypes());
         addTestCase("Hover doc comments", \testHoverDocComments());
+        addTestCase("deprecated with a message", \testDeprecatedMessage());
 %endif
         set_return_value(main());
     }
@@ -4438,5 +4439,42 @@ sub broken(int x) {
         assertFalse(searcher.hoverInfo(tree, ASYK_Method, 9, 4).hasKey("docComment"));
         assertFalse(searcher.hoverInfo(tree, ASYK_Method, 13, 4).hasKey("docComment"));
         assertEq("#! the function", searcher.hoverInfo(tree, ASYK_Function, 17, 5).docComment);
+    }
+
+    #! deprecated("message") is a modifier with a message, as lib/scanner.lpp reads it; "deprecated(" before anything
+    #! else is a call (qore#96)
+    testDeprecatedMessage() {
+        string code = "%modern\n"
+            + "deprecated(\"use bar() instead\") sub foo() {}\n"
+            + "deprecated('a' \"b\" /* c */ \"d\") public *int sub f2() { return 1; }\n"
+            + "deprecated( # c\n \"x\" ) # c\n sub f3() {}\n"
+            + "class C {\n"
+            + "    deprecated(\"m\") constructor() {}\n"
+            + "    public deprecated(\"s\") static int s() { return 1; }\n"
+            + "    deprecated(\"a\") abstract int a();\n"
+            + "    deprecated n() {}\n"
+            + "}\n"
+            + "sub t(auto x, C o) {\n"
+            + "    deprecated(\"call\");\n"
+            + "    auto y = deprecated(\"v\") instanceof C;\n"
+            + "    deprecated(x);\n"
+            + "    o.deprecated(\"y\");\n"
+            + "    Ns::deprecated(\"z\");\n"
+            + "}\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        assertEq(0, parser.getErrorCount(), "deprecated with a message parses without errors");
+        string text = treeText(tree);
+        # six modifiers with a message, with eight string literals between them
+        assertEq(8, (text =~ x/(message: \(string)/g).size(), text);
+        assertEq(6, (text =~ x/(\(modifier (?:\((?:line_)?comment\) )?message: \(string)/g).size(), text);
+        # five calls in sub t()
+        assertEq(5, (text =~ x/(call_expression)/g).size(), text);
+
+        # a modifier with a message and no declaration after it
+        AstParser bad();
+        bad.parseString("%modern\ndeprecated(\"x\" sub f() {}\n");
+        assertGt(0, bad.getErrorCount(), "a missing ')' is an error");
     }
 }

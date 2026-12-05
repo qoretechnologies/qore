@@ -54,6 +54,7 @@ class BCAList;
 class QoreIRFunction;
 struct QoreAOTContext;
 class BCList;
+struct ThreadLocalProgramData;
 
 //! The innermost pending return snapshot of the current thread (StatementBlock.cpp), or nullptr if none is active
 /** A snapshot is active only while the exit handlers of a block, or the body of a loop, run with a pending return
@@ -409,6 +410,15 @@ protected:
     DLLLOCAL int execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& return_value, ExceptionSink* xsink);
     //! A loop body that runs with a pending return: its snapshot restores that return when a break or a continue
     //! abandons another one (#7022)
+    //! runs the statements of the block while a debugger is attached (qore#5566)
+    DLLLOCAL __attribute__((noinline)) int execInternDebug(RuntimeConfig& rc, QoreValue& return_value,
+            ExceptionSink* xsink, bool obe);
+    //! runs the function body while a debugger is attached (qore#5566)
+    DLLLOCAL __attribute__((noinline)) void execDebugFrame(RuntimeConfig& rc, QoreValue& return_value,
+            ExceptionSink* xsink, ThreadLocalProgramData* tlpd);
+    //! returns the statement of the block that the debugger requested a jump to, or nullptr (qore#5566)
+    DLLLOCAL __attribute__((noinline, cold)) const AbstractStatement* dbgJumpTarget(ThreadLocalProgramData* tlpd,
+            int stmt_rc);
     DLLLOCAL int execLoopBodyPending(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink,
             bool takes_continue);
     //! Releases the value of a return that a break or a continue abandons in a loop with no pending return (#7022)

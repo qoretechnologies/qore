@@ -355,6 +355,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_index_int_compare",
         reinterpret_cast<void*>(&qore_rt_list_index_int_compare) },
     { "qore_rt_unary_op", reinterpret_cast<void*>(&qore_rt_unary_op) },
+    { "qore_rt_pin_member_call_target", reinterpret_cast<void*>(&qore_rt_pin_member_call_target) },
     { "qore_rt_plugin_unary", reinterpret_cast<void*>(&qore_rt_plugin_unary) },
     { "qore_rt_plugin_binary", reinterpret_cast<void*>(&qore_rt_plugin_binary) },
     { "qore_rt_plugin_call", reinterpret_cast<void*>(&qore_rt_plugin_call) },
@@ -5342,6 +5343,22 @@ extern "C" DLLEXPORT uint64_t qore_rt_unary_op(int opcode, uint64_t operand, Exc
     return toBits(result);
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name,
+        ExceptionSink* xsink) try {
+    // the same as qore_rt_binary_op() for PinMemberCallTarget, with the method name as a constant that the call site
+    // holds, so that no string is made at each call (qore#8419)
+    QoreValue recv = fromBits(receiver);
+    // an object is the receiver as it is; the holder is for the operands that need evaluating (qore#8536)
+    if (recv.getType() == NT_OBJECT) {
+        return toBits(qore_pin_member_call_target(recv, name, xsink));
+    }
+    QoreIROperandHolder rv(recv, xsink);
+    if (xsink && *xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(qore_pin_member_call_target(*rv, name, xsink));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
+
 extern "C" DLLEXPORT uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink) {
     return qore_rt_raise_ir_ast_fallback(expr_bits, xsink, "qore_rt_expr_op", opcode);
 }
@@ -7581,6 +7598,35 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_element(int64_t index, Excep
 
 extern "C" DLLEXPORT void qore_rt_pop_implicit_element(uint64_t old_element) {
     save_implicit_element(static_cast<int>(old_element));
+}
+
+// the implicit-argument context of a loop (qore#7917): native code keeps the context in a slot of its frame of
+// QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE bytes (see QoreIRToLLVM's PushImplicitLoopContext)
+static_assert(sizeof(QoreImplicitLoopContext) <= QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE
+    && alignof(QoreImplicitLoopContext) <= 8, "the frame slot of a loop's implicit-argument context is too small");
+
+//! Begins the implicit-argument context of a loop in its frame slot (PushImplicitLoopContext, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_begin(void* slot) {
+    QoreImplicitLoopContext* ctx = new (slot) QoreImplicitLoopContext;
+    thread_implicit_loop_begin(*ctx);
+}
+
+//! Sets an element of a loop (SetImplicitLoopElement, qore#7917): the list takes a reference of its own, as
+//! qore_rt_push_implicit_arg()'s does, and keeps the value's complex type
+extern "C" DLLEXPORT void qore_rt_implicit_loop_set(void* slot, uint64_t value_bits, int64 element,
+        ExceptionSink* xsink) {
+    QoreValue value = fromBits(value_bits);
+    thread_implicit_loop_set(*static_cast<QoreImplicitLoopContext*>(slot), value.refSelf(), element, false, xsink);
+}
+
+//! Clears the element of a loop (ClearImplicitLoopElement, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_clear(void* slot, ExceptionSink* xsink) {
+    thread_implicit_loop_clear(*static_cast<QoreImplicitLoopContext*>(slot), xsink);
+}
+
+//! Ends the implicit-argument context of a loop (PopImplicitLoopContext, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_end(void* slot) {
+    thread_implicit_loop_end(*static_cast<QoreImplicitLoopContext*>(slot));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list(ExceptionSink* xsink) {
@@ -15243,6 +15289,9 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
 
 // --- Direct function call (resolved at parse time, skips AST round-trip) ---
 
+//! \a SmallArgs: the call has 1 to LIST_PAD arguments, which its code knows (the _small helpers): it takes one of the
+//! thread's spare implicit argument lists without testing their number (qore#8056)
+template <bool SmallArgs = false>
 static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
@@ -15267,8 +15316,10 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
     // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
     // them when the call has returned if the called code kept no reference to it (qore#8056)
-    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args(nargs) : nullptr, xsink);
-    if (nargs > 0) {
+    assert(!SmallArgs || (nargs > 0 && nargs <= LIST_PAD));
+    QoreCallArgsHolder arg_list(SmallArgs ? thread_take_call_args_small()
+        : (nargs > 0 ? thread_take_call_args(nargs) : nullptr), xsink);
+    if (SmallArgs || nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
@@ -15326,6 +15377,26 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_consume_args(const Qo
         return qore_rt_call_function_direct(func, variant, pgm, args, nargs, xsink);
     }
     return qore_rt_call_function_direct_impl(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+}
+
+//! qore_rt_call_function_direct() for a call of 1 to LIST_PAD arguments: the JIT emits it when it knows the number
+//! (qore#8056), so that the call takes a spare argument list without testing it
+extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, int nargs, ExceptionSink* xsink) {
+    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, nullptr, nargs, xsink);
+}
+
+//! qore_rt_call_function_direct_consume_args() for a call of 1 to LIST_PAD arguments (see
+//! qore_rt_call_function_direct_small())
+extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small_consume_args(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    // no array: the slots of reads through references that the call gives hold nothing (issue #6262)
+    if (!arg_cleanups) {
+        return qore_rt_call_function_direct_small(func, variant, pgm, args, nargs, xsink);
+    }
+    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
 
 //! qore_rt_call_function_direct_with_inst() for a call that gives the references of its temporary arguments to the
@@ -26988,7 +27059,8 @@ static const QoreClass* qore_rt_resolve_new_object_class(const QoreClass* qc,
     }
 
     const qore_class_private* priv = qore_class_private::get(*qc);
-    QoreProgram* owner_pgm = priv && priv->ns ? priv->ns->getProgram() : nullptr;
+    // the namespace is not dereferenced, as the Program that owns it can destroy it in another thread (qore#8155)
+    QoreProgram* owner_pgm = priv ? priv->getNamespaceProgram() : nullptr;
     if (owner_pgm == exec_pgm) {
         return qc;
     }
@@ -28128,6 +28200,17 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
 #endif
         return toBits(priv->evalMethod(o, method_name, *arg_list, class_ctx, rc, xsink,
             explicit_type_param_instantiation));
+    }
+
+    // the code of a member that a direct call chose before its arguments is called in place of the call by name
+    // (qore#8419)
+    if (const QorePinnedDirectMemberNode* pinned = qore_get_pinned_direct_member(base)) {
+#ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
+        if (arg_cleanups) {
+            return toBits(qore_rt_invoke_call_ref_given_list(pinned, *arg_list, xsink));
+        }
+#endif
+        return toBits(pinned->invoke(*arg_list, xsink));
     }
 
     // Check for hash member closures/call references (e.g. h.f() where h.f is a closure)
