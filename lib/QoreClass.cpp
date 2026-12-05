@@ -5280,6 +5280,50 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
     return err;
 }
 
+BCNode::BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), sclass(old.sclass),
+        access(old.access), is_virtual(old.is_virtual),
+        parameterized_parent_registered(old.parameterized_parent_registered), parent_only(old.parent_only) {
+    assert(!old.cname);
+    assert(!old.cstr);
+    assert(!old.parsed_type);
+    assert(old.sclass);
+    if (old.held_ref) {
+        qore_class_private::refClass(*sclass);
+        held_ref = true;
+    }
+}
+
+BCNode::~BCNode() {
+    delete cname;
+    if (cstr) {
+        free(cstr);
+    }
+    delete parsed_type;
+    if (held_ref) {
+        assert(sclass);
+        qore_release_base_class(sclass);
+    }
+}
+
+void BCNode::holdUnreferencedClass(const QoreClass* cls) {
+    if (held_ref || !sclass || qore_class_private::get(*cls)->referencesAncestor(*sclass->priv)) {
+        return;
+    }
+    qore_class_private::refClass(*sclass);
+    held_ref = true;
+}
+
+void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
+    QoreClass* old = sclass;
+    assert(old->priv->new_copy);
+    sclass = old->priv->new_copy;
+    if (held_ref) {
+        // the caller made room in the vector
+        qore_class_private::refClass(*sclass);
+        released.push_back(old);
+    }
+}
+
 void BCNode::setClassPointer(QoreClass* qc) {
     // normalize to the canonical (primary) class pointer; see the declaration for details
     sclass = qc ? qore_class_private::get(*qc)->cls : nullptr;
@@ -5540,6 +5584,8 @@ int BCNode::initialize(QoreClass* cls) {
     inherit_builtin_member_gates(*cls->priv, *sclass->priv);
     // include all base class domains in this class's domain
     if (!sclass->priv->addBaseClassesToSubclass(cls, is_virtual)) {
+        // the list of ancestors of the class can have another class with the ID of the base class (qore#8504)
+        holdUnreferencedClass(cls);
         cls->priv->domain |= sclass->priv->domain;
         // import all base class member definitions into this class
         //cls->priv->parseImportMembers(*sclass->priv, access);
@@ -7219,12 +7265,14 @@ void BCList::parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache) 
 }
 
 void BCList::resolveCopy(std::vector<QoreClass*>& released) {
-    for (auto& i : *this) {
-        assert((*i).sclass->priv->new_copy);
-        (*i).sclass = (*i).sclass->priv->new_copy;
-    }
-
+    // room is made first for the classes released by the list of ancestors and by the nodes that reference their
+    // classes (qore#8504), so that the nodes are repointed without an allocation once the list is
+    size_t held = std::count_if(begin(), end(), [](const BCNode* n) { return n->held_ref; });
+    released.reserve(released.size() + sml.size() + held);
     sml.resolveCopy(released);
+    for (BCNode* n : *this) {
+        n->resolveCopy(released);
+    }
 }
 
 const QoreClass* BCList::findInSml(const qore_class_private& qc) const {
@@ -8459,12 +8507,13 @@ struct AncestryRegistry {
     //! without it by QoreClass::rescanParents() (see qore_class_private::rescanNeedsAncestryLock())
     std::atomic<size_t> link_count{0};
 
-    //! registers \a child as a subclass of \a parent; the lock is held; strong exception guarantee
-    void link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
+    //! registers \a child as a subclass of \a parent; returns true if it was not registered with it; the lock is held;
+    //! strong exception guarantee
+    bool link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
         assert(parent != child);
         std::vector<qore_class_private*>& pl = parents[child];
         if (std::find(pl.begin(), pl.end(), parent) != pl.end()) {
-            return;
+            return false;
         }
         // the room is made first, so that the links are added on both sides or not at all; an entry left empty is
         // removed, so that a class has an entry only if it has links (qore#8487: a class that is dropped has no
@@ -8489,6 +8538,18 @@ struct AncestryRegistry {
         parent->ancestry_parent.store(true, std::memory_order_release);
         child->ancestry_linked.store(true, std::memory_order_release);
         child->ancestry_final.store(false, std::memory_order_release);
+        return true;
+    }
+
+    //! removes the registration of \a child with \a parent that link() has just added; \a child_final is the
+    //! state of the ancestry of \a child before, which it gets back if it has no other parent class in the
+    //! registry; the lock is held; does not throw
+    void unlink(qore_class_private* parent, qore_class_private* child, bool child_final) noexcept {
+        unlinkParent(child, parent);
+        unlinkChild(parent, child);
+        if (!child->ancestry_linked.load(std::memory_order_relaxed)) {
+            child->ancestry_final.store(child_final, std::memory_order_release);
+        }
     }
 
     //! removes \a parent from the parent classes of \a child; returns true if \a child has none left; the lock is held
@@ -9175,6 +9236,11 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
             }
         }
         scl->sml.replace(tmp, released);
+        // the new list can keep another class for the ID of the class of a node than the replaced one, whose
+        // references are released by the caller afterwards (qore#8504); does not throw
+        for (BCNode* n : *scl) {
+            n->holdUnreferencedClass(cls);
+        }
     } catch (...) {
         try {
             discard();
@@ -9225,40 +9291,80 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
         if (!scl) {
             scl = new BCList;
         }
+        // the node is added once the base class is, without an allocation that could fail then
+        scl->reserve(scl->size() + 1);
+    }
+    assert(scl);
+
+    // the class is registered with the parent class before the base class is added, so that the registration cannot
+    // fail after the base class is added; the registration is removed again if the class does not reference the parent
+    // class afterwards (qore#8504): the subclass is dropped from the registry when it is released (qore#8487), and only
+    // its reference keeps the parent class until then
+    AncestryRegistry* r = nullptr;
+    bool was_final = ancestry_final.load(std::memory_order_relaxed);
+    if (reg && ancestry_registry().link(parent, this, virt)) {
+        r = &ancestry_registry();
+    }
+    int rc = 0;
+    try {
+        switch (mode) {
+            case AncestryLinkMode::Builtin:
+                // a base class that has this class among its ancestors (a circular hierarchy) is refused with a
+                // parse error, as it is for a user class (BCNode::initializeHierarchy()) (qore#8504)
+                if (parent->scl && parent->scl->valid
+                        && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
+                    rc = -1;
+                } else {
+                    rc = scl->sml.add(cls, qc, virt, capp);
+                }
+                break;
+
+            case AncestryLinkMode::ParentOnly:
+                rc = scl->sml.add(cls, qc, false, capp);
+                break;
+
+            case AncestryLinkMode::Parse:
+                if (parent->scl && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
+                    rc = -1;
+                } else {
+                    rc = scl->sml.add(cls, qc, virt, capp);
+                }
+                break;
+        }
+    } catch (...) {
+        if (r) {
+            r->unlink(parent, this, was_final);
+        }
+        throw;
+    }
+    // the list keeps one class for each class ID: an import copy and the class that it is a copy of have one ID, and
+    // the list has the parent class only if it has no class with the ID yet
+    bool refs = !rc && (r || node) && referencesAncestor(*parent);
+    if (r && !refs) {
+        r->unlink(parent, this, was_final);
+    }
+    // the node of a base class that is refused is not added; the node of a base class that the list does not have
+    // names the class that the list has with its ID: the node does not reference its class, which the reference of the
+    // list keeps
+    if (node && !rc) {
+        if (!refs) {
+            const QoreClass* held = scl->sml.getClass(parent->classID);
+            assert(held);
+            node->setClassPointer(const_cast<QoreClass*>(held));
+        }
         scl->push_back(node);
         node_holder.release();
-    }
-    if (reg) {
-        ancestry_registry().link(parent, this, virt);
-    }
-
-    assert(scl);
-    int rc = 0;
-    switch (mode) {
-        case AncestryLinkMode::Builtin:
-            if (parent->scl && parent->scl->valid) {
-                parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp);
-            }
-            scl->sml.add(cls, qc, virt, capp);
-            break;
-
-        case AncestryLinkMode::ParentOnly:
-            scl->sml.add(cls, qc, false, capp);
-            break;
-
-        case AncestryLinkMode::Parse:
-            if (parent->scl && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
-                rc = -1;
-            } else {
-                rc = scl->sml.add(cls, qc, virt, capp);
-            }
-            break;
     }
     if (al.owns_lock()) {
         al.unlock();
         cap.report();
     }
     return rc;
+}
+
+bool qore_class_private::referencesAncestor(const qore_class_private& p) const {
+    const QoreClass* c = scl ? scl->sml.getClass(p.classID) : nullptr;
+    return c && c->priv == &p;
 }
 
 void qore_class_private::closeBuiltinAncestry() {
@@ -9336,7 +9442,9 @@ void qore_class_private::relinkCopiedAncestry(const qore_class_private& old) {
                         continue;
                     }
                     qore_class_private* p = n->sclass->priv;
-                    if (p != this && !p->ancestry_final.load(std::memory_order_relaxed)) {
+                    // only a parent class that the copy references (qore#8504): the node of a user class can name a
+                    // class whose ID the list has with another class
+                    if (p != this && !p->ancestry_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                         r.link(p, this, n->is_virtual);
                         linked = true;
                         QORE_CLASS_COPY_FAULT_POINT();
@@ -9826,7 +9934,8 @@ void qore_class_private::finalizeBuiltinData() {
                     continue;
                 }
                 qore_class_private* p = n->sclass->priv;
-                if (p != this && !p->data_final.load(std::memory_order_relaxed)) {
+                // only a parent class that the class references, as in the registry of ancestries (qore#8504)
+                if (p != this && !p->data_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                     r.link(p, this);
                     linked = true;
                 }
@@ -10251,7 +10360,8 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
                 continue;
             }
             qore_class_private* p = n->sclass->priv;
-            if (p != this && !p->data_final.load(std::memory_order_relaxed)) {
+            // only a parent class that the copy references, as in the registry of ancestries (qore#8504)
+            if (p != this && !p->data_final.load(std::memory_order_relaxed) && referencesAncestor(*p)) {
                 r.link(p, this);
                 linked = true;
                 QORE_CLASS_COPY_FAULT_POINT();
@@ -13851,18 +13961,21 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
     // of thisparent, so the subclass is checked once against the hierarchy of thisparent, not against the hierarchy
     // of each class added, which made the walk quadratic in the depth of the hierarchy, and the initialization of
     // a deep hierarchy whose classes have no complete sml (as when the initialization of a base class failed)
-    // cubic (qore#7964); a hierarchy with a cycle is refused before (BCNode::initializeHierarchy()), so this does
-    // not happen
+    // cubic (qore#7964); a user class whose hierarchy has a cycle is refused before (BCNode::initializeHierarchy()),
+    // so the cycle found here is that of a builtin class that gets a base class that it is an ancestor of, which
+    // qore_class_private::linkBaseClass() refuses (qore#8504)
     if (!smlComplete() && findInHierarchy(*child->priv)) {
         // the location of the first base class of thisparent, as the check of each base class gave: a builtin class
         // has no location of its own
         const QoreProgramLocation* eloc = !empty() && (*this)[0]->loc ? (*this)[0]->loc : thisparent->priv->loc;
         if (cap) {
-            cap->set(nullptr, eloc, std::string("OOPS ") + child->getName());
+            cap->set(nullptr, eloc, std::string("circular reference in class hierarchy, '") + child->getName()
+                + "' is an ancestor of itself");
             return -1;
         }
         if (eloc) {
-            parse_error(*eloc, "OOPS %s", child->getName());
+            parse_error(*eloc, "circular reference in class hierarchy, '%s' is an ancestor of itself",
+                child->getName());
         }
         return -1;
     }

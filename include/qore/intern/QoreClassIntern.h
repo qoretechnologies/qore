@@ -3451,6 +3451,8 @@ public:
     //! the class was added with QoreClass::addBuiltinBaseClass(): its own ancestors are not in the list of ancestors
     //! of the subclass (qore#7614)
     bool parent_only : 1;
+    //! the node references its class (see holdUnreferencedClass()), released with the node (qore#8504)
+    bool held_ref : 1 = false;
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
             is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
@@ -3480,22 +3482,24 @@ public:
         setClassPointer(qc);
     }
 
-    // called at runtime with committed classes
-    DLLLOCAL BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), sclass(old.sclass),
-            access(old.access), is_virtual(old.is_virtual),
-            parameterized_parent_registered(old.parameterized_parent_registered), parent_only(old.parent_only) {
-        assert(!old.cname);
-        assert(!old.cstr);
-        assert(!old.parsed_type);
-        assert(old.sclass);
-    }
+    // called at runtime with committed classes; a node that references its class references it in the copy too
+    DLLLOCAL BCNode(const BCNode &old);
 
-    DLLLOCAL ~BCNode() {
-        delete cname;
-        if (cstr)
-            free(cstr);
-        delete parsed_type;
-    }
+    DLLLOCAL ~BCNode();
+
+    //! makes the node reference its class if the list of ancestors of \a cls, the class of the node, does not
+    //! (qore#8504)
+    /** The node otherwise relies on the reference of the list of ancestors, which keeps one class for each class ID:
+        a user class that inherits the import copy of a class and, through another parent class, the class itself (or
+        another copy of it) has only one of them in its list, and the node of the other one would name a class that
+        can be released first (its Program deleted), and that the list of ancestors of the class, built again from
+        its nodes (qore_class_private::rebuildAncestors()), walks afterwards
+    */
+    DLLLOCAL void holdUnreferencedClass(const QoreClass* cls);
+
+    //! repoints the node of a copied class to the copy of its class; the class that the node referenced is added to
+    //! \a released (see BCList::resolveCopy())
+    DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
     //! Sets the base class pointer to the canonical (primary) pointer for the class
     /** BCNode holds an unreferenced pointer, therefore it must not store a wrapper for a class
@@ -8401,11 +8405,30 @@ public:
     //! adds the ancestors of the parent class \a qc and \a qc itself to the list of ancestors of this class as
     //! \a mode gives and registers this class as a subclass of \a qc if the ancestry of \a qc is not final, so that
     //! the ancestors that \a qc gets later are added to this class (qore#7614)
-    /** @param node if not nullptr, the new node of the base class, which is added to the class's base classes first;
-        the class takes ownership of it
-        @return 0 for OK, -1 for error (only in the Parse mode)
+    /** The class is registered only if its list of ancestors references \a qc afterwards (qore#8504): not if \a qc
+        is refused (a circular hierarchy), nor if the list has another class with the ID of \a qc (an import copy
+        and the class that it is a copy of have one ID), nor after an exception.
+
+        A builtin base class that is refused (a circular hierarchy) raises a parse error, which makes the module that
+        adds it fail to load; the class stays valid without it.  The ancestors of \a qc that were added to the list
+        of ancestors before an error or an exception stay in it (each is referenced), until the list is built again
+        from the base classes (rebuildAncestors()).
+
+        @param node if not nullptr, the new node of a builtin base class, which the class takes ownership of; it is
+        added to the class's base classes if \a qc is added to its list of ancestors, naming the class of the list
+        with the ID of \a qc, and freed if not; the node of a user class is in its base classes already, and
+        references its class if the list does not (BCNode::holdUnreferencedClass())
+        @return 0 for OK, -1 for error (the Builtin and ParentOnly modes raise their errors as parse errors, and their
+        callers ignore the return value)
     */
     DLLLOCAL int linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode mode, BCNode* node);
+
+    //! returns true if the list of ancestors of this class has \a p itself, not only a class with its ID (qore#8504)
+    /** A class is registered as a subclass of a parent class (in the registries of ancestries and of data) only if it
+        references the parent class: the registration of a subclass is removed when the subclass is released
+        (qore#8487), and until then only its reference keeps the parent class
+    */
+    DLLLOCAL bool referencesAncestor(const qore_class_private& p) const;
 
     //! registers a copy of a class whose ancestry was not final when it was copied, and adds the ancestors that the
     //! class got while it was copied (qore#7614)

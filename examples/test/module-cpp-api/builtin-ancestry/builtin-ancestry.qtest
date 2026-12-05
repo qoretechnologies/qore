@@ -101,6 +101,10 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a later abstract method implemented with the access of its declaration",
             \lateAbstractAccessTest());
         addTestCase("a released parent class completes its subclass", \parentReleasedCompletedTest());
+        addTestCase("a circular hierarchy of builtin classes", \linkCircularTest());
+        addTestCase("a builtin class inheriting a class and its import copy", \linkImportCopyTest());
+        addTestCase("a user class inheriting an import copy of a class and a copy of its subclass",
+            \linkUserCopiesTest());
         set_return_value(main());
     }
 
@@ -1102,6 +1106,124 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertTrue(h.b_late);
         assertEq("ABSTRACT-CLASS-ERROR", h.b_error);
         assertRegex("\\bq\\(", h.b_desc);
+    }
+
+    #! the open A gets B, which inherits A: the base class is refused, and A is not registered with B (qore#8504)
+    linkCircularTest() {
+        # the parse error is a pending parse exception of the Program that calls the probe, raised by its next parse:
+        # the probe is called in a Program of its own
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.loadModule("ancestryprobe");
+        p.parse("*hash<auto> sub link_circular() { return AncestryProbe::linkCircular(); }", "link-circular");
+        *hash<auto> h = p.callFunction("link_circular");
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        assertThrows("PARSE-EXCEPTION", "circular reference in class hierarchy, 'A[0-9]+' is an ancestor of itself",
+            sub () { p.parse("sub link_after() {}", "after"); });
+        # A neither has B nor references it nor is registered with it: before qore#8504 was fixed, A was registered
+        # with B and had it, and A and B referenced each other
+        assertFalse(h.a_has_b);
+        assertFalse(h.a_referenced_b);
+        assertFalse(h.a_linked_b);
+        # B is complete with A
+        assertFalse(h.b_linked_a);
+        assertEq("", h.a_instantiate_error);
+        assertEq("", h.b_instantiate_error);
+    }
+
+    #! X inherits B, or C, a subclass of B, and the import copy of B, which has the class ID of B: X is registered
+    #! only with the classes that it references, and the copy that it does not reference can be released before A is
+    #! complete (qore#8504)
+    linkImportCopyTest() {
+        foreach bool diamond in ((False, True)) {
+            foreach bool copy_first in ((False, True)) {
+                string label = sprintf("%s, %s", diamond ? "C" : "B", copy_first ? "copy first" : "original first");
+                # the probe is called in a Program of its own, whose parse error is raised by its next parse
+                Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+                p.loadModule("ancestryprobe");
+                p.parse("*hash<auto> sub link_import_copy(bool copy_first, bool diamond) {
+    Program t(PO_NEW_STYLE);
+    return AncestryProbe::linkImportCopy(t, sub (string path, *string cpath) { t.importClass(path, \"LinkB\"); },
+        sub () { delete t; }, copy_first, diamond);
+}", "link-import-copy");
+                *hash<auto> h = p.callFunction("link_import_copy", copy_first, diamond);
+                if (!h) {
+                    testSkip("the libqore debug functions are only available in debug builds");
+                }
+                assertTrue(h.copy_same_id, label);
+                assertTrue(h.copy_linked_a, label);
+                # the list of ancestors of X keeps the class of the ID of B that is added first: X references and is
+                # registered with C, and with B or the copy, whichever it gets first; before qore#8504 was fixed, X
+                # was registered with the other one too, without a reference to it, and the release of the copy then
+                # failed an assertion of a debug build (qore_class_private::dropAncestryLinks())
+                bool orig_kept = diamond || !copy_first;
+                assertEq(orig_kept, h.orig_referenced, label);
+                assertEq(orig_kept, h.orig_linked, label);
+                assertEq(copy_first, h.copy_referenced, label);
+                assertEq(copy_first, h.copy_linked, label);
+                if (diamond) {
+                    assertEq("", h.x_instantiate_error, label);
+                    assertTrue(h.x_has_b, label);
+                    assertTrue(h.x_has_early, label);
+                    p.parse("sub link_after() {}", "after");
+                } else {
+                    # a class cannot inherit one class twice: B and its copy are one class, and the initialization of X
+                    # raises a parse error in the Program that builds it (a module that does it fails to load)
+                    assertThrows("PARSE-EXCEPTION", "cannot inherit '[^']+' more than once",
+                        sub () { p.parse("sub link_after() {}", "after"); }, NOTHING, label);
+                }
+            }
+        }
+    }
+
+    #! the user class U inherits the import copies of C and of B, a parent class of C, and its object outlives the
+    #! Program of the copies: the list of ancestors of U has B, which the copy of C inherits, and the base class node
+    #! of U that names the copy of B references it, so that the completion of A, which builds the list of U again from
+    #! its base classes, does not reach a released class (qore#8504; before it was fixed, the process crashed)
+    linkUserCopiesTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("ancestryprobe");
+        # U is also copied with its base class nodes: imported into another Program, and copied with the namespace of
+        # its Program into a child Program
+        p.parse("our list<object> keep;
+our list<Program> pgms;
+*hash<auto> sub link_user_copies() {
+    Program t(PO_NEW_STYLE);
+    return AncestryProbe::linkImportCopy(t, sub (string path, *string cpath) {
+        t.importClass(path, \"LinkB\");
+        t.importClass(cpath, \"LinkC\");
+        t.parse(\"public class U inherits LinkC, LinkB {}
+object sub make() { return new U(); }
+Program sub make_import() {
+    Program c(PO_NEW_STYLE);
+    c.importClass(\\\"U\\\", \\\"U3\\\");
+    c.parse(\\\"object sub make() { return new U3(); }\\\", \\\"import\\\");
+    return c;
+}
+Program sub make_child() {
+    Program c(PO_NEW_STYLE);
+    c.parse(\\\"object sub make() { return new U(); }\\\", \\\"child\\\");
+    return c;
+}\", \"u\");
+        keep += t.callFunction(\"make\");
+        foreach string f in ((\"make_import\", \"make_child\")) {
+            Program c = t.callFunction(f);
+            pgms += c;
+            keep += c.callFunction(\"make\");
+        }
+    }, sub () { delete t; }, False, True);
+}
+int sub release_kept() { int rv = keep.size(); remove keep; remove pgms; return rv; }", "link-user-copies");
+        *hash<auto> h = p.callFunction("link_user_copies");
+        if (!h) {
+            testSkip("the libqore debug functions are only available in debug builds");
+        }
+        # the objects of U and of its copies were kept while A was completed
+        assertEq(3, p.callFunction("release_kept"));
+        assertEq("", h.x_instantiate_error);
+        assertTrue(h.x_has_b);
+        assertTrue(h.x_has_early);
     }
 
     abstractStagedIdempotentTest() {
