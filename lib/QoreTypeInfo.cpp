@@ -4598,10 +4598,15 @@ void delete_qore_types() {
     // runs at exit, such as an atexit() handler of a host or a module) is made again instead of being returned freed
     //
     // a key of cr_map keeps its reference type in its own cache, which qore_get_complex_reference_type() returns
-    // without a lookup, and a builtin key (ex: bigIntTypeInfo) outlives the type: each cache is cleared first, while
-    // every key is still live, as some keys are derived types that the loops below delete
+    // without a lookup, and a key can outlive the type (a builtin type such as bigIntTypeInfo, or the type of a
+    // declaration that is still referenced): each cache is cleared before the loops below delete the types and the
+    // derived keys
+    //
+    // only a live key is written: the declarations freed above purged their types from the caches, but a mortal
+    // derived type stays in its entry, whose key is then the freed type of the declaration; such a purge removes the
+    // dead types from derived_type_keys, which has every live key of the caches (issue #6419)
     for (auto& i : cr_map) {
-        if (i.first) {
+        if (i.first && derived_type_keys.count(i.first)) {
             i.first->setComplexReferenceTypeCache(nullptr);
         }
     }

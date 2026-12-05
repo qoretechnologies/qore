@@ -41,6 +41,8 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         addTestCase("QORE_TEARDOWN_ONLY_SECTION accepts 1-5, rejects invalid values, and is cleared on normal run",
             \sectionEnvTest());
         addTestCase("the checks at exit read no freed memory (valgrind)", \valgrindTest());
+        addTestCase("the cleanup after a reference to a user class writes no freed memory (valgrind)",
+            \userReferenceCleanupTest());
         set_return_value(main());
     }
 
@@ -82,6 +84,51 @@ class TeardownClassStaticsTest inherits QUnit::Test {
         assertEq(0, rc, "the host runs without a valgrind error");
         assertNRegex("Invalid (read|write)", output, "no read or write of freed memory at exit");
         assertRegex("teardown-class-statics: all checks passed", output, "all class static checks passed at exit");
+    }
+
+    #! runs a script under valgrind in each execution mode: its Programs pass references to user-defined types, whose
+    #! reference types stay in the cache after the declarations are freed at library cleanup, keyed by the freed types
+    userReferenceCleanupTest() {
+        if (PlatformOS == "Darwin") {
+            testSkip("valgrind is not used on macOS");
+        }
+        # valgrind cannot run under valgrind: a run under valgrind that traces its children checks the script itself
+        if (ENV.LD_PRELOAD =~ /vgpreload/) {
+            testSkip("the test runs under valgrind");
+        }
+        *string vg = get_valgrind();
+        if (!vg) {
+            testSkip("valgrind is not installed");
+        }
+        string qore_exe = TestInterpreter::qore_interpreter();
+        string script = tmp_dir.path + "/user-reference-cleanup.q";
+        # the Programs are deleted before the cleanup, but one, which is kept until the end of the script
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern\n"
+            "const Src = \"class C2 {} hashdecl H2 {int a;} sub f2(reference<C2> r) {} "
+            "sub f3(reference<hash<H2>> r) {} sub f4(reference<list<C2>> r) {} sub f5(reference<*C2> r) {} "
+            "sub t() { C2 c(); f2(\\\\c); hash<H2> h(); f3(\\\\h); list<C2> l = (c,); f4(\\\\l); *C2 n; "
+            "f5(\\\\n); }\";\n"
+            "for (int i = 0; i < 3; ++i) { Program p(PO_MODERN); p.parse(Src, \"x\"); p.callFunction(\"t\"); }\n"
+            "Program kept(PO_MODERN); kept.parse(Src, \"y\"); kept.callFunction(\"t\");\n"
+            "printf(\"done\\n\");\n");
+        f.close();
+        string supp = get_script_dir() + "/../../valgrind.supp";
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            string out_file = sprintf("%s/vg-ref-%s.log", tmp_dir.path, mode);
+            on_exit unlink(out_file);
+            int rc = system(sprintf("LD_LIBRARY_PATH='%s' QORE_PCRE2_NO_JIT=1 '%s' --error-exitcode=99 --leak-check=no "
+                "--suppressions='%s' '%s' -b --exec-mode=%s --enable-debug '%s' >'%s' 2>&1", libqore_dir, vg, supp,
+                qore_exe, mode, script, out_file));
+            string output = File::readTextFile(out_file);
+            if (rc) {
+                printf("--- valgrind exited with rc=%d in mode %s ---\n%s--- end ---\n", rc, mode, output);
+            }
+            assertEq(0, rc, sprintf("the script runs without a valgrind error in mode %s", mode));
+            assertNRegex("Invalid (read|write)", output, sprintf("no read or write of freed memory in mode %s", mode));
+            assertRegex("(^|\n)done\n", output, sprintf("the script ran to its end in mode %s", mode));
+        }
     }
 
     #! returns the path of valgrind, if it is installed
