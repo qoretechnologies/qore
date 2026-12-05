@@ -973,25 +973,43 @@ loading such an artifact can still report `Namespace 'Json' already exists in
 
 The CLASSES record names each base class of a class, and the class that a class
 is injected in place of, by its path, and the loader resolves the path in the
-loading Program (`resolveClassBases()` in `lib/QoreAOTBinary.cpp`). The path of
-a builtin class (`qore_class_private::path`) is the one that its module gave to
-the `QoreClass` constructor (`ns_path`). A module can give the path of the
-class's namespace there, or the path of another class, and still works in every
-interpreted mode; such a path made the compiled class inherit another class of
-the namespace (qore#8648). A class whose path does not end in its name is
-therefore recorded by where it is: the path of the namespace that holds it and
-its name (`qoreAOTClassLocationPath()`). A class whose path ends in its name
-keeps its path, which is exact, while the path of the namespace that holds a
-builtin class is the one that the namespace was created with, which can differ
-from where the module attached it. The class declaration row of the symbol
-index uses the same path.
+loading Program (`resolveClassBases()` in `lib/QoreAOTBinary.cpp`). Neither path
+that a class carries can be recorded as is:
+
+- the path of a builtin class (`qore_class_private::path`) is the one that its
+  module gave to the `QoreClass` constructor (`ns_path`), which can be the path
+  of the class's namespace, or of another class, and still works in every
+  interpreted mode;
+- the namespace that a builtin class refers to (`qore_class_private::ns`, which
+  the copies of the class in each Program share) is the one that its module
+  created, and the path of a namespace is the one that it was created with: a
+  namespace created as `AotParentProbe` and added to `Qore` keeps the path
+  `::AotParentProbe`.
+
+Either path can name another class where the module is loaded (a class of the
+namespace, or a user class of the same name in a namespace at that path), and the
+compiled class silently inherited it (qore#8648). A class is therefore recorded
+at the path where it is in the Program that is compiled: the names of the
+namespace that holds it and of its parents, from the root namespace, and its name
+(`qoreAOTClassLocationPath()`, with the locations of the classes of the Program's
+namespaces found once per image, by class ID and name). The path is exact, so a
+class elsewhere cannot take its place. A class that is not found in the Program's
+namespaces, or is found in more than one, keeps its path if the path ends in its
+name, and is otherwise recorded at the path of its namespace. The class
+declaration row of the symbol index uses the same path.
 
 The loader accepts a base class only if its name is the last component of the
 recorded path: the last lookup of `resolveAOTClassRefInProgram()` in
 `lib/QoreAOTRuntime.cpp`, which compares the paths that classes were given,
 skips a class with another name, and `resolveClassBases()` refuses a class with
-another name from any lookup ("cannot resolve base class '...' for class
-'...'"), never taking another class of a namespace in its place.
+another name from any lookup ("cannot resolve base class '...' for class '...':
+the path names the class '...'"), never taking another class of a namespace in
+its place. Of these, only the lookup in the classes of the images that are
+loaded together (the script objects of an executable) can return a class whose
+name is not the last component of the path, for an image whose own class paths
+do not name its classes; the DEBUG-build test hook `QORE_AOT_TEST_CLASS_PATH`
+writes such images
+(`examples/test/module-cpp-api/aot-builtin-parent/aot-builtin-parent.qtest`).
 
 ## Symbol Index
 

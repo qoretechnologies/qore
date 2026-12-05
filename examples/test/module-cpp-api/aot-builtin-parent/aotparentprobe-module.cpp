@@ -4,8 +4,9 @@
     Test scaffolding for the base classes that an AOT image records (qore#8648): the module \c aotparentprobe is
     built into the build tree but never installed.  The path given to the QoreClass constructor is documented as the
     full path of the class, but a module can give another path, and the class is still found by its name in its
-    namespace in every interpreted mode.  The module has, in the namespace \c AotParentProbe (added to the \c Qore
-    namespace, whose classes have paths without \c Qore: \c "::AotParentProbe::<name>"):
+    namespace in every interpreted mode.  The module has, in the namespace \c AotParentProbe, which it creates with
+    the path \c "::AotParentProbe" and adds to the \c Qore namespace (so its classes are at
+    \c "::Qore::AotParentProbe::<name>"):
     - \c First, \c Second and \c Moved: created with the path of the namespace (\c "Qore::AotParentProbe"), as the
       \c uncontrolledprobe module did before qore#8643
     - \c Labeled: created with the full path of another class (\c "::Qore::AotParentProbe::First")
@@ -16,8 +17,8 @@
     and a method \c ident() that returns the name of the class.
 
     When the environment variable \c AOTPARENTPROBE_MOVED is set when the module is loaded, \c Moved is not created;
-    the class \c Impostor is created instead, with the path of \c Moved (\c "::AotParentProbe::Moved"), so that the
-    path that an image records for \c Moved as a base class is the path of a class with another name.
+    the class \c Impostor is created instead, with the path where \c Moved is (\c "::Qore::AotParentProbe::Moved"),
+    so that the path that an image records for \c Moved as a base class is the path of a class with another name.
 
     Qore Programming Language
 
@@ -105,7 +106,7 @@ void aotparentprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     // with the environment variable set, the class at the path of Moved has another name
     const char* moved = getenv("AOTPARENTPROBE_MOVED");
     if (moved && *moved) {
-        if (add_probe_class("Impostor", "::AotParentProbe::Moved", "impostor", 3, xsink)) {
+        if (add_probe_class("Impostor", "::Qore::AotParentProbe::Moved", "impostor", 3, xsink)) {
             return;
         }
     } else if (add_probe_class("Moved", "Qore::AotParentProbe", "moved", 3, xsink)) {
