@@ -347,6 +347,9 @@ public:
     static constexpr size_t BufSize = 65536;
     //! Maximum single CSV field size (64 MiB) to bound memory on unterminated quotes or malformed streams (qore#8507)
     static constexpr size_t MaxFieldSize = 64 * 1024 * 1024;
+    //! Maximum single CSV record size (128 MiB, counting field bytes plus per-field vector entry overhead)
+    //! so a record with millions of small/empty fields cannot grow memory without bound (qore#8507)
+    static constexpr size_t MaxRecordSize = 128 * 1024 * 1024;
 
     CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
             : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
@@ -451,10 +454,26 @@ public:
         }
 
         std::string field;
+        size_t record_bytes = 0;
         bool in_quote = false;
         bool at_field_start = true;
         bool after_quote = false;
         int64_t quote_start_line = line_num;
+        auto pushField = [&]() -> bool {
+            if (record_bytes + sizeof(std::string) > MaxRecordSize) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "CSV record exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
+                    MaxRecordSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                return false;
+            }
+            record_bytes += sizeof(std::string);
+            fields.push_back(std::move(field));
+            field.clear();
+            if (!stream && !(fields.size() & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
+                return false;
+            }
+            return true;
+        };
         auto appendFieldChar = [&](char ch) -> bool {
             if (field.size() >= MaxFieldSize) {
                 xsink->raiseException("DATAFRAME-IO-ERROR",
@@ -462,10 +481,17 @@ public:
                     MaxFieldSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
                 return false;
             }
+            if (record_bytes >= MaxRecordSize) {
+                xsink->raiseException("DATAFRAME-IO-ERROR",
+                    "CSV record exceeds maximum size of %zu bytes in file '%s' at line " QLLD " (record " QLLD ")",
+                    MaxRecordSize, path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                return false;
+            }
             if (!stream && !((field.size() + 1) & 0xFFFF) && qore_check_cancel(xsink, "reading CSV file")) {
                 return false;
             }
             field += ch;
+            ++record_bytes;
             return true;
         };
         while (true) {
@@ -479,8 +505,7 @@ public:
                         path.c_str(), static_cast<int64>(quote_start_line), static_cast<int64>(record_num));
                     return false;
                 }
-                fields.push_back(std::move(field));
-                return true;
+                return pushField();
             }
 
             if (in_quote) {
@@ -534,14 +559,14 @@ public:
                     at_field_start = false;
                     quote_start_line = line_num;
                 } else if (c == sep) {
-                    fields.push_back(std::move(field));
-                    field.clear();
+                    if (!pushField()) {
+                        return false;
+                    }
                     at_field_start = true;
                     after_quote = false;
                 } else if (c == '\n') {
                     ++line_num;
-                    fields.push_back(std::move(field));
-                    return true;
+                    return pushField();
                 } else if (c == '\r') {
                     char next;
                     if (peekChar(next, xsink)) {
@@ -552,8 +577,7 @@ public:
                         return false;
                     }
                     ++line_num;
-                    fields.push_back(std::move(field));
-                    return true;
+                    return pushField();
                 } else if (after_quote) {
                     if (strict_quotes) {
                         xsink->raiseException("DATAFRAME-IO-ERROR",
@@ -1291,17 +1315,23 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         }
 #endif
         file.clear();
+        errno = 0;
         std::streampos cur_pos = file.tellg();
+        int saved_errno = errno;
         if (cur_pos == std::streampos(-1)) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
-                "cannot determine position in file '%s': %s", path.c_str(), strerror(errno));
+                "cannot determine position in file '%s': %s", path.c_str(),
+                saved_errno ? strerror(saved_errno) : "I/O error");
             return nullptr;
         }
         std::streamoff delta = static_cast<std::streamoff>(data_start_offset) - (cur_pos - initial_pos);
+        errno = 0;
         file.seekg(delta, std::ios::cur);
+        saved_errno = errno;
         if (!file) {
             xsink->raiseException("DATAFRAME-IO-ERROR",
-                "cannot seek file '%s': %s", path.c_str(), strerror(errno));
+                "cannot seek file '%s': %s", path.c_str(),
+                saved_errno ? strerror(saved_errno) : "I/O error");
             return nullptr;
         }
 
@@ -1386,22 +1416,22 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
 /** @param only_field true if the field is the only field of its row: an empty field is then quoted, as readCSV()
     skips an empty line (qore#8491)
 */
-static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bool only_field) {
+static void writeCsvText(std::ofstream& file, const std::string& s, char sep, char quote_char, bool only_field) {
     if (s.find(sep) != std::string::npos
-            || s.find('"') != std::string::npos
+            || s.find(quote_char) != std::string::npos
             || s.find('\n') != std::string::npos
             || s.find('\r') != std::string::npos) {
-        file << '"';
+        file << quote_char;
         for (char ch : s) {
-            if (ch == '"') {
-                file << "\"\"";
+            if (ch == quote_char) {
+                file << quote_char << quote_char;
             } else {
                 file << ch;
             }
         }
-        file << '"';
+        file << quote_char;
     } else if (s.empty() && only_field) {
-        file << "\"\"";
+        file << quote_char << quote_char;
     } else {
         file << s;
     }
@@ -1410,17 +1440,17 @@ static void writeCsvText(std::ofstream& file, const std::string& s, char sep, bo
 //! Writes the text of a UTF-8 string in the default encoding of the CSV file
 /** @return 0 for success, -1 if a DATAFRAME-ENCODING-ERROR exception was raised
 */
-static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, bool only_field,
+static int writeCsvUtf8Text(std::ofstream& file, const std::string& utf8, char sep, char quote_char, bool only_field,
         ExceptionSink* xsink) {
     if (QCS_DEFAULT == QCS_UTF8) {
-        writeCsvText(file, utf8, sep, only_field);
+        writeCsvText(file, utf8, sep, quote_char, only_field);
         return 0;
     }
     std::string converted;
     if (dataFrameConvertFromUtf8(utf8, QCS_DEFAULT, converted, xsink)) {
         return -1;
     }
-    writeCsvText(file, converted, sep, only_field);
+    writeCsvText(file, converted, sep, quote_char, only_field);
     return 0;
 }
 
@@ -1462,13 +1492,13 @@ static int checkCsvAutoValue(QoreValue v, const std::string& col, ExceptionSink*
 
     @return 0 for success, -1 if an exception was raised
 */
-static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool only_field, const std::string& col,
-        ExceptionSink* xsink) {
+static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, char quote_char, bool only_field,
+        const std::string& col, ExceptionSink* xsink) {
     switch (v.getType()) {
         case NT_NOTHING:
         case NT_NULL:
             if (only_field) {
-                file << "\"\"";
+                file << quote_char << quote_char;
             }
             return 0;
         case NT_INT:
@@ -1498,7 +1528,7 @@ static int writeCsvAutoValue(std::ofstream& file, QoreValue v, char sep, bool on
             if (dataFrameUtf8String(v, utf8, xsink)) {
                 return -1;
             }
-            return writeCsvUtf8Text(file, utf8, sep, only_field, xsink);
+            return writeCsvUtf8Text(file, utf8, sep, quote_char, only_field, xsink);
         }
         default:
             break;
@@ -1584,7 +1614,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
         if (c > 0) {
             file << sep;
         }
-        writeCsvText(file, columns[c].name, sep, only_field);
+        writeCsvText(file, columns[c].name, sep, quote_char, only_field);
     }
     file << "\n";
 
@@ -1598,7 +1628,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
             if (cd.isNull(r)) {
                 // empty for null; the only field of a row is quoted, as readCSV() skips an empty line (qore#8491)
                 if (only_field) {
-                    file << "\"\"";
+                    file << quote_char << quote_char;
                 }
                 continue;
             }
@@ -1614,7 +1644,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
                 case ColumnType::STRING:
                     // a CSV file is in the default encoding, as are the column names in its header, and a string
                     // cell is in UTF-8
-                    if (writeCsvUtf8Text(file, cd.str_data[r], sep, only_field, xsink)) {
+                    if (writeCsvUtf8Text(file, cd.str_data[r], sep, quote_char, only_field, xsink)) {
                         // no partial file is left; the encoding of a string is not checked before the file is
                         // opened, as that would convert every string twice
                         file.close();
@@ -1631,7 +1661,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
                     break;
                 }
                 case ColumnType::AUTO:
-                    if (writeCsvAutoValue(file, cd.auto_data[r], sep, only_field, columns[c].name, xsink)) {
+                    if (writeCsvAutoValue(file, cd.auto_data[r], sep, quote_char, only_field, columns[c].name, xsink)) {
                         // no partial file is left (an encoding error)
                         file.close();
                         std::remove(path.c_str());
