@@ -995,9 +995,18 @@ authenticate();
     - a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" is a capability: whoever holds it creates
       datasources and pools for any target as the code that created the proof.  The host creates it during its own
       initialization, keeps it where sandboxed code cannot reach it (a \c private:internal member, a module-private
-      variable), never lends it, and never passes it a target that sandboxed code chose; a
+      variable), never lends it, and never passes it a target that sandboxed code chose at run time (a configuration
+      taken from its arguments, a request or a message); a
       @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the host created is bound to its
       configuration and can be lent
+    - a target that sandboxed code proposed and that the host approved is the host's choice: a host that validates
+      the target of a tenant's datasource when it registers it (against the tenant's policy), and stores it in its own
+      registry, may create snapshots for it with its proof
+      (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()"), from the
+      configuration of its own registration only.  The host refuses a configuration that it did not register, one that
+      differs from its registration (a stale one), and one given to it without a registration (in a request or a
+      message), and it constructs the datasource or pool in the context of the tenant's sandbox (as the code that the
+      sandbox governs runs), so that the sandbox governs its destinations at every open
     - host code that creates a datasource while it serves sandboxed code (a callback that the sandboxed code calls, an
       object or a cache that is filled on its first use) runs governed by the sandbox, so the datasource is recorded
       as the sandbox's choice: it is refused at every open, also later for trusted code that uses the same cached
@@ -1005,7 +1014,8 @@ authenticate();
       it created then, or creates them as trusted code: inside
       @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
       with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
-      deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+      deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose at run
+      time
     - a host that creates objects of its own subclass of @ref Qore::SQL::Datasource "Datasource" or
       @ref Qore::SQL::DatasourcePool "DatasourcePool" (with an event queue, for example) from a configuration that it
       chose, and wants the sandbox of the code that it serves to govern their destinations, passes a snapshot made with
