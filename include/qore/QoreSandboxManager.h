@@ -2124,7 +2124,11 @@ struct stat;
     <tt>QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy)</tt> gives it, so that a policy barrier is
     honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
     The path is pinned also when no policy governs the code, so that the operations behave the same way with and
-    without a sandbox.
+    without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
+    as \c /dev/stdout does when the output of the process is a pipe), which a directory cannot hold: with no policy,
+    it is not pinned but used by its name, following links (also without @ref QORE_PIN_RESOLVE_LEAF_LINK), as on
+    Windows, so that a module writes to it as it does without a sandbox; with a policy, which cannot judge such a
+    file, it is denied (\c FILESYSTEM-ACCESS-DENIED).
 
     A pinned path is made on the thread of the call whose policy applies: a module that does the work of a call on a
     thread of its own pins the path before it hands the work over (a pinned path is not made on a thread that only
@@ -2136,8 +2140,9 @@ struct stat;
     @param path the path of the file (not of a directory: a path that ends with \c '/', \c "." or \c "..", or the
     root directory, is refused with \c EISDIR)
     @param mode the access that the operations need (a combination of \c QSEC_READ, \c QSEC_WRITE,
-    \c QSEC_CREATE and \c QSEC_DELETE); an operation on the file of the path is refused if it needs an access not
-    given here (the other files of the directory are checked with the policy for each operation)
+    \c QSEC_CREATE and \c QSEC_DELETE; 0 fails with \c EINVAL); an operation on the file of the path is refused if it
+    needs an access not given here (the other files of the directory are checked with the policy for each
+    operation)
     @param flags 0 or @ref QORE_PIN_RESOLVE_LEAF_LINK; without it, an existing link at the path is not followed by
     any operation (an open of it fails with \c ELOOP)
     @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
@@ -2149,7 +2154,9 @@ struct stat;
     QorePinnedPathHolder), or nullptr if an exception was raised or \c errno is set (\c EINVAL for an invalid
     argument)
 
-    @note on Windows the path is checked but not pinned: the operations use it by its name
+    @note on Windows the path is checked but not pinned: the operations use it by its name, and another file of the
+    directory is checked with the policy by its name (the directory part of the path as given, split at \c '/' and
+    \c '\\', and the name)
 
     @since %Qore 3.0
 */
@@ -2175,7 +2182,8 @@ DLLEXPORT int qore_pinned_path_check(const QorePinnedPath* pin, const char* name
     policy that the path was checked with for the access of the open (as a file in the canonical directory pinned)
     @param flags the flags of open(2): the access mode with \c O_CREAT, \c O_EXCL, \c O_TRUNC, \c O_APPEND,
     \c O_NONBLOCK, \c O_NOCTTY, \c O_CLOEXEC, \c O_NOFOLLOW, \c O_SYNC, \c O_DSYNC; any other flag fails with
-    \c EINVAL; \c O_NOFOLLOW, \c O_CLOEXEC and \c O_NOCTTY are always added.  A read (\c O_RDONLY or \c O_RDWR)
+    \c EINVAL; \c O_NOFOLLOW (except for a path used by its name, see qore_pin_path()), \c O_CLOEXEC and
+    \c O_NOCTTY are always added.  A read (\c O_RDONLY or \c O_RDWR)
     needs \c QSEC_READ, a write, \c O_TRUNC or \c O_APPEND \c QSEC_WRITE, and \c O_CREAT \c QSEC_CREATE: for the
     file of the path, the path must have been pinned for the access; another file is checked with the policy for it
     @param mode the mode of a file created
@@ -2202,8 +2210,10 @@ DLLEXPORT int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* nam
 //! renames a file in the directory pinned (see qore_pinned_path_open() for the names; nullptr is the file of the path)
 /** The file renamed (\a from) needs \c QSEC_DELETE; the name that it gets (\a to) needs \c QSEC_WRITE and
     \c QSEC_CREATE, and \c QSEC_DELETE too if a file has it, which the rename replaces (a link with the name is
-    replaced itself, not the file that it reaches).  For an atomic write, a module writes a new file under a
-    temporary name and renames it to the file of the path.
+    replaced itself, not the file that it reaches).  When no file had the new name at the check, the rename does not
+    replace a file that got it since (with the call of the system that refuses to replace a file, where the system
+    and the file system have one) unless the policy allows its deletion too.  For an atomic write, a module writes a
+    new file under a temporary name and renames it to the file of the path.
 
     @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
 
@@ -2213,7 +2223,12 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
         ExceptionSink* xsink);
 
 //! checks the access of the file of a pinned path, or of another file in the directory pinned, without following a link
-/** @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
+/** The file is not opened, so that a check has no side effect on a device or a FIFO (\c W_OK on a FIFO with no
+    reader succeeds without blocking; an open of it for writing with \c O_NONBLOCK then fails with \c ENXIO, as
+    open(2) does); a system without a check of access that does not follow a link opens the file with
+    \c O_NONBLOCK instead, where \c W_OK fails with \c ENXIO for such a FIFO.
+
+    @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
     \c QSEC_WRITE), as for access(2)
 
     @return 0 for access, -1 otherwise (an exception is raised, or \c errno is set; see qore_pinned_path_open())
@@ -2233,9 +2248,10 @@ DLLEXPORT int qore_pinned_path_access(const QorePinnedPath* pin, const char* nam
 DLLEXPORT int qore_pinned_path_stat(const QorePinnedPath* pin, const char* name, struct stat* buf,
         ExceptionSink* xsink);
 
-//! returns the descriptor of the directory pinned, or -1 on Windows
+//! returns the descriptor of the directory pinned, or -1 for a path used by its name (always on Windows)
 /** For a library that opens a file itself relative to a directory: it uses the name that qore_pinned_path_leaf()
-    returns with \c openat() and \c O_NOFOLLOW.  The descriptor belongs to the pinned path; on Linux it is an
+    returns with \c openat() and \c O_NOFOLLOW; with -1, it uses that name, which is then the path as given, by
+    itself (see qore_pin_path()).  The descriptor belongs to the pinned path; on Linux it is an
     \c O_PATH descriptor, which cannot be synchronized itself (open \c "." relative to it to synchronize the
     directory)
 
@@ -2244,7 +2260,8 @@ DLLEXPORT int qore_pinned_path_stat(const QorePinnedPath* pin, const char* name,
 DLLEXPORT int qore_pinned_path_dirfd(const QorePinnedPath* pin);
 
 //! returns the name of the file of a pinned path in the directory pinned
-/** A single component if qore_pinned_path_dirfd() returns a descriptor; on Windows the path as given
+/** A single component if qore_pinned_path_dirfd() returns a descriptor; otherwise the path as given, which is used by
+    its name (always on Windows; see qore_pin_path())
 
     @since %Qore 3.0
 */
@@ -2265,17 +2282,17 @@ public:
     }
 
     //! takes the pinned path of another holder, which then holds nothing
-    QorePinnedPathHolder(QorePinnedPathHolder&& old) : pin(old.pin) {
+    QorePinnedPathHolder(QorePinnedPathHolder&& old) noexcept : pin(old.pin) {
         old.pin = nullptr;
     }
 
     //! frees the pinned path held
-    ~QorePinnedPathHolder() {
+    ~QorePinnedPathHolder() noexcept {
         qore_pinned_path_free(pin);
     }
 
     //! frees the pinned path held and takes the one of another holder, which then holds nothing
-    QorePinnedPathHolder& operator=(QorePinnedPathHolder&& old) {
+    QorePinnedPathHolder& operator=(QorePinnedPathHolder&& old) noexcept {
         if (this != &old) {
             qore_pinned_path_free(pin);
             pin = old.pin;

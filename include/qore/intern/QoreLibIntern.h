@@ -3581,6 +3581,18 @@ DLLLOCAL int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mo
 DLLLOCAL int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers, const char* name, int mode,
         bool entry, QoreSandboxPinnedPath& pin, ExceptionSink* xsink);
 
+#ifndef _Q_WINDOWS
+//! renames an entry without replacing the target, with the atomic call of the system (qore#8069)
+/** @return 0 for OK, -1 for an error (errno is set: EEXIST if the target exists, ENOSYS if the system has no such
+    call; see q_rename_no_replace_call_unsupported())
+*/
+DLLLOCAL int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, const char* nname);
+
+//! true if the error \a err of q_renameat_no_replace() for the source given means that the system or the file system
+//! does not support the call, so that the caller falls back to another way
+DLLLOCAL bool q_rename_no_replace_call_unsupported(int odirfd, const char* oname, int err);
+#endif
+
 //! checks that a name is a single component of a path, for an operation relative to a pinned directory (qore#8548)
 /** @return 0 if the name is not empty, not "." or "..", and has no '/' (nor '\\' or ':' on Windows); otherwise -1
     with errno set to EINVAL

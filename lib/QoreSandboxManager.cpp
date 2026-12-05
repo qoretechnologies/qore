@@ -123,10 +123,18 @@ static bool qore_fs_policy_msg_restricted() {
     return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
 }
 
+//! what made a canonicalization fail, for a caller that handles the cause itself (qore#8548)
+/** Returned through the call, not kept in the policy object, which threads checking with the same policy share
+*/
+struct QoreCanonFailure {
+    //! the error of the operating system, else 0
+    int os_err = 0;
+    //! true if the path reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket)
+    bool descriptor = false;
+};
+
 struct qore_fs_security_private {
     std::shared_ptr<const QoreSandboxMembers> composition;
-    //! the error of the operating system of the last canonicalize() that failed with one, else 0 (qore#8548)
-    int os_err = 0;
     //! the uncontrolled-API policy of the QoreSandboxManager (see QoreSandboxManager::setUncontrolledApiPolicy());
     //! state of the whole manager, kept here as the composition is, so that the layout of QoreSandboxManager, which is
     //! part of the C++ API, does not change
@@ -200,7 +208,7 @@ struct qore_fs_security_private {
         directories in a scope of messages for code restricted from external information (qore_msg_path(), a module
         load or the parse of a source for such code, qore#7507)
     */
-    std::string canonicalize(const char* path, ExceptionSink* xsink) {
+    std::string canonicalize(const char* path, ExceptionSink* xsink, QoreCanonFailure* failure = nullptr) {
         if (!path || !*path) {
             xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize an empty path");
             return "";
@@ -214,7 +222,9 @@ struct qore_fs_security_private {
             std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
             if (!cwd) {
                 int err = errno;
-                os_err = err;
+                if (failure) {
+                    failure->os_err = err;
+                }
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize relative path "
                     "'%s': the current directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
@@ -244,7 +254,9 @@ struct qore_fs_security_private {
             if (err != ENOENT && err != ENOTDIR) {
                 // the message names the path as given only, never a link target or a directory reached while
                 // resolving it (qore#7498)
-                os_err = err;
+                if (failure) {
+                    failure->os_err = err;
+                }
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
                     qore_msg_path(path).c_str(), strerror(err));
                 return "";
@@ -256,7 +268,9 @@ struct qore_fs_security_private {
             struct stat sb;
             if (!lstat(probe.c_str(), &sb) && S_ISLNK(sb.st_mode)) {
                 if (++links > qore_sandbox_max_symlinks) {
-                    os_err = ELOOP;
+                    if (failure) {
+                        failure->os_err = ELOOP;
+                    }
                     xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
                         qore_msg_path(path).c_str(), strerror(ELOOP));
                     return "";
@@ -265,7 +279,9 @@ struct qore_fs_security_private {
                 ssize_t len = readlink(probe.c_str(), buf, QORE_PATH_MAX);
                 if (len < 0) {
                     int link_err = errno;
-                    os_err = link_err;
+                    if (failure) {
+                        failure->os_err = link_err;
+                    }
                     xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a link cannot be "
                         "read: %s", qore_msg_path(path).c_str(), strerror(link_err));
                     return "";
@@ -277,6 +293,9 @@ struct qore_fs_security_private {
                 // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
                 // resolved as a link, which would name another file (qore#7498)
                 if (is_in_proc(probe)) {
+                    if (failure) {
+                        failure->descriptor = true;
+                    }
                     xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
                         "descriptor whose file cannot be identified by a path, so the security policy cannot be "
                         "applied to it", qore_msg_path(path).c_str());
@@ -297,7 +316,9 @@ struct qore_fs_security_private {
             // realpath() cannot fail on the root, so the loop always terminates before the root
             // is consumed; this is defensive only
             if (probe == "/") {
-                os_err = err;
+                if (failure) {
+                    failure->os_err = err;
+                }
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
                     qore_msg_path(path).c_str(), strerror(err));
                 return "";
@@ -333,7 +354,9 @@ struct qore_fs_security_private {
             std::unique_ptr<char, decltype(&free)> real(realpath(up.c_str(), nullptr), &free);
             if (!real) {
                 int err = errno;
-                os_err = err;
+                if (failure) {
+                    failure->os_err = err;
+                }
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a parent "
                     "directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
@@ -7216,9 +7239,13 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
 }
 
 //! pins a path as q_sandbox_pin_path() does; without a manager (\a sm is nullptr), no policy is checked
+/** With \a descriptor (only without a manager), a path that reaches a descriptor whose file has no path (a procfs
+    descriptor link of a pipe or socket) or a descriptor alias, which a pinned directory cannot represent, sets it and
+    returns -3 without an error, so that the caller uses the path by its name (qore#8548)
+*/
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false, bool os_errno = false,
-        bool swap_point = true);
+        bool swap_point = true, bool* descriptor = nullptr);
 #endif
 
 int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry, QoreSandboxPinnedPath& pin,
@@ -7233,8 +7260,10 @@ int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool 
 
 #ifndef _Q_WINDOWS
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
-        QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup, bool os_errno, bool swap_point) {
+        QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup, bool os_errno, bool swap_point,
+        bool* descriptor) {
     assert(pin.dirfd < 0);
+    assert(!descriptor || !sm);
     // an operation that only queries the object (QSEC_PIN_QUERY) can query a descriptor alias
     bool query = mode & QSEC_PIN_QUERY;
     mode &= ~QSEC_PIN_QUERY;
@@ -7248,7 +7277,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         // with os_errno, an error of the operating system that resolving the path meets is returned in errno instead
         // of an exception (the module API, qore#8548)
         ExceptionSink resolve_xsink;
-        ExceptionSink* rxsink = os_errno ? &resolve_xsink : xsink;
+        ExceptionSink* rxsink = (os_errno || descriptor) ? &resolve_xsink : xsink;
+        QoreCanonFailure failure;
         if (entry) {
             // the entry itself: the directory holding it is resolved, its last component is not
             std::string n(name);
@@ -7263,13 +7293,13 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 errno = EINVAL;
                 return -2;
             }
-            canon_parent = resolver.canonicalize(dir.c_str(), rxsink);
+            canon_parent = resolver.canonicalize(dir.c_str(), rxsink, &failure);
         } else {
             // the object that the name reaches: every component is resolved; a name that requires a directory is
             // checked to reach one, and its trailing '/' is not given to the operation, as it would make the operation
             // follow a link that replaced the directory afterwards
             pin.dir_required = q_name_requires_dir(name);
-            std::string canon = resolver.canonicalize(name, rxsink);
+            std::string canon = resolver.canonicalize(name, rxsink, &failure);
             if (!*rxsink) {
                 if (canon == "/") {
                     canon_parent = "/";
@@ -7282,9 +7312,15 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             }
         }
         if (resolve_xsink) {
-            if (resolver.os_err) {
+            // without a policy, a descriptor without a path is used by its name
+            if (descriptor && failure.descriptor) {
                 resolve_xsink.clear();
-                errno = resolver.os_err;
+                *descriptor = true;
+                return -3;
+            }
+            if (os_errno && failure.os_err) {
+                resolve_xsink.clear();
+                errno = failure.os_err;
                 return -2;
             }
             // a denial (a descriptor without a path) is raised
@@ -7305,6 +7341,10 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     // through a duplicate of the descriptor whose file the policy is checked for; any other operation in /dev/fd is
     // denied
     if (is_descriptor_alias(pin.canon) || is_descriptor_alias(canon_parent + "/")) {
+        if (descriptor) {
+            *descriptor = true;
+            return -3;
+        }
         return pin_descriptor_alias(sm, name, mode, query, pin, xsink);
     }
 
@@ -7573,6 +7613,26 @@ int q_pinned_faccessat(int dirfd, const char* leaf, int amode) {
 // Pinned paths of the module API (qore#8548)
 //------------------------------------------------------------------------------
 
+//! the identifier of the calling thread for the pinned paths: unique for the life of the process, unlike a Qore
+//! thread ID, which a new thread can get again once the thread that had it ended
+static uint64_t q_pinned_path_thread_id() {
+    static std::atomic<uint64_t> next{0};
+    thread_local uint64_t id = 0;
+    if (!id) {
+        id = next.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    return id;
+}
+
+//! the position of the last separator of the directories of a path, or std::string::npos; '\\' is one on Windows
+static size_t q_pinned_path_last_sep(const std::string& path) {
+#ifdef _Q_WINDOWS
+    return path.find_last_of("/\\");
+#else
+    return path.rfind('/');
+#endif
+}
+
 struct QorePinnedPath {
     //! the pinned directory and the name of the file in it (dirfd >= 0 on POSIX)
     QoreSandboxPinnedPath pin;
@@ -7588,10 +7648,20 @@ struct QorePinnedPath {
     //! the policy that the path was checked with, which checks the other files of the directory, or nullptr (a
     //! reference is held)
     QoreSandboxManager* sm = nullptr;
-    //! the thread that pinned the path, which the policy checks of the other files of the directory are made on
-    int tid = 0;
+    //! the thread that pinned the path, which the policy checks of the other files of the directory are made on (see
+    //! q_pinned_path_thread_id())
+    uint64_t thread_id = 0;
     //! true if the file of the path was a link when it was pinned (without QORE_PIN_RESOLVE_LEAF_LINK)
     bool leaf_link = false;
+    //! true if the path is not pinned and the operations use it by its name: always on Windows; on POSIX, without a
+    //! policy, a path that reaches a descriptor whose file has no path (a pipe or a socket, as /dev/stdout can), which
+    //! a pinned directory cannot represent
+    bool by_name =
+#ifdef _Q_WINDOWS
+        true;
+#else
+        false;
+#endif
 
     DLLLOCAL QorePinnedPath() = default;
 
@@ -7657,14 +7727,23 @@ struct QorePinnedPath {
         }
         // the other files of the directory are checked with the policy of the code that pinned the path, on its
         // thread, as the messages and the decisions of the policy depend on the code of the thread
-        if (q_gettid() != tid) {
+        if (q_pinned_path_thread_id() != thread_id) {
             return deny(name, EACCES, "another file of a pinned path is checked on the thread that pinned the path",
                 xsink);
         }
-        std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
         ExceptionSink local_xsink;
-        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(), displayName(name).c_str(),
-                policy_need, xsink ? xsink : &local_xsink)) {
+        bool ok;
+        if (by_name) {
+            // a path that is not pinned (Windows): the file is checked by the name that the operation uses, which
+            // the policy resolves as the operation does
+            std::string path = displayName(name);
+            ok = sm->checkFilesystemAccess(path.c_str(), policy_need, xsink ? xsink : &local_xsink);
+        } else {
+            std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
+            ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
+                displayName(name).c_str(), policy_need, xsink ? xsink : &local_xsink);
+        }
+        if (!ok) {
             if (!xsink) {
                 local_xsink.clear();
             }
@@ -7676,7 +7755,10 @@ struct QorePinnedPath {
 };
 
 //! the flags that qore_pinned_path_open() accepts
-static constexpr int QORE_PINNED_OPEN_FLAGS = O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND | O_NONBLOCK
+static constexpr int QORE_PINNED_OPEN_FLAGS = O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND
+#ifdef O_NONBLOCK
+    | O_NONBLOCK
+#endif
 #ifdef O_NOCTTY
     | O_NOCTTY
 #endif
@@ -7700,21 +7782,25 @@ static constexpr int QORE_PINNED_OPEN_FLAGS = O_ACCMODE | O_CREAT | O_EXCL | O_T
 #endif
     ;
 
-// true if a path names a directory: it ends with '/', or its last component is '.' or '..', or it is empty
+// true if a path names a directory: it ends with a separator, or its last component is '.' or '..', or it is empty
 static bool q_pin_path_names_dir(const char* path) {
-    size_t len = strlen(path);
-    if (!len || path[len - 1] == '/') {
+    std::string p(path);
+    if (p.empty()) {
         return true;
     }
-    const char* leaf = strrchr(path, '/');
-    leaf = leaf ? leaf + 1 : path;
+    size_t sep = q_pinned_path_last_sep(p);
+    if (sep == p.size() - 1) {
+        return true;
+    }
+    const char* leaf = path + (sep == std::string::npos ? 0 : sep + 1);
     return !strcmp(leaf, ".") || !strcmp(leaf, "..");
 }
 
 QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSink* xsink) {
     assert(path && xsink);
     // the internal QSEC_PIN_QUERY and any other bit are refused
-    if ((mode & ~QSEC_ALL) || (flags & ~QORE_PIN_RESOLVE_LEAF_LINK)) {
+    // an access is needed: a path pinned for none could serve no operation on its file
+    if (!mode || (mode & ~QSEC_ALL) || (flags & ~QORE_PIN_RESOLVE_LEAF_LINK)) {
         errno = EINVAL;
         return nullptr;
     }
@@ -7725,9 +7811,9 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     std::unique_ptr<QorePinnedPath> rv(new QorePinnedPath);
     rv->given = path;
     rv->mode = mode;
-    rv->tid = q_gettid();
+    rv->thread_id = q_pinned_path_thread_id();
     {
-        size_t sep = rv->given.rfind('/');
+        size_t sep = q_pinned_path_last_sep(rv->given);
         if (sep != std::string::npos) {
             rv->given_dir = rv->given.substr(0, sep + 1);
         }
@@ -7748,7 +7834,12 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
 #ifndef _Q_WINDOWS
     // the directory holding the file is pinned; the file is pinned by its name in it
     QoreSandboxPinnedPath& pin = rv->pin;
-    int rc = q_pin_path_intern(rv->sm, path, mode, true, pin, xsink, false, true, false);
+    // without a policy, a path that reaches a descriptor whose file has no path (a pipe or a socket, as /dev/stdout
+    // can) is used by its name, as without the module API; with a policy it is denied, as the policy cannot judge
+    // the file
+    bool descriptor = false;
+    bool* descp = rv->sm ? nullptr : &descriptor;
+    int rc = q_pin_path_intern(rv->sm, path, mode, true, pin, xsink, false, true, false, descp);
     if (!rc && !pin.alias) {
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
@@ -7756,7 +7847,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                 // the chain of links is resolved once: the directory holding the file at its end (which need not
                 // exist) and its name are pinned and checked, as an open that follows a link (core File, qore#7518)
                 QoreSandboxPinnedPath opin;
-                rc = q_pin_path_intern(rv->sm, path, mode, false, opin, xsink, false, true, false);
+                rc = q_pin_path_intern(rv->sm, path, mode, false, opin, xsink, false, true, false, descp);
                 if (!rc) {
                     std::swap(pin.dirfd, opin.dirfd);
                     pin.leaf.swap(opin.leaf);
@@ -7764,10 +7855,36 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                     pin.alias = opin.alias;
                     pin.dir_required = opin.dir_required;
                 }
+            } else if (descp) {
+                // a link that reaches a descriptor without a path is used by its name; any other link is not
+                // followed; an error resolving it is that of the operations on it
+                QoreSandboxPinnedPath opin;
+                ExceptionSink probe_xsink;
+                int err = errno;
+                if (q_pin_path_intern(nullptr, path, mode, false, opin, &probe_xsink, false, true, false, descp)
+                        == -3) {
+                    rc = -3;
+                } else {
+                    rv->leaf_link = true;
+                }
+                probe_xsink.clear();
+                errno = err;
             } else {
                 rv->leaf_link = true;
             }
         }
+    }
+    if (rc == -3) {
+        assert(descriptor && !rv->sm);
+        // the path is used by its name: nothing is pinned
+        if (pin.dirfd >= 0) {
+            close(pin.dirfd);
+            pin.dirfd = -1;
+        }
+        pin.leaf.clear();
+        pin.canon.clear();
+        rv->by_name = true;
+        return rv.release();
     }
     if (rc == -1) {
         return nullptr;
@@ -7798,10 +7915,64 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     return rv.release();
 }
 
-#ifdef _Q_WINDOWS
-//! the name of a file of the directory of a path that is not pinned (Windows)
+//! the name of a file of the directory of a path that is used by its name (see QorePinnedPath::by_name)
 static std::string q_pinned_by_name(const QorePinnedPath* pin, const char* name) {
+    assert(pin->by_name);
     return name ? pin->given_dir + name : pin->given;
+}
+
+#ifdef _Q_WINDOWS
+//! sets errno for the error of a call of the Windows API; returns -1
+static int q_pinned_windows_error(DWORD err) {
+    switch (err) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_DRIVE:
+            errno = ENOENT;
+            break;
+        case ERROR_FILE_EXISTS:
+        case ERROR_ALREADY_EXISTS:
+            errno = EEXIST;
+            break;
+        case ERROR_NOT_SAME_DEVICE:
+            errno = EXDEV;
+            break;
+        case ERROR_INVALID_NAME:
+        case ERROR_INVALID_PARAMETER:
+            errno = EINVAL;
+            break;
+        case ERROR_DIRECTORY:
+            errno = ENOTDIR;
+            break;
+        case ERROR_WRITE_PROTECT:
+            errno = EROFS;
+            break;
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:
+            errno = ENOSPC;
+            break;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_LOCK_VIOLATION:
+            errno = EACCES;
+            break;
+        default:
+            errno = EIO;
+            break;
+    }
+    return -1;
+}
+#endif
+
+#ifndef _Q_WINDOWS
+//! true if the error of an open with O_NOFOLLOW means that the file is a link: ELOOP, or EMLINK on FreeBSD
+static bool q_pinned_link_errno(int err) {
+#ifdef __FreeBSD__
+    if (err == EMLINK) {
+        return true;
+    }
+#endif
+    return err == ELOOP;
 }
 #endif
 
@@ -7813,6 +7984,31 @@ int qore_pinned_path_check(const QorePinnedPath* pin, const char* name, int mode
     }
     return pin->check(name, mode, mode, xsink);
 }
+
+#ifndef _Q_WINDOWS
+//! the directory and the name of a file of a pinned path for a call relative to a directory: the pinned directory
+//! and a single name, or the current directory and the path by its name (see QorePinnedPath::by_name)
+class QorePinnedAtName {
+public:
+    DLLLOCAL QorePinnedAtName(const QorePinnedPath* pin, const char* name) {
+        if (pin->by_name) {
+            dirfd = AT_FDCWD;
+            path = q_pinned_by_name(pin, name);
+        } else {
+            dirfd = pin->pin.dirfd;
+            path = pin->opName(name);
+        }
+    }
+
+    QorePinnedAtName(const QorePinnedAtName&) = delete;
+    QorePinnedAtName& operator=(const QorePinnedAtName&) = delete;
+
+    //! the descriptor of the directory (AT_FDCWD for a path used by its name)
+    int dirfd;
+    //! the name in the directory, or the path used by its name
+    std::string path;
+};
+#endif
 
 int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags, int mode, ExceptionSink* xsink) {
     assert(pin);
@@ -7842,10 +8038,17 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
 #endif
     int fd;
 #ifndef _Q_WINDOWS
+    QorePinnedAtName at(pin, name);
+    // a path used by its name follows links, as the name does without the module API
+    if (pin->by_name) {
+        flags &= ~O_NOFOLLOW;
+    } else {
+        flags |= O_NOFOLLOW;
+    }
     do {
-        fd = openat(pin->pin.dirfd, pin->opName(name), flags | O_NOFOLLOW, mode);
+        fd = openat(at.dirfd, at.path.c_str(), flags, mode);
     } while (fd < 0 && errno == EINTR);
-    if (fd < 0 && errno == ELOOP) {
+    if (fd < 0 && !pin->by_name && q_pinned_link_errno(errno)) {
         return pin->linkError(name, xsink);
     }
 #else
@@ -7860,7 +8063,8 @@ int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* name, Excepti
         return -1;
     }
 #ifndef _Q_WINDOWS
-    return unlinkat(pin->pin.dirfd, pin->opName(name), 0) ? -1 : 0;
+    QorePinnedAtName at(pin, name);
+    return unlinkat(at.dirfd, at.path.c_str(), 0) ? -1 : 0;
 #else
     return unlink(q_pinned_by_name(pin, name).c_str()) ? -1 : 0;
 #endif
@@ -7878,8 +8082,9 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     // a file with the new name is replaced, as for Qore::rename()
     bool exists;
 #ifndef _Q_WINDOWS
+    QorePinnedAtName fat(pin, from), tat(pin, to);
     struct stat sbuf;
-    exists = !fstatat(pin->pin.dirfd, pin->opName(to), &sbuf, AT_SYMLINK_NOFOLLOW);
+    exists = !fstatat(tat.dirfd, tat.path.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW);
 #else
     struct _stat sbuf;
     exists = !_stat(q_pinned_by_name(pin, to).c_str(), &sbuf);
@@ -7888,11 +8093,47 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     if (pin->check(to, need, need, xsink)) {
         return -1;
     }
+    // test hook: a file that gets the new name after the check
+    q_dbg_fs_swap_point(pin->displayName(to).c_str());
 #ifndef _Q_WINDOWS
-    return renameat(pin->pin.dirfd, pin->opName(from), pin->pin.dirfd, pin->opName(to)) ? -1 : 0;
+    if (!exists) {
+        // the name was free when it was checked: it is taken without replacing a file that got it since, whose
+        // deletion was not checked
+        if (!q_renameat_no_replace(fat.dirfd, fat.path.c_str(), tat.dirfd, tat.path.c_str())) {
+            return 0;
+        }
+        int err = errno;
+        if (err == EEXIST) {
+            // a file got the name: its replacement needs the deletion too
+            need |= QSEC_DELETE;
+            if (pin->check(to, need, need, xsink)) {
+                return -1;
+            }
+        } else if (!q_rename_no_replace_call_unsupported(fat.dirfd, fat.path.c_str(), err)) {
+            errno = err;
+            return -1;
+        }
+        // without the call (or with a file that got the name), the file is renamed replacing the target
+    }
+    return renameat(fat.dirfd, fat.path.c_str(), tat.dirfd, tat.path.c_str()) ? -1 : 0;
 #else
     std::string f = q_pinned_by_name(pin, from), t = q_pinned_by_name(pin, to);
-    return MoveFileExA(f.c_str(), t.c_str(), MOVEFILE_REPLACE_EXISTING) ? 0 : (errno = EACCES, -1);
+    // a file that got the name after the check is not replaced without the check of its deletion
+    if (MoveFileExA(f.c_str(), t.c_str(), exists ? MOVEFILE_REPLACE_EXISTING : 0)) {
+        return 0;
+    }
+    DWORD err = GetLastError();
+    if (!exists && (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)) {
+        need |= QSEC_DELETE;
+        if (pin->check(to, need, need, xsink)) {
+            return -1;
+        }
+        if (MoveFileExA(f.c_str(), t.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            return 0;
+        }
+        err = GetLastError();
+    }
+    return q_pinned_windows_error(err);
 #endif
 }
 
@@ -7907,15 +8148,20 @@ int qore_pinned_path_access(const QorePinnedPath* pin, const char* name, int amo
         return -1;
     }
 #ifndef _Q_WINDOWS
+    QorePinnedAtName at(pin, name);
+    if (pin->by_name) {
+        // a path used by its name follows links
+        return faccessat(at.dirfd, at.path.c_str(), amode, AT_EACCESS) ? -1 : 0;
+    }
     // a link is not followed: it gives no access to the file that it reaches
     struct stat sbuf;
-    if (fstatat(pin->pin.dirfd, pin->opName(name), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+    if (fstatat(at.dirfd, at.path.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
         return -1;
     }
     if (S_ISLNK(sbuf.st_mode)) {
         return pin->linkError(name, xsink);
     }
-    return q_pinned_faccessat(pin->pin.dirfd, pin->opName(name), amode);
+    return q_pinned_faccessat(at.dirfd, at.path.c_str(), amode);
 #else
     return _access(q_pinned_by_name(pin, name).c_str(), amode) ? -1 : 0;
 #endif
@@ -7928,7 +8174,9 @@ int qore_pinned_path_stat(const QorePinnedPath* pin, const char* name, struct st
         return -1;
     }
 #ifndef _Q_WINDOWS
-    return fstatat(pin->pin.dirfd, pin->opName(name), buf, AT_SYMLINK_NOFOLLOW) ? -1 : 0;
+    QorePinnedAtName at(pin, name);
+    // a path used by its name follows links
+    return fstatat(at.dirfd, at.path.c_str(), buf, pin->by_name ? 0 : AT_SYMLINK_NOFOLLOW) ? -1 : 0;
 #else
     return stat(q_pinned_by_name(pin, name).c_str(), buf) ? -1 : 0;
 #endif
@@ -7936,20 +8184,12 @@ int qore_pinned_path_stat(const QorePinnedPath* pin, const char* name, struct st
 
 int qore_pinned_path_dirfd(const QorePinnedPath* pin) {
     assert(pin);
-#ifndef _Q_WINDOWS
-    return pin->pin.dirfd;
-#else
-    return -1;
-#endif
+    return pin->by_name ? -1 : pin->pin.dirfd;
 }
 
 const char* qore_pinned_path_leaf(const QorePinnedPath* pin) {
     assert(pin);
-#ifndef _Q_WINDOWS
-    return pin->pin.leaf.c_str();
-#else
-    return pin->given.c_str();
-#endif
+    return pin->by_name ? pin->given.c_str() : pin->pin.leaf.c_str();
 }
 
 void qore_pinned_path_free(QorePinnedPath* pin) {

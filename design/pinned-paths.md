@@ -28,21 +28,36 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   and without a sandbox.  `QORE_PIN_RESOLVE_LEAF_LINK` follows a link at the path once, at the pin, as core File does
   for an open that follows links: the directory of the file at the end of the chain (which need not exist) is pinned
   and checked.
+- The access pinned must not be 0 (`EINVAL`).
+- A path that reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket, as
+  `/dev/stdout` can; a descriptor alias such as macOS `/dev/fd/N`) cannot be pinned.  Without a policy,
+  `q_pin_path_intern()` reports it (`descriptor`, return -3) instead of the policy's denial, and the handle is made
+  `by_name`: no directory is held (`qore_pinned_path_dirfd()` returns -1), and the operations use the path as given,
+  following links, as on Windows.  Without `QORE_PIN_RESOLVE_LEAF_LINK`, a link at the path is probed once for this
+  case; any other link stays one that the operations do not follow.  With a policy the path is denied.
 - The handle (`struct QorePinnedPath`) holds the pinned directory, the canonical directory, the access pinned, a
-  reference to the policy manager and the thread that pinned it.  It is immutable after the pin.
+  reference to the policy manager and the thread that pinned it (a per-thread number from a process-wide counter,
+  as Qore thread IDs are reused).  It is immutable after the pin.
 - The file of the path (name `nullptr`) needs an access that the path was pinned for: read for `O_RDONLY`/`O_RDWR`,
   write for a write, `O_TRUNC` or `O_APPEND`, create for `O_CREAT`, delete for an unlink or a rename away from it or
   over it when it exists.  Another file of the directory is checked with the policy itself for each operation
   (`QoreSandboxComposition::checkCanonicalFilesystemAccess()` on the canonical directory and the name), on the thread
   that pinned the path, as the messages and some decisions of the policy depend on the code of the thread; on another
-  thread such a check is denied.  The DBI form keeps its own rules: a suffix of the name of the file is covered by the
+  thread such a check is denied.  A path used by its name (Windows) checks another file by its name (the directory
+  part of the path as given, split at the separators of the platform, and the name), which the policy resolves as the
+  operation does.  The DBI form keeps its own rules: a suffix of the name of the file is covered by the
   check of the file, and its open for reading needs no read access.
 - The flags of an open are an allow-list (`O_PATH`, `O_DIRECTORY`, `O_TMPFILE` and unknown flags fail with
-  `EINVAL`); `O_NOFOLLOW`, `O_CLOEXEC` and `O_NOCTTY` are added.  A link met by an operation (`ELOOP`) is a denial:
-  "the path changed while it was checked" for the file of the path if it was not a link at the pin.
+  `EINVAL`); `O_NOFOLLOW` (not for a path used by its name), `O_CLOEXEC` and `O_NOCTTY` are added.  A link met by an
+  operation (`ELOOP`, `EMLINK` on FreeBSD) is a denial: "the path changed while it was checked" for the file of the
+  path if it was not a link at the pin.  A FIFO or a device is not refused; the access check does not open the file.
+- A rename to a name that no file had at the check uses the call that does not replace a file
+  (`q_renameat_no_replace()` from `lib/ql_file.qpp`); if a file got the name since, its deletion is checked before it
+  is replaced; without such a call the rename replaces it.
 - Denials are raised in the `ExceptionSink` of the operation (`FILESYSTEM-ACCESS-DENIED`), or set `EACCES`/`ELOOP`
   without one; errors of the operating system set `errno`.
-- The debug test hook `q_dbg_fs_swap_point()` runs at the end of `qore_pin_path()` (after the link resolution), and
+- The debug test hook `q_dbg_fs_swap_point()` runs at the end of `qore_pin_path()` (after the link resolution) and in
+  `qore_pinned_path_rename()` between the check of the new name and the rename, and
   the debug functions `dbg_pin_path()`, `dbg_pinned_path_op()` and `dbg_pinned_path_free()` call the API from Qore
   (`examples/test/qore/security/sandbox-pinned-path-api.qtest`).
 

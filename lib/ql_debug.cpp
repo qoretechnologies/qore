@@ -47465,12 +47465,14 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
-//! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock
+//! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock; an operation holds a
+//! reference of its own, so that a concurrent dbg_pinned_path_free() frees the path only after it
 // never destroyed: code run at exit can use them (qore#8458)
 static QoreNeverDestroyed<std::mutex> dbg_pins_lock_storage;
 static std::mutex& dbg_pins_lock = dbg_pins_lock_storage.value;
-static QoreNeverDestroyed<std::map<int64, QorePinnedPath*>> dbg_pins_storage;
-static std::map<int64, QorePinnedPath*>& dbg_pins = dbg_pins_storage.value;
+typedef std::shared_ptr<QorePinnedPath> dbg_pin_ptr_t;
+static QoreNeverDestroyed<std::map<int64, dbg_pin_ptr_t>> dbg_pins_storage;
+static std::map<int64, dbg_pin_ptr_t>& dbg_pins = dbg_pins_storage.value;
 static int64 dbg_pins_next = 1;
 
 //! returns the value of a list of names of flags; raises an exception for an unknown name; sets \a unsupported for a
@@ -47553,9 +47555,10 @@ static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, E
         h->setKeyValue("errno", (int64)errno, xsink);
         return h.release();
     }
+    dbg_pin_ptr_t ptr(pin, qore_pinned_path_free);
     std::lock_guard<std::mutex> lock(dbg_pins_lock);
     int64 id = dbg_pins_next++;
-    dbg_pins[id] = pin;
+    dbg_pins[id] = std::move(ptr);
     h->setKeyValue("id", id, xsink);
     return h.release();
 }
@@ -47593,7 +47596,7 @@ static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig&
     int64 id = get_param_value(params, 0).getAsBigInt();
     QoreStringDataHelper op(get_param_value(params, 1));
     const QoreHashNode* args = get_param_value(params, 2).get<const QoreHashNode>();
-    QorePinnedPath* pin;
+    dbg_pin_ptr_t pin_ref;
     {
         std::lock_guard<std::mutex> lock(dbg_pins_lock);
         auto i = dbg_pins.find(id);
@@ -47601,8 +47604,9 @@ static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig&
             xsink->raiseException("DBG-PIN-ERROR", "no pinned path %lld", (long long)id);
             return QoreValue();
         }
-        pin = i->second;
+        pin_ref = i->second;
     }
+    const QorePinnedPath* pin = pin_ref.get();
     auto get_str = [&](const char* key, std::string& str) -> bool {
         QoreValue v = args ? args->getKeyValue(key) : QoreValue();
         if (v.isNothing()) {
@@ -47717,17 +47721,17 @@ static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig&
 //! Debug-only: frees a path pinned with dbg_pin_path() (qore#8548)
 static QoreValue f_dbg_pinned_path_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 id = get_param_value(params, 0).getAsBigInt();
-    QorePinnedPath* pin = nullptr;
+    // the path is freed when the last operation that uses it ends
+    dbg_pin_ptr_t pin;
     {
         std::lock_guard<std::mutex> lock(dbg_pins_lock);
         auto i = dbg_pins.find(id);
         if (i != dbg_pins.end()) {
-            pin = i->second;
+            pin = std::move(i->second);
             dbg_pins.erase(i);
         }
     }
-    qore_pinned_path_free(pin);
-    return pin != nullptr;
+    return (bool)pin;
 }
 
 //! Debug-only: the next request submitted on an HTTP/2 client session fails as when the session has no stream ID left
