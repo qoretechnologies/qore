@@ -47,7 +47,8 @@ and its **result key** (the base key, the dependency records and the optional mo
 |Build context|The content of `tools/qore-qmod-cache.py`, of `tools/qore_qami.py` (the metadata record parser it shares with `tools/check-debian-artifacts.py`) and the cache schema|`context`
 |Base key|The qcc command line (absolute paths of the source and output, optimization level, prefix maps), its working directory|`exec`
 |Base key|Every environment variable named `QORE_*` or `QCC_*` except those in `ENV_EXCLUDED_NAMES`/`ENV_EXCLUDED_PREFIXES`, and `CC`, `CXX`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, `LD_LIBRARY_PATH`, `LD_PRELOAD`, `DYLD_*`|`exec`
-|Base key|The module's own sources: every file of a module directory (but the qmods linked into it), or the `.qm` file, and the sources the build lists for it|`exec`
+|Base key|Every variable that `QORE_QMOD_COMPILE_ENV` or `QORE_QMOD_COMPILE_ENV_<name>` assigns for the module, whatever its name (`exec --key-env`; not the cache's own `QORE_QMOD_CACHE_*`), qore#8654|`exec`
+|Base key|The module's own sources: every file of a module directory (but the qmods linked into it), or the `.qm` file, and the sources the build lists for it, among them the files of `QORE_QMOD_COMPILE_DEPENDS` and `QORE_QMOD_COMPILE_DEPENDS_<name>` (`exec --source`)|`exec`
 |Entry|Every file the module's depfile lists, by content: the module's own sources, the sources of the modules it requires, the binary modules it loads, include files|`exec`
 |Entry|For each source of another in-tree module, that module's key, which covers its own dependencies: the key is transitive (a Merkle construction)|`exec`
 |Entry|For each module it requires (the dependencies in its metadata record), the files in the module path that the loader could load for it, by path: a module that appears in a directory searched earlier would be loaded instead|`exec`

@@ -665,14 +665,23 @@ def cmd_context(args):
 # ---------------------------------------------------------------------------------------------------------------------
 # keys
 
-def key_environment(env):
-    """The environment variables that are part of a key, as a sorted list of [name, value]"""
+def key_environment(env, key_names=()):
+    """The environment variables that are part of a key, as a sorted list of [name, value]
+
+    @p key_names are the variables that the build sets for the compile of the module (exec --key-env, the names
+    assigned by QORE_QMOD_COMPILE_ENV and QORE_QMOD_COMPILE_ENV_<name>, qore#8654): they are part of the key whatever
+    their names, except for the cache's own settings, which qcc does not get
+    """
     rv = []
     for name in sorted(env):
-        if name in ENV_EXCLUDED_NAMES or name.startswith(ENV_EXCLUDED_PREFIXES):
+        if name.startswith("QORE_QMOD_CACHE_"):
             continue
-        if name.startswith(ENV_INCLUDED_PREFIXES) or name in ENV_INCLUDED_NAMES:
-            rv.append([name, env[name]])
+        if name not in key_names:
+            if name in ENV_EXCLUDED_NAMES or name.startswith(ENV_EXCLUDED_PREFIXES):
+                continue
+            if not name.startswith(ENV_INCLUDED_PREFIXES) and name not in ENV_INCLUDED_NAMES:
+                continue
+        rv.append([name, env[name]])
     return rv
 
 
@@ -691,14 +700,14 @@ def own_sources_digest(source_root, extra_sources):
     return digest_items([["root", source_root, own], ["sources", extra]])
 
 
-def base_key(context_digest, argv, cwd, env, source_root, extra_sources):
+def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=()):
     """The key of the inputs known before a module is compiled"""
     return digest_items([
         ["schema", SCHEMA],
         ["context", context_digest],
         ["argv", list(argv)],
         ["cwd", cwd],
-        ["env", key_environment(env)],
+        ["env", key_environment(env, key_names)],
         ["own", own_sources_digest(source_root, extra_sources)],
     ])
 
@@ -1668,6 +1677,7 @@ class Module:
         self.source_root = os.path.abspath(args.source_root)
         self.build_dir = os.path.abspath(args.build_dir)
         self.extra = [os.path.abspath(p) for p in args.source]
+        self.key_names = frozenset(args.key_env)
         self.out, self.depfile = parse_qcc_argv(self.argv)
         if os.path.basename(self.out) != self.name + ".qmod":
             raise CacheError("the qcc output '%s' is not module '%s'" % (self.out, self.name))
@@ -1687,7 +1697,8 @@ class Module:
         self.sign_after_build = env.get("QORE_QMOD_CACHE_SIGN_AFTER_BUILD") in ("1", "true", "yes")
         if self.signer and not self.sign_after_build:
             self.readonly = True
-        self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra)
+        self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra,
+                             self.key_names)
 
     def files(self):
         return {"": self.out, ".d": self.out + ".d", ".d.fingerprints": self.out + ".d.fingerprints",
@@ -1883,7 +1894,7 @@ class Module:
             "deps": records,
             "optional": optional,
             "resolution": resolution,
-            "env_names": [n for n, _ in key_environment(self.env)],
+            "env_names": [n for n, _ in key_environment(self.env, self.key_names)],
             "mode": os.stat(self.out).st_mode & 0o777,
             "files": {
                 "qmod": sha256_file(self.out),
@@ -2556,6 +2567,8 @@ def main(argv=None):
     e.add_argument("--name", required=True)
     e.add_argument("--source-root", required=True)
     e.add_argument("--source", action="append", default=[])
+    e.add_argument("--key-env", action="append", default=[], metavar="NAME",
+                   help="an environment variable that is part of the module's key whatever its name")
     e.add_argument("--read-cache-dir", action="append", default=[],
                    help="a cache that is read after --cache-dir and never written to (of a more trusted level)")
     e.add_argument("--default-module-dir", action="append", default=[],

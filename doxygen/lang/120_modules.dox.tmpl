@@ -1483,22 +1483,28 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     \c qore_external_user_module()) can give the \c qcc compile of its modules an environment and dependencies of
     their own, set before the module's macro call:
     |!Variable|!Description
-    |\c QORE_QMOD_COMPILE_ENV|<tt>VAR=value</tt> assignments added to the environment of the compile of every module
+    |\c QORE_QMOD_COMPILE_ENV|<tt>NAME=value</tt> assignments (or <tt>--unset=NAME</tt>) added to the environment of the compile of every module
     |<tt>QORE_QMOD_COMPILE_ENV_</tt><em>name</em>|the same for the module \a name only, applied after \c QORE_QMOD_COMPILE_ENV, so that its assignments win
-    |\c QORE_QMOD_COMPILE_DEPENDS|files or targets that the compile of every module reads without \c qcc recording them as dependencies of the module
+    |\c QORE_QMOD_COMPILE_DEPENDS|files (absolute paths) that the compile of every module reads without \c qcc recording them as dependencies of the module, and targets (any other entry)
     |<tt>QORE_QMOD_COMPILE_DEPENDS_</tt><em>name</em>|the same for the module \a name only
 
-    The assignments come after the module and library paths that the macros give every compile.  A changed value
-    changes only the compile commands of the modules that it applies to, so only their AOT modules are compiled again,
-    as when one of the listed files changes.  \c QORE_HAVE_QMOD_COMPILE_ENV is \c TRUE with macros that have these
-    variables, so that a project can keep another way of building with an older %Qore.
+    The assignments come after the module and library paths that the macros give every compile, which also checks
+    the module against its sources in the same environment.  A value can contain spaces and \c '=', but not \c ';',
+    which separates the entries of a CMake list, nor a newline, and cannot end with a backslash, which would join the
+    entry to the next one; an entry that is neither <tt>NAME=value</tt> nor <tt>--unset=NAME</tt> fails the
+    configuration.  A changed value changes only the compile commands of the modules
+    that it applies to, so only their AOT modules are compiled again, as when one of the listed files changes.  A
+    target in the dependencies only makes the build run it before the compile: name the files that it writes too, so
+    that a change to them compiles the module again.  With the qmod build cache, the listed files and the variables
+    that the assignments set are part of the key of the module.  \c QORE_HAVE_QMOD_COMPILE_ENV is \c TRUE with macros
+    that have these variables, so that a project can keep another way of building with an older %Qore.
 
-    For example, a module that imports Java classes of a jar that the build generates can find them in the build
-    directory, instead of a copy of the jar next to its source:
+    For example, a module that imports Java classes of a jar that the target \c my-provider-jar generates can find
+    them in the build directory, instead of a copy of the jar next to its source:
     @code{.cmake}
 if (QORE_HAVE_QMOD_COMPILE_ENV)
     set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
-    set(QORE_QMOD_COMPILE_DEPENDS_MyDataProvider ${CMAKE_BINARY_DIR}/my-provider.jar)
+    set(QORE_QMOD_COMPILE_DEPENDS_MyDataProvider my-provider-jar ${CMAKE_BINARY_DIR}/my-provider.jar)
 endif()
 qore_external_user_module("qlib/MyDataProvider" "")
     @endcode

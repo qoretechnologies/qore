@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Verify the environment and the extra dependencies of the qmod AOT compile of a user module (qore#8654):
 QORE_QMOD_COMPILE_ENV, QORE_QMOD_COMPILE_ENV_<name>, QORE_QMOD_COMPILE_DEPENDS and QORE_QMOD_COMPILE_DEPENDS_<name>,
-with CMAKE_EXECUTABLE (or cmake), and the Makefile and (if available) Ninja generators.
+with CMAKE_EXECUTABLE (or cmake), and the Makefile and (if available) Ninja generators: the compile of the module and
+of its --without-module variants, the check of its sources, special characters, invalid entries and targets in the
+dependencies.  test_qmod_cache.py tests them with the qmod build cache.
 
 A stand-in for qcc writes the module and logs, for each compile, the module and the values of the test's variables in
 its environment.
@@ -21,12 +23,28 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
 
-# writes the -o output and its depfile, and logs the module and the test's variables in its environment
+# writes the -o output and its depfile, and logs the module and the test's variables in its environment; reports the
+# check of the qmods' sources with --version, and logs each check of them (--check-module-sources @<list>), with its
+# environment, writing the sources stamps of the qmods that it checks
 FAKE_QCC = r'''import json
 import os
 import sys
 from pathlib import Path
 args = sys.argv[1:]
+if "--version" in args:
+    print("qcc (Qore Code Compiler) v1.0\nBuild checks: module-sources")
+    sys.exit(0)
+if "--check-module-sources" in args:
+    qmods = Path(args[args.index("--check-module-sources") + 1][1:]).read_text().splitlines()
+    env = {name: value for name, value in os.environ.items() if name.startswith("QMOD_ENV_TEST_")}
+    env["QORE_MODULE_DIR"] = os.environ.get("QORE_MODULE_DIR")
+    with open(Path(__file__).parent / "checks.log", "a") as log:
+        log.write(json.dumps({"modules": sorted(Path(q).name for q in qmods), "env": env}) + "\n")
+    for qmod in qmods:
+        stamp = Path(qmod + ".sources.stamp")
+        if not stamp.exists():
+            stamp.write_text("")
+    sys.exit(0)
 output = Path(args[args.index("-o") + 1])
 depfile = Path(next(arg for arg in args if arg.startswith("--depfile=")).split("=", 1)[1])
 source = Path(args[args.index("-m") + 1])
@@ -104,12 +122,27 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         log = self.source / "compiles.log"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    def build_all(self):
-        """Builds both modules and returns the compiles of that build: module file name -> its environment"""
+    def checks(self):
+        log = self.source / "checks.log"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def configure(self):
+        return subprocess.run([CMAKE, "-S", str(self.source), "-B", str(self.build)], capture_output=True, text=True,
+                              timeout=60, env=clean_environment())
+
+    def build_all(self, *targets):
+        """Builds both modules (and @p targets) and returns the compiles of that build: module file name -> its
+        environment"""
         before = len(self.compiles())
-        result = subprocess.run([CMAKE, "--build", str(self.build), "--target", "Probe-qmod", "Other-qmod"],
+        before_checks = len(self.checks())
+        result = subprocess.run([CMAKE, "--build", str(self.build), "--target", "Probe-qmod", "Other-qmod", *targets],
                                 capture_output=True, text=True, timeout=120, env=clean_environment())
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        # each target of the command line runs the check with the Makefile generator: the checks that it ran
+        self.last_checks = []
+        for check in self.checks()[before_checks:]:
+            if check not in self.last_checks:
+                self.last_checks.append(check)
         new = self.compiles()[before:]
         rv = {c["module"]: c["env"] for c in new}
         self.assertEqual(len(new), len(rv), f"a module was compiled more than once: {new}")
@@ -167,6 +200,109 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.build_all()
         os.utime(self.input, None)
         self.assertEqual({"Probe.qmod", "Other.qmod"}, set(self.build_all()))
+        self.assertEqual({}, self.build_all())
+
+    def test_sources_are_checked_in_the_environment_of_the_compile(self):
+        """The check of the qmods' sources runs in the environment of each module's compile: the modules with the
+        same one together (qore#8654)"""
+        self.build_all()
+        self.assertEqual([{"modules": ["Other.qmod", "Probe.qmod"], "env": {"QORE_MODULE_DIR": "metadata-env"}}],
+                         self.last_checks)
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QORE_MODULE_DIR=probe-env" "QMOD_ENV_TEST_ONE=a|b c")\n')
+        self.assertEqual({"Probe.qmod": {"QMOD_ENV_TEST_ONE": "a|b c", "QORE_MODULE_DIR": "probe-env"}},
+                         self.build_all())
+        self.assertEqual([
+            {"modules": ["Other.qmod"], "env": {"QORE_MODULE_DIR": "metadata-env"}},
+            {"modules": ["Probe.qmod"], "env": {"QMOD_ENV_TEST_ONE": "a|b c", "QORE_MODULE_DIR": "probe-env"}},
+        ], self.last_checks)
+        # both with the same environment of their own: checked together
+        self.settings('set(QORE_QMOD_COMPILE_ENV "QORE_MODULE_DIR=all-env")\n')
+        self.assertEqual({"Probe.qmod", "Other.qmod"}, set(self.build_all()))
+        self.assertEqual([{"modules": ["Other.qmod", "Probe.qmod"], "env": {"QORE_MODULE_DIR": "all-env"}}],
+                         self.last_checks)
+
+    def test_special_characters_and_unset(self):
+        """Spaces, '=', '|', quotes, '$' and a backslash in a value reach the compile as they are; --unset=NAME
+        removes a variable that an earlier assignment set"""
+        values = {"QMOD_ENV_TEST_SPACES": "a b  c", "QMOD_ENV_TEST_EQ": "a=b=c", "QMOD_ENV_TEST_EMPTY": "",
+                  "QMOD_ENV_TEST_CHARS": "\"q\" 'q' $HOME `x` ~/x #%&|>\\x"}
+        entries = " ".join(
+            '"%s=%s"' % (n, v.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$"))
+            for n, v in values.items())
+        self.settings('set(QORE_QMOD_COMPILE_ENV %s "QMOD_ENV_TEST_GONE=x")\n'
+                      'set(QORE_QMOD_COMPILE_ENV_Probe "--unset=QMOD_ENV_TEST_GONE")\n' % entries)
+        compiles = self.build_all()
+        self.assertEqual(dict(values, QORE_MODULE_DIR="metadata-env"), compiles["Probe.qmod"])
+        self.assertEqual(dict(values, QMOD_ENV_TEST_GONE="x", QORE_MODULE_DIR="metadata-env"), compiles["Other.qmod"])
+        self.assertEqual({}, self.build_all())
+
+    def test_invalid_entries_fail_the_configuration(self):
+        """An entry that is neither NAME=value nor --unset=NAME fails the configuration with a message naming the
+        variable and the entry"""
+        for setting, var, entry in (
+                ('set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_ONE")', "QORE_QMOD_COMPILE_ENV_Probe",
+                 "QMOD_ENV_TEST_ONE"),
+                # a ';' in a value splits the entry
+                ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a;b")', "QORE_QMOD_COMPILE_ENV", "b"),
+                ('set(QORE_QMOD_COMPILE_ENV "=value")', "QORE_QMOD_COMPILE_ENV", "=value"),
+                ('set(QORE_QMOD_COMPILE_ENV "1NAME=value")', "QORE_QMOD_COMPILE_ENV", "1NAME=value"),
+                ('set(QORE_QMOD_COMPILE_ENV "--unset=NAME=value")', "QORE_QMOD_COMPILE_ENV", "--unset=NAME=value"),
+                ('set(QORE_QMOD_COMPILE_ENV "--unset=")', "QORE_QMOD_COMPILE_ENV", "--unset="),
+                # a backslash at the end of a value escapes the ';' after it, which joins the next entry to it
+                ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a\\\\" "QMOD_ENV_TEST_TWO=b")',
+                 "QORE_QMOD_COMPILE_ENV", "QMOD_ENV_TEST_ONE=a;QMOD_ENV_TEST_TWO=b"),
+                ('set(QORE_QMOD_COMPILE_ENV "QMOD_ENV_TEST_ONE=a\nb")', "QORE_QMOD_COMPILE_ENV",
+                 "QMOD_ENV_TEST_ONE=a\nb")):
+            with self.subTest(setting=setting):
+                self.settings(setting + "\n")
+                result = self.configure()
+                self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                # (CMake breaks the lines of the message)
+                self.assertIn(" ".join(("%s: invalid entry '%s'" % (var, entry)).split()),
+                              " ".join(result.stderr.split()))
+        self.settings("")
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_optional_module_variants(self):
+        """The --without-module variants of a module are compiled in its environment, and again when it or a
+        dependency changes"""
+        (self.source / "qlib" / "Probe.qm").write_text("%modern\n%try-module xml\n")
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_ONE=a b=c")\n'
+                      f'set(QORE_QMOD_COMPILE_DEPENDS_Probe "{self.input.as_posix()}")\n')
+        # the variants' target is new: the build tool must know it before it is named
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        expected = {"QMOD_ENV_TEST_ONE": "a b=c", "QORE_MODULE_DIR": "metadata-env"}
+        self.assertEqual({"Probe.qmod": expected, "Probe.without-xml.qmod": expected,
+                          "Other.qmod": {"QORE_MODULE_DIR": "metadata-env"}}, self.build_all("Probe-qmod-variants"))
+        self.assertEqual({}, self.build_all("Probe-qmod-variants"))
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_ONE=other")\n'
+                      f'set(QORE_QMOD_COMPILE_DEPENDS_Probe "{self.input.as_posix()}")\n')
+        expected = {"QMOD_ENV_TEST_ONE": "other", "QORE_MODULE_DIR": "metadata-env"}
+        self.assertEqual({"Probe.qmod": expected, "Probe.without-xml.qmod": expected},
+                         self.build_all("Probe-qmod-variants"))
+        os.utime(self.input, None)
+        self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod"}, set(self.build_all("Probe-qmod-variants")))
+        self.assertEqual({}, self.build_all("Probe-qmod-variants"))
+
+    def test_target_and_its_file(self):
+        """A target in the dependencies is built before the compile, and the file it writes, listed too, compiles the
+        module again when it changes"""
+        generated = self.build / "generated" / "provider.jar"
+        self.settings(f'''add_custom_command(OUTPUT "{generated.as_posix()}"
+    COMMAND "${{CMAKE_COMMAND}}" -E copy "{self.input.as_posix()}" "{generated.as_posix()}"
+    DEPENDS "{self.input.as_posix()}" VERBATIM)
+add_custom_target(provider-jar DEPENDS "{generated.as_posix()}")
+set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_JAR={generated.as_posix()}")
+set(QORE_QMOD_COMPILE_DEPENDS_Probe provider-jar "{generated.as_posix()}")
+''')
+        self.assertEqual({"Probe.qmod", "Other.qmod"}, set(self.build_all()))
+        self.assertEqual("jar\n", generated.read_text())
+        self.assertEqual({}, self.build_all())
+        self.input.write_text("jar 2\n")
+        self.assertEqual({"Probe.qmod"}, set(self.build_all()))
+        self.assertEqual("jar 2\n", generated.read_text())
         self.assertEqual({}, self.build_all())
 
 

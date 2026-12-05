@@ -875,6 +875,26 @@ class KeyTest(unittest.TestCase):
         self.extra.write_text("y")
         self.assertNotEqual(k, self.key())
 
+    def test_compile_environment_names(self):
+        """The variables that the build assigns for the compile of the module (exec --key-env, qore#8654) are part of
+        the key whatever their names, but the cache's own settings are not"""
+        env = {"QORE_MODULE_DIR": "/m", "CLASSPATH": "/a.jar", "QORE_TEST_OPTS": "-x", "HOME": "/h",
+               "QORE_QMOD_CACHE_AUDIT": "1"}
+        self.assertEqual([["QORE_MODULE_DIR", "/m"]], qc.key_environment(env))
+        self.assertEqual([["CLASSPATH", "/a.jar"], ["QORE_MODULE_DIR", "/m"], ["QORE_TEST_OPTS", "-x"]],
+                         qc.key_environment(env, frozenset(("CLASSPATH", "QORE_TEST_OPTS", "QORE_QMOD_CACHE_AUDIT",
+                                                            "UNSET"))))
+        names = frozenset(("CLASSPATH",))
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], names)
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, HOME="/x"), str(self.single), [], names))
+        self.assertNotEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, CLASSPATH="/b.jar"), str(self.single),
+                                           [], names))
+        self.assertNotEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", {n: v for n, v in env.items() if n != "CLASSPATH"},
+                                           str(self.single), [], names))
+        # without the name, the variable is not an input
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [])
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, CLASSPATH="/b.jar"), str(self.single), []))
+
     def test_split_module_sources(self):
         k = self.key(root=self.split)
         (self.split / "A.qc").write_text("class A { int x; }\n")
@@ -1236,6 +1256,8 @@ foreach(target qore docs docs-lang docs-lib)
     add_custom_target(${{target}})
 endforeach()
 QORE_QMOD_CACHE_SETUP("{extra}")
+# the environment and dependencies of a module's compile (qore#8654)
+include("${{CMAKE_SOURCE_DIR}}/hook.cmake" OPTIONAL)
 qore_user_module("qlib/Base.qm")
 qore_user_module("qlib/Mid.qm")
 qore_user_module("qlib/Top")
@@ -1344,6 +1366,50 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         # another AOT runtime identity changes the build context: every module is compiled
         (self.source / "identity.txt").write_text("2" * 64 + "\n")
         self.assertEqual(all_modules, self.build_all())
+
+    def test_compile_hook_inputs_are_keyed(self):
+        """The files of QORE_QMOD_COMPILE_DEPENDS_<name>, which qcc does not record, and the variables that
+        QORE_QMOD_COMPILE_ENV_<name> assigns, whatever their names, are part of the module's key (qore#8654): a
+        change to either compiles the module again instead of supplying the entry stored for the earlier one"""
+        jar = self.root / "provider.jar"
+        jar.write_text("jar 1\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=one" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+
+        # the content of the file: Other only, in a new build tree and in the same one
+        jar.write_text("jar 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        jar.write_text("jar 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+
+        # a variable that is not QORE_* or QCC_*
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=two" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual({"Base": "hit", "Mid": "hit", "Top": "hit", "Other": "miss"}, self.origins())
+        # the earlier value again: the entry stored for it
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=one" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        # unsetting it
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "--unset=QMOD_HOOK_TEST_CLASSPATH" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Other"], self.build_all())
+        # the variable set in the environment of the build is not part of the key of a module that does not assign
+        # it, as qcc does not read it
+        self.assertEqual([], self.build_all(env={"QMOD_HOOK_TEST_CLASSPATH": "three"}))
+        res = self.verify()
+        self.assertEqual(0, res.returncode, res.stderr)
 
     def test_damaged_entry_is_a_miss(self):
         self.build_all()
