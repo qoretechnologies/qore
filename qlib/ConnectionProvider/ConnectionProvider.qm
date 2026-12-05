@@ -302,6 +302,12 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       does not declare reimplements (issue #7017, issue #7070), and their safe URL through the new private method
       \c AbstractConnection::getShownUrl(), which a connection whose safe URL can change after its creation
       reimplements (issue #7275)
+    - \c AbstractConnection::getSafeOptions() now redacts credential header values in \c headers and \c ping_headers
+      for any connection whose scheme declares those options, using the new public constants
+      @ref ConnectionProvider::AbstractConnection::SensitiveHeaders "AbstractConnection::SensitiveHeaders" and
+      @ref ConnectionProvider::AbstractConnection::SensitiveHeaderPattern "AbstractConnection::SensitiveHeaderPattern"
+      and @ref ConnectionProvider::AbstractConnection::isSensitiveHeader() "AbstractConnection::isSensitiveHeader()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
     - added @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()"
       and @ref ConnectionProvider::AbstractConnection::getPostProcessing() "AbstractConnection::getPostProcessing()",
       which refuse sandboxed code; the public static member

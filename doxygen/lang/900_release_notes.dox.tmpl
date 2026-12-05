@@ -3535,9 +3535,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - security fix: @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" and
-      @ref ConnectionProvider::HttpConnection "HttpConnection" now redact credential header values in \c headers and
-      \c ping_headers in connection information and ping results while still sending them on requests
+    - security fix: @ref ConnectionProvider::AbstractConnection "AbstractConnection" now redacts credential header
+      values in \c headers and \c ping_headers in connection information and ping results for all HTTP-based and
+      header-declaring connections while still sending them on requests
       (<a href="https://github.com/qoretechnologies/qore/issues/8619">issue 8619</a>)
 
     - security fix: @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" and

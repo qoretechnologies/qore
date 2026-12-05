@@ -824,22 +824,5 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
     }
-
-    #! Returns the options of the connection without sensitive option values and with credential headers redacted
-    /** Calls @ref AbstractConnection::getSafeOptions() to remove options declared sensitive by the connection scheme,
-        then redacts values of sensitive headers in the \c headers and \c ping_headers options (qore#8619).
-
-        @param opts the options of the connection
-
-        @return the options to show
-
-        @since ConnectionProvider 3.1
-    */
-    private *hash<auto> getSafeOptions(*hash<auto> opts) {
-        hash<auto> ctx = HttpBasedConnection::collectHeaderRedactionContext(
-            getConnectionSchemeInfo(), opts, self.opts, orig_opts, urlh);
-        opts = AbstractConnectionWithInfo::getSafeOptions(opts);
-        return HttpBasedConnection::redactHeaderOptions(opts, ctx.extra_headers, ctx.sensitive_values);
-    }
 }
 } # ConnectionProvider namespace

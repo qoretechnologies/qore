@@ -540,15 +540,12 @@ public namespace RestClient {
 public class RestDiagnostics {
     public {
         #! Header names that are always sensitive, in lower case
-        const SensitiveHeaders = {"authorization": True, "proxy-authorization": True, "cookie": True,
-            "set-cookie": True, "x-api-key": True, "api-key": True, "apikey": True, "x-auth-token": True,
-            "x-amz-security-token": True, "unstructured-api-key": True, "ocp-apim-subscription-key": True,
-            "x-key": True};
+        const SensitiveHeaders = ConnectionProvider::AbstractConnection::SensitiveHeaders;
 
         #! Header names matching this pattern, without regard to case, are sensitive
         /** @since RestClient 2.7
         */
-        const SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const SensitiveHeaderPattern = ConnectionProvider::AbstractConnection::SensitiveHeaderPattern;
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -578,8 +575,7 @@ public class RestDiagnostics {
         @since RestClient 2.7
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        return ConnectionProvider::AbstractConnection::isSensitiveHeader(name, extra);
     }
 
     #! Returns a set of lower-case header names

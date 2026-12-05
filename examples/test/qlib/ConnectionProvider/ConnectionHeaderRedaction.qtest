@@ -11,8 +11,12 @@
 %requires HttpServer
 %requires ConnectionProvider
 %requires RestClient
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires DataStreamClientIo
+%requires SmtpClient
 
-%exec-class RestConnectionHeaderRedactionTest
+%exec-class ConnectionHeaderRedactionTest
 
 class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
     public {
@@ -56,6 +60,13 @@ class CustomSecretRestConnection inherits RestConnection {
                     "desc": "A short sensitive option for testing exact-match redaction",
                     "sensitive": True,
                 },
+                "boundary_secret": <ConnectionOptionInfo>{
+                    "display_name": "Boundary Secret",
+                    "short_desc": "A sensitive option for testing token-boundary redaction",
+                    "type": "string",
+                    "desc": "A sensitive option for testing token-boundary redaction",
+                    "sensitive": True,
+                },
             },
         });
     }
@@ -69,23 +80,65 @@ class CustomSecretRestConnection inherits RestConnection {
     }
 }
 
-public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
+class RawStringHeaderConnection inherits AbstractConnectionWithInfo {
+    public {
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "display_name": "Raw String Header Test Connection",
+            "short_desc": "Test connection allowing arbitrary string headers",
+            "desc": "Test connection allowing arbitrary string headers",
+            "cls": Class::forName("RawStringHeaderConnection"),
+            "schemes": {
+                "rawhdr": True,
+            },
+            "options": {
+                "headers": <ConnectionOptionInfo>{
+                    "display_name": "Headers",
+                    "short_desc": "Headers option accepting hash or string",
+                    "type": "string",
+                    "desc": "Headers option accepting hash or string",
+                },
+            },
+        };
+    }
+
+    constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
+    }
+
+    string getType() {
+        return "rawhdr";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        throw "UNSUPPORTED", "test-only connection";
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
+    }
+}
+
+public class ConnectionHeaderRedactionTest inherits QUnit::Test {
     private {
         HttpServer server;
         CaptureHeadersHandler handler;
         int port;
     }
 
-    constructor() : Test("RestConnectionHeaderRedactionTest", "1.0") {
+    constructor() : Test("ConnectionHeaderRedactionTest", "1.0") {
         addTestCase("RestConnection standard credential headers redacted",
             \restConnectionStandardCredentialHeadersTest());
-        addTestCase("RestConnection sensitive option values copied into custom headers redacted",
-            \restConnectionSensitiveOptionValueInCustomHeaderTest());
+        addTestCase("Sensitive option values, token_api_key_header, boundaries, and short-secret guard",
+            \sensitiveValuesAndBoundariesTest());
+        addTestCase("Derived credential forms redacted (base64 Basic, base64 token, decoded URL password)",
+            \derivedCredentialFormsTest());
         addTestCase("RestConnection redacts info/ping while sending real headers on the wire",
             \restConnectionSendsRealHeadersOverWireTest());
         addTestCase("HttpConnection credential headers redacted in info/ping and sent on the wire",
             \httpConnectionHeaderRedactionTest());
-        addTestCase("RestConnection string headers option and list header values redacted",
+        addTestCase("All sibling connection types redact credential headers via AbstractConnection",
+            \siblingConnectionTypesHeaderRedactionTest());
+        addTestCase("String headers, unparseable string headers, and list header values",
             \stringHeadersAndListHeaderValuesTest());
 
         set_return_value(main());
@@ -116,6 +169,14 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
     }
 
     restConnectionStandardCredentialHeadersTest() {
+        # verify RestDiagnostics shares the canonical definitions from AbstractConnection
+        assertEq(AbstractConnection::SensitiveHeaders, RestDiagnostics::SensitiveHeaders);
+        assertEq(AbstractConnection::SensitiveHeaderPattern, RestDiagnostics::SensitiveHeaderPattern);
+        assertTrue(AbstractConnection::isSensitiveHeader("Authorization"));
+        assertTrue(AbstractConnection::isSensitiveHeader("X-Custom-Token"));
+        assertFalse(AbstractConnection::isSensitiveHeader("X-Request-Id"));
+        assertTrue(AbstractConnection::isSensitiveHeader("X-Custom-Header", {"x-custom-header": True}));
+
         string bearer_secret = "super-secret-bearer-token-9876";
         string proxy_secret = "Basic cHJveHk6c2VjcmV0LXBhc3M=";
         string cookie_secret = "sid=secret-cookie-value-4321";
@@ -175,25 +236,37 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
         assertEq(ping_secret, rc.getRealOptions().ping_headers.Authorization);
     }
 
-    restConnectionSensitiveOptionValueInCustomHeaderTest() {
+    sensitiveValuesAndBoundariesTest() {
         string custom_sec = "opaque-vendor-secret-7777";
         string tok_sec = "oauth-access-token-8888";
-        string url_pass = "url-embedded-pass-9999";
-        string short_sec = "ab";
+        string header_only_val = "distinct-shop-session-value-not-matching-token";
+        string short_sec = "on";
+        string boundary_sec = "application";
 
         CustomSecretRestConnection rc("custom-sec-test", "test",
-            sprintf("rest://testuser:%s@127.0.0.1:%d", url_pass, port), {}, {
+            sprintf("rest://testuser:json@127.0.0.1:%d", port), {}, {
                 "custom_secret": custom_sec,
                 "short_secret": short_sec,
+                "boundary_secret": boundary_sec,
                 "token": tok_sec,
+                # header value is distinct from token so only token_api_key_header name matching redacts it
                 "token_api_key_header": "X-Shop-Session",
                 "headers": {
                     "X-Vendor-Exact": custom_sec,
                     "X-Vendor-Prefixed": "CustomScheme " + custom_sec,
+                    "X-Vendor-Param": sprintf("sid=%s; Path=/", custom_sec),
+                    "X-Vendor-Utf8": "éé " + custom_sec,
                     "X-Short-Exact": short_sec,
-                    "X-Shop-Session": tok_sec,
-                    "X-Url-Pass-Copy": "Key " + url_pass,
+                    # contains short_sec ("on") at token boundaries: must NOT be redacted because of min length guard
+                    "X-Turn-On": "turn on debug",
+                    # contains URL password "json" (4 chars) and boundary_sec ("application", 11 chars)
+                    # without token boundaries: must NOT be over-redacted
                     "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    # contains boundary_sec ("application") at a token boundary: MUST be redacted
+                    "X-Boundary-Match": "Bearer " + boundary_sec,
+                    # redacted solely via token_api_key_header (value is distinct from token)
+                    "X-Shop-Session": header_only_val,
                 },
                 "ping_headers": {
                     "X-Vendor-Ping": custom_sec,
@@ -207,15 +280,24 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
         foreach hash<auto> h in ((info, data_info)) {
             assertFalse(h.opts.hasKey("custom_secret"), "sensitive option removed");
             assertFalse(h.opts.hasKey("short_secret"), "short sensitive option removed");
+            assertFalse(h.opts.hasKey("boundary_secret"), "boundary sensitive option removed");
             assertFalse(h.opts.hasKey("token"), "token option removed");
 
             assertEq("<redacted>", h.opts.headers."X-Vendor-Exact");
             assertEq("<redacted>", h.opts.headers."X-Vendor-Prefixed");
+            assertEq("<redacted>", h.opts.headers."X-Vendor-Param");
+            assertEq("<redacted>", h.opts.headers."X-Vendor-Utf8");
             assertEq("<redacted>", h.opts.headers."X-Short-Exact");
-            assertEq("<redacted>", h.opts.headers."X-Shop-Session");
-            assertEq("<redacted>", h.opts.headers."X-Url-Pass-Copy");
+            assertEq("<redacted>", h.opts.headers."X-Boundary-Match");
+            assertEq("<redacted>", h.opts.headers."X-Shop-Session",
+                "token_api_key_header must be redacted even when its value differs from token");
+
+            assertEq("turn on debug", h.opts.headers."X-Turn-On",
+                "short secret must not redact headers via substring or token matching");
             assertEq("application/json", h.opts.headers.Accept,
-                "non-sensitive header must not be false-positived by short secret");
+                "4-char URL password and non-boundary 11-char secret must not over-redact Accept");
+            assertEq("application/json", h.opts.headers."Content-Type",
+                "4-char URL password and non-boundary 11-char secret must not over-redact Content-Type");
 
             assertEq("<redacted>", h.opts.ping_headers."X-Vendor-Ping");
             assertEq("fast", h.opts.ping_headers."X-Ping-Mode");
@@ -223,13 +305,85 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
             string serialized = sprintf("%y", h);
             assertEq(-1, serialized.find(custom_sec), "custom_secret must not appear in info");
             assertEq(-1, serialized.find(tok_sec), "token must not appear in info");
-            assertEq(-1, serialized.find(url_pass), "url password must not appear in info");
+            assertEq(-1, serialized.find(header_only_val), "token_api_key_header value must not appear in info");
         }
+
+        # 4-char password "gzip" must not over-redact Accept-Encoding: gzip, deflate
+        RestConnection rc_gzip("gzip-pw-test", "test",
+            sprintf("rest://u:gzip@127.0.0.1:%d", port), {}, {
+                "headers": {
+                    "Accept-Encoding": "gzip, deflate",
+                },
+            });
+        assertEq("gzip, deflate", rc_gzip.getInfo().opts.headers."Accept-Encoding",
+            "4-char URL password must not over-redact Accept-Encoding");
 
         # with_passwords: True still returns unredacted values
         hash<ConnectionInfo> full = rc.getInfo({"with_passwords": True});
         assertEq(custom_sec, full.opts.headers."X-Vendor-Exact");
-        assertEq(tok_sec, full.opts.headers."X-Shop-Session");
+        assertEq(header_only_val, full.opts.headers."X-Shop-Session");
+    }
+
+    derivedCredentialFormsTest() {
+        string encoded_url_pass = "p%40ss%2Fword%2399";
+        string decoded_url_pass = "p@ss/word#99";
+        string tok_sec = "oauth-derived-token-5566";
+        string b64_tok = make_base64_string(tok_sec);
+        string b64_basic_decoded = make_base64_string("testuser:" + decoded_url_pass);
+        string b64_basic_encoded = make_base64_string("testuser:" + encoded_url_pass);
+
+        RestConnection rc("derived-sec-test", "test",
+            sprintf("rest://testuser:%s@127.0.0.1:%d", encoded_url_pass, port), {}, {
+                "token": tok_sec,
+                "headers": {
+                    "X-Upstream-Basic": "Basic " + b64_basic_decoded,
+                    "X-Upstream-Basic-Raw": "Basic " + b64_basic_encoded,
+                    "X-Sig-Exact": b64_tok,
+                    "X-Sig-Prefixed": "Sig " + b64_tok,
+                    "X-Url-Pass-Encoded": "Key " + encoded_url_pass,
+                    "X-Url-Pass-Decoded": "Key " + decoded_url_pass,
+                    "X-Safe-Header": "public-value",
+                },
+            });
+
+        hash<ConnectionInfo> info = rc.getInfo();
+        assertEq("<redacted>", info.opts.headers."X-Upstream-Basic",
+            "base64 Basic credentials with decoded URL password must be redacted");
+        assertEq("<redacted>", info.opts.headers."X-Upstream-Basic-Raw",
+            "base64 Basic credentials with raw URL password must be redacted");
+        assertEq("<redacted>", info.opts.headers."X-Sig-Exact",
+            "exact base64 token in custom header must be redacted");
+        assertEq("<redacted>", info.opts.headers."X-Sig-Prefixed",
+            "prefixed base64 token in custom header must be redacted");
+        assertEq("<redacted>", info.opts.headers."X-Url-Pass-Encoded",
+            "raw URL password in custom header must be redacted");
+        assertEq("<redacted>", info.opts.headers."X-Url-Pass-Decoded",
+            "decoded percent-encoded URL password in custom header must be redacted");
+        assertEq("public-value", info.opts.headers."X-Safe-Header");
+
+        string serialized = sprintf("%y", info);
+        assertEq(-1, serialized.find(b64_basic_decoded));
+        assertEq(-1, serialized.find(b64_basic_encoded));
+        assertEq(-1, serialized.find(b64_tok));
+        assertEq(-1, serialized.find(encoded_url_pass));
+        assertEq(-1, serialized.find(decoded_url_pass));
+
+        # Option username + password Basic credential redaction on HttpConnection
+        string opt_pw = "option-basic-pass-4455";
+        string opt_b64 = make_base64_string("alice:" + opt_pw);
+        HttpConnection hc("opt-basic-test", "test", baseHttpUrl(), {}, {
+            "username": "alice",
+            "password": opt_pw,
+            "headers": {
+                "X-Upstream": "Basic " + opt_b64,
+                "X-Safe": "visible",
+            },
+        });
+        hash<ConnectionInfo> hc_info = hc.getInfo();
+        assertEq("<redacted>", hc_info.opts.headers."X-Upstream",
+            "base64 Basic credentials from username+password options must be redacted");
+        assertEq("visible", hc_info.opts.headers."X-Safe");
+        assertEq(-1, sprintf("%y", hc_info).find(opt_b64));
     }
 
     restConnectionSendsRealHeadersOverWireTest() {
@@ -355,6 +509,84 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
         assertEq("trace-42", last.headers."x-trace", "HttpConnection sent X-Trace header");
     }
 
+    siblingConnectionTypesHeaderRedactionTest() {
+        string auth_secret = "Bearer sibling-secret-token-778899";
+        string ping_secret = "sibling-ping-api-key-665544";
+        string url_pw = "sibling-url-pass-332211";
+        hash<auto> shared_opts = {
+            "headers": {
+                "Authorization": auth_secret,
+                "X-Url-Pw-Copy": "Key " + url_pw,
+                "X-Safe": "visible-sibling",
+            },
+            "ping_headers": {
+                "X-Api-Key": ping_secret,
+                "X-Ping-Safe": "ok",
+            },
+        };
+
+        list<hash<auto>> cases = (
+            {
+                "label": "WebSocketConnectionObject",
+                "conn": new WebSocketConnectionObject("ws-hdr-test", "test",
+                    sprintf("ws://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
+            },
+            {
+                "label": "ServerSentEventConnection",
+                "conn": new ServerSentEventConnection("sse-hdr-test", "test",
+                    sprintf("sse://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
+            },
+            {
+                "label": "DataStreamConnectionIo",
+                "conn": new DataStreamConnectionIo("dsio-hdr-test", "test",
+                    sprintf("dsio://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
+            },
+            {
+                "label": "SmtpConnection",
+                "conn": new SmtpConnection("smtp-hdr-test", "test",
+                    sprintf("smtp://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
+            },
+            {
+                "label": "FtpConnection",
+                "conn": new FtpConnection("ftp-hdr-test", "test",
+                    sprintf("ftp://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            AbstractConnection conn = c.conn;
+            string lbl = c.label;
+            foreach hash<auto> info in ((
+                conn.getInfo(),
+                conn.getInfoAsData(),
+                conn.getExtendedInfo(),
+                conn.getExtendedInfoAsData(),
+            )) {
+                assertEq("<redacted>", info.opts.headers.Authorization,
+                    sprintf("%s: Authorization header redacted", lbl));
+                assertEq("<redacted>", info.opts.headers."X-Url-Pw-Copy",
+                    sprintf("%s: URL password copy in custom header redacted", lbl));
+                assertEq("visible-sibling", info.opts.headers."X-Safe",
+                    sprintf("%s: benign header preserved", lbl));
+                assertEq("<redacted>", info.opts.ping_headers."X-Api-Key",
+                    sprintf("%s: ping_headers X-Api-Key redacted", lbl));
+                assertEq("ok", info.opts.ping_headers."X-Ping-Safe",
+                    sprintf("%s: benign ping_header preserved", lbl));
+
+                string ser = sprintf("%y", info);
+                assertEq(-1, ser.find(auth_secret), sprintf("%s: auth secret absent from info", lbl));
+                assertEq(-1, ser.find(ping_secret), sprintf("%s: ping secret absent from info", lbl));
+                assertEq(-1, ser.find(url_pw), sprintf("%s: url password absent from info", lbl));
+            }
+
+            hash<ConnectionInfo> full = conn.getInfo({"with_passwords": True});
+            assertEq(auth_secret, full.opts.headers.Authorization,
+                sprintf("%s: with_passwords returns raw Authorization", lbl));
+            assertEq(ping_secret, full.opts.ping_headers."X-Api-Key",
+                sprintf("%s: with_passwords returns raw ping_headers", lbl));
+        }
+    }
+
     stringHeadersAndListHeaderValuesTest() {
         string str_secret = "string-header-secret-44444";
         string list_secret = "list-header-secret-55555";
@@ -366,6 +598,15 @@ public class RestConnectionHeaderRedactionTest inherits QUnit::Test {
         assertEq("<redacted>", info.opts.headers.Authorization);
         assertEq("visible", info.opts.headers."X-Safe");
         assertEq(-1, sprintf("%y", info).find(str_secret));
+
+        # unparseable string headers option fails closed
+        RawStringHeaderConnection raw_conn("raw-str-hdr", "test", "rawhdr://127.0.0.1", {}, {
+            "headers": "not a valid qore hash { secret-token-value",
+        });
+        hash<ConnectionInfo> raw_info = raw_conn.getInfo();
+        assertEq("<redacted>", raw_info.opts.headers,
+            "unparseable non-empty string headers must fail closed to <redacted>");
+        assertEq(-1, sprintf("%y", raw_info).find("secret-token-value"));
 
         # list-valued header containing a sensitive option value
         RestConnection rc2("list-hdr-test", "test", baseRestUrl(), {}, {

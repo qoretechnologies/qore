@@ -266,6 +266,59 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             "short_desc",
             "sensitive",
         );
+
+        #! Header names that always carry credentials and are redacted in connection information, in lower case
+        /** @since ConnectionProvider 3.1
+        */
+        const hash<string, bool> SensitiveHeaders = {
+            "authorization": True,
+            "proxy-authorization": True,
+            "cookie": True,
+            "set-cookie": True,
+            "x-api-key": True,
+            "api-key": True,
+            "apikey": True,
+            "x-auth-token": True,
+            "x-amz-security-token": True,
+            "unstructured-api-key": True,
+            "ocp-apim-subscription-key": True,
+            "x-key": True,
+        };
+
+        #! Header names matching this case-insensitive pattern are redacted in connection information
+        /** @since ConnectionProvider 3.1
+        */
+        const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+    }
+
+    private:internal {
+        #! Shortest sensitive value matched as a token inside a header value
+        const int MinimumRedactedSecretLength = 8;
+
+        #! Connection option names that carry outgoing HTTP headers
+        const list<string> HeaderOptionNames = ("headers", "ping_headers");
+
+        #! Characters that may precede a sensitive token inside a header value
+        const hash<string, bool> SecretLeftDelimiters = {
+            " ": True,
+            "\t": True,
+            "=": True,
+            ":": True,
+            "\"": True,
+            "'": True,
+            ";": True,
+            ",": True,
+        };
+
+        #! Characters that may follow a sensitive token inside a header value
+        const hash<string, bool> SecretRightDelimiters = {
+            " ": True,
+            "\t": True,
+            ";": True,
+            ",": True,
+            "\"": True,
+            "'": True,
+        };
     }
 
     #! creates the AbstractConnection object
@@ -962,11 +1015,206 @@ class MyDataProvider inherits AbstractDataProvider {
         return safe_url;
     }
 
+    #! Returns @ref True if a header name is considered sensitive for redaction
+    /** @param name the header name, matched without regard to case
+        @param extra optional set of additional lower-case sensitive header names
+
+        @return @ref True if the header value must be redacted in connection information or diagnostics
+
+        @since ConnectionProvider 3.1
+    */
+    static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
+        string lname = name.lwr();
+        return SensitiveHeaders{lname} || extra{lname} || regex(lname, SensitiveHeaderPattern);
+    }
+
+    #! Returns @ref True if a header value matches or contains any sensitive value at token boundaries
+    private:internal static bool headerValueContainsSecret(auto val, *list<string> sensitive_values) {
+        if (!sensitive_values) {
+            return False;
+        }
+        if (val.typeCode() == NT_LIST) {
+            foreach auto elem in (val) {
+                if (headerValueContainsSecret(elem, sensitive_values)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (val.typeCode() != NT_STRING || !val.val()) {
+            return False;
+        }
+        int val_len = val.length();
+        foreach string sv in (sensitive_values) {
+            if (val == sv) {
+                return True;
+            }
+            int sv_len = sv.length();
+            if (sv_len < MinimumRedactedSecretLength || sv_len > val_len) {
+                continue;
+            }
+            int pos = val.find(sv);
+            while (pos >= 0) {
+                int end = pos + sv_len;
+                bool left_ok = (pos == 0) || SecretLeftDelimiters{val[pos - 1]};
+                bool right_ok = (end == val_len) || SecretRightDelimiters{val[end]};
+                if (left_ok && right_ok) {
+                    return True;
+                }
+                pos = val.find(sv, pos + 1);
+            }
+        }
+        return False;
+    }
+
+    #! Collects sensitive option values (including derived base64/decoded forms) and extra sensitive header names
+    private:internal static hash<auto> collectHeaderRedactionContext(hash<ConnectionSchemeInfo> scheme,
+            *hash<auto> opts, *hash<auto> self_opts, *hash<auto> orig_opts, *hash<auto> urlh) {
+        list<string> sensitive_values = ();
+        hash<string, bool> seen_vals = {};
+        code add_secret = sub (auto v) {
+            if (v.typeCode() == NT_STRING && v.val()) {
+                if (!seen_vals{v}) {
+                    seen_vals{v} = True;
+                    push sensitive_values, v;
+                }
+                string b64 = make_base64_string(v);
+                if (!seen_vals{b64}) {
+                    seen_vals{b64} = True;
+                    push sensitive_values, b64;
+                }
+            }
+        };
+
+        list<string> passwords = ();
+        hash<string, bool> seen_pw = {};
+        code add_password = sub (auto v) {
+            if (v.typeCode() == NT_STRING && v.val()) {
+                add_secret(v);
+                if (!seen_pw{v}) {
+                    seen_pw{v} = True;
+                    push passwords, v;
+                }
+            }
+        };
+
+        foreach hash<auto> opt_info in (scheme.options.pairIterator()) {
+            if (!opt_info.value.sensitive) {
+                continue;
+            }
+            string k = opt_info.key;
+            if (k == "password") {
+                add_password(opts{k});
+                add_password(self_opts{k});
+                add_password(orig_opts{k});
+            } else {
+                add_secret(opts{k});
+                add_secret(self_opts{k});
+                add_secret(orig_opts{k});
+            }
+        }
+        if (urlh.password.typeCode() == NT_STRING && urlh.password.val()) {
+            add_password(urlh.password);
+            string decoded_pw = decode_url(urlh.password);
+            if (decoded_pw != urlh.password) {
+                add_password(decoded_pw);
+            }
+        }
+
+        if (passwords) {
+            list<string> usernames = ();
+            hash<string, bool> seen_user = {};
+            code add_user = sub (auto u) {
+                if (u.typeCode() == NT_STRING && u.val() && !seen_user{u}) {
+                    seen_user{u} = True;
+                    push usernames, u;
+                }
+            };
+            if (urlh.username.typeCode() == NT_STRING && urlh.username.val()) {
+                add_user(urlh.username);
+                string decoded_user = decode_url(urlh.username);
+                if (decoded_user != urlh.username) {
+                    add_user(decoded_user);
+                }
+            }
+            foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
+                if (src) {
+                    add_user(src.username);
+                }
+            }
+            foreach string u in (usernames) {
+                foreach string p in (passwords) {
+                    string b64 = make_base64_string(u + ":" + p);
+                    if (!seen_vals{b64}) {
+                        seen_vals{b64} = True;
+                        push sensitive_values, b64;
+                    }
+                }
+            }
+        }
+
+        hash<string, bool> extra_headers = {};
+        foreach *hash<auto> src in ((opts, self_opts, orig_opts)) {
+            if (src && src.token_api_key_header.typeCode() == NT_STRING && src.token_api_key_header.val()) {
+                extra_headers{src.token_api_key_header.lwr()} = True;
+            }
+        }
+        return {
+            "sensitive_values": sensitive_values,
+            "extra_headers": extra_headers,
+        };
+    }
+
+    #! Redacts credential values carried in header options declared by the connection scheme
+    private:internal static *hash<auto> redactHeaderOptions(*hash<auto> opts, list<string> header_opts,
+            *hash<string, bool> extra_headers, *list<string> sensitive_values) {
+        if (!opts) {
+            return opts;
+        }
+        foreach string hdr_opt in (header_opts) {
+            if (!opts.hasKey(hdr_opt) || !exists opts{hdr_opt}) {
+                continue;
+            }
+            auto raw = opts{hdr_opt};
+            if (raw.typeCode() == NT_STRING) {
+                if (!raw.val()) {
+                    continue;
+                }
+                try {
+                    auto parsed = parse_to_qore_value(raw);
+                    if (parsed.typeCode() == NT_HASH) {
+                        raw = parsed;
+                    } else {
+                        opts{hdr_opt} = "<redacted>";
+                        continue;
+                    }
+                } catch () {
+                    opts{hdr_opt} = "<redacted>";
+                    continue;
+                }
+            }
+            if (raw.typeCode() == NT_HASH) {
+                hash<auto> safe_hdrs = {};
+                foreach hash<auto> i in (raw.pairIterator()) {
+                    if (isSensitiveHeader(i.key, extra_headers)
+                            || headerValueContainsSecret(i.value, sensitive_values)) {
+                        safe_hdrs{i.key} = "<redacted>";
+                    } else {
+                        safe_hdrs{i.key} = i.value;
+                    }
+                }
+                opts{hdr_opt} = safe_hdrs;
+            }
+        }
+        return opts;
+    }
+
     #! Returns the options of the connection without the values of its sensitive options
     /** Used for the information (getInfo() without the \c with_passwords option) and the ping results of the
-        connection: the base implementation removes the options that the connection scheme declares sensitive; a
-        connection whose options can hold credentials that its scheme does not declare reimplements it, and calls the
-        base implementation to remove the declared ones (qore#7017, qore#7070)
+        connection: the base implementation removes the options that the connection scheme declares sensitive and, for
+        schemes that declare \c headers or \c ping_headers, redacts credential header values in those options
+        (qore#7017, qore#7070, qore#8619); a connection whose options can hold credentials that its scheme does not
+        declare reimplements it, and calls the base implementation to remove the declared ones
 
         @param opts the options of the connection
 
@@ -975,7 +1223,24 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.1
     */
     private *hash<auto> getSafeOptions(*hash<auto> opts) {
-        map remove opts{$1.key}, getConnectionSchemeInfo().options.pairIterator(), $1.value.sensitive;
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        list<string> present_hdr_opts = ();
+        if (opts) {
+            foreach string hdr_opt in (HeaderOptionNames) {
+                if (scheme.options.hasKey(hdr_opt) && exists opts{hdr_opt}) {
+                    push present_hdr_opts, hdr_opt;
+                }
+            }
+        }
+        *hash<auto> ctx;
+        if (present_hdr_opts) {
+            ctx = AbstractConnection::collectHeaderRedactionContext(scheme, opts, self.opts, orig_opts, urlh);
+        }
+        map remove opts{$1.key}, scheme.options.pairIterator(), $1.value.sensitive;
+        if (present_hdr_opts) {
+            opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, ctx.extra_headers,
+                ctx.sensitive_values);
+        }
         return opts;
     }
 
