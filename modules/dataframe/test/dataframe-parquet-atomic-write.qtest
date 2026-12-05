@@ -194,7 +194,7 @@ try {
             # a limit of 64 blocks (32 KiB or 64 KiB, as the shell counts blocks of 512 or 1024 bytes) is much
             # smaller than the file and much larger than what the interpreter writes elsewhere; SIGXFSZ is ignored,
             # so that the write fails with EFBIG instead of the signal ending the process
-            hash<string, string> res = runChild(tmp.path, "ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+            hash<string, string> res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
                 quote(TestInterpreter::qore_interpreter()), quote(script), quote(target)));
             assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised: " + res.output);
             assertRegex(strerror(EFBIG), res.desc ?? "", "the error has the text of EFBIG");
@@ -230,7 +230,8 @@ try {
     /** The reader opens the FIFO for reading and writing, which does not wait for the writer, so that the test does
         not block if the writer fails before it opens the FIFO; it then opens a reader of its own, which sees the end
         of the file when the writer closes the FIFO, and each wait has a time limit; when the writer writes nothing
-        within the limit, the reader keeps its descriptor until the writer has ended (drainFifo()).
+        within the limit, the reader keeps its descriptor until the writer has ended
+        (DataFrameTestChild::drain_fifo()).
     */
     fifoRoundTripTest() {
         TmpDir tmp("dataframe-parquet-atomic-fifo");
@@ -254,8 +255,8 @@ try {
             try {
                 b = rw.readBinary(4, FifoTimeout);
             } catch (hash<ExceptionInfo> ex) {
-                # the writer may still open the FIFO: see drainFifo()
-                drainFifo(rw, result);
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(rw, result, FifoTimeout);
                 rethrow;
             }
             assertEq(<50415231>, b, "the reader reads the magic number of a Parquet file (PAR1)");
@@ -303,8 +304,8 @@ try {
             try {
                 b = f.readBinary(4, FifoTimeout);
             } catch (hash<ExceptionInfo> ex) {
-                # the writer may still open the FIFO: see drainFifo()
-                drainFifo(f, result);
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(f, result, FifoTimeout);
                 rethrow;
             }
             assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
@@ -410,29 +411,6 @@ sub write_parquet(string path) {
         assertEq(("data.parquet",), getEntries(dir), "no temporary file is left");
     }
 
-    #! reads the output of the writer of a FIFO until it has ended, before the reader closes the FIFO
-    /** The writer opens the FIFO for writing, which waits for a reader; while this descriptor, open for reading and
-        writing, is open, the open does not wait, so it is closed only after the writer has ended, and the writer
-        cannot be left waiting for a reader when the reader gives up.  Each read waits at most FifoTimeout, and the
-        writer writes a limited amount of data, so the reads end; the wait for the result of the writer is also
-        limited.
-    */
-    private drainFifo(File rw, Queue result) {
-        try {
-            while (rw.readBinary(65536, FifoTimeout)) {
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # the writer wrote nothing for FifoTimeout, or the read failed
-        }
-        try {
-            result.get(FifoTimeout);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "QUEUE-TIMEOUT") {
-                rethrow;
-            }
-        }
-    }
-
     #! returns the result of a writer of a FIFO within the time limit
     private string getResult(Queue result) {
         try {
@@ -495,12 +473,11 @@ sub write_parquet(string path) {
 
     #! runs a shell command in a child process with a time limit, and returns the "name=value" lines that it prints,
     #! and its output as "output"
-    /** @param dir the directory of the test case, where the PID file of the child process is written and removed
-        @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
+    /** @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
         @param cmd the command, which the shell runs with \c exec
     */
-    private hash<string, string> runChild(string dir, string setup, string cmd) {
-        hash<ChildResult> child = run_bounded_child(dir, setup, cmd, ChildTimeout);
+    private hash<string, string> runChild(string setup, string cmd) {
+        hash<ChildResult> child = run_bounded_child(setup, cmd, ChildTimeout);
         assertTrue(child.done, "the child process ended within the time limit: " + child.output);
         hash<string, string> res = {"output": child.output};
         foreach string line in (child.output.split("\n")) {
