@@ -1784,12 +1784,13 @@ int q_move_from_standard_descriptor_intern(int fd) {
 }
 
 #ifndef _Q_WINDOWS
-int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
-#ifdef HAVE_PIPE2
-    if (pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0))) {
-        return -1;
-    }
-#else
+#ifdef DEBUG
+//! debug builds: true to create pipes as a system without pipe2() does (qore#8540 fu1)
+std::atomic<bool> qore_dbg_pipe2_fallback{false};
+#endif
+
+//! creates a pipe and then makes its ends close-on-exec (and non-blocking), for a system without pipe2()
+static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
     if (pipe(fds)) {
         return -1;
     }
@@ -1804,7 +1805,46 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
             return -1;
         }
     }
+    return 0;
+}
+
+//! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has
+//! pipe2(); returns 1 if it has not (nothing is created then), else 0 or -1 (errno set) as pipe2() does
+/** The configure check finds pipe2() in the C library of the build host, which is not the system that the library
+    runs on: on macOS, pipe2() exists from macOS 27, and the SDK declares it available from then, so a library built
+    with an SDK that has it and a lower deployment target references it weakly, and must check at run time that the
+    system has it before calling it (qore#8540)
+*/
+static int q_pipe2_cloexec(int (&fds)[2], bool nonblock) {
+#ifdef DEBUG
+    if (qore_dbg_pipe2_fallback.load(std::memory_order_relaxed)) {
+        return 1;
+    }
 #endif
+#ifdef HAVE_PIPE2
+#if defined(DARWIN)
+#if defined(__clang__)
+    if (__builtin_available(macOS 27.0, *)) {
+        return pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0)) ? -1 : 0;
+    }
+#endif
+    return 1;
+#else
+    return pipe2(fds, O_CLOEXEC | (nonblock ? O_NONBLOCK : 0)) ? -1 : 0;
+#endif
+#else
+    return 1;
+#endif
+}
+
+int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
+    int rc = q_pipe2_cloexec(fds, nonblock);
+    if (rc > 0) {
+        rc = q_pipe_cloexec_fallback(fds, nonblock);
+    }
+    if (rc) {
+        return -1;
+    }
     // the ends are the library's own: never on a standard descriptor number (qore#8540)
     for (int i = 0; i < 2; ++i) {
         int nfd = qore_move_internal_descriptor(fds[i]);

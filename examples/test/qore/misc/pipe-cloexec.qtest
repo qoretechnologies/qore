@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - pipe creation with pipe2() where the running system has it (macOS 27 and later) and with pipe() and fcntl() before, the close-on-exec and non-blocking flags of the ends, and the inheritance of a backquote pipe by a program started meanwhile
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class PipeCloexecTest
+
+#! The pipes that the library creates for itself are close-on-exec with and without pipe2() (qore#8540, qore#8567)
+/** The configure check finds pipe2() in the C library of the build host; the library calls it only where the running
+    system has it (macOS has it from 27), and otherwise creates the pipe with pipe() and sets the flags of its ends
+    with fcntl().  A debug switch (dbg_pipe2_fallback()) makes the library take that path on any system, so that both
+    paths are checked on every platform (debug builds).
+*/
+class PipeCloexecTest inherits QUnit::Test {
+    private {
+        #! numbers the FIFOs of the test
+        int fifo_count;
+    }
+
+    constructor() : QUnit::Test("PipeCloexecTest", "1.0") {
+        addTestCase("the flags of the ends of a pipe", \flagsTest());
+        addTestCase("backquote() with and without pipe2()", \backquoteTest());
+        set_return_value(main());
+    }
+
+    #! the ends are close-on-exec, non-blocking if asked for, and above the standard descriptors, on both paths
+    flagsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug switch of the pipe creation");
+        }
+        foreach bool fallback in ((False, True)) {
+            bool old = call_function("dbg_pipe2_fallback", fallback);
+            on_exit call_function("dbg_pipe2_fallback", old);
+            foreach bool nonblock in ((False, True)) {
+                string label = sprintf("%s, %s", fallback ? "pipe() and fcntl()" : "as the system allows",
+                    nonblock ? "non-blocking" : "blocking");
+                hash<auto> h = call_function("dbg_pipe_cloexec", nonblock);
+                assertGt(2, h.read, label + ": the read end is not a standard descriptor");
+                assertGt(2, h.write, label + ": the write end is not a standard descriptor");
+                assertTrue(h.read_cloexec, label + ": the read end is close-on-exec");
+                assertTrue(h.write_cloexec, label + ": the write end is close-on-exec");
+                assertEq(nonblock, h.read_nonblock, label + ": the read end's blocking mode");
+                assertEq(nonblock, h.write_nonblock, label + ": the write end's blocking mode");
+            }
+        }
+    }
+
+    #! backquote() reads a command's output on both paths, and a program started while the command runs inherits no
+    #! end of its pipe
+    backquoteTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug switch of the pipe creation");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        foreach bool fallback in ((False, True)) {
+            bool old = call_function("dbg_pipe2_fallback", fallback);
+            on_exit call_function("dbg_pipe2_fallback", old);
+            string label = fallback ? "pipe() and fcntl()" : "as the system allows";
+            assertEq("x\n", backquote("echo x"), label + ": the output is read");
+
+            string fifo = sprintf("%s/pipe_cloexec_fifo_%d_%d_%d", tmp_location(), getpid(), gettid(), ++fifo_count);
+            assertEq(0, mkfifo(fifo));
+            on_exit unlink(fifo);
+            list<string> before = listFds();
+            Queue result();
+            background sub () {
+                try {
+                    result.push(backquote(sprintf("read x < %s; echo $x", fifo)));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            list<string> during;
+            {
+                # blocks until the command has opened the FIFO, when backquote() holds its pipe
+                File f();
+                f.open2(fifo, O_WRONLY);
+                during = listFds();
+                f.write("done\n");
+            }
+            assertEq("done\n", result.get(), label + ": the command ended");
+            assertEq(before, during, label + ": the second command inherited no descriptor of the first one");
+        }
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
+    }
+}

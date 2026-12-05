@@ -2022,8 +2022,9 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 #ifndef _Q_WINDOWS
 //! Creates a pipe whose ends are close-on-exec, so that the programs that the process starts do not inherit them
 //! (qore#8567), and that never takes a standard descriptor number (qore#8540)
-/** With \c pipe2() the flags are set when the pipe is created.  Where the system has no \c pipe2() (macOS), they are
-    set right after \c pipe(), and a program that another thread starts in between can still inherit the ends.  The
+/** With \c pipe2() the flags are set when the pipe is created.  Where the running system has no \c pipe2() (macOS
+    before 27: it is checked at run time, as the build host can have it), they are set right after \c pipe(), and a
+    program that another thread starts in between can still inherit the ends.  The
     ends are moved off the standard descriptor numbers as with qore_move_internal_descriptor(): the pipes that it
     creates are the library's own.
 
@@ -2033,6 +2034,12 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
     @return 0 on success; -1 with errno set and no descriptor open on failure
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
+
+#ifdef DEBUG
+//! debug builds, tests: true to make qore_pipe_cloexec() create pipes as on a system without pipe2() (pipe() and then
+//! fcntl()), as on macOS before 27 (qore#8540)
+DLLLOCAL extern std::atomic<bool> qore_dbg_pipe2_fallback;
+#endif
 #endif
 
 //! Opens a stream on a file that the library reads or writes for itself, never on a standard descriptor number

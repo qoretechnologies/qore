@@ -30007,6 +30007,41 @@ static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeC
     return xsink->raiseException("DBG-INTERNAL-DESCRIPTORS-ERROR", "unknown object %s", what ? what.c_str() : "");
 }
 
+#ifndef _Q_WINDOWS
+//! Makes qore_pipe_cloexec() create pipes as on a system without pipe2() (\a on), or as the running system allows,
+//! process-wide; returns the previous setting (qore#8540)
+static QoreValue f_dbg_pipe2_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_pipe2_fallback.exchange(get_param_value(params, 0).getAsBool());
+}
+
+//! Creates a pipe with qore_pipe_cloexec(), returns the flags of its ends and closes it (qore#8540)
+/** Returns a hash with \c read and \c write (the descriptors), and \c read_cloexec, \c write_cloexec,
+    \c read_nonblock and \c write_nonblock (the flags of each end)
+*/
+static QoreValue f_dbg_pipe_cloexec(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    bool nonblock = get_param_value(params, 0).getAsBool();
+    int fds[2];
+    if (qore_pipe_cloexec(fds, nonblock)) {
+        return xsink->raiseErrnoException("DBG-PIPE-ERROR", errno, "qore_pipe_cloexec() failed");
+    }
+    int fdfl[2], fl[2];
+    for (int i = 0; i < 2; ++i) {
+        fdfl[i] = fcntl(fds[i], F_GETFD);
+        fl[i] = fcntl(fds[i], F_GETFL);
+    }
+    ::close(fds[0]);
+    ::close(fds[1]);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("read", fds[0], xsink);
+    rv->setKeyValue("write", fds[1], xsink);
+    rv->setKeyValue("read_cloexec", fdfl[0] >= 0 && (fdfl[0] & FD_CLOEXEC), xsink);
+    rv->setKeyValue("write_cloexec", fdfl[1] >= 0 && (fdfl[1] & FD_CLOEXEC), xsink);
+    rv->setKeyValue("read_nonblock", fl[0] >= 0 && (fl[0] & O_NONBLOCK), xsink);
+    rv->setKeyValue("write_nonblock", fl[1] >= 0 && (fl[1] & O_NONBLOCK), xsink);
+    return rv.release();
+}
+#endif
+
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -50156,6 +50191,12 @@ void init_debug_functions(QoreNamespace& qns) {
 #ifndef _Q_WINDOWS
     qns.addBuiltinVariant("dbg_event_notifier_inherit_check", f_dbg_event_notifier_inherit_check, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "dir");
+#endif
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif
     qns.addBuiltinVariant("dbg_std_descriptor_move_last", f_dbg_std_descriptor_move_last, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
