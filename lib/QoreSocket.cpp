@@ -1641,8 +1641,7 @@ private:
             }
             case Action::SetSslVerifyMode: {
                 qore_socket_private* priv = qore_socket_private::get(*sock);
-                priv->setSslVerifyMode(static_cast<int>(value));
-                rc = 0;
+                rc = priv->setSslVerifyMode(static_cast<int>(value), xsink);
                 break;
             }
             case Action::GetSslVerifyMode: {
@@ -1652,8 +1651,7 @@ private:
             }
             case Action::SetAcceptAllCertificates: {
                 qore_socket_private* priv = qore_socket_private::get(*sock);
-                priv->acceptAllCertificates(value != 0);
-                rc = 0;
+                rc = priv->acceptAllCertificates(value != 0, xsink);
                 break;
             }
             case Action::GetAcceptAllCertificates: {
@@ -6311,16 +6309,7 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
 
     // set verification mode
     if (qs.ssl_verify_mode != SSL_VERIFY_NONE) {
-        int rc = setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target);
-        if (rc == VERIFY_HOST_ERROR) {
-            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
-                "as the host that the certificate of the peer must be valid for", mname, qs.client_target.c_str());
-            return -1;
-        }
-        if (rc) {
-            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
-                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
-            assert(*xsink);
+        if (applyVerifyMode(xsink, mname, qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target)) {
             return -1;
         }
     }
@@ -6828,9 +6817,11 @@ long SSLSocketHelper::verifyPeerCertificate() const {
         return -1;
     }
 
-    long rc = SSL_get_verify_result(ssl);
     X509_free(cert);
-    return rc;
+    if (verify_setup_failed.load(std::memory_order_acquire)) {
+        return X509_V_ERR_APPLICATION_VERIFICATION;
+    }
+    return SSL_get_verify_result(ssl);
 }
 
 my_socket_priv::my_socket_priv(QoreSocket* s, QoreSSLCertificate* c, QoreSSLPrivateKey* p)
@@ -7066,6 +7057,27 @@ static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ct
     return preverify_ok;
 }
 
+static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+
+    // issue #3512: get remote certificate if applicable
+    qore_socket_private::captureRemoteCert(x509_ctx);
+
+    if (preverify_ok) {
+        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+    }
+
+    SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    if (ssl) {
+        qore_socket_private* qs = reinterpret_cast<qore_socket_private*>(SSL_get_ex_data(ssl, qore_ssl_data_index));
+        if (qs) {
+            qs->setSslErrorString(new QoreStringNode("TLS certificate verification setup failed"));
+        }
+    }
+
+    return 0;
+}
+
 QoreStringNode* q_ssl_get_verify_error_desc(X509_STORE_CTX* x509_ctx) {
     X509* err_cert = X509_STORE_CTX_get_current_cert(x509_ctx);
     int err = X509_STORE_CTX_get_error(x509_ctx);
@@ -7094,7 +7106,7 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
     printd(5, "SSLSocketHelper::setVerifyMode() mode: %d accept_all_certs: %d target: %s\n", mode,
         (int)accept_all_certs, target.c_str());
     int rc = 0;
-    if (!accept_all_certs) {
+    if (mode != SSL_VERIFY_NONE && !accept_all_certs) {
         if (QoreSSLTrustStore* ts = qs.getEffectiveTrustStore()) {
             // an in-memory trust store: the connection takes a reference of its own on the shared, immutable store;
             // no file is read and the environment is not consulted (qoretechnologies/qore#7248); that of the CA
@@ -7114,20 +7126,51 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             SSL_CTX_set_default_verify_paths(ctx);
         }
 
-        // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates are
-        // accepted, even if the hostname does not match; see:
-        // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
-        SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!qore_ssl_set1_host(ssl, target.c_str()) && !rc) {
-            // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that earlier
-            // versions take, such as a fully qualified name with its trailing dot); the connection must fail, as
-            // without the expected host any certificate issued by a trusted CA would be accepted (qore#8464)
-            rc = VERIFY_HOST_ERROR;
+        if (!rc) {
+            // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates
+            // are accepted, even if the hostname does not match; see:
+            // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
+            SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+            if (!qore_ssl_set1_host(ssl, target.c_str())) {
+                // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that
+                // earlier versions take, such as a fully qualified name with its trailing dot); the connection must
+                // fail, as without the expected host any certificate issued by a trusted CA would be accepted
+                // (qore#8464)
+                rc = VERIFY_HOST_ERROR;
+            }
         }
     }
 
-    SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+    verify_setup_failed.store(rc != 0, std::memory_order_release);
+    if (rc) {
+        // fail closed: refuse any subsequent certificate verification on this session rather than verifying without
+        // the requested host name or CA configuration (qore#8538)
+        SSL_set_verify(ssl, mode, q_ssl_verify_reject_setup_error);
+    } else {
+        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+    }
     return rc;
+}
+
+int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
+        const std::string& target) {
+    SSLSocketReferenceHelper ssrh(this);
+    QoreOpenSSLErrorScope err_scope;
+    int rc = setVerifyMode(mode, accept_all_certs, target);
+    if (!rc) {
+        return 0;
+    }
+    if (xsink) {
+        if (rc == VERIFY_HOST_ERROR) {
+            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
+                "as the host that the certificate of the peer must be valid for", mname, target.c_str());
+        } else {
+            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
+                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
+            assert(*xsink);
+        }
+    }
+    return -1;
 }
 
 bool SSLSocketHelper::captureRemoteCert() const {
@@ -19882,8 +19925,7 @@ QoreHashNode* SocketSetupPollOperation::continuePollIntern(ExceptionSink* xsink)
         }
         case Action::SetSslVerifyMode: {
             qore_socket_private* sp = qore_socket_private::get(*sock->priv->socket);
-            sp->setSslVerifyMode(static_cast<int>(value));
-            rc = 0;
+            rc = sp->setSslVerifyMode(static_cast<int>(value), xsink);
             break;
         }
         case Action::GetSslVerifyMode: {
@@ -19893,8 +19935,7 @@ QoreHashNode* SocketSetupPollOperation::continuePollIntern(ExceptionSink* xsink)
         }
         case Action::SetAcceptAllCertificates: {
             qore_socket_private* sp = qore_socket_private::get(*sock->priv->socket);
-            sp->acceptAllCertificates(value != 0);
-            rc = 0;
+            rc = sp->acceptAllCertificates(value != 0, xsink);
             break;
         }
         case Action::GetAcceptAllCertificates: {

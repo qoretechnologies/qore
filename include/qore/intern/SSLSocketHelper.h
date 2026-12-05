@@ -253,9 +253,17 @@ public:
     //! Sets the verification mode
     /** @return 0 for success, -1 if the configured CA locations cannot be loaded, or @ref VERIFY_HOST_ERROR if
         \a target cannot be set as the host that the certificate of the peer must be valid for (qore#8464): OpenSSL 4.0
-        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot
+        refuses some names that earlier versions take, such as a fully qualified name with its trailing dot.
+        On failure, installs a fail-closed verification callback and marks @ref verify_setup_failed so that any
+        subsequent verification check rejects the peer (qore#8538).
     */
     DLLLOCAL int setVerifyMode(int mode, bool accept_all_certs, const std::string& target);
+
+    //! Applies the verification mode and raises SOCKET-SSL-ERROR on \a xsink (if non-null) on failure
+    /** @return 0 for success, -1 on failure (with the SSL session left fail-closed)
+    */
+    DLLLOCAL int applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
+            const std::string& target);
 
     DLLLOCAL bool captureRemoteCert() const;
     DLLLOCAL void clearRemoteCertContext() const;
@@ -352,6 +360,9 @@ private:
     //! staging that dbg_force_staged_write_failure() forces
     bool dbg_fail_next_drain = false;
 #endif
+
+    //! True if the most recent setVerifyMode() call failed to apply the host name or CA configuration (qore#8538)
+    std::atomic<bool> verify_setup_failed{false};
 
     //! The result of the ALPN negotiation, recorded when the handshake completed: 1 for "h2", 0 for another or no
     //! protocol, -1 before the handshake completed (qore#7223)

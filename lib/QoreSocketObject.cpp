@@ -7048,24 +7048,24 @@ bool QoreSocketObject::pendingHttpChunkedBody() const {
 }
 
 void QoreSocketObject::setSslVerifyMode(int mode) {
+    ExceptionSink xsink;
+    qore_socket_object_private(this).setSslVerifyMode(mode, &xsink);
+    if (xsink) {
+        xsink.clear();
+    }
+}
+
+void qore_socket_object_private::setSslVerifyMode(int mode, ExceptionSink* xsink) {
     if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
-        ExceptionSink xsink;
         AutoLocker al(priv->m);
-        if (!priv->checkValid(&xsink)) {
-            qore_socket_private::get(*priv->socket)->setSslVerifyMode(mode);
-        }
-        if (xsink) {
-            xsink.clear();
+        if (!priv->checkValid(xsink)) {
+            qore_socket_private::get(*priv->socket)->setSslVerifyMode(mode, xsink);
         }
         return;
     }
 
-    ExceptionSink xsink;
-    qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
-        SocketSetupPollOperation::ConfigAction::SetSslVerifyMode, mode), "setSslVerifyMode", "done", &xsink);
-    if (xsink) {
-        xsink.clear();
-    }
+    qore_socket_object_exec_setup(so, new SocketSetupPollOperation(xsink, so,
+        SocketSetupPollOperation::ConfigAction::SetSslVerifyMode, mode), "setSslVerifyMode", "done", xsink);
 }
 
 int QoreSocketObject::getSslVerifyMode() const {
@@ -7081,25 +7081,25 @@ int QoreSocketObject::getSslVerifyMode() const {
 }
 
 void QoreSocketObject::acceptAllCertificates(bool accept_all) {
+    ExceptionSink xsink;
+    qore_socket_object_private(this).acceptAllCertificates(accept_all, &xsink);
+    if (xsink) {
+        xsink.clear();
+    }
+}
+
+void qore_socket_object_private::acceptAllCertificates(bool accept_all, ExceptionSink* xsink) {
     if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
-        ExceptionSink xsink;
         AutoLocker al(priv->m);
-        if (!priv->checkValid(&xsink)) {
-            qore_socket_private::get(*priv->socket)->acceptAllCertificates(accept_all);
-        }
-        if (xsink) {
-            xsink.clear();
+        if (!priv->checkValid(xsink)) {
+            qore_socket_private::get(*priv->socket)->acceptAllCertificates(accept_all, xsink);
         }
         return;
     }
 
-    ExceptionSink xsink;
-    qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
+    qore_socket_object_exec_setup(so, new SocketSetupPollOperation(xsink, so,
         SocketSetupPollOperation::ConfigAction::SetAcceptAllCertificates, accept_all), "acceptAllCertificates",
-        "done", &xsink);
-    if (xsink) {
-        xsink.clear();
-    }
+        "done", xsink);
 }
 
 bool QoreSocketObject::getAcceptAllCertificates() const {
