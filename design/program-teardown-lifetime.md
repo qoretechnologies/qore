@@ -181,6 +181,15 @@ options), but not the function-local statics LLVM creates during its first compi
 is installed, or in `finishBgCompileWork()` before it releases the work (`"finish"`), with
 `dbg_wait_bg_compile_held()`, `dbg_continue_bg_compile()` and `dbg_wait_bg_compile_teardown_waiting()`) and the count
 of discarded compiles (`dbg_get_bg_compile_discarded_count()`).
+A hold belongs to the Program that armed it (`QoreJIT::dbg_bg_hold_pgm`).  The teardown of that Program
+(`waitForBgCompileQueue(QoreProgram*)`) disarms its holds that have not fired and marks a compile held at one of them
+as orphaned; a Program teardown that would wait for an orphaned held compile lets it go, and so does
+`stopBackgroundCompiler()` for any held compile it would wait for, as no Qore thread runs then to let it go.  A hold
+left by a test therefore cannot stop a later compile for good and hang the teardown that waits for it (qore#8597).  A
+teardown waits for a compile held by a hold whose Program lives, as a test checks that it waits and then lets the
+compile go itself.  `dbg_cancel_bg_compile_hold()` disarms every hold and lets a held compile go without waiting; a test
+calls it to end its holds whatever happened.  All of this state is protected by `bg_queue_mutex`, and no other lock is
+taken with it.  `examples/test/ir/BgCompileHoldTeardown.qtest` tests it.
 `examples/test/ir/jit-code-release/BgCompileIdleDetached.qtest` holds a detached compile at `"finish"` and checks with
 `dbg_bg_compile_idle()` (the predicate of `waitForBgCompileQueue()`) that the compiler is not idle there (qore#7831).
 

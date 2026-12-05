@@ -387,6 +387,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
                                  "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
                                  "examples/test/qore/vars/constant-teardown-bg-compile.qtest",
+                                 "examples/test/ir/BgCompileHoldTeardown.qtest",
                                  "examples/test/qore/vars/timezone-spelling-casefold.qtest",
                                  "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
                                  "examples/test/ir/AOTModuleOptionalDependencyClosure.qtest",
