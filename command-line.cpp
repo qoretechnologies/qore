@@ -1461,7 +1461,7 @@ static inline void excess_option(int i) {
    opt_errors++;
 }
 
-static inline void invalid_option(char* opt) {
+static inline void invalid_option(const char* opt) {
    printe("error: '--%s' is not a valid long option.\n", opt);
    opt_errors++;
 }
@@ -1543,16 +1543,18 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
 // *i is the argument position
 static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc)
 {
+   // the index of the option's value in the option's own argument (after the assignment character), or 0 if the
+   // argument has no assignment character, in which case the value, if any, is the next argument; get_arg() advances
+   // this index, so it is not a flag of the option string's storage (qore#8528)
    unsigned x, option_present = 0;
-   char* opt = &argv[*i][j];
+   // the option string: a copy, as the argument pointer moves on
+   std::string opt(&argv[*i][j]);
 
    // find option string (left side of string if there is an assignment char)
    for (x = 2; x < strlen(argv[*i]); x++) {
       if (is_assign_char(argv[*i][x])) {
          option_present = x + 1;
-         opt = (char* )malloc(sizeof(char) * (x - 1));
-         strncpy(opt, &argv[*i][2], x - 2);
-         opt[x - 2] = '\0';
+         opt.assign(&argv[*i][2], x - 2);
          break;
       }
    }
@@ -1561,7 +1563,7 @@ static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc
       ++(*i);
 
    for (x = 0; x < NUM_OPTS; x++) {
-      if (!strcmp(options[x].long_opt, opt)) {
+      if (opt == options[x].long_opt) {
          if (!options[x].arg) {
             if (option_present)
                excess_option(x);
@@ -1592,10 +1594,7 @@ static void process_str_opt(char* argv[], unsigned *i, unsigned j, unsigned argc
 
    // if the option is not present, then raise an error
    if (x == NUM_OPTS)
-      invalid_option(opt);
-
-   if (option_present)
-      free(opt);
+      invalid_option(opt.c_str());
 }
 
 // returns either 0 or a string that must be freed with free()

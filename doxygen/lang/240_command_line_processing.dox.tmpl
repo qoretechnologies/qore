@@ -12,6 +12,13 @@
 
     Usage: <tt>qore [</tt><em>options</em><tt>] [</tt><em>script_file_name</em><tt>]</tt>
 
+    @anchor cmdline_option_values
+    A long option that takes a value takes it after \c = or \c : in its own argument (<tt>--exec-mode=jit</tt>,
+    <tt>--exec-mode:jit</tt>) or from the next argument (<tt>--exec-mode jit</tt>), where one leading \c = or \c :
+    is skipped (<tt>--exec-mode =jit</tt>); an option given as <tt>--exec-mode=</tt> takes the next argument.  An
+    option whose value is optional (\c --exec-class) takes it from the next argument only after a trailing \c = or
+    \c : (<tt>--exec-class= Foo</tt>); <tt>--exec-class Foo</tt> gives it no value.
+
     @note When no script file is given and the \c --exec option is not used, %Qore will automatically enter
     interactive REPL (Read-Eval-Print Loop) mode if standard input is a terminal. Use \c --no-repl to disable
     this behavior and read from standard input instead.

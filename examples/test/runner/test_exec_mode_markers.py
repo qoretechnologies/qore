@@ -322,6 +322,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
         # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
         #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
+        # - command-line long-options (#8528): its checks run in child interpreters started with command-line options
+        #   of their own, as the checks are of how the process reads its command line
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -462,6 +464,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/tokenizer/test/short-string-access.qtest",
                                  "examples/test/qore/misc/module-init-frames.qtest",
                                  "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
+                                 "examples/test/qore/misc/command-line/long-options.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest"]),
                          sorted(non_harness_children))
 
