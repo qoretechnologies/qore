@@ -14138,7 +14138,8 @@ bool QoreIRToLLVM::callTakesNoCallSite(const llvm::CallBase* call) {
     }
     // runtime helpers that make no frame of the callee and run no code that does: the frames located at the call,
     // the context of the callee's native entry, and the guards and arguments of a native fast path
-    static const std::unordered_set<std::string> no_call_site = {
+    // never destroyed: code can be lowered at exit (qore#8424)
+    static const std::unordered_set<std::string>& no_call_site = *new std::unordered_set<std::string>{
         "qore_rt_push_native_call_frame_at",
         "qore_rt_push_native_call_frame_aot",
         "qore_rt_push_native_inline_call_frame_aot",
@@ -14250,7 +14251,7 @@ void QoreIRToLLVM::placeCallSite(llvm::StoreInst* set, llvm::BasicBlock* last_be
                 takers.push_back(call);
             }
         }
-        if (llvm::Instruction* term = w.bb->getTerminator()) {
+        if (llvm::Instruction* term = qoreGetTerminator(w.bb)) {
             for (unsigned s = 0, se = term->getNumSuccessors(); s < se; ++s) {
                 llvm::BasicBlock* succ = term->getSuccessor(s);
                 if (region.count(succ) && visited[w.in_frame].insert(succ).second) {
