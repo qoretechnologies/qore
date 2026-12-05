@@ -1047,11 +1047,17 @@ public class DpqlActionSession {
     }
 
     #! Resolves a connection object by name for app-action context resolution
+    /** @note Internal test/subclass seam (not part of the public API); overridden in unit tests to exercise
+        the connection-resolution catch guard without requiring a live connection registry.
+    */
     private object resolveConnection(string connection) {
         return call_function("get_connection", connection);
     }
 
     #! Resolves connection scheme metadata by scheme name for app-action context resolution
+    /** @note Internal test/subclass seam (not part of the public API); overridden in unit tests to exercise
+        the scheme-resolution catch guard without requiring a registered connection scheme.
+    */
     private hash<auto> resolveConnectionScheme(string scheme) {
         return call_static_method("ConnectionSchemeCache", "getSchemeEx", scheme);
     }
