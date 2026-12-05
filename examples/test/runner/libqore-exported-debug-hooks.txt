@@ -1,0 +1,49 @@
+# The debug hooks (qore_dbg_*, qore_rt_dbg_*, dbg_*) that libqore exports deliberately, with extern "C" DLLEXPORT,
+# because code outside libqore calls them; every other debug hook is hidden (DLLLOCAL at its definition and at every
+# declaration).  tools/check-libqore-exports.py fails for an exported hook that is not listed here
+# (examples/test/runner/test_libqore_exports.py, qore#8546).  One qualified name per line; "#" starts a comment.
+
+# called by the binary test module examples/test/module-cpp-api/builtin-ancestry/ancestryprobe-module.cpp
+qore_dbg_abstract_resolve_counters
+qore_dbg_ancestry_registry_locked
+qore_dbg_arm_member_index_fault
+qore_dbg_class_ancestry_final
+qore_dbg_class_ancestry_linked
+qore_dbg_class_context_storage_count
+qore_dbg_class_copy_fault
+qore_dbg_class_data_final
+qore_dbg_class_import_released_fault
+qore_dbg_class_list_copy_fault
+qore_dbg_class_member_index_error
+qore_dbg_class_member_map_state
+qore_dbg_class_member_state
+qore_dbg_class_static_var
+qore_dbg_class_system_writes
+qore_dbg_copy_and_resolve_classes
+qore_dbg_data_link_count
+qore_dbg_fail_next_static_var_init_copies
+qore_dbg_member_map_faults
+qore_dbg_program_dep_count
+qore_dbg_program_runtime_ns_write_lock
+qore_dbg_set_abstract_resolve_fault
+qore_dbg_set_abstract_resolve_hook
+qore_dbg_set_ancestry_publish_hook
+qore_dbg_set_class_copy_hook
+qore_dbg_set_class_ns_hook
+qore_dbg_set_context_storage_hook
+qore_dbg_set_member_publish_hook
+qore_dbg_set_root_ns_hook
+qore_dbg_set_static_var_copy_hook
+qore_dbg_set_static_var_init_hook
+qore_dbg_static_var_try_replace
+qore_dbg_static_var_write_locked
+
+# called by the AOT test program examples/test/ir/aot_concrete_hashdecl_cache.cpp
+qore_rt_dbg_front_cache_misses
+
+# called by name from the native code that the JIT and qcc generate (lib/QoreIRToLLVM.cpp)
+qore_rt_dbg_step
+qore_rt_dbg_step_aot
+qore_rt_dbg_step_event
+qore_rt_dbg_synthetic_block_step
+qore_rt_dbg_synthetic_block_step_event

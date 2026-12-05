@@ -2801,10 +2801,35 @@ private:
     //! Sets the location of a call instruction as the thread's call site, for the frame of the called code
     /** As QoreRcCallSiteHelper: the frame of the called code takes the location, so that it is located at the call
         expression, as for an AST call; emitCallSiteClear() clears it after the call.
+
+        @return the store of the call site, which placeCallSite() moves once the instruction is lowered, or nullptr
+        if the call has no location, and so no call site
     */
-    void emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module);
+    llvm::StoreInst* emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module);
     //! Clears the thread's call site after a call or when an exception leaves it; see emitCallSiteSet()
     void emitCallSiteClear();
+    //! Places the call site of a call instruction that has been lowered at the calls that take it
+    /** \a set is the store of the call site that emitCallSiteSet() emitted before the instruction was lowered; the
+        blocks created by its lowering follow \a last_before in the function.  The store is moved before each call
+        that can take the call site (a runtime helper that makes a frame of the callee), and the call site is cleared
+        after that call; a path that calls the callee's native entry with a frame located at the call
+        (qore_rt_push_native_call_frame_at(), the AOT frames, a frameless fast entry), or that makes no call, sets no
+        call site at all, so a call through a native fast path costs no store for it.  A call that takes no call
+        site is one of callTakesNoCallSite(), or a call made inside a native call frame that the lowering pushed
+        (between a qore_rt_push_native_*call_frame*() and qore_rt_pop_native_call_frame()), which took the call's
+        location: its callee runs with the call site clear; any other call takes it.
+    */
+    void placeCallSite(llvm::StoreInst* set, llvm::BasicBlock* last_before);
+    //! Returns true if a call made while lowering a call instruction takes no call site (see placeCallSite())
+    bool callTakesNoCallSite(const llvm::CallBase* call);
+    //! the names of the fast entries of the batch callees, which take no call site (see callTakesNoCallSite())
+    std::unordered_set<std::string> call_site_free_fast_entries;
+    //! the batch callees and their number when call_site_free_fast_entries was made, which is made again when they
+    //! change
+    const void* call_site_free_fast_entries_of = nullptr;
+    size_t call_site_free_fast_entries_count = 0;
+    //! the location of the call instruction being lowered, for the JIT's native call frames (emitPushNativeCallFrame())
+    const QoreProgramLocation* native_frame_call_loc = nullptr;
 
     // Initialize types and helpers
     void initTypes();

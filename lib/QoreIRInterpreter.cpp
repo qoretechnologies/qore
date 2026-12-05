@@ -8456,7 +8456,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDen
 
 #ifdef DEBUG
 // see dbg_decline_next_ir_inline_method_call()
-extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
+extern DLLLOCAL std::atomic<bool> qore_dbg_ir_inline_method_decline;
 #endif
 
 // returns false if the call is not made here: before the method's Program is entered, so that the Program entry of a

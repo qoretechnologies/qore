@@ -1219,6 +1219,14 @@ void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
 void qore_rt_push_native_call_frame(void* storage, void* thread_data, const std::string* call_name,
         const StatementBlock* statements);
 
+//! Pushes the call stack frame of a direct native call located at the call
+/** As qore_rt_push_native_call_frame(); the frame's location is \a call_loc, the location of the call that the JIT
+    code makes, which lives as long as the code, so that the caller sets no call site for the frame (see
+    QoreIRToLLVM::placeCallSite())
+*/
+void qore_rt_push_native_call_frame_at(void* storage, void* thread_data, const std::string* call_name,
+        const StatementBlock* statements, const QoreProgramLocation* call_loc);
+
 //! Pushes the call stack frame of a call that AOT-compiled code makes directly to a native entry of user code
 /** As qore_rt_push_native_call_frame(); the callee is the call target of the call's expression slot in the caller's
     context.

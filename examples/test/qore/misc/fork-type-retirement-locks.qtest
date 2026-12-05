@@ -147,10 +147,9 @@ class ForkTypeRetirementLocksTest inherits QUnit::Test {
         call_function("dbg_force_bg_compile_epoch_hold", "forkTypeRetirementF");
         call_function("dbg_hold_bg_compile", "lowering", "forkTypeRetirementF");
         on_exit {
-            # the compile continues in the parent whatever happened
-            if (call_function("dbg_bg_compile_held")) {
-                call_function("dbg_continue_bg_compile", StepTimeout);
-            }
+            # the compile continues in the parent whatever happened: a hold that did not fire yet is disarmed, else
+            # the compile would stop at it later, and the wait below would not return (qore#8597)
+            call_function("dbg_cancel_bg_compile_hold");
             call_function("dbg_wait_bg_compile_idle");
         }
         assertEq(45 * 5000, p.callFunction("run"));

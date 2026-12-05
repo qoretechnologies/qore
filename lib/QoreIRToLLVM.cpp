@@ -14322,26 +14322,202 @@ void QoreIRToLLVM::dropCallTargetSpills() {
     call_target_spills.clear();
 }
 
-void QoreIRToLLVM::emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module) {
+llvm::StoreInst* QoreIRToLLVM::emitCallSiteSet(const QoreIRInstruction* inst, llvm::Module& module) {
     if (!call_site_cache_ptr) {
-        return;
+        return nullptr;
     }
     llvm::Value* loc_val;
     // a call without a source location gives no call site: its frame is located at the runtime location
     if (!inst->loc || inst->loc == &loc_builtin) {
-        return;
+        return nullptr;
     } else if (aot_mode) {
         // the location that the image holds, as for the runtime location (emitRuntimeLocationUpdate()); a location
         // without a line has none
         loc_val = getAotLocationConstant(inst->loc, module);
         if (!loc_val) {
-            return;
+            return nullptr;
         }
     } else {
         loc_val = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(inst->loc)),
             llvm::PointerType::getUnqual(ctx));
     }
-    builder->CreateStore(loc_val, call_site_cache_ptr);
+    return builder->CreateStore(loc_val, call_site_cache_ptr);
+}
+
+bool QoreIRToLLVM::callTakesNoCallSite(const llvm::CallBase* call) {
+    const llvm::Function* callee = call->getCalledFunction();
+    // an indirect call can be anything
+    if (!callee) {
+        return false;
+    }
+    if (callee->isIntrinsic()) {
+        return true;
+    }
+    llvm::StringRef name = callee->getName();
+    if (!callee->isDeclaration()) {
+        // the native fast entry of a function pushes no frame (its caller pushes one located at the call, or none for
+        // a body that cannot raise an exception), and the calls that it makes set their own call sites
+        if (call_site_free_fast_entries_of != batch_callees
+                || (batch_callees && call_site_free_fast_entries_count != batch_callees->size())) {
+            call_site_free_fast_entries.clear();
+            call_site_free_fast_entries_of = batch_callees;
+            call_site_free_fast_entries_count = batch_callees ? batch_callees->size() : 0;
+            if (batch_callees) {
+                size_t count = 0;
+                for (const auto& i : *batch_callees) {
+                    if (++count % 100 == 0) {
+                        (void)qore_check_cancel(nullptr, "LLVM call site fast entry names");
+                    }
+                    // the call of a method's fast entry keeps the call site: the entry can establish the method's
+                    // context itself (BatchCalleeInfo::receiver_context_fast_entry, guarded_method_entry)
+                    if (!i.second.fast_name.empty() && !dynamic_cast<const MethodVariantBase*>(i.first)) {
+                        call_site_free_fast_entries.insert(i.second.fast_name);
+                    }
+                }
+            }
+        }
+        return call_site_free_fast_entries.count(name.str()) > 0;
+    }
+    // runtime helpers that make no frame of the callee and run no code that does: the frames located at the call,
+    // the context of the callee's native entry, and the guards and arguments of a native fast path
+    // never destroyed: code can be lowered at exit (qore#8424)
+    static const std::unordered_set<std::string>& no_call_site = *new std::unordered_set<std::string>{
+        "qore_rt_push_native_call_frame_at",
+        "qore_rt_push_native_call_frame_aot",
+        "qore_rt_push_native_inline_call_frame_aot",
+        "qore_rt_push_native_call_frame_aot_named",
+        "qore_rt_pop_native_call_frame",
+        "qore_rt_push_native_function_context_v1",
+        "qore_rt_push_native_static_method_context_v1",
+        "qore_rt_pop_native_function_context_v1",
+        "qore_rt_try_get_aot_call_target_context",
+        "qore_rt_object_is_valid",
+        "qore_rt_get_object_status_view_v1",
+        "qore_rt_object_has_exact_aot_target_class",
+        "qore_rt_object_has_exact_aot_override_v1",
+        "qore_rt_get_aot_override_class_v1",
+        "qore_rt_get_live_aot_override_receiver_class_v1",
+        "qore_rt_check_cancel",
+        // the arguments and the result of a call
+        "qore_rt_decref",
+        "qore_rt_refself",
+        "qore_rt_clear_arg_cleanups",
+        "qore_rt_to_int",
+        "qore_rt_to_float",
+        "qore_rt_to_bool",
+        "qore_rt_box_float",
+        "qore_rt_box_big_int",
+    };
+    return no_call_site.count(name.str()) > 0;
+}
+
+void QoreIRToLLVM::placeCallSite(llvm::StoreInst* set, llvm::BasicBlock* last_before) {
+    llvm::BasicBlock* start = set->getParent();
+    llvm::Function* func = start->getParent();
+    // the blocks of the instruction: its first block, from the store on, and the blocks that its lowering created,
+    // which follow last_before
+    std::unordered_set<const llvm::BasicBlock*> region{start};
+    for (auto i = std::next(last_before->getIterator()), e = func->end(); i != e; ++i) {
+        region.insert(&*i);
+    }
+    // the calls that can take the call site: the call site is set for each, as a call that does not take it (a native
+    // attempt that declines, as qore_rt_try_resolved_method_int_unary_v1()) leaves it for the call that follows (the
+    // ordinary call of its fallback).  A call made inside a native call frame that the lowering pushed (between
+    // qore_rt_push_native_call_frame*() and qore_rt_pop_native_call_frame()) takes none: the frame took the call's
+    // location when it was pushed, and the callee runs with the call site clear, as the frame's push leaves it;
+    // whatever the call is (a fast entry of a function or of a method, an owned entry, a cross-module entry called
+    // through a pointer, or a helper of the call's arguments), the call site set for it would be taken by the first
+    // frame that the callee makes from it
+    struct Walk {
+        llvm::BasicBlock* bb;
+        llvm::BasicBlock::iterator i;
+        //! true if a native call frame is open on this path
+        bool in_frame;
+    };
+    // the copies of the store that the lowering made on the paths of a branch (qore_llvm_sink_stores() moves the store
+    // to the native call's block and copies it to the block of the call through the runtime): each is a start of the
+    // walk too, and each is removed with the store
+    std::vector<llvm::StoreInst*> copies;
+    for (const llvm::BasicBlock* bb : region) {
+        llvm::BasicBlock::const_iterator i = bb == start ? std::next(set->getIterator()) : bb->begin();
+        for (llvm::BasicBlock::const_iterator e = bb->end(); i != e; ++i) {
+            auto* store = llvm::dyn_cast<llvm::StoreInst>(&*i);
+            if (store && store->getPointerOperand() == call_site_cache_ptr
+                    && store->getValueOperand() == set->getValueOperand()) {
+                copies.push_back(const_cast<llvm::StoreInst*>(store));
+            }
+        }
+    }
+    std::vector<llvm::CallBase*> takers;
+    std::unordered_set<const llvm::CallBase*> taker_set;
+    // the blocks visited outside and inside a native call frame
+    std::unordered_set<const llvm::BasicBlock*> visited[2];
+    visited[0].insert(start);
+    std::vector<Walk> work{{start, std::next(set->getIterator()), false}};
+    for (llvm::StoreInst* copy : copies) {
+        visited[0].insert(copy->getParent());
+        work.push_back({copy->getParent(), std::next(copy->getIterator()), false});
+    }
+    size_t count = 0;
+    while (!work.empty()) {
+        if (++count % 100 == 0) {
+            (void)qore_check_cancel(nullptr, "LLVM call site placement");
+        }
+        Walk w = work.back();
+        work.pop_back();
+        for (llvm::BasicBlock::iterator e = w.bb->end(); w.i != e; ++w.i) {
+            auto* call = llvm::dyn_cast<llvm::CallBase>(&*w.i);
+            if (!call) {
+                continue;
+            }
+            if (const llvm::Function* callee = call->getCalledFunction()) {
+                llvm::StringRef name = callee->getName();
+                if (name.starts_with("qore_rt_push_native_") && name.contains("call_frame")) {
+                    // the push of a frame without its location takes the call site (see below), and the frame is open
+                    // after it
+                    if (!w.in_frame && !callTakesNoCallSite(call) && taker_set.insert(call).second) {
+                        takers.push_back(call);
+                    }
+                    w.in_frame = true;
+                    continue;
+                }
+                if (name == "qore_rt_pop_native_call_frame") {
+                    w.in_frame = false;
+                    continue;
+                }
+            }
+            if (w.in_frame || callTakesNoCallSite(call)) {
+                continue;
+            }
+            if (taker_set.insert(call).second) {
+                takers.push_back(call);
+            }
+        }
+        if (llvm::Instruction* term = qoreGetTerminator(w.bb)) {
+            for (unsigned s = 0, se = term->getNumSuccessors(); s < se; ++s) {
+                llvm::BasicBlock* succ = term->getSuccessor(s);
+                if (region.count(succ) && visited[w.in_frame].insert(succ).second) {
+                    work.push_back({succ, succ->begin(), w.in_frame});
+                }
+            }
+        }
+    }
+    // the call site is set before each and cleared after it returns; an exception that it raises clears it
+    // (QoreJITException), and so does the error return of the function (see the error return block)
+    llvm::Value* null_loc = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+    for (llvm::CallBase* call : takers) {
+        set->clone()->insertBefore(call->getIterator());
+        if (auto* invoke = llvm::dyn_cast<llvm::InvokeInst>(call)) {
+            llvm::BasicBlock* normal = invoke->getNormalDest();
+            new llvm::StoreInst(null_loc, call_site_cache_ptr, normal->getFirstInsertionPt());
+        } else {
+            new llvm::StoreInst(null_loc, call_site_cache_ptr, std::next(call->getIterator()));
+        }
+    }
+    for (llvm::StoreInst* copy : copies) {
+        copy->eraseFromParent();
+    }
+    set->eraseFromParent();
 }
 
 void QoreIRToLLVM::emitCallSiteClear() {
@@ -19658,10 +19834,18 @@ void QoreIRToLLVM::emitPushNativeCallFrame(const AbstractQoreFunctionVariant* ca
     auto make_ptr = [this](const void* p) {
         return builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(p)), ptr_type);
     };
-    builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame",
-            llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false)),
-            {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
-             make_ptr(callee_uvb->getStatementBlock())});
+    if (native_frame_call_loc) {
+        // located at the call: the caller sets no call site for the frame (see placeCallSite())
+        builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame_at",
+                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type, ptr_type}, false)),
+                {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
+                 make_ptr(callee_uvb->getStatementBlock()), make_ptr(native_frame_call_loc)});
+    } else {
+        builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_call_frame",
+                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false)),
+                {native_call_frame_storage, native_call_thread_data, make_ptr(&callee_uvb->getCallName()),
+                 make_ptr(callee_uvb->getStatementBlock())});
+    }
     ++open_native_call_frames;
 }
 
@@ -23032,6 +23216,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     loc_cache_ptr = nullptr;
     stmt_cache_ptr = nullptr;
     call_site_cache_ptr = nullptr;
+    native_frame_call_loc = nullptr;
     last_runtime_loc = nullptr;
     // the thread's runtime location slots and its data for the frames of native calls, got with one call
     // (QoreNativeEntrySlots)
@@ -24911,8 +25096,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
             }
             // the frame of the code that a call instruction calls is located at the call: the thread's call site is
-            // set for the call and cleared after it, as by an AST call (QoreRcCallSiteHelper); no other code runs between
-            // a call site and the frame that takes it, so the call site is otherwise always clear
+            // set for the call and cleared after it, as by an AST call (QoreRcCallSiteHelper); placeCallSite() sets it
+            // only before the calls that can take it, outside the native call frames that the call pushes, and clears
+            // it after each, so the call site is otherwise always clear
             // the check of the call's target that the call makes itself (QoreIRInstruction::fused_call_check; issue
             // #5824), made before the call as the instruction that it was
             if (inst->fused_call_check) {
@@ -24925,8 +25111,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
             }
             const bool call_site = qore_llvm_inst_is_call(inst);
+            llvm::StoreInst* call_site_set = nullptr;
+            llvm::BasicBlock* call_site_last_block = nullptr;
             if (call_site) {
-                emitCallSiteSet(inst, module);
+                call_site_last_block = &llvm_func->back();
+                call_site_set = emitCallSiteSet(inst, module);
+                // the JIT's native call frames are located at the call (emitPushNativeCallFrame())
+                native_frame_call_loc = call_site_set && !aot_mode ? inst->loc : nullptr;
             }
             const auto* next = inst_index + 1 < block->instructions.size()
                 ? block->instructions[inst_index + 1].get() : nullptr;
@@ -24949,6 +25140,14 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (call_target_pin_inst == inst) {
                 spillPinnedCallTarget(inst, llvm_func);
             }
+            native_frame_call_loc = nullptr;
+            static constinit QoreEnvFlag call_site_placement_disabled("QORE_DISABLE_CALL_SITE_PLACEMENT");
+            const bool place_call_site = call_site_set && !call_site_placement_disabled.get();
+            if (place_call_site) {
+                // the call site is set only where a call takes it (see placeCallSite()), before the locals of a
+                // reflective frame are reloaded below, which takes none
+                placeCallSite(call_site_set, call_site_last_block);
+            }
             // In a reflective frame, a destructor run by the release of a value that may hold an object can replace a
             // local by name on the runtime stack (set_local_var_value()), as a callee can: the locals are reloaded
             // after an instruction that can release one when it changes an lvalue, as after a call (qore#7646)
@@ -24956,7 +25155,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
                 reloadAllLocalsFromRuntime(module, llvm_func);
             }
-            if (call_site) {
+            if (call_site_set && !place_call_site) {
                 llvm::BasicBlock* cur = builder->GetInsertBlock();
                 llvm::Instruction* term = qoreGetTerminator(cur);
                 if (!term) {

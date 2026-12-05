@@ -869,11 +869,11 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 
 #ifdef DEBUG
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
-std::atomic<bool> qore_dbg_keep_pending_entry{false};
+DLLLOCAL std::atomic<bool> qore_dbg_keep_pending_entry{false};
 std::atomic<qore_class_private::dbg_class_release_t> qore_class_private::dbg_class_release{nullptr};
 // makes the next call that the IR interpreter would run inline decline before it enters the method's Program, as when
 // the method's native code appears meanwhile (see dbg_decline_next_ir_inline_method_call(), qore#8395)
-std::atomic<bool> qore_dbg_ir_inline_method_decline{false};
+DLLLOCAL std::atomic<bool> qore_dbg_ir_inline_method_decline{false};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -17890,7 +17890,7 @@ public:
         provenance.set(self);
         if (provenance.getContext()) [[unlikely]] {
             // the receiver frame of a builtin method's call (qore#7039)
-            qore_mark_builtin_receiver_frame(provenance);
+            qore_mark_builtin_receiver_frame(provenance, this);
             // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
             if (qore_sandbox_check_isolation(td, xsink, "calling a method")) {
                 return -1;
@@ -17898,7 +17898,8 @@ public:
         }
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
-        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, xsink)) [[unlikely]] {
+        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, this, xsink))
+                [[unlikely]] {
             return -1;
         }
 #ifdef QORE_MANAGE_STACK

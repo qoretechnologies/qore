@@ -2146,14 +2146,17 @@ fi
 export QORE_EXECUTABLE="$QORE"
 
 # Every Valgrind started by a test reads VALGRIND_OPTS. Keep the caller's options last.
+# --fair-sched=yes: Valgrind runs one thread at a time, and its default scheduler lets a thread that is ready to run
+# keep the CPU, and a busy thread (the background LLVM compile of --exec-mode=jit) does release the big lock but often
+# takes it straight back, so the threads that the test waits for starve, and waits of a few seconds fail that a native
+# run completes in a millisecond (qore#8575, qore#8560).  The fair scheduler hands the CPU to the ready threads in turn; it does
+# not cure valgrind's 20-50x slowdown, so a test may still lengthen or skip a short wait under valgrind.
 # Oracle's legacy provider is unloaded before Memcheck reports its allocations at exit.
 case ${QORE_DB_CONNSTR_ORACLE:-${QORE_DB_CONNSTR:-}} in
     oracle:*)
         VALGRIND_OPTS="--keep-debuginfo=yes --num-callers=36 --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind-oracle-ic23.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
         ;;
 esac
-# --fair-sched=yes: Valgrind runs one thread at a time, and its default lock lets a busy thread (a background JIT
-# compile) take it back, starving the threads that a test's timed request needs (qore#8560; see AGENTS.md).
 export VALGRIND_OPTS="--fair-sched=yes --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 
 # Keep qore tests hermetic by default. Developer shells often have Qorus or

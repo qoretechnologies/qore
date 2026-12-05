@@ -101,6 +101,7 @@
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/Http2Session.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/ssl_constants.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QorePseudoMethods.h"
@@ -27249,10 +27250,99 @@ private:
     ReferenceHolder<QoreSocketObject> server_socket;
 
 public:
+    QoreSocketObject* serverSocket() {
+        return *server_socket;
+    }
+
     // Destroy sessions before their socket storage, and the exception sink last.
     std::shared_ptr<Http2Session> client;
     std::shared_ptr<Http2Session> server;
 };
+
+// The records of the close frames of a socket's WebSocket streams are kept by the socket in the same step in which
+// its HTTP/2 session leaves it, so a stream context created while the socket is closed still gets its stream's
+// record: before qore#8476, the close took the session out of the socket and moved the records only afterwards, and
+// a lookup between the two steps found neither (closeIfMatchingSsl() never moved them at all)
+static void ut_http2_ws_close_records_outlive_session(UnitTestCounters& c) {
+    UtHttp2ResponsePair pair(c);
+    if (!pair.init()) {
+        return;
+    }
+    int32_t id = pair.startResponse(false, true);
+    int32_t id2 = pair.startResponse(false, true);
+    if (id < 0 || id2 < 0) {
+        return;
+    }
+    QoreSocketObject* sock = pair.serverSocket();
+    qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(*sock)->socket);
+    // the I/O controller creates the records when it registers the streams' frame states
+    WebSocketCloseRecordRef rec = qore_socket_object_get_h2_ws_close_record(sock, id, true);
+    WebSocketCloseRecordRef rec2 = qore_socket_object_get_h2_ws_close_record(sock, id2, true);
+    if (!pair.check(rec && rec2 && !rec->isCloseSent() && !rec2->isCloseSent(),
+            "the frame states' registrations create unset records")) {
+        return;
+    }
+    // the frame state's close frame (1002) on the first stream
+    static const unsigned char close_frame[] = {0x88, 0x02, 0x03, 0xea};
+    if (!pair.check(!pair.server->sendStreamCloseFrame(id, close_frame, sizeof close_frame, false, &pair.xsink),
+            "the close frame is buffered")) {
+        return;
+    }
+    pair.check(rec->isCloseSent() && !rec2->isCloseSent(), "the close frame sets the stream's record only");
+
+    // the first step of a close: the session leaves the socket and is still held by the closing thread
+    Http2SessionPtr closing = sp->h2_session.take();
+    pair.check(closing == pair.server, "the socket's session is taken");
+    WebSocketCloseRecordRef found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found while the session is leaving the socket");
+    pair.check(found && found->isCloseSent(), "the record found says that the close frame was sent");
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id, true),
+        "no record is created without a session");
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id + 1000, false),
+        "a stream without a record has none after the session left");
+
+    // a close frame that the session buffers after it left the socket is seen in the record that the socket kept
+    if (pair.check(!closing->sendStreamCloseFrame(id2, close_frame, sizeof close_frame, false, &pair.xsink),
+            "the session buffers a close frame after it left the socket")) {
+        WebSocketCloseRecordRef found2 = qore_socket_object_get_h2_ws_close_record(sock, id2, false);
+        pair.check(found2.get() == rec2.get() && found2->isCloseSent(),
+            "the record kept by the socket says that the later close frame was sent");
+    }
+
+    // the session ended
+    closing.reset();
+    found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found after the session ended");
+
+    // reset() keeps the records too
+    sp->h2_session = pair.server;
+    sp->h2_session.reset();
+    found = qore_socket_object_get_h2_ws_close_record(sock, id, false);
+    pair.check(found.get() == rec.get(), "the record is found after the session was reset");
+
+    // a new session answers for its own streams; when it leaves, its records replace the ones kept before
+    std::shared_ptr<Http2Session> next = Http2Session::createServer(sp, &pair.xsink, "http");
+    if (!pair.check(bool(next), "create the next session")) {
+        return;
+    }
+    sp->h2_session = next;
+    pair.check(!qore_socket_object_get_h2_ws_close_record(sock, id, false),
+        "the next session has no record of the first session's stream");
+    sp->h2_session = pair.server;
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "a session that replaces another answers for its own records");
+    sp->h2_session.reset();
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "the records of the last session that left the socket are kept");
+
+    // the socket's close (here of a socket without a descriptor) keeps the records of the session that it releases
+    sp->h2_session = next;
+    sp->h2_session = pair.server;
+    sp->close();
+    pair.check(!sp->h2_session, "the close releases the session");
+    pair.check(qore_socket_object_get_h2_ws_close_record(sock, id, false).get() == rec.get(),
+        "the record is found after the socket's close");
+}
 
 static void ut_http2_pending_response_data(UnitTestCounters& c) {
     UtHttp2ResponsePair pair(c);
@@ -33662,8 +33752,8 @@ static QoreValue f_dbg_has_pending_program_entry(const QoreListNode* params, Run
     return qore_has_pending_program_entry();
 }
 
-extern std::atomic<bool> qore_dbg_keep_pending_entry;
-extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
+extern DLLLOCAL std::atomic<bool> qore_dbg_keep_pending_entry;
+extern DLLLOCAL std::atomic<bool> qore_dbg_ir_inline_method_decline;
 
 //! Debug-only: makes the next method call that the IR interpreter would run inline decline before it enters the
 //! method's Program, as when the method's native code appears between the resolution of the call and its execution
@@ -36622,7 +36712,7 @@ private:
 };
 
 #ifdef __APPLE__
-extern std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd;
+extern DLLLOCAL std::atomic<bool> qore_dbg_unix_pin_no_thread_cwd;
 #endif
 
 //! Debug-only: enables or disables the use of the per-thread working directory (macOS pthread_fchdir_np()) to reach
@@ -40202,6 +40292,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_close_all(c);
     ut_manager_proxy_url_parse(c);
     ut_http2_pending_response_data(c);
+    ut_http2_ws_close_records_outlive_session(c);
     ut_http2_connection_construct(c);
     ut_http2_connection_alpn_setup(c);
     ut_http1_adopt_socket_simple_request(c);
@@ -42135,6 +42226,15 @@ static QoreValue f_dbg_force_finalize_cancel(const QoreListNode* params, Runtime
 /** The compile thread holds the compile lock while it is stopped, as a compile that takes a long time does.  If a
     function name is given, only the compile of that function (the root function of the batch) stops.
 
+    The hold belongs to the calling Program.  When that Program is torn down, a hold that has not fired is disarmed,
+    and a compile held there is let go by a Program teardown or dbg_wait_bg_compile_idle() that waits for it, also one
+    that waits already; the stop of the compiler at the end of the process lets a held compile go as well, so that a
+    hold left by a test cannot keep the process from ending (qore#8597).  A thread that waits for the compile lock,
+    which the held compile keeps, does not let it go.  A test that holds a compile of another Program and deletes
+    that Program lets the compile go itself (dbg_continue_bg_compile()), or the teardown waits for it;
+    dbg_cancel_bg_compile_hold() disarms the holds that a test armed and did not use, for example in an \c on_exit
+    block.
+
     @throw DBG-ARGUMENT-ERROR the point is unknown, or a hold is armed there already
 */
 static QoreValue f_dbg_hold_bg_compile(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -42145,7 +42245,7 @@ static QoreValue f_dbg_hold_bg_compile(const QoreListNode* params, RuntimeConfig
     }
     DbgStringNodeHelper func_param(get_param_value(params, 1));
     const QoreStringNode* func = *func_param;
-    if (!QoreJIT::instance().dbgHoldBgCompile(point, func ? func->c_str() : "")) {
+    if (!QoreJIT::instance().dbgHoldBgCompile(point, func ? func->c_str() : "", getProgram())) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "a background compile hold is armed at this point already");
     }
     return QoreValue();
@@ -42196,6 +42296,16 @@ static QoreValue f_dbg_continue_bg_compile(const QoreListNode* params, RuntimeCo
         return QoreValue();
     }
     return rv > 0;
+}
+
+//! disarms every background JIT compile hold that has not fired and lets a held compile go without waiting for it
+/** Unlike dbg_continue_bg_compile(), it is no error if no hold is armed and no compile is held, so that a test can
+    call it to end its holds whatever happened, for example in an \c on_exit block (qore#8597).
+
+    @return True if a hold was armed or a compile was held (and not let go already), False if not
+*/
+static QoreValue f_dbg_cancel_bg_compile_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return QoreJIT::instance().dbgCancelBgCompileHolds();
 }
 
 //! waits until a Program teardown waits for the in-progress background JIT compile; returns False on timeout
@@ -49978,6 +50088,15 @@ static QoreValue f_dbg_fail_next_call_site_records(const QoreListNode* params, R
     qore_dbg_fail_next_call_site_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+//! Makes the next count records of method calls whose receiver's provenance was the innermost frame already fail as
+//! if no memory could be allocated
+/** Tests that the owner checks then count every frame while such a call runs (qore#8570)
+*/
+static QoreValue f_dbg_fail_next_elided_receiver_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_elided_receiver_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
 //! Makes the next count owner contexts of objects that trusted class code creates in a method of an object that a
 //! sandbox owns fail as if no memory could be allocated
 /** Tests that such an object is then refused to every sandboxed caller and to trusted code that serves one (qore#7921)
@@ -50712,6 +50831,46 @@ static QoreValue f_dbg_ssl_peek_error(const QoreListNode* params, RuntimeConfig&
     return static_cast<int64>(ERR_peek_error());
 }
 
+#ifdef DEBUG
+//! Debug-only: invokes the installed OpenSSL verify callback on a live TLS Socket (qore#8538)
+static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* params, RuntimeConfig&,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    int preverify_ok = get_param_value(params, 1).getAsBool() ? 1 : 0;
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    bool has_callback = false;
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgInvokeVerifyCallback(preverify_ok, has_callback, verify_error, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("has_callback", has_callback, xsink);
+    h->setKeyValue("ok", rv != 0, xsink);
+    const char* err_code = getSSLCVCode(verify_error);
+    h->setKeyValue("error", err_code ? new QoreStringNode(err_code) : new QoreStringNodeMaker("%d", verify_error),
+        xsink);
+    return h.release();
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
@@ -51099,6 +51258,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_elided_receiver_records", f_dbg_fail_next_elided_receiver_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
@@ -51674,6 +51836,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_bg_compile", f_dbg_continue_bg_compile, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_cancel_bg_compile_hold", f_dbg_cancel_bg_compile_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_wait_bg_compile_teardown_waiting", f_dbg_wait_bg_compile_teardown_waiting,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_bg_compile_idle", f_dbg_wait_bg_compile_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -52467,6 +52631,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_ssl_peek_error", f_dbg_ssl_peek_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
+        boolTypeInfo, QoreValue(true), "preverify_ok");
+#endif
 }
 
 #undef QDOM_DEBUG_HOOK

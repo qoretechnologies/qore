@@ -777,6 +777,27 @@ AOT artifacts require complete serialized metadata. Source text can be embedded
 for diagnostics or inspection, but it is not a runtime fallback for missing AOT
 metadata.
 
+### Stack of the lowering
+
+The lowering of a function recurses with the nesting of its statements and expressions, and checks the stack at each
+statement and expression: it stops at the lowering stack reserve, and the function runs on the AST tier. The stack that
+it needs is therefore the stack of one nesting level times the nesting of the code. `QoreIRLowering::lowerStatement()`
+checks the stack, lowers only the simplest statements itself (expression, `@debug`, `break`, `continue`, `thread_exit`
+statements) and dispatches the others: a block to `lowerStatementBlock()`, and each compound or other kind of statement
+to a function of its own that is not inlined (`lowerIfStatement()`, `lowerForEachStatement()`, ...), so that a nesting
+level has the small frame of `lowerStatement()`, the frame of the statement that it lowers and that of
+`lowerStatementBlock()` for the statement's block. When one function lowered every kind of statement, a compiler that
+does not share the stack slots of the cases of a function (Clang at -O0) gave it a frame of 3872 bytes, and a nesting
+level of every kind of statement took 4992 bytes, against 2224 with GCC; now 1248-3200 bytes with Clang 21 and 1040-2240
+bytes with GCC 13 at -O0, the most for a foreach statement with both (qore#8621).
+
+`QORE_IR_LOWERING_STACK_STATS=1` writes, for each function whose statements `UserVariantBase::lowerIRFunction()` lowers
+without an error (before the IR is verified), the stack from the start of its lowering to its deepest statement stack
+check, as `IR-LOWERING-STACK: <name>: <bytes>` on stderr. It does not follow the lowerings that run in their own
+`QoreIRLowering` (the bodies of block-exit handlers and background expressions), nor the lowerings of AOT compilation
+and of top-level code; `qore/stack/ir-lowering-stack-per-level` checks with it that a nesting level of each of eight
+kinds of statements takes at most 4KB.
+
 ### Lvalues
 
 Every lvalue that `check_lvalue()` accepts is lowered to an lvalue path
@@ -1835,3 +1856,23 @@ and `qore_ir_mark_in_place_string_appends()`) use `QoreIRLocalBitSet`, a dense
 bit vector, as their lattice element. A hash set copies one node per element on
 every block merge and transfer, which costs `O(blocks x candidate locals)`
 allocations and was the largest remaining cost of lowering a very large body.
+
+## Call site placement (2026-12-05)
+
+Native code sets the thread's call site (#5564) only for the calls that take it
+(`QoreIRToLLVM::placeCallSite()`): the store that `emitCallSiteSet()` emits before a
+call instruction is moved, once the instruction is lowered, before each call of the
+instruction's blocks that can make the callee's frame from the call site, and the call
+site is cleared after it (at the normal destination of an invoke). A call that takes no
+call site (`callTakesNoCallSite()`) is an intrinsic, the native fast entry of a function
+(the call of a method's fast entry keeps it), a frame push that is given the call's
+location (the AOT frames, and the JIT's `qore_rt_push_native_call_frame_at()`), or one of
+a few runtime helpers that make no frame (guards, the callee's context, argument and
+result conversions, boxing, releases). So a loop that calls a function through its native
+fast entry sets no call site, while the ordinary call of a fallback or of a debugger
+detour and a native attempt that can decline still find it. A frame given its location
+clears a call site only if one is set (`push_native_call_stack_location()`).
+`QORE_DISABLE_CALL_SITE_PLACEMENT` (read when the code is compiled) keeps the store before
+the instruction and the clears after it. `CallSitePlacement.qtest` checks the frames'
+locations in every mode and in AOT code, and that the loop body of AOT code sets no call
+site.
