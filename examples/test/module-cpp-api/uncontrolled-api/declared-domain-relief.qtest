@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose restricted child Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires uncontrolledprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DeclaredDomainReliefTest
+
+#! Tests that module code uses the builtin code of the domains that its module declares in calls resolved at run time
+#! (qore#8523)
+/** A library module that declares \c EXTERNAL_INFO in its module header may use the builtin code of the domain for any
+    caller, also in a call resolved at run time: a builtin function called with call_function() or through a call
+    reference that the module code creates, and the builtin code of a class of the domain that serves a member access
+    of an object in an untyped value.  For a caller that a sandbox governs, the module code runs with the caller's
+    restrictions; the domains that the module declares are lifted from them for the module's own code, as for a
+    sandboxed caller's call of the module's own code with a domain (qore#5803), while the same calls that the caller's
+    code makes are refused.
+
+    Each case runs the same script with the source module and with the module AOT-compiled with \c -O0 and \c -O3, in
+    the default execution mode and in every execution mode, with and without a SandboxManager, and expects the same
+    output.  Before qore#8523 the sandboxed caller's case failed; the restricted caller's case passed already and
+    guards it.
+*/
+class DeclaredDomainReliefTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+
+        #! holds the modules and scripts
+        TmpDir tmp("qore-declared-domain-relief-");
+
+        #! the directory with the source module
+        string src_dir;
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+
+        #! the output of the cases: the same with and without a sandbox
+        const ExpectedOutput = "fn_cf: int
+fn_ref: int
+member_read: 1
+member_write: 5
+caller_cf: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_ref: INVALID-FUNCTION-ACCESS: builtin function 'getuid()'; functional domain: EXTERNAL_INFO
+caller_member: INVALID-FUNCTION-ACCESS: builtin member '::UncontrolledProbe::InfoFieldProbe::field'; functional domain: EXTERNAL_INFO
+";
+
+        #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
+        #! the host (qore#7202): the module code uses its declared domains (qore#8523); the tenant's own call is refused
+        const ExpectedForeignOutput = "fn_cf: int
+fn_ref: int
+member_read: 1
+member_write: 5
+own_cf: INVALID-FUNCTION-ACCESS
+";
+
+        #! the output of the cases for a caller without the restriction
+        const ExpectedUnrestrictedOutput = "fn_cf: int
+fn_ref: int
+member_read: 1
+member_write: 5
+caller_cf: int
+caller_ref: int
+caller_member: 1
+";
+    }
+
+    constructor() : QUnit::Test("DeclaredDomainReliefTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+        writeFile(src_dir + "/InfoRelief.qm", moduleCode());
+        writeFile(tmp.path + "/cases.q", casesCode());
+
+        addTestCase("a restricted caller", \restrictedTest());
+        addTestCase("a sandboxed restricted caller", \sandboxedTest());
+        addTestCase("a caller without the restriction", \unrestrictedTest());
+        addTestCase("module code that a restricted tenant's code running in another Program calls",
+            \foreignCallerTest());
+        set_return_value(main());
+    }
+
+    restrictedTest() {
+        checkAllModes(writeFile(tmp.path + "/restricted.q", driverScript(False, True)), ExpectedOutput);
+    }
+
+    sandboxedTest() {
+        # module code runs with the caller's restrictions, and still uses the domains that its module declares
+        checkAllModes(writeFile(tmp.path + "/sandboxed.q", driverScript(True, True)), ExpectedOutput);
+    }
+
+    unrestrictedTest() {
+        checkAllModes(writeFile(tmp.path + "/unrestricted.q", driverScript(False, False)),
+            ExpectedUnrestrictedOutput);
+    }
+
+    foreignCallerTest() {
+        string script = writeFile(tmp.path + "/foreign.q", foreignDriverScript());
+        foreach string sb in (("nosb", "sb")) {
+            checkAllModes(script, ExpectedForeignOutput, sb);
+        }
+    }
+
+    #! writes \a text to \a path and returns the path
+    private string writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        return path;
+    }
+
+    #! the module: library code (found in the module path) that declares the external-information domain
+    private string moduleCode() {
+        return "%modern
+%requires uncontrolledprobe
+
+module InfoRelief {
+    version = \"1.0\";
+    desc = \"a module for declared-domain-relief.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    domains = \"EXTERNAL_INFO\";
+}
+
+public namespace InfoRelief {
+# a builtin function of the declared domain called with call_function()
+public string sub fn_cf() {
+    return call_function(\"Qore::getuid\").typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# a builtin function of the declared domain called through a call reference that module code creates
+public string sub fn_ref() {
+    code r = \\Qore::getuid();
+    return r().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
+# an object of a class of the declared domain, whose builtin code serves its members
+public object sub make() {
+    return new UncontrolledProbe::InfoFieldProbe();
+}
+
+# reads the member in an untyped value
+public auto sub member_read() {
+    auto o = make();
+    return o.field;
+}
+
+# writes and reads the member in an untyped value
+public auto sub member_write() {
+    auto o = make();
+    o.field = 5;
+    return o.field;
+}
+}
+";
+    }
+
+    #! the cases, run in a Program restricted with PO_NO_EXTERNAL_INFO
+    private string casesCode() {
+        return "%requires InfoRelief
+auto sub fn_cf() { return InfoRelief::fn_cf(); }
+auto sub fn_ref() { return InfoRelief::fn_ref(); }
+auto sub member_read() { return InfoRelief::member_read(); }
+auto sub member_write() { return InfoRelief::member_write(); }
+# the same calls that the caller makes itself are checked against its own restrictions
+auto sub caller_cf() { auto v = call_function(\"Qore::getuid\"); return v.typeCode() == NT_INT ? \"int\" : v; }
+auto sub caller_ref() {
+    code r = get_call_reference(\"Qore::getuid\");
+    auto v = r();
+    return v.typeCode() == NT_INT ? \"int\" : v;
+}
+auto sub caller_member() { auto o = InfoRelief::make(); return o.field; }
+";
+    }
+
+    #! the driver: runs the cases in a Program with the execution mode given as the first argument
+    private string driverScript(bool sandbox, bool restricted) {
+        return sprintf("%%modern
+
+hash<string, ExecMode> modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+*string mode = ARGV[0];
+string code = ReadOnlyFile::readTextFile(get_script_dir() + \"/cases.q\");
+
+# returns a short form of an exception for the output
+string sub ex_str(hash<ExceptionInfo> ex) {
+    string desc = ex.desc;
+    desc =~ s/^parse options do not allow (access to |a call reference to )//;
+    desc =~ s/ \\(restricted by [A-Z_]+\\).*$//;
+    return ex.err + \": \" + desc;
+}
+
+Program p(PO_NEW_STYLE%s);
+SandboxManager mgr();
+if (%s) {
+    # a sandboxed caller: its restrictions are passed on to the module code that it calls
+    p.setSandboxManager(mgr);
+}
+if (mode && modes{mode}) {
+    p.setExecMode(modes{mode});
+}
+try {
+    p.parse(code, \"cases\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"parse: %%s\\n\", ex_str(ex));
+    exit(1);
+}
+foreach string f in ((\"fn_cf\", \"fn_ref\", \"member_read\", \"member_write\", \"caller_cf\", \"caller_ref\",
+        \"caller_member\")) {
+    try {
+        printf(\"%%s: %%s\\n\", f, p.callFunction(f));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%%s: %%s\\n\", f, ex_str(ex));
+    }
+}
+", restricted ? " | PO_NO_EXTERNAL_INFO" : "", sandbox ? "True" : "False");
+    }
+
+    #! the driver of the foreign caller case: a restricted tenant's class runs in a Program of the host (qore#7202) and
+    #! calls the module; the first argument is the execution mode, the second \c "sb" for a sandboxed tenant running in
+    #! a sandboxed Program with the same restriction, whose module calls run with the caller's restrictions while the
+    #! tenant's code is the foreign code of the thread
+    private string foreignDriverScript() {
+        return "%modern
+
+hash<string, ExecMode> modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+*string mode = ARGV[0];
+bool sandbox = ARGV[1] == \"sb\";
+
+const TenantCode = \"%requires InfoRelief
+public class TenantClass {
+    auto run(string f) {
+        try {
+            return call_function(\\\"InfoRelief::\\\" + f);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    auto runOwn() {
+        try {
+            return call_function(\\\"Qore::getuid\\\").typeCode() == NT_INT ? \\\"int\\\" : \\\"not int\\\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+sub export_to(Program target) {
+    target.importClass(\\\"TenantClass\\\");
+}
+\";
+
+Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+SandboxManager mgr();
+# the Program that the tenant's code runs in: for the sandboxed case, it is sandboxed and restricted too, so that the
+# module code that the tenant's code calls runs with the caller's restrictions while the tenant is its foreign code
+Program host_pgm(PO_NEW_STYLE | (sandbox ? PO_NO_EXTERNAL_INFO : 0));
+if (sandbox) {
+    tenant.setSandboxManager(mgr);
+    host_pgm.setSandboxManager(mgr);
+}
+if (mode && modes{mode}) {
+    tenant.setExecMode(modes{mode});
+    host_pgm.setExecMode(modes{mode});
+}
+tenant.parse(TenantCode, \"tenant\");
+tenant.callFunction(\"export_to\", host_pgm);
+host_pgm.parse(\"object sub make() { return new TenantClass(); }\", \"host-program\");
+object o = host_pgm.callFunction(\"make\");
+foreach string f in ((\"fn_cf\", \"fn_ref\", \"member_read\", \"member_write\")) {
+    printf(\"%s: %s\\n\", f, o.run(f));
+}
+printf(\"own_cf: %s\\n\", o.runOwn());
+";
+    }
+
+    #! the module path of a child: \a dir with the module, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the module with the given optimization level
+    private compileModule(string opt) {
+        string qmod = qmod_dirs{opt} + "/InfoRelief.qmod";
+        if (is_file(qmod)) {
+            return;
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+            libqore_dir, libqore_dir, modulePath(src_dir), qcc_bin, opt, qmod, src_dir + "/InfoRelief.qm"));
+        assertTrue(is_file(qmod), sprintf("compiled InfoRelief.qmod -%s: %s%s", opt, r.out, r.stderr));
+    }
+
+    #! the command running \a script in \a mode (the default execution mode if \c "default") with the modules in
+    #! \a dir
+    private string command(string dir, string script, string mode, *string arg) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, script, mode, arg ?? "");
+    }
+
+    #! runs \a script with the source module and the AOT modules in every mode and checks the output
+    private checkAllModes(string script, string expected, *string arg) {
+        compileModule("O0");
+        compileModule("O3");
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode, arg));
+            assertEq(expected, r.out, sprintf("%s: source module, %s (stderr: %s)", basename(script), mode,
+                r.stderr));
+            assertEq("", r.stderr, sprintf("%s: source module, %s: stderr", basename(script), mode));
+            foreach hash<auto> i in (qmod_dirs.pairIterator()) {
+                r = ExecModeHarness::run_command(command(i.value, script, mode, arg));
+                assertEq(expected, r.out, sprintf("%s: AOT module -%s, %s (stderr: %s)", basename(script), i.key,
+                    mode, r.stderr));
+                assertEq((), r.loader_warnings, sprintf("%s: AOT module -%s, %s: loader warnings",
+                    basename(script), i.key, mode));
+            }
+        }
+    }
+}
