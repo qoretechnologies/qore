@@ -26,7 +26,6 @@ class ComparedMemberReadsTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/ComparedMemberReads.qr";
         *string expected;
 
@@ -62,6 +61,7 @@ class ComparedMemberReadsTest inherits QUnit::Test {
     #! runs a qcc compile and returns its output
     private string compile(string args, string prefix = "") {
         int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
         assertEq(0, status, out);
         # negative: the compile does not refuse any function

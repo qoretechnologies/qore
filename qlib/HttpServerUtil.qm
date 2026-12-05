@@ -5179,8 +5179,7 @@ public class StreamSendBound {
     */
     send(Socket s, *int session_id, int stream_id, *binary data, bool end_stream, *code<nothing()> wake) {
         bool http3 = exists session_id;
-        # the deadline moves only when the count grows, so an unknown count (-1: the stream or session is gone) ends
-        # the wait; on the monotonic clock, in milliseconds
+        # the deadline on the monotonic clock, in milliseconds; it moves only when the count grows
         *int stall_deadline;
         int last_taken = -1;
         # the waits in a row that found the stream ended, with the send still refused
@@ -5201,6 +5200,9 @@ public class StreamSendBound {
             }
             int now = clock_get_monotonic_us() / 1000;
             int taken = getTakenBytes(s, session_id, stream_id);
+            if (taken < 0) {
+                streamEnded(http3, stream_id, data.size());
+            }
             if (!stall_deadline || taken > last_taken) {
                 last_taken = taken;
                 stall_deadline = now + stall_ms;
@@ -5228,8 +5230,7 @@ public class StreamSendBound {
             if (rv >= 0) {
                 ended_waits = 0;
             } else if (++ended_waits > 1) {
-                throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/%d stream %d: the stream ended with its send buffer full; "
-                    "%d bytes were not sent", http3 ? 3 : 2, stream_id, data.size());
+                streamEnded(http3, stream_id, data.size());
             }
         }
         if (wake) {
@@ -5314,7 +5315,13 @@ public class StreamSendBound {
             : s.checkHttp2StreamSendRate(stream_id, waiting, min_rate, window);
     }
 
-    #! Returns the bytes of the stream that the peer has taken, or -1 if that is not known
+    #! Reports that the stream ended while the sender was waiting for buffer space
+    private static streamEnded(bool http3, int stream_id, int unsent) {
+        throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/%d stream %d: the stream ended with its send buffer full; "
+            "%d bytes were not sent", http3 ? 3 : 2, stream_id, unsent);
+    }
+
+    #! Returns the bytes of the stream that the peer has taken, or -1 if the stream or session is gone
     private static int getTakenBytes(Socket s, *int session_id, int stream_id) {
         return exists session_id
             ? s.getQuicStreamAckedBytes(session_id, stream_id)

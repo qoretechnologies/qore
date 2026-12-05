@@ -207,7 +207,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
     // the pseudo-class has no Program: the call is made in the caller's (see qore_get_method_pgm_context())
     assert(!qore_class_private::get(*target.qc)->hasNamespace());
 
-    static const std::string call_name = "<string>::split";
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& call_name = *new std::string("<string>::split");
     RuntimeConfig& rc = rc_get_current_ref();
     QoreAOTBuiltinCallFrame frame(rc, call_name, *target.variant, nullptr, xsink);
     if (!frame.ready()) {
@@ -254,7 +255,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_trim_guarded_aot(QoreAOTContext* ct
     if (!pgm) [[unlikely]] {
         return qore_rt_call_direct_aot_consume_args(ctx, slot, &value_bits, arg_cleanups, 1, xsink);
     }
-    static const std::string call_name = "trim";
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& call_name = *new std::string("trim");
     // the caller's call Program context, as QoreFunction::evalFunctionTmpArgs() sets it
     ProgramCallContextHelper pcch(pgm);
     QoreAOTBuiltinCallFrame frame(rc, call_name, *target.variant, pgm, xsink);

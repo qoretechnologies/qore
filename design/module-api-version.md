@@ -95,7 +95,19 @@ existing declaration or layout changes.
 
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
-class layout is unchanged, and a module built with the previous headers does not use them.
+class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback
+type has no exception specification (it was `noexcept` in the first #8285 headers, which did not compile before C++17
+and mangled the setter differently); the change was recorded without an API increment because no released module
+uses the interface, and a module built against those interim headers must be rebuilt.
+
+`DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
+changes, and a module built with the previous headers does not use it.
+
+`qore_rt_object_param_mark()` adds an exported function under API 2.4 (#8337): the mark of the object of an object
+parameter with a real reference on the fast entry of native code.  The native code declares it weakly (unless it is
+linked statically with libqore), so that an image loaded eagerly (`LD_BIND_NOW`) by a runtime without it reaches the AOT
+runtime identity check; where the symbol is absent the code marks the object with `qore_rt_object_slot_replace()` as
+before.  The declaration is a runtime-identity source, so such images require the matching runtime identity.
 
 `QoreClassOwnerModuleHelper` (with the feature macro `_QORE_HAS_CLASS_OWNER_MODULE_HELPER`) adds an exported class under
 API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as

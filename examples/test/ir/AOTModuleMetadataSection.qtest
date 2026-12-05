@@ -21,7 +21,6 @@
 class AOTModuleMetadataSectionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
         #! the directory of the module sources, which is not in the module path when modules are loaded
@@ -72,8 +71,6 @@ public namespace MetaMod {
     constructor() : QUnit::Test("AOTModuleMetadataSectionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("the metadata of a module is in a section of its image", \sectionTest());
@@ -130,6 +127,7 @@ public namespace MetaMod {
     #! compiles MetaMod.qm to a qmod in the artifact directory and returns its path
     private string compileMeta(string name = "MetaMod.qmod", string opts = "") {
         string qmod = art_dir + "/" + name;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m %s-o %s %s", env, src_dir, qcc_bin,
             opts ? opts + " " : "", qmod, src_dir + "/MetaMod.qm"));
         assertTrue(is_file(qmod), "compiled " + name + ": " + out);
@@ -138,7 +136,7 @@ public namespace MetaMod {
 
     #! returns the output of qcc --dump-info for a file
     private string dumpInfo(string path) {
-        return run(sprintf("%s %s --dump-info %s", env, qcc_bin, path));
+        return run(sprintf("%s %s --dump-info %s", env, TestInterpreter::require_qcc_compiler(), path));
     }
 
     #! returns the module metadata that qcc --dump-info reports for a file, or NOTHING if it reports none
@@ -375,7 +373,7 @@ public namespace MetaMod {
         list<string> objs;
         foreach string file in (("MetaSep.qm", "A.qc")) {
             string obj = art_dir + "/" + file + ".qo";
-            string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c --context=%s -o %s %s", env, src_dir, qcc_bin,
+            string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c --context=%s -o %s %s", env, src_dir, TestInterpreter::require_qcc_compiler(),
                 sep_dir, obj, sep_dir + "/" + file));
             assertTrue(is_file(obj), "compiled " + file + ": " + out);
             assertNothing(moduleInfo(obj), "the object of " + file + " has no module metadata");
@@ -383,7 +381,7 @@ public namespace MetaMod {
         }
         string agg = art_dir + "/MetaSep.qmod";
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m --from-objects --context=%s -o %s %s", env, src_dir,
-            qcc_bin, sep_dir, agg, objs.join(" ")));
+            TestInterpreter::require_qcc_compiler(), sep_dir, agg, objs.join(" ")));
         assertTrue(is_file(agg), "aggregated module: " + out);
         hash<auto> info = moduleInfo(agg);
         assertEq("MetaSep", info.module);
@@ -393,7 +391,7 @@ public namespace MetaMod {
         # the separated module compiled from its directory
         string sep = art_dir + "/sep/MetaSep.qmod";
         mkdir(art_dir + "/sep");
-        out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s", env, src_dir, qcc_bin, sep, sep_dir));
+        out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s", env, src_dir, TestInterpreter::require_qcc_compiler(), sep, sep_dir));
         assertTrue(is_file(sep), "separated module: " + out);
         info = moduleInfo(sep);
         assertEq("MetaSep", info.module);

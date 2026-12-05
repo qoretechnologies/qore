@@ -59,6 +59,40 @@ of CPU on a release build:
 |2|66000
 |3|52000
 
+The caps were kept after the slot simplification (qore#8317, see below). The calibration series was run again with
+the simplification on and off in the same release build (6 kinds of 100 to 1600 statements, levels 0 to 3, the
+minimum of 2 runs, `I` the size that the budget checks). The size of one function that compiles in 3 s by the fit over all
+kinds, and by the fit of the slowest kind (measured before qore#8350, which changed the lowering of the chain, locals
+and budget kinds; which kind is the slowest was not measured again after it):
+
+|!level|!all kinds, on|!all kinds, off|!slowest kind, on|!slowest kind, off
+|0|109208|122312|61232 (intlocals)|64827 (intlocals)
+|1|87458|83887|64349 (intlocals)|58492 (intlocals)
+|2|91434|82453|75384 (intlocals)|42628 (intlocals)
+|3|91630|73083|65568 (rtstack)|60940 (calls)
+
+- A cap bounds the slowest kind. The simplification leaves the functions with locals on the runtime stack and long
+  call chains as they were. Since the exits release locals and temporaries with a table whenever the tables are
+  active (qore#8350), the cleanup slots of the chain, locals and budget functions are in the cleanup frame, which the
+  simplification does not change: of its gains, that on native int locals remains (callgrind of the whole run at level
+  3, on against off, before and after qore#8350):
+
+|!kind|!before qore#8350|!after qore#8350
+|chain, 100 statements|-7.1%|-0.33%
+|locals, 200 statements|-10.0%|-0.84%
+|budget, 100 statements|-7.4%|-0.06%
+|native int locals, 800 statements|-16.9%|-17.0%
+|runtime stack, 200 statements|-0.2%|+0.18%
+|calls, 200 statements|+0.09%|+0.11%
+
+- The timing varied by about +-30% between the runs (two heavy jobs at a time on the host): the kinds that the
+  simplification cannot change differ by that much between on and off, and so do the fits.
+- The host is faster than that of the first calibration (3 s at about 73000 instructions at level 3 without the
+  simplification), so its sizes are not caps as they are.
+
+Raising the caps waits for qore#8380, which addresses the cost of register allocation and of the cleanup frame in
+those functions.
+
 - **Environment variable:** `QORE_JIT_MAX_LLVM_INSTRUCTIONS` sets the cap for every level. `0` means no limit. An
   invalid or empty value is ignored.
 - **No IR budget:** when the variable is not set and `QORE_JIT_MAX_IR_INSTRUCTIONS` is `0`, there is no limit either.
@@ -71,6 +105,8 @@ of CPU on a release build:
     size is that of the reduced code and is marked as a lower bound (`at least N`). The code of the size reference
     mode, which a budget is compared with, is at least that large; a budget at `N` may still keep it on the IR tier.
     The exact size is reported when the code is lowered again in the size reference mode (`size reference lowering`).
+    The instructions that the slot simplification removed are added back exactly (see below), so they do not make the
+    size a lower bound: only step events do.
   - A cost that no budget admits is reported as `more than 9223372036854775807`.
 - **Arithmetic:** the costs are 128-bit integers (`qore_jit_cost_t`). They are exact for every budget and size up to
   `INT64_MAX`, the largest budget accepted, and sums saturate. The inverse is a bounded binary search.
@@ -86,6 +122,76 @@ budget without a second lowering if either of these holds:
 - its cost is over the limit (the reference code costs more);
 - its cost with the most instructions that the step events save, all added to its largest function, is within the
   limit. The cost is convex in a function's size, so that is the worst case.
+
+Otherwise the code is lowered a second time, in the size reference mode, into a module of its own that is only
+measured and then discarded. The second lowering is the lowering alone: it is not optimized or compiled, so it adds
+the time of a lowering to the compile, not that of a compile. The cut of the PHI operand budget of the exits (below)
+takes it: the closure and method call arguments of `ir/ExitCleanupPhiInputs.qtest` (450 and 150 nested calls) take
+about 0.1 s each for it, against more than 1 s for the native compile of the method's.
+
+`QORE_IR_OPT_STATS` prints the lines of the LLVM lowering of the second lowering with the prefix
+`IR-OPT-LLVM-REFERENCE:` (`IR-OPT-JIT-REFERENCE-LOWERING:` for the `IR-OPT-JIT-LOWERING:` lines;
+`QoreIRToLLVM::llvmStatsPrefix()`), so that the `IR-OPT-LLVM:` lines of a function in one compile are those of the
+code that compiles (`ir/ExitCleanupPhiInputs.qtest`, `ir/JITCleanupFrameCost.qtest`; qore#8143).
+
+The slot simplification below records the instructions that it removes exactly, for each function
+(`SizeReductions::slot_saved`). They are added to the size of each function before its cost is taken, so they do
+not force a second lowering by themselves: with only those reductions, the lowered module with them is the reference;
+with step events too, the rules above apply to the module with them. The release of locals with the cleanup table, a
+split function with step events, bodies copied or removed after the lowering (`body_changes`), and a recorded function
+that is not defined in the module still lower the code again. `QORE_JIT_CHECK_SIZE_REFERENCE` makes the second
+lowering for every compile with reductions and, with `QORE_JIT_TIMING`, reports whether each function's reference size
+is its lowered size plus its recorded reductions; debug builds assert it whenever the second lowering is made for a
+module whose reductions are only those of the slots and step events.
+
+## The PHI operands of the exits
+
+A PHI is one instruction, but the PHI elimination and the register allocation of its operands grow with their number.
+The exit of a function is reached from each of its calls that can raise an exception, and the temporaries, locals and
+iterators that its exits release inline are merged there with one operand for each edge. So the size of a function
+that the budget compares includes these operands over the PHI operand budget of the exits
+(`QORE_JIT_EXIT_CLEANUP_PHI_INPUTS`, 16384 by default; Refs qore#8143): the functions that the cost model was fitted
+on have up to about as many operands, which their measured compile times include. The lowering counts them
+(`exit_phi_inputs`) and gives those over the budget to the JIT's budget with the function attribute
+`QoreIRToLLVM::ExitPhiInputsAttr`, which `qore_jit_module_sizes()` adds to the instructions of the function:
+- the temporaries released inline at the exits (`inlineExitCleanupCalls()`): each times the edges into the exit of its
+  call, once at an exit where several calls release it;
+- the locals and the iterators that the exits release inline (`prepareBoxedExitCleanupArray()`,
+  `prepareIteratorCleanupArray()`): their number times the edges into the exits.
+
+The size reference mode releases inline what the PHI operand budget of the exits
+leaves to calls, so the budget counts the operands of the inline form. The 450
+nested closure call arguments of `qore/stack/CallStackGuard-3.qtest` lower to 51040 instructions (qore#8411 made them
+about 1700 smaller than the 52759 before it, under the level-3 cap of 52000) and have 72032 PHI operands in that form
+(32 temporaries x 2248 edges, and the return), 55648 over the budget: with them, 106694, they stay on the IR tier,
+as they did before qore#8411. Their native compilation took 5.7 s with the operands and over 60 s on a CI runner. The
+functions of the perf rows have at most 2480 operands (`pv`, `pl`, `pt`), and their sizes are as they were.
+
+## Slot simplification
+
+`QoreIRToLLVM::simplifyLocalSlots()` runs at the end of the lowering of each JIT function (not in AOT code, not in the
+size reference mode), on the scalar allocas of the entry block whose only users are simple loads and stores of their
+type and lifetime markers (qore#8317). The lowering stored in them at places the values do not need:
+- every slot is cleared in the entry block;
+- the cleanup slots of a local are released again at each exit of its scope, after the statements that put values in
+  them released them;
+- a fresh slot's old value is read and released before its first store;
+- a native local is reset at the exit of the function.
+
+Each such store is a definition of the slot. LLVM's promotion of the slots (SROA, mem2reg) walks the dominator subtree
+of each defining block to place phis: in long straight-line code, that is the rest of the function, so the optimization
+grew with locals x blocks (SROA was about 80% of the level-3 compile of the generated chain, locals and budget
+functions).
+
+For each slot, walks over the blocks; the walks of all slots of a function, in both directions, visit at most
+`SlotWalkPerBlock` blocks for each block of the function and `SlotWalkBudget` more:
+- when the first access of the slot is a store of zero in the entry block, a load that no store of another value
+  reaches reads zero: it is replaced with zero, and the `qore_rt_decref()`/`qore_rt_decref_nothrow()` calls given its
+  value are removed;
+- a store from which no load is reachable before another store of the slot is removed.
+
+A slot whose walk exceeds the budget keeps the loads, stores and releases that the walk was for. `QORE_JIT_DISABLE_SLOT_SIMPLIFY` turns it
+off; `QORE_IR_OPT_STATS` prints a `slot-simplify` line for each function (`ir/JITLocalSlotSimplify.qtest`).
 
 ## What the defaults keep on the IR tier
 
@@ -141,6 +247,21 @@ The model predicts about 2.9 s, so it is conservative for a module of several sm
 
 The passes that make the quadratic term are register allocation (`RegAllocBase::allocatePhysRegs`, 22% to 40% of
 the compile of 800 to 1600 straight-line statements, growing 6x to 11x per doubling) and, for functions with many
-promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). A change that
-shortens the live ranges of the values that cross the calls of long straight-line code would lower `b` and could raise
-the caps: qore#8317.
+promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). The slot
+simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part. A
+change that shortens the live ranges of the values that
+cross the calls of long straight-line code would lower `b` for the rest and could raise the caps: qore#8380.
+
+## The cleanup frame
+
+The temporaries that the exits of a function release with a table are slots of its cleanup frame
+(`QoreIRToLLVM::finalizeCleanupFrame()`). LLVM's function passes walk the users of the frame (the address of each
+slot, the memset that clears it and each helper call given it) and the uses of the slot addresses, so these must grow
+linearly with the function. `QORE_IR_OPT_STATS` prints a `cleanup-frame` line for each function with its slots, the
+users of the frame and the uses of the slot addresses as lowered (before the slot simplification);
+`ir/JITCleanupFrameCost.qtest` checks that they grow linearly and that the frame has a few users besides the slot
+addresses for each statement (the calls that release the temporaries of a statement with a table of their own,
+qore#8350). Hiding the frame from the optimizer with
+`llvm.launder.invariant.group` saved 3% to 5% of the whole compile of functions with thousands of slots, but changed
+the code (the escape of the frame at the entry removes the tail markers that let dead stores be removed), so it was
+not adopted; qore#8380 lowers opaque frame intrinsics late instead.

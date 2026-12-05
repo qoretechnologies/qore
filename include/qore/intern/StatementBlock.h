@@ -191,14 +191,36 @@ public:
     }
 };
 
+//! Instantiates the local variables of a block for its run, and uninstantiates them in reverse order when it ends
+/** The constructor and the destructor only test whether there are variables and call the loops, and are inlined
+    explicitly (tools/hot-inlining.txt): a block without local variables, such as the body of most loops, pays no
+    call however the unit's inlining budget is spent elsewhere.  With SINGLE_COMPILATION_UNIT the whole destructor was
+    a candidate of GCC's IPA inliner, which stopped inlining it into StatementBlock::execImpl() when the unit reached
+    its growth limit (--param inline-unit-growth) before it, so that each iteration of such a loop paid a call
+    (qore#8410).  The loops are inline candidates as before.
+*/
 class LVListInstantiator {
     const LVList* l;
     ExceptionSink* xsink;
     QoreParseOptions parse_options;
 
 public:
-    DLLLOCAL LVListInstantiator(ExceptionSink* xs, const LVList* l, const QoreParseOptions& parse_options) : l(l) {
-        if (!l) return;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LVListInstantiator(ExceptionSink* xs, const LVList* l,
+            const QoreParseOptions& parse_options) : l(l) {
+        if (l) {
+            instantiate(xs, parse_options);
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~LVListInstantiator() {
+        if (l) {
+            uninstantiate();
+        }
+    }
+
+private:
+    //! instantiates the variables of the list
+    DLLLOCAL void instantiate(ExceptionSink* xs, const QoreParseOptions& parse_options) {
         assert(l->size());
         xsink = xs;
         for (unsigned i = 0; i < l->size(); ++i) {
@@ -206,8 +228,8 @@ public:
         }
     }
 
-    DLLLOCAL ~LVListInstantiator() {
-        if (!l) return;
+    //! uninstantiates the variables of the list in reverse order
+    DLLLOCAL void uninstantiate() {
         for (int i = (int)l->size() - 1; i >= 0; --i) {
             l->lv[i]->uninstantiate(xsink);
         }

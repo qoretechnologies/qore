@@ -138,7 +138,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "custom_fields": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values associated with this ticket",
             },

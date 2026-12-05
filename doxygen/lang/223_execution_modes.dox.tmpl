@@ -122,8 +122,9 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
     debuggers can see the JIT functions and their source lines after the code is
     compiled and registered; without it (the default, which saves compile time and
     memory), debuggers do not see the JIT functions.  The code
-    of a deleted Program is removed from the JIT and unregistered from the
-    interface (LLVM itself does not unregister it; see
+    of a deleted Program is removed from the JIT and, with the LLVM versions that
+    Qore has been checked with (up to LLVM 23), unregistered from the interface
+    (LLVM itself does not unregister it; see
     <a href="https://github.com/llvm/llvm-project/issues/242224">llvm-project#242224</a>).
 
     @code{.sh}
@@ -263,6 +264,18 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     default, \c 0 for no limit), keeps a function that is expensive in spite of that on the IR tier like one over the
     first budget; with the tables it is reached by more than 900 handlers.
 
+    The native code releases the temporary values of the statements of a function at the end of each statement and
+    on each exception edge; it releases the first temporaries of the function inline and the others with runtime
+    helpers and tables, and the exits of a function whose temporaries may hold values on some paths only run the
+    helpers if a flag that the statements set is set.  Both the inline releases and the stores of that flag grow
+    with the statements that hold temporaries, so a function with thousands of them could go over the JIT budget.
+    \c QORE_JIT_TEMP_CODE_BUDGET (\c 256 by default; \c 0 for no limit) bounds both in each function: when the
+    inline releases that tables could make instead would go over it, the function releases every eligible temporary
+    (one that has an entry in the tables of the function) from there on with tables, and when the flag would be stored by more statements than that, the helpers run at each
+    exit without it.  It changes only the form of the code, not what it does, and it is the same in every execution
+    mode, so it changes the code that \c qcc compiles (\ref exec_mode_aot) too (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/8411">issue 8411</a>).
+
     @subsubsection jit_function_split Splitting Large Functions
 
     A function that one of these two budgets keeps on the IR tier is split instead: a private copy of its IR is cut
@@ -350,7 +363,7 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
 
     |!Option|!Description
     |<tt>-b</tt>|Disables signal handling, as <tt>qore -b</tt> (<tt>--disable-signals</tt>) does: no signal thread \
-    is started and @ref Qore::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
+    is started and @ref Qore::Option::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
     intercepts signals itself, such as \c valgrind
     |<tt>-G</tt>, <tt>--enable-debug</tt>|Accepted as by \c qore and not given to the program; the \
     \c @@assert and \c @@debug statements of the compiled code are not enabled by it

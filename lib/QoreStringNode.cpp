@@ -370,7 +370,7 @@ QoreStringNode* QoreStringNode::regexSubst(QoreString& match, QoreString& subst,
 }
 
 QoreStringNode* QoreStringNode::parseBase64ToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreStringNode>(b.release(), qe);
 }
 
@@ -379,7 +379,7 @@ QoreStringNode* QoreStringNode::parseBase64ToString(ExceptionSink* xsink) const 
 }
 
 QoreStringNode* QoreStringNode::parseBase64UrlToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64Url(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64_url(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreStringNode>(b.release(), qe);
 }
 

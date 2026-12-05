@@ -2081,14 +2081,10 @@ namespace {
 thread_local int qore_parse_deferred_depth = 0;
 //! true if the code being parsed is directly in a deferred scope; see parse_in_deferred_expression()
 thread_local bool qore_parse_in_deferred_expression = false;
-//! the effects of the on_exit, on_success and on_error blocks of each statement block being parsed on the current
-//! thread, innermost last: the variable, and whether it may be assigned or cleared
-struct qore_block_exit_effect_t {
-    LocalVar* lvar;
-    bool assigned;
-    bool cleared;
-};
-thread_local std::vector<std::vector<qore_block_exit_effect_t>> qore_parse_block_exit_effects;
+//! the helper of the innermost statement block being parsed on the current thread, which holds the effects of its
+//! on_exit, on_success and on_error blocks; a pointer without a destructor, as code can parse on the thread that calls
+//! exit() after its thread-local objects were destroyed (qore#8424)
+constinit thread_local ParseStatementBlockScopeHelper* qore_parse_block_scope = nullptr;
 //! the sequence of changes of the assignment state of local variables; one for all threads, as a top-level local
 //! variable of a Program can be parsed on more than one thread (each parse holds the parse lock of its Program)
 std::atomic<uint64_t> qore_parse_assignment_seq(0);
@@ -2130,16 +2126,16 @@ ParseDeferredScopeHelper::~ParseDeferredScopeHelper() {
 }
 
 ParseStatementBlockScopeHelper::ParseStatementBlockScopeHelper()
-        : old_in_expression(qore_parse_in_deferred_expression) {
+        : prev(qore_parse_block_scope), old_in_expression(qore_parse_in_deferred_expression) {
     qore_parse_in_deferred_expression = false;
-    qore_parse_block_exit_effects.emplace_back();
+    qore_parse_block_scope = this;
 }
 
 ParseStatementBlockScopeHelper::~ParseStatementBlockScopeHelper() {
-    assert(!qore_parse_block_exit_effects.empty());
+    assert(qore_parse_block_scope == this);
     // the on_exit, on_success and on_error blocks of the block run when it exits, after its code (the code after the
     // block follows them)
-    for (const qore_block_exit_effect_t& effect : qore_parse_block_exit_effects.back()) {
+    for (const exit_effect_t& effect : exit_effects) {
         if (effect.assigned) {
             effect.lvar->parseMayBeAssigned();
         }
@@ -2147,13 +2143,13 @@ ParseStatementBlockScopeHelper::~ParseStatementBlockScopeHelper() {
             effect.lvar->parseUnassigned();
         }
     }
-    qore_parse_block_exit_effects.pop_back();
+    qore_parse_block_scope = prev;
     qore_parse_in_deferred_expression = old_in_expression;
 }
 
 void parse_add_block_exit_effect(LocalVar* lvar, bool assigned, bool cleared) {
-    if (!qore_parse_block_exit_effects.empty()) {
-        qore_parse_block_exit_effects.back().push_back({lvar, assigned, cleared});
+    if (qore_parse_block_scope) {
+        qore_parse_block_scope->addExitEffect(lvar, assigned, cleared);
     }
 }
 

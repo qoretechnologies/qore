@@ -209,6 +209,11 @@ static std::string date_error_input(const char* str) {
     return date_error_input(str, strlen(str));
 }
 
+void DateTime::formatErrorInput(QoreString& out, const char* str, size_t len) {
+    std::string quoted = date_error_input(str, len);
+    out.concat(quoted.data(), quoted.size());
+}
+
 //! Returns the quote of one byte of a date or duration string for an INVALID-DATE message (see
 //! append_date_error_byte()): a byte that is not ASCII, as part of a character, is escaped
 static std::string date_error_char(char c) {

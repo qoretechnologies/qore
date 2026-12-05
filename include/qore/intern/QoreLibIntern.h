@@ -1884,6 +1884,10 @@ DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offse
 //! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
 //! (\a url true) for an invalid character
 DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
+//! internal size_t-length base64 decoder (avoids int narrowing for large QoreString inputs)
+DLLLOCAL BinaryNode* qore_parse_base64(const char* buf, size_t len, ExceptionSink* xsink);
+//! internal size_t-length base64url decoder (avoids int narrowing for large QoreString inputs)
+DLLLOCAL BinaryNode* qore_parse_base64_url(const char* buf, size_t len, ExceptionSink* xsink);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors

@@ -6353,13 +6353,18 @@ const char* QoreTypeSpec::getSimpleTypeName() const {
     return nullptr;
 }
 
-static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
-    static const std::string error = []() {
+//! returns the error of the validation of the type spec match registry, or nullptr if the registry is valid
+/** The error is computed once and never destroyed: code run by static destructors and atexit handlers can still use it
+    (qore#8424).  A pointer, null when the registry is valid, as every QoreTypeSpec::match() reads it: the test costs no
+    more than that of the empty string at a fixed address before qore#8424
+*/
+static const std::string* getQoreTypeSpecMatchRegistryValidationError() {
+    static const std::string* const error = []() -> const std::string* {
         std::string validation_error;
         if (!qore_type_spec_validate_match_registry(validation_error)) {
-            return validation_error;
+            return new std::string(std::move(validation_error));
         }
-        return std::string();
+        return nullptr;
     }();
     return error;
 }
@@ -6367,9 +6372,9 @@ static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
 qore_type_result_e QoreTypeSpec::match(const QoreTypeSpec& t, bool& may_not_match, bool& may_need_filter,
         qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeSpec::match() typespec: %d t.typespec: %d\n", (int)typespec, (int)t.typespec);
-    const std::string& registry_error = getQoreTypeSpecMatchRegistryValidationError();
-    assert(registry_error.empty());
-    if (!registry_error.empty()) {
+    const std::string* registry_error = getQoreTypeSpecMatchRegistryValidationError();
+    assert(!registry_error);
+    if (registry_error) {
         max_result = QTI_NOT_EQUAL;
         return QTI_NOT_EQUAL;
     }
@@ -11572,7 +11577,8 @@ bool qore_arith_value_types(const QoreTypeInfo* ti, std::vector<qore_arith_value
 
 // every value type, for an operand whose type does not restrict its values
 const std::vector<qore_arith_value_t>& qore_arith_all_value_types() {
-    static const std::vector<qore_arith_value_t> all = {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<qore_arith_value_t>& all = *new std::vector<qore_arith_value_t>{
         {NT_NOTHING, nothingTypeInfo}, {NT_INT, nullptr}, {NT_FLOAT, nullptr}, {NT_NUMBER, nullptr},
         {NT_STRING, nullptr}, {NT_DATE, nullptr}, {NT_BOOLEAN, nullptr}, {NT_BINARY, nullptr}, {NT_LIST, nullptr},
         {NT_HASH, nullptr}, {NT_OBJECT, nullptr}, {NT_NULL, nullptr}, {NT_BUFFER, nullptr},
@@ -11760,12 +11766,14 @@ QoreArithParseResult qore_arith_parse_result_type(QoreArithParseOp op, const Qor
     // the members are ordered so that a value of each result type is taken by its own member: a union takes a value
     // with its first member that accepts it, and a float accepts an int by converting it, so an int result type comes
     // before a float result type (ex: union<int, float> for *float + int, not union<float, int>, which made 2.0 of 2)
-    static const std::vector<qore_type_t> order = {
+    // a constant array: nothing to destroy (qore#8424)
+    static constexpr qore_type_t order[] = {
         NT_INT, NT_FLOAT, NT_NUMBER, NT_STRING, NT_DATE, NT_BOOLEAN, NT_BINARY, NT_LIST, NT_HASH, NT_OBJECT,
     };
     std::stable_sort(types.begin(), types.end(), [](const std::pair<qore_type_t, const QoreTypeInfo*>& a,
             const std::pair<qore_type_t, const QoreTypeInfo*>& b) {
-        return std::find(order.begin(), order.end(), a.first) < std::find(order.begin(), order.end(), b.first);
+        return std::find(std::begin(order), std::end(order), a.first)
+            < std::find(std::begin(order), std::end(order), b.first);
     });
     type_vec_t result_types;
     result_types.reserve(types.size());

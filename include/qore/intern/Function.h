@@ -2607,6 +2607,17 @@ public:
         });
     }
 
+    //! Lowers the variant to a new IR function that is not cached or published, with the passes of the variant's own
+    //! lowering; for the debug hooks that observe a lowering (qore#8353)
+    /** @param name the name of the function
+        @param unique_name the name of the new IR function
+
+        @return the new IR function, owned by the caller, or nullptr if the variant cannot be lowered
+    */
+    DLLLOCAL QoreIRFunction* dbgLowerUncachedIR(const char* name, const std::string& unique_name) const {
+        return lowerIRFunction(name, unique_name, nullptr, nullptr, false, false);
+    }
+
     //! Force IR lowering (see lowerIR()).  Used by batch compilation
     //! to ensure callees have IR before the root function is JIT-compiled.  Set
     //! promote_to_ir=false when the IR is only an internal batch body.

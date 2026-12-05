@@ -91,3 +91,8 @@ qore_rt_call_fast qore_rt_ast_visible_body_locals
 # the release of the argument list of a call matched at run time to the thread's spare lists (qore#7917: GCC stopped
 # inlining it when the loop's implicit-argument context gave it a third caller)
 thread_release_call_args qore_list_private::releaseForReuse
+# the local variables of a block, in the block's run (qore#8410: the destructor was dropped by GCC when the unit grew
+# elsewhere, a call in each iteration of a loop whose body has no local variables; +26 instructions per iteration of
+# the ast rows)
+StatementBlock::execImpl LVListInstantiator::LVListInstantiator
+StatementBlock::execImpl LVListInstantiator::~LVListInstantiator

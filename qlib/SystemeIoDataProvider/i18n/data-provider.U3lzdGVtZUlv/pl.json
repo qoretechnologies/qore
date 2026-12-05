@@ -412,7 +412,7 @@
           "message": "Ustawienia regionalne (locale) kontaktu (np. `en` dla języka angielskiego, `fr` dla francuskiego)"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3Q.option.ZmllbGRz.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Ustawienia regionalne (locale) kontaktu (np. `en` dla języka angielskiego, `fr` dla francuskiego)"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3Q.option.ZmllbGRz.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3Q.option.ZmllbGRz.short_desc": {

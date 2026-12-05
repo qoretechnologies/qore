@@ -23,7 +23,6 @@ class AOTOutlinedVariantFailureTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! forces the outliner onto the fixtures' functions
         const ForceOutlining = "QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=100 QORE_AOT_OUTLINE_FN_TARGET_INSTS=16 ";
@@ -102,6 +101,7 @@ class AOTOutlinedVariantFailureTest inherits QUnit::Test {
     }
 
     private hash<ExecModeHarness::ModeRunResult> runQcc(string prefix, list<string> args) {
+        string qcc = TestInterpreter::require_qcc_compiler();
         return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH="
             + quote(libdir) + " " + quote(qcc) + " " + (map quote($1), args).join(" "), NOTHING,
             "QORE_JIT_TIMING=1");

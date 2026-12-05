@@ -12547,6 +12547,11 @@ int qore_class_private::checkMethodForEval(const QoreObject* self, const char* n
         }
         return 0;
     }
+    return checkMissingMethodForEval(self, nme, class_ctx, xsink);
+}
+
+int qore_class_private::checkMissingMethodForEval(const QoreObject* self, const char* nme,
+        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (const QoreMemberInfo* mi = runtimeGetCallableMemberInfo(nme, class_ctx)) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
         qore_object_private* obj_priv = qore_object_private::get(*const_cast<QoreObject*>(self));
@@ -18558,12 +18563,24 @@ const qore_class_private* MethodVariantBase::getClassPriv() const {
 }
 
 //! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
-static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) {
+/** the check's type has no exception specification, so that the public header is the same for every C++ standard
+    (qore#8463); an exception that escapes the check is caught here, and the variant is then taken as one that cannot
+    be called now (fails closed: the search takes another variant, or calls this one so that its module raises its
+    own error), as no exception can propagate from a variant search
+*/
+static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) noexcept {
     assert(qmethod);
     const QoreClass* qc = qmethod->getClass();
     q_external_variant_callable_t f
         = qore_class_private::get(*qc)->variant_callable_check.load(std::memory_order_acquire);
-    return !f || f(*qc, ptr);
+    if (!f) {
+        return true;
+    }
+    try {
+        return f(*qc, ptr);
+    } catch (...) {
+        return false;
+    }
 }
 
 bool BuiltinExternalNormalMethodValueVariant::isCallableNow() const {

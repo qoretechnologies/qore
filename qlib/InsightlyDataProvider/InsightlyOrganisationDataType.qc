@@ -76,7 +76,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyOrgRespCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the organisation",
             },
@@ -179,7 +179,7 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyOrgCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values",
             },

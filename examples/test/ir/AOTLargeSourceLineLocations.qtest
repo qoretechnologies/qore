@@ -43,7 +43,6 @@ class AOTLargeSourceLineLocationsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -51,8 +50,6 @@ class AOTLargeSourceLineLocationsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTLargeSourceLineLocationsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("interpreted and JIT lines above 32767", \testSourceModes());
@@ -111,6 +108,7 @@ class AOTLargeSourceLineLocationsTest inherits QUnit::Test {
     #! compiles the generated source with qcc and returns the executable path
     private string compile(string source, string dir, string extra_opts) {
         string exe = source.substr(0, source.size() - 3);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -O3 %s -o %s %s", env, qcc_bin, extra_opts, exe, source));
         assertTrue(is_file(exe), "AOT compile produced an executable: " + out);
         return exe;

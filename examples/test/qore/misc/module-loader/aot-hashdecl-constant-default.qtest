@@ -73,14 +73,11 @@ printf(\"%s\\n\", basename(get_module_hash().HdConstDefault.filename));
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("AotHashdeclConstantDefaultTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("hashdecl member defaults referencing module constants", \defaultsTest());
         set_return_value(main());
     }
@@ -93,6 +90,7 @@ printf(\"%s\\n\", basename(get_module_hash().HdConstDefault.filename));
         f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(ModuleSource);
         f.close();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module "
             "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, tmp.path, qcc_bin, qmod, src));
         assertTrue(is_file(qmod), "qcc compiled the module: " + out);

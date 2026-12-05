@@ -416,15 +416,12 @@ public list<string> sub run() {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTWeakLocalHandlerSync", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("AOT executables", \testExecutables());
@@ -451,7 +448,7 @@ public list<string> sub run() {
         foreach int opt in ((0, 3)) {
             string exe = tmp.path + DirSep + "case-O" + string(opt);
             string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d --strip-source "
-                "-o %s %s", libqore_dir, libqore_dir, qcc_bin, opt, exe, script));
+                "-o %s %s", libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, script));
             assertTrue(is_file(exe), sprintf("AOT compile -O%d: %s", opt, out));
             checkOutput(sprintf("AOT -O%d", opt), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b "
                 "--enable-debug", libqore_dir, exe)));

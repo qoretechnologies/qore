@@ -98,7 +98,7 @@ public class SystemeIoContactDataType inherits HashDataType {
             },
             "fields": {
                 "type": new ListDataType("Fields", new SystemeIoContactFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "List of custom field values, each with `slug` and `value` properties",
             },
@@ -167,7 +167,7 @@ public class SystemeIoCreateContactRequestDataType inherits HashDataType {
             },
             "fields": {
                 "type": new ListDataType("Fields", new SystemeIoContactFieldValueDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "List of custom field values to set on the contact. Each entry should be "
                     "a hash with `slug` and `value` properties.\n\n"

@@ -20,7 +20,6 @@ class PathPushResultTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
     }
 
     public {
@@ -73,12 +72,16 @@ class PathPushResultTest inherits QUnit::Test {
         writer.open2(debugger, O_WRONLY | O_CREAT | O_TRUNC);
         writer.write(replace(text, "\n%modern\n", "\n%modern\n%allow-debugger\n"));
         writer.close();
+        *string qcc = TestInterpreter::qcc_compiler();
         foreach string fixture in ((source, debugger)) {
             string label = fixture == source ? "" : "debugger ";
             assertEq(Expected, runProgram((qore, "--exec-mode=ast", fixture)), label + "ast");
             foreach string mode in (("ir", "jit", "tiered")) {
                 assertEq(Expected, runProgram((qore, "--exec-mode=" + mode, fixture),
                     "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), label + mode);
+            }
+            if (!qcc) {
+                continue;
             }
             foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
                 foreach string level in (("-O0", "-O3")) {

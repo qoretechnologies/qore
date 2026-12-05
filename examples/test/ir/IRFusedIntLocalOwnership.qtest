@@ -35,7 +35,6 @@
 class IRFusedIntLocalOwnershipTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture;
 
@@ -63,8 +62,6 @@ class IRFusedIntLocalOwnershipTest inherits QUnit::Test {
     constructor() : QUnit::Test("IRFusedIntLocalOwnershipTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         fixture = get_script_dir() + "/IRFusedIntLocalOwnershipScenario.qr";
 
         foreach list<string> tier in (Tiers) {
@@ -177,6 +174,7 @@ class IRFusedIntLocalOwnershipTest inherits QUnit::Test {
     }
 
     testAot() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null")) {
             testSkip("qcc not available");
         }

@@ -25,7 +25,6 @@ class OptionalMapTypeFoldingTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
     }
     constructor() : Test("Optional map element type folding", "1.0", \ARGV) {
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
@@ -88,6 +87,7 @@ class OptionalMapTypeFoldingTest inherits QUnit::Test {
         TmpDir dir("qore-optional-map-aot-");
         string source = fixture(dir.path);
         string executable = dir.path + "/optional-map";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-O3", "--strip-source", "-o", executable, source));
         assertEq("optional-map-type-folding: ok\n", run((executable,)));
         assertEq("optional-map-type-folding: ok\n", run((executable,), True));

@@ -24,7 +24,6 @@ class IRNativeIntListPushTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/IRNativeIntListPush.qr";
     }
 
@@ -81,6 +80,7 @@ class IRNativeIntListPushTest inherits QUnit::Test {
                 "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string ir = run((qcc, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_LLVM_IR=1 ");
                 bool enabled = prefix !~ /QORE_DISABLE_IR_NATIVE/;

@@ -25,6 +25,7 @@ class SslConsumerCheckTest inherits QUnit::Test {
         string fixture;
         string cmake_dir;
         *string deps_dir;
+        string other_ssl_pattern;
         *string skip;
         TmpDir tmp();
     }
@@ -52,6 +53,8 @@ class SslConsumerCheckTest inherits QUnit::Test {
             throw "FIXTURE-ERROR", sprintf("cannot build the fixture: %s", build.output);
         }
         deps_dir = tmp.path + "/deps";
+        # macOS reports the resolved path; ELF reports the SONAME
+        other_ssl_pattern = "(?:.*/)?" + Util::regex_escape(ReadOnlyFile::readTextFile(deps_dir + "/other_ssl_name"));
     }
 
     #! Returns the cmake executable in PATH, if any
@@ -92,7 +95,7 @@ class SslConsumerCheckTest inherits QUnit::Test {
         }
         hash<auto> r = check("libqore-other");
         assertNeq(0, r.rc, "another OpenSSL in a library linked into libqore fails the configuration");
-        assertRegex("libqore: .*dep_other.* uses .*libssl[.](so[.])?4.*, but Qore uses", r.output);
+        assertRegex("libqore: .*dep_other.* uses " + other_ssl_pattern + ", but Qore uses", r.output);
         r = check("libqore-same");
         assertEq(0, r.rc, r.output);
         assertRegex("QORE-SSL-CHECK-DONE: libqore-same", r.output);
@@ -106,39 +109,39 @@ class SslConsumerCheckTest inherits QUnit::Test {
         # a module that links OpenSSL itself can pass OpenSSL objects to the library that loads another OpenSSL
         hash<auto> r = check("module-own-openssl-other");
         assertNeq(0, r.rc, "a module with its own OpenSSL fails on another OpenSSL");
-        assertRegex("module mod_fail: .*dep_other.* uses .*libssl[.](so[.])?4", r.output);
+        assertRegex("module mod_fail: .*dep_other.* uses " + other_ssl_pattern + ", but Qore uses", r.output);
         r = check("module-bare-name");
         assertNeq(0, r.rc, "a library given by name in the module's link directories is checked as well");
-        assertRegex("module mod_name: .*dep_other.* uses .*libssl[.](so[.])?4", r.output);
+        assertRegex("module mod_name: .*dep_other.* uses " + other_ssl_pattern + ", but Qore uses", r.output);
 
         # a module without its own OpenSSL cannot: the other OpenSSL is information, and the build stays warning-free
         r = check("module-private-other");
         assertEq(0, r.rc, r.output);
-        assertRegex("module mod_info: .*dep_other.* loads .*libssl[.](so[.])?4.* privately; the module does not link OpenSSL",
-            r.output);
+        assertRegex("module mod_info: .*dep_other.* loads " + other_ssl_pattern
+            + " privately; the module does not link OpenSSL", r.output);
         assertNRegex("Warning", r.output);
 
         # a library named outside the module's link directories, as the linker finds it
         r = check("module-bare-name-search-path");
         assertEq(0, r.rc, r.output);
-        assertRegex("module mod_path: .*dep_other.* loads .*libssl[.](so[.])?4.* privately", r.output);
+        assertRegex("module mod_path: .*dep_other.* loads " + other_ssl_pattern + " privately", r.output);
 
         # a library that the linker finds in a -L directory of the linker flags, before the library search path
         r = check("module-linker-flags-dir");
         assertEq(0, r.rc, r.output);
-        assertRegex("module mod_flags: .*flagdir/[^ ]*dep_choice.* loads .*libssl[.](so[.])?4.* privately", r.output);
+        assertRegex("module mod_flags: .*flagdir/[^ ]*dep_choice.* loads " + other_ssl_pattern + " privately", r.output);
 
         # an imported library target of a module in its own directory, linked after the check is scheduled
         r = check("module-subdir-imported");
         assertEq(0, r.rc, r.output);
-        assertRegex("module mod_sub: .*dep_other.* loads .*libssl[.](so[.])?4.* privately", r.output);
+        assertRegex("module mod_sub: .*dep_other.* loads " + other_ssl_pattern + " privately", r.output);
 
         # a GNU ld linker script in place of a library stands for the library that it names; there are no linker
         # scripts on macOS
         if (PlatformOS != "Darwin") {
             r = check("module-linker-script");
             assertEq(0, r.rc, r.output);
-            assertRegex("module mod_script: .*scriptdir/[^ ]*dep_other.* loads .*libssl[.](so[.])?4.* privately",
+            assertRegex("module mod_script: .*scriptdir/[^ ]*dep_other.* loads " + other_ssl_pattern + " privately",
                 r.output);
             assertNRegex("cannot read the libraries", r.output);
         }

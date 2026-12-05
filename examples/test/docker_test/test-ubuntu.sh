@@ -73,6 +73,10 @@ if [ -z "${CMAKE_PREFIX_PATH}" ]; then
     fi
 fi
 
+# the compilers of the build job, for qcc's links and the release build (see ci-compiler.sh)
+. "$(dirname "$0")/ci-compiler.sh"
+qore_ci_use_compiler "${QORE_SRC_DIR}/build" || exit 1
+
 cd ${QORE_SRC_DIR}
 
 if ! command -v pkg-config > /dev/null 2>&1 || ! pkg-config --exists krb5 krb5-gssapi libcares; then

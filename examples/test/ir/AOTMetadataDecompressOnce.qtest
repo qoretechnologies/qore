@@ -25,7 +25,6 @@ class AOTMetadataDecompressOnceTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string root = realpath(get_script_dir() + "/../../..");
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
             libdir, libdir, libdir, root + "/include");
@@ -107,6 +106,7 @@ int sub onceMain() {
         write(script, "%modern\n" + Body + "onceMain();\nprintf(\"DECOMPRESS-ONCE-OK\\n\");\n");
         foreach string mode in (Modes) {
             string exe = tmp.path + "/once-" + mode;
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s -O0 --aot-metadata-compression=%s -o %s %s", qcc, mode, exe, script));
             assertTrue(is_file(exe), "compile executable " + mode + ": " + out);
             out = run(exe);
@@ -136,6 +136,7 @@ int sub onceMain() {
             string dir = tmp.path + "/" + mode;
             mkdir(dir);
             string qmod = dir + "/DecompressOnce.qmod";
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s -O0 --aot-metadata-compression=%s -m -o %s %s", qcc, mode, qmod, module));
             assertTrue(is_file(qmod), "compile module " + mode + ": " + out);
             out = run(sprintf("QORE_MODULE_DIR=%s:$QORE_MODULE_DIR %s %s", dir, qore_bin, runner));
@@ -215,6 +216,7 @@ int main(int argc, char** argv) {
             string qo_dir = dir + "/qo";
             mkdir(qo_dir);
             string aggregate = dir + "/aggregate.qo";
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s -O0 -c --output-dir=%s --batch-script-aggregate=DECOMPRESS_ONCE_AGG"
                 " --batch-script-aggregate-output=%s --script-aggregate-native-registers"
                 " --aot-metadata-compression=%s %s %s", qcc, qo_dir, aggregate, mode, decls, main));

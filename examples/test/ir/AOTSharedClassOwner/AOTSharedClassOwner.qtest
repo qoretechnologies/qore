@@ -35,7 +35,6 @@ class AOTSharedClassOwnerTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string script = get_script_dir() + "/LoadSharedJava.q";
         #! the module path of the child processes: the images, then the path of this process
         string module_path;
@@ -54,6 +53,7 @@ class AOTSharedClassOwnerTest inherits QUnit::Test {
 
         string src = get_script_dir() + "/qmod";
         foreach string name in ("SharedJavaA", "SharedJavaB") {
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, "-O3", "-m", "-o", images.path + "/" + name + ".qmod", src + "/" + name + ".qm"));
         }
         foreach list<string> order in (("SharedJavaA", "SharedJavaB"), ("SharedJavaB", "SharedJavaA")) {
