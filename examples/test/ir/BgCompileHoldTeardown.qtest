@@ -44,6 +44,9 @@ class BgCompileHoldTeardownTest inherits QUnit::Test {
         #! the execution modes of the child Programs whose code is compiled
         const Modes = ("tiered", "jit");
 
+        #! the hold points at which a teardown waits for the compile held there
+        const OrphanPoints = ("lowering", "install", "finish");
+
         #! the execution modes of the Programs that arm a hold that cannot fire in them
         const ArmModes = ("ast", "ir");
 
@@ -87,6 +90,12 @@ Program sub arm(string em_name, string point) {
                 \unfiredFunctionHoldDisarmed(), (mode,));
             addTestCase(mode + ": a compile held for a deleted Program is let go by the teardown that waits",
                 \heldForDeletedProgram(), (mode,));
+            foreach string point in (OrphanPoints) {
+                addTestCase(sprintf("%s: a teardown that waits for a compile held at %y lets it go when the hold's "
+                    "Program is deleted", mode, point), \orphanedWhileTeardownWaits(), (mode, point));
+            }
+            addTestCase(mode + ": dbg_wait_bg_compile_idle() lets a compile held for a deleted Program go",
+                \orphanedIdleWait(), (mode,));
             addTestCase(mode + ": the main Program's teardown lets its held compile go", \mainProgramHeld(),
                 (mode,));
             addTestCase(mode + ": exit() with a compile held in the lowering", \exitWithLoweringHeld(), (mode,));
@@ -158,6 +167,67 @@ printf(\"sum=%d held=%y still_held=%y deleted\\n\", sum, held, still_held);
         assertEq(0, r.rc, r.output);
         assertRegex("sum=45 held=True still_held=True deleted", r.output,
             "the teardown let the compile of the deleted Program's hold go");
+    }
+
+    #! a teardown waits for a compile held by a hold whose Program lives; the deletion of that Program lets it go
+    /** The deletion orphaned the held compile without waking the teardown that waited already, which then waited for
+        ever.  The child lets the compile go itself (dbg_cancel_bg_compile_hold()) if the teardown does not end, so that
+        it ends
+    */
+    orphanedWhileTeardownWaits(string mode, string point) {
+        checkDebug();
+        hash<auto> r = runChild(Header + sprintf("const Point = %y;\n", point) + "
+our Program p = make(em, \"p\");
+Program a = arm(\"ast\", Point);
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", Point, T);
+Counter c(1);
+background sub () {
+    on_exit c.dec();
+    delete p;
+}();
+# the teardown waits for the held compile, as the Program that armed the hold lives
+bool waiting = call_function(\"dbg_wait_bg_compile_teardown_waiting\", T);
+# the held compile is orphaned: the teardown that waits for it lets it go
+delete a;
+bool done = !c.waitForZero(T);
+if (!done) {
+    call_function(\"dbg_cancel_bg_compile_hold\");
+    c.waitForZero();
+}
+printf(\"sum=%d held=%y waiting=%y done=%y\\n\", sum, held, waiting, done);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True waiting=True done=True", r.output, "the waiting teardown let the compile go");
+    }
+
+    #! dbg_wait_bg_compile_idle() lets a compile held by a hold whose Program is deleted go
+    /** The child lets the compile go itself (dbg_cancel_bg_compile_hold()) if the wait does not end, so that it ends
+    */
+    orphanedIdleWait(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+Program p = make(em, \"p\");
+Program a = arm(\"ast\", \"lowering\");
+int sum = p.callFunction(\"f\", 10);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+delete a;
+Counter c(1);
+background sub () {
+    on_exit c.dec();
+    call_function(\"dbg_wait_bg_compile_idle\");
+}();
+bool done = !c.waitForZero(T);
+if (!done) {
+    call_function(\"dbg_cancel_bg_compile_hold\");
+    c.waitForZero();
+}
+delete p;
+printf(\"sum=%d held=%y done=%y\\n\", sum, held, done);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=45 held=True done=True", r.output, "the wait let the compile go");
+        assertRegex("\\[BG-JIT\\] compiled 'f@[^']*' and promoted", r.output, "f was compiled");
     }
 
     #! the main Program armed the hold and ends with the compile held in the lowering of a Program it deletes

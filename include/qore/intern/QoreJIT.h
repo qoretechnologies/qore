@@ -1195,9 +1195,9 @@ public:
     //! For tests: the next background compile stops at the given point until dbgContinueBgCompile() is called
     /** The compile thread holds compile_mutex while it is stopped, as a compile that takes a long time does.
 
-        The hold belongs to \a owner: its teardown disarms the hold if it has not fired, and a teardown that would wait
-        for a compile held there once \a owner is torn down lets the compile go (see dbgTeardownBgCompileHolds() and
-        dbgReleaseOrphanedBgCompileHold(); qore#8597).
+        The hold belongs to \a owner: its teardown disarms the hold if it has not fired, and a wait for a compile held
+        there once \a owner is torn down (a Program teardown or waitForBgCompileQueue()) lets the compile go (see
+        dbgTeardownBgCompileHolds() and dbgReleaseOrphanedBgCompileHold(); qore#8597).
 
         @param point the hold point
         @param func if not empty, only the compile of the function with this name (the name of its IR function up to
@@ -1623,17 +1623,19 @@ private:
 
     //! Disarms the holds that \a pgm armed, and marks a compile held at one as orphaned; bg_queue_mutex is held
     /** Called by the teardown of \a pgm (waitForBgCompileQueue(QoreProgram*)), so that a hold that it armed and that
-        never fired cannot stop a later compile for good, and a compile held at one is let go by the next teardown that
-        would wait for it (qore#8597)
+        never fired cannot stop a later compile for good, and a compile held at one is let go by the next wait for it
+        (qore#8597).  The waiters are woken when a compile is orphaned, so that one that waits already lets it go.
     */
     void dbgTeardownBgCompileHolds(const QoreProgram* pgm);
 
     //! Lets a held compile go if nothing else can: bg_queue_mutex is held
-    /** Called by a teardown before it waits for the in-progress compile.  The compile is let go if its hold is
-        orphaned (dbgTeardownBgCompileHolds()), or always if \a stopping (stopBackgroundCompiler(), which no Qore thread
-        can outlast); otherwise the teardown waits for the test that holds it, which lets it go
+    /** Called by a wait for the in-progress compile (a Program teardown, waitForBgCompileQueue(),
+        stopBackgroundCompiler()) before each wait.  The compile is let go if its hold is orphaned
+        (dbgTeardownBgCompileHolds(), which wakes the waiters), or always if \a stopping (stopBackgroundCompiler(),
+        which no Qore thread can outlast); otherwise the wait waits for the test that holds it, which lets it go
         (examples/test/ir/BgCompileTeardownDetach.qtest).  A compile held at a later point after it is let go is let
-        go again when the teardown would wait again.
+        go again when the wait would wait again.  A thread that waits for the compile lock, which the held compile
+        keeps, does not let it go.
     */
     void dbgReleaseOrphanedBgCompileHold(bool stopping);
 
