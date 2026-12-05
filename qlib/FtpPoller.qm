@@ -180,7 +180,11 @@ poller.waitStop();
       @ref FtpPoller::FtpPoller::fileEvent() "FtpPoller::fileEvent()", which is called before the transfers
     - an error after a file was handled, in
       @ref FtpPoller::FtpPoller::postSingleFileEvent() "FtpPoller::postSingleFileEvent()" or while the remote file is
-      deleted or moved, stops polling, as continuing could handle the file more than once
+      deleted or moved, stops polling, as continuing could handle the file more than once; however, stopping the poller
+      with @ref FtpPoller::FtpPoller::stop() "FtpPoller::stop()" while a post-transfer delete or move is in progress
+      ends polling quietly without setting the fatal flag, logging an error, or raising an unhandled exception (if the
+      remote file was not removed or moved before disconnect, it remains on the server and is delivered again after the
+      next @ref FtpPoller::FtpPoller::start() "start()")
 
     Each of these errors is given:
     - to the \c "log_error" callback of an @ref FtpPoller::FtpPoller "FtpPoller", or to its \c "log_info" callback if
@@ -297,6 +301,7 @@ public const EVENT_FTP_FILE = "ftp-file-event";
 class FtpPollerRunState {
     public {
         bool run = False;
+        bool stop_disconnect = False;
     }
 }
 
@@ -1321,7 +1326,11 @@ public class FtpPoller {
 
         sc.wait();
 
-        run_state.run = True;
+        {
+            AutoLock al(sleep_m);
+            run_state.run = True;
+            run_state.stop_disconnect = False;
+        }
         sc.add();
         # a thread that is not started leaves the poller stopped, so that stop() does not wait for it
         on_error {
@@ -1354,6 +1363,11 @@ public class FtpPoller {
     #! stops the polling operation, returns when the polling operation has been stopped
     /** if polling was not in progress then this method returns immediately
 
+        If a post-transfer delete (\c DELE) or move (\c RNFR / \c RNTO) for a delivered file is in flight when this
+        method disconnects the client, polling ends quietly without setting the fatal flag, logging an error, or
+        raising an unhandled exception; if the remote file was not removed or moved before the connection was closed,
+        it remains on the server and will be delivered again after the next @ref start().
+
         @throw THREAD-ERROR this exception is thrown if this method is called from the event thread since it would
         result in a deadlock
 
@@ -1369,7 +1383,12 @@ public class FtpPoller {
         {
             AutoLock al(sleep_m);
             run_state.run = False;
+            run_state.stop_disconnect = True;
             sleep_cond.broadcast();
+        }
+        on_exit {
+            AutoLock al(sleep_m);
+            run_state.stop_disconnect = False;
         }
 
         ftp.disconnect();
@@ -1402,7 +1421,11 @@ public class FtpPoller {
                 throw "FTPPOLLER-ERROR", sprintf("the polling thread is already running in TID %d", tid);
             }
 
-            run_state.run = True;
+            {
+                AutoLock al(sleep_m);
+                run_state.run = True;
+                run_state.stop_disconnect = False;
+            }
             tid = gettid();
         }
         sc.add();
@@ -1417,6 +1440,9 @@ public class FtpPoller {
         ++pollcnt;
         bool ret = False;
         foreach string subdir in (path) {
+            if (isStopDisconnect()) {
+                return ret;
+            }
             get_files = True;
             in_event = False;
             # each poll changes to the absolute directory of the path, so that a relative path is resolved once
@@ -1432,6 +1458,9 @@ public class FtpPoller {
 
                 if (fileEvent(files)) {
                     foreach hash<FtpPollerFileEventInfo> event in (files) {
+                        if (isStopDisconnect()) {
+                            return ret;
+                        }
                         get_files = True;
                         # remote paths use "/" on every platform
                         event.filepath = subdir == "." ? event.name
@@ -1465,16 +1494,35 @@ public class FtpPoller {
                         # make sure any errors after this point cause the polling operation to stop
                         in_event = False;
 
-                        # set the "fatal" flag if an exception is thrown in postSingleFileEvent()
+                        # set the "fatal" flag if an exception is thrown in postSingleFileEvent() or a post-transfer
+                        # FTP command (except when canceled by stop())
                         on_error fatal = True;
 
-                        if (delete_remote_file) {
-                            removeFile(event.name);
-                            event.remote_status = RS_DELETED;
-                        } else if (move_remote_file.val()) {
-                            string remote_target = sprintf(move_remote_file, event.name);
-                            rename(event.name, remote_target);
-                            event.remote_status = RS_MOVED;
+                        if (delete_remote_file || move_remote_file.val()) {
+                            if (isStopDisconnect()) {
+                                # stop() disconnected the client after singleFileEvent() returned; leave the remote
+                                # file in place so it is delivered again after the next start()
+                                return True;
+                            }
+                            try {
+                                if (delete_remote_file) {
+                                    removeFile(event.name);
+                                    event.remote_status = RS_DELETED;
+                                } else {
+                                    string remote_target = sprintf(move_remote_file, event.name);
+                                    rename(event.name, remote_target);
+                                    event.remote_status = RS_MOVED;
+                                }
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (isStopDisconnect() && isStopCancelError(ex)) {
+                                    # stop() disconnected the client while DELE or RNFR/RNTO was in flight;
+                                    # this is an owner-requested stop, not a post-transfer error
+                                    logInfo("post-transfer action for %y canceled by stop(): %s: %s",
+                                        event.filepath, ex.err, ex.desc);
+                                    return True;
+                                }
+                                rethrow;
+                            }
                         } else {
                             event.remote_status = RS_NONE;
                         }
@@ -1766,6 +1814,18 @@ public class FtpPoller {
         logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try", path,
             ex.err, ex.desc, error_delay);
         recordError(ErrorEvent, ex.err, ex.desc, NOTHING, error_delay);
+    }
+
+    #! Returns @ref True if stop() has requested a disconnect while polling is active
+    private:internal bool isStopDisconnect() {
+        AutoLock al(sleep_m);
+        return run_state.stop_disconnect && sc.getCount() > 0;
+    }
+
+    #! Returns @ref True if the given exception reflects an FTP command canceled or disconnected by stop()
+    private:internal bool isStopCancelError(hash<ExceptionInfo> ex) {
+        return ex.err != "FTP-DELETE-ERROR" && ex.err != "FTP-RENAME-ERROR"
+            && (ex.err =~ /^(FTP|SOCKET)-/);
     }
 
     #! Handles an error after a file event was handled, which stops polling
