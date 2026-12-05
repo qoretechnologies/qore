@@ -29926,7 +29926,9 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
     if (!sm) {
         return QoreValue();
     }
-    const QoreStringNode* api = get_param_value(params, 2).get<const QoreStringNode>();
+    // the API name can be an inline short string (issue #7038), for which get<const QoreStringNode>() returns nullptr
+    QoreStringDataHelper api(get_param_value(params, 2));
+    bool use_xsink = api && !strcmp(api.c_str(), "xsink");
     bool fail = get_param_value(params, 3).getAsBool();
     QoreDbgStandardRefillPlan plan;
     plan.open_fails = fail;
@@ -29935,7 +29937,7 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
     int64 rv_rc = 0;
     try {
         DbgStandardRefillPlanHelper ph(plan);
-        if (*api == "xsink") {
+        if (use_xsink) {
             rv_rc = pgm->setSandboxManager(*sm, xsink);
         } else {
             pgm->setSandboxManager(*sm);
