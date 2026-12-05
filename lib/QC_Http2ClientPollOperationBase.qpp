@@ -184,10 +184,12 @@ void Http2ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     // this operation again
     std::unordered_map<std::string, AbstractAsyncAction*> old_stream_actions;
     std::unordered_map<std::string, ChannelAction*> old_completed_channel_actions;
+    std::unordered_map<std::string, QoreHandedOffEnd> old_io_dispatch;
     {
         AutoLocker al(stream_lock);
         old_stream_actions.swap(stream_actions);
         old_completed_channel_actions.swap(completed_channel_actions);
+        old_io_dispatch.swap(io_dispatch);
         active_stream_count = 0;
     }
     // Clean up stream actions — reject pending Promises so Future::get() doesn't hang
@@ -202,6 +204,11 @@ void Http2ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         if (action) {
             action->deref(xsink);
         }
+    }
+    // the cleanup runs from the destructor, and the I/O thread holds a reference to the operation while it delivers,
+    // so no delivery is in progress: the end of a request handed to one that did not end is delivered now (qore#8552)
+    for (auto& [sid, end] : old_io_dispatch) {
+        end.deliver(xsink);
     }
 
     if (error_info) {
@@ -930,6 +937,16 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             AutoLocker al(stream_lock);
             auto it = stream_actions.find(sid);
             if (it != stream_actions.end()) {
+                if (!is_end) {
+                    // the delivery is claimed before the reference is taken, so that a std::bad_alloc leaks no
+                    // reference: a cancel or a failure of the connection while the delivery is made outside the lock
+                    // hands the end of the request to this thread, which delivers it after the delivery, so that
+                    // nothing is delivered to the action after its end (qore#8552)
+                    [[maybe_unused]] bool inserted = io_dispatch.emplace(std::piecewise_construct,
+                        std::forward_as_tuple(sid), std::forward_as_tuple()).second;
+                    // only the I/O thread delivers, one response at a time
+                    assert(inserted);
+                }
                 action = it->second;
                 action->ref();
                 response_dispatched = true;
@@ -960,6 +977,13 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         const bool streaming_consumer = action && action->isStreaming();
 
         if (action) {
+#ifdef DEBUG
+            if (!is_end) {
+                // a test holds the I/O thread here, after it took the action and released stream_lock, to race a
+                // cancel or a failure of the connection against a delivery that does not end the response (qore#8552)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2IoDispatch, *self);
+            }
+#endif
             if (output->getKeyValue("err").getType() == NT_STRING) {
                 // a stream that failed (reset by the peer, refused, or canceled because its response body exceeded
                 // the maximum response body size) fails the request instead of resolving it with the error hash as
@@ -1004,6 +1028,11 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                 // Non-streaming (PromiseAction) or intermediate streaming data:
                 // send complete output to action
                 action->execute(output->hashRefSelf(), xsink);
+            }
+            if (!is_end) {
+                // the end of the request that a cancel or a failure of the connection handed to this thread during
+                // the delivery follows it (qore#8552)
+                endIoDispatch(sid, static_cast<int32_t>(stream_id_val), xsink);
             }
             action->deref(xsink);
 
@@ -1528,6 +1557,18 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
                 desc_str = dv_str->c_str();
             }
         }
+        // a request whose response the I/O thread is delivering a part of fails after the part: the I/O thread
+        // delivers the error, and the request's stream listener is notified after it (qore#8552)
+        for (auto& [sid, end] : io_dispatch) {
+            auto i = stream_actions.find(sid);
+            if (i == stream_actions.end()) {
+                // the request was cancelled during the delivery, which has its end already
+                continue;
+            }
+            end.set(i->second, err_str.c_str(), desc_str.c_str());
+            end.connection_failed = true;
+            stream_actions.erase(i);
+        }
         actions_copy = std::move(stream_actions);
         stream_actions.clear();
         old_completed_channel_actions.swap(completed_channel_actions);
@@ -1550,6 +1591,10 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         }
     }
 
+    wakeFailedStreamListeners(failed_streams);
+}
+
+void Http2ClientPollOperationPriv::wakeFailedStreamListeners(const std::vector<int32_t>& failed_streams) {
     // A stream that a listener reads (WebSocket over HTTP/2) gets the end of the stream as a sentinel in its queue:
     // the listener is woken, as it is by the end of a stream that the peer ended (see handleReading()); otherwise it
     // learns that the connection is gone only when something else makes it look (its next heartbeat; issue #6965).
@@ -2307,7 +2352,12 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
             AutoLocker al(stream_lock);
             auto it = stream_actions.find(sid);
             if (it != stream_actions.end()) {
-                registered_action = it->second;
+                // a response of the request that the I/O thread is delivering a part of gets the error after the
+                // part (qore#8552)
+                if (!handOffEndLocked(sid, it->second, "HTTP2-WAKE-ERROR",
+                        "failed to wake HTTP/2 client poll operation after request submission")) {
+                    registered_action = it->second;
+                }
                 stream_actions.erase(it);
                 if (active_stream_count > 0) {
                     --active_stream_count;
@@ -2325,6 +2375,32 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     return stream_id;
 }
 
+bool Http2ClientPollOperationPriv::handOffEndLocked(const std::string& sid, AbstractAsyncAction* action,
+        const char* err, const char* desc) {
+    auto i = io_dispatch.find(sid);
+    if (i == io_dispatch.end()) {
+        return false;
+    }
+    i->second.set(action, err, desc);
+    return true;
+}
+
+void Http2ClientPollOperationPriv::endIoDispatch(const std::string& sid, int32_t stream_id, ExceptionSink* xsink) {
+    QoreHandedOffEnd end;
+    {
+        AutoLocker al(stream_lock);
+        auto i = io_dispatch.find(sid);
+        assert(i != io_dispatch.end());
+        end.take(i->second);
+        io_dispatch.erase(i);
+    }
+    const bool connection_failed = end.connection_failed;
+    end.deliver(xsink);
+    if (connection_failed) {
+        wakeFailedStreamListeners({stream_id});
+    }
+}
+
 bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink* xsink) {
     std::string sid = std::to_string(stream_id);
 
@@ -2332,6 +2408,8 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     // action can run code that uses this operation again
     ChannelAction* old_completed_action = nullptr;
     AbstractAsyncAction* action = nullptr;
+    // the I/O thread is delivering a part of the request's response, and delivers the cancel after it (qore#8552)
+    bool handed_off = false;
     {
         AutoLocker al(stream_lock);
         auto it = stream_actions.find(sid);
@@ -2343,9 +2421,13 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             }
         } else {
             action = it->second;
+            handed_off = handOffEndLocked(sid, action, "HTTP2-CANCELLED", "request cancelled");
             stream_actions.erase(it);
             --active_stream_count;
         }
+    }
+    if (handed_off) {
+        return true;
     }
     if (!action) {
         if (old_completed_action) {

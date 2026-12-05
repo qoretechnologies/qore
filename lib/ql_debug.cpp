@@ -27675,6 +27675,26 @@ static QoreValue f_dbg_force_ssl_error_ssl(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+//! Debug-only: the next TLS read of a socket fails with SSL_ERROR_SSL and an empty OpenSSL error queue
+/** That is how OpenSSL 4.0 refuses an operation on a TLS connection that an earlier fatal error ended (qore#8477);
+    the read must raise SOCKET-SSL-ERROR and close the socket.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_ssl_read_refused(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_ssl_read_refused() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceSslReadRefused();
+    return QoreValue();
+}
+
 //! Debug-only: the next TLS write of a socket finds the socket buffer full, so its ciphertext is staged, and the
 //! drain of the staged ciphertext fails as when the peer reset the connection (errno EPIPE)
 /** The write is reported as a write that the peer's reset made fail without staging is: SOCKET-SSL-ERROR with the
@@ -27750,12 +27770,16 @@ bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
     return true;
 }
 
-//! Debug-only: a response header read operation of an HTTP/1 client cannot be created (one-shot)
+//! Debug-only: a response header or body read operation of an HTTP/1 client cannot be created (one-shot)
 /** The socket is closed right before the operation is created, so its real construction fails.  Tests clear it with
     dbg_clear_http1_header_read_op_failure() when they end.
 
-    @param site the site where the operation fails (\c "request-sent", \c "streaming-send", \c "full-duplex",
-    \c "interim-response", \c "send-failure-recovery", \c "proxy-connect"); none: the next creation fails
+    @param site the site where the operation fails; header reads: \c "request-sent", \c "streaming-send",
+    \c "full-duplex", \c "interim-response", \c "send-failure-recovery", \c "proxy-connect",
+    \c "proxy-connect-interim"; body reads (qore#8516): \c "content-length-body", \c "chunked-body",
+    \c "chunk-data", \c "chunk-crlf", \c "next-chunk-size", \c "chunked-body-trailer",
+    \c "chunked-body-trailer-line", \c "close-delimited-body", \c "close-delimited-body-more",
+    \c "streaming-close-delimited-body", \c "streaming-body"; none: the next creation fails
 */
 static QoreValue f_dbg_fail_http1_header_read_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -30655,6 +30679,32 @@ static QoreValue f_dbg_wait_data_breakpoint_note_gate(const QoreListNode* params
 static QoreValue f_dbg_release_data_breakpoint_note_gate(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_release_data_watch_note_gate();
+    return QoreValue();
+}
+
+//! Debug-only: stops the next addition of a data breakpoint by a debugger twice, until released with
+//! dbg_release_data_breakpoint_add_gate(): at stage 1, after the Program has been checked to be a debug target and
+//! before the data breakpoint is added, and at stage 2, after it has been added and before the Program is checked
+//! again (qore#5565); DEBUG builds only
+static QoreValue f_dbg_arm_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_arm_data_watch_add_gate();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to the given number of milliseconds for the addition of a data breakpoint to stop at the
+//! given stage of the gate armed with dbg_arm_data_breakpoint_add_gate(); returns True if it did; DEBUG builds only
+static QoreValue f_dbg_wait_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_data_watch_add_gate(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        get_param_value(params, 1).getAsBigInt());
+}
+
+//! Debug-only: lets the addition of a data breakpoint stopped at the given stage of the gate armed with
+//! dbg_arm_data_breakpoint_add_gate() go on; stage 2 disarms the gate; DEBUG builds only
+static QoreValue f_dbg_release_data_breakpoint_add_gate(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_data_watch_add_gate(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
 
@@ -45773,13 +45823,17 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     is about to check that they are quiet (both on the advancing thread; qore#8472); \c "server-abort-inner": an
     HTTP/2 or HTTP/3 server poll operation's abort() closed the operation and released its lock, and is about to abort
     its inner operations, which waits for the I/O thread of the socket (the aborting thread, armed for the server
-    operation; qore#8496)
+    operation; qore#8496); \c "h1-io-dispatch" and \c "h2-io-dispatch": the I/O thread of an HTTP/1.1 or HTTP/2
+    client poll operation took the action of a request for a delivery that does not end its response (the response
+    header or a part of its body, or for HTTP/1.1 the end of the response of a protocol switch, after which the
+    connection keeps the request) and released its lock, before it delivers it (qore#8552)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
     \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
-    of the \c "server-abort-inner" point (the object is compared, not referenced)
+    of the \c "server-abort-inner" point, and the client poll operation of the \c "h1-io-dispatch" and
+    \c "h2-io-dispatch" points (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -45852,6 +45906,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClockParked);
     } else if (!strcmp(name->c_str(), "server-abort-inner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ServerAbortInner);
+    } else if (!strcmp(name->c_str(), "h1-io-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1IoDispatch);
+    } else if (!strcmp(name->c_str(), "h2-io-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2IoDispatch);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -47758,6 +47816,45 @@ static QoreValue f_dbg_local_var_instantiation_failures(const QoreListNode* para
     return h.release();
 }
 
+//! Returns the variables that frames left on the stacks of the current thread above their frame boundary since the
+//! last call, which popping the boundary removed, and resets the counts (qore#8470)
+/** A frame uninstantiates the variables that it instantiated: an entry left there comes from an instantiation or a
+    release that was not unwound
+
+    @return a hash: \c local: the variables left on the local variable stack, \c closure: the variables left on the
+    closure variable stack
+*/
+static QoreValue f_dbg_frame_boundary_leftovers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 local, closure;
+    qore_dbg_take_frame_boundary_leftovers(local, closure);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("local", local, xsink);
+    h->setKeyValue("closure", closure, xsink);
+    return h.release();
+}
+
+//! Returns the recursion count of the gate of a synchronized user function or closure: 0 if no thread holds it
+//! (qore#8470)
+/** @param code a call reference to a user function or closure with one variant
+
+    @return the count, 0 if no thread holds the gate, -1 if the variant is not synchronized
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function or closure with one variant
+*/
+static QoreValue f_dbg_synchronized_gate_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_synchronized_gate_count() requires a call reference to a "
+            "user function or closure with one variant");
+        return QoreValue();
+    }
+    return (int64)uvb->dbgGateCount();
+}
+
 //! Returns the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in the
 //! current thread
 /** Tests that a character offset in the ASCII text at the start of a UTF-8 string is O(1) (issue #6138)
@@ -48878,6 +48975,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_frame_boundary_leftovers", f_dbg_frame_boundary_leftovers, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_synchronized_gate_count", f_dbg_synchronized_gate_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_trusted_build_from_flag_only_program", f_dbg_trusted_build_from_flag_only_program,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_make_program_flag_only", f_dbg_make_program_flag_only, QCF_NO_FLAGS,
@@ -49283,6 +49384,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tcp_peer_window", f_dbg_tcp_peer_window, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_ssl_error_ssl", f_dbg_force_ssl_error_ssl, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_force_ssl_read_refused", f_dbg_force_ssl_read_refused, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -50125,6 +50228,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_data_breakpoint_note_gate", f_dbg_release_data_breakpoint_note_gate,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_arm_data_breakpoint_add_gate", f_dbg_arm_data_breakpoint_add_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_data_breakpoint_add_gate", f_dbg_wait_data_breakpoint_add_gate, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_data_breakpoint_add_gate", f_dbg_release_data_breakpoint_add_gate,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage");
     qns.addBuiltinVariant("dbg_arm_parse_start_gate", f_dbg_arm_parse_start_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG,
         "fail");

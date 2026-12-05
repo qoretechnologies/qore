@@ -1661,8 +1661,8 @@
     and outcome of a single call, with sensitive fields redacted.
 
     @par Data Breakpoints
-    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
-    variable, a member of an object or an element of its value, with conditions and hit conditions
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
+    \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
@@ -2301,6 +2301,12 @@
     elementwise operators and reductions; @ref Qore::SQL::Datasource::selectTyped() "selectTyped()", \c selectRowsTyped()
     and @ref Qore::SQL::Datasource::selectColumnar() "selectColumnar()" return typed results and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" columns for Arrow and the @ref dataframeintro "dataframe" module.
+
+    @par Querying Available Parquet Compression Codecs
+    @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()"
+    reports the Parquet codecs supported by the linked Apache Arrow library, and
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()" raises \c DATAFRAME-IO-ERROR naming
+    an unavailable codec (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>).
 
     @par DBI Drivers Can Report an Error Closing a Connection
     A driver that registers the new \c QDBI_METHOD_CLOSE_SINK method can report a connection that it could not close
@@ -5089,8 +5095,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read, and \c SOCKET-SSL-ERROR for a network failure has the error number
-      as its argument; such a connection is closed without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE), and
+      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
+      without a TLS \c close_notify alert
     - fixed \c qget: \c ftp:// and \c ftps:// downloads, saving an empty body, the exit status and error output of a
       failed retrieval, and a \c Content-Disposition file name that could write outside the current directory
     - fixed \c sqlutil \c --dump with \c synonyms, which failed with \c METHOD-DOES-NOT-EXIST: an Oracle synonym is

@@ -459,7 +459,8 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
 DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
 
-//! one-shot: returns true if the HTTP/1 client response header read operation about to be created at \a site must fail
+//! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
+//! must fail
 //! (Http1ClientPollOperationPriv::dbgFailHeaderReadOp() then closes the socket); armed by
 //! dbg_fail_http1_header_read_op(), which names the site or none for any
 DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
@@ -649,6 +650,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! released its lock, and is about to abort them, which waits for the I/O thread of the socket (the aborting
     //! thread; armed for the server operation's object; qore#8496)
     ServerAbortInner,
+    //! an HTTP/1.1 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header, a part of its body, or the end of the response of a protocol switch) and
+    //! released its lock, before it delivers it; armed for the operation's object (qore#8552)
+    Http1IoDispatch,
+    //! an HTTP/2 client poll operation's I/O thread took the action of a request for a delivery that does not end its
+    //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
+    //! the operation's object (qore#8552)
+    Http2IoDispatch,
     //! the number of hold points
     Count,
 };

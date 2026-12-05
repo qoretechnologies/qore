@@ -114,6 +114,11 @@ union qore_gvar_ref_u {
 */
 DLLLOCAL void get_thread_local_lvalue(uint64_t serial, const QoreProgram* pgm, qore_program_id_t pgm_id,
         QoreLValue<qore_gvar_ref_u>*& lvar, bool& is_new);
+//! Returns the current thread's value of the thread_local variable with the given serial (Var::tl_serial), or
+//! nullptr if the thread has none; never creates one (qore#5565)
+/** A thread that has no value of the variable reads it as no value, which is the value that it would get
+*/
+DLLLOCAL const QoreLValue<qore_gvar_ref_u>* find_thread_local_lvalue(uint64_t serial);
 //! Returns the Program owning a thread_local variable created now, which is the current Program, and its ID
 DLLLOCAL const QoreProgram* qore_get_thread_local_var_owner(qore_program_id_t& pgm_id);
 
@@ -289,7 +294,9 @@ private:
         after the call, so a write of a variable that is not watched runs the same instructions.  The flags are not
         atomic, as the finalized flag was not: the writes of a variable that is not thread_local test them with the
         variable's lock held, and the flags of such a variable are changed with its write lock held; a thread_local
-        variable is never watched, and its finalized flag is set as before.
+        variable never gets VAR_WATCHED, as its writes take no lock: each thread compares its own value of a watched
+        thread_local variable at each of its debugger events instead (see evalThreadValueIfAny()), and its finalized
+        flag is set as before.
     */
     mutable uint8_t write_flags = 0;
     bool is_thread_local;               // is this a thread_local var?
@@ -306,6 +313,10 @@ private:
     const QoreProgram* tl_pgm = nullptr;
     //! the ID of tl_pgm, which identifies it: its address can be reused by a Program created after it was deleted
     qore_program_id_t tl_pgm_id = 0;
+    //! the number of Programs' references that import this thread_local variable (Var(Var*, ...)), see clearLocal()
+    /** Not the reference count, which other holders raise too (a data breakpoint, a comparison of one) at any time
+    */
+    std::atomic<unsigned> tl_importers{0};
 
     //! What a reference to a trusted module's public variable records about the import (qore#5664)
     struct ModuleVarImport {
@@ -489,8 +500,10 @@ public:
     DLLLOCAL void clearLocal(ExceptionSink* xsink) {
         // a thread_local variable that no other Program imports is used by no thread when its Program clears it, so
         // the values of every thread are released, while the Program can still run their destructors; the values of
-        // the other threads of an imported one are released when the last Program holding it releases it (del())
-        if (is_thread_local && reference_count() == 1) {
+        // the other threads of an imported one are released when the last Program holding it releases it (del()); the
+        // importers are counted, not the references: the reference of another holder (a data breakpoint added while
+        // the Program leaves its debugger) must not keep the values of the threads past the Program (qore#5565)
+        if (is_thread_local && !tl_importers.load(std::memory_order_acquire)) {
             write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing thread_local '%s' %p\n", name.c_str(), this);
             release_thread_local_var(tl_serial, xsink);
@@ -557,6 +570,13 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink);
 
     DLLLOCAL QoreValue eval() const;
+
+    //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to
+    //! another variable), as eval() does, without giving the thread a value of it if it has none (qore#5565)
+    /** Used by the data breakpoints of the debugger, which compare the value of each thread at its debugger events:
+        a thread that has no value of the variable reads no value, which is the value that it would get
+    */
+    DLLLOCAL QoreValue evalThreadValueIfAny() const;
 
     //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
     /** The variable is neither imported from another Program (its value is then that of the other Program's

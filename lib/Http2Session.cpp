@@ -486,8 +486,9 @@ Http2Session::~Http2Session() {
     // No io_uring cleanup needed here — PendingRead holds a weak_ptr<Http2Session>,
     // which expires naturally when this destructor runs. processCompletions() will
     // skip delivery for expired sessions.
-    // InputStream cleanup (unassignThread) is handled by the I/O thread via
-    // processStreamInputStreams() during normal operation.
+    // Release any remaining half-read body InputStreams so they are not left assigned to
+    // the I/O thread after the session is destroyed (qore#8547).
+    cleanupStreamInputStreams();
     {
         ExceptionSink xsink;
         std::unordered_map<QoreObject*, size_t> waiters;
@@ -4683,12 +4684,12 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
     }
 
     // Thread reassignment (first call only)
-    if (info.need_reassign) {
+    if (info.claim_tid < 0) {
         info.input_stream->reassignThread(xsink);
         if (*xsink) {
             return;
         }
-        info.need_reassign = false;
+        info.claim_tid = q_gettid();
     }
 
     // a chunk that the stream's send limit refused is sent before anything more is read, so that no data is lost and
@@ -4873,9 +4874,10 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
                 io_uring->cancelStream(it->first, shared_from_this());
             }
 #endif
-            if (!it->second.need_reassign) {
+            if (it->second.claim_tid >= 0) {
                 ExceptionSink tmp;
-                it->second.input_stream->unassignThread(&tmp);
+                it->second.input_stream->unassignThreadOf(it->second.claim_tid, &tmp);
+                it->second.claim_tid = -1;
             }
             it = stream_input_streams_.erase(it);
         } else {
@@ -4884,6 +4886,25 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
     }
     // Update atomic flag after cleanup
     updateActiveInputStreams();
+}
+
+void Http2Session::cleanupStreamInputStreams() {
+    // Called only from ~Http2Session() when shared_ptr refcount has reached 0; no I/O thread
+    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
+    // that safely releases each stream's thread assignment from any thread (qore#8547).
+    for (auto& [stream_id, info] : stream_input_streams_) {
+        if (info.claim_tid >= 0) {
+            ExceptionSink tmp;
+            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+            info.claim_tid = -1;
+            if (tmp) {
+                tmp.clear();
+            }
+        }
+    }
+    stream_input_streams_.clear();
+    bound_bodies.clear();
+    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 void Http2Session::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms) {
@@ -5311,7 +5332,7 @@ bool Http2Session::needsInputStreamPass() const {
             continue;
         }
         // the first pass claims the InputStream for the I/O thread
-        if (info.need_reassign) {
+        if (info.claim_tid < 0) {
             return true;
         }
         // a chunk retained after a refused send is retried only when the send would now take it (qore#7460)

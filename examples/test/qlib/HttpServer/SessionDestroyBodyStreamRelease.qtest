@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3/QUIC session destruction releasing half-read body InputStream thread assignment (qore#8547)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class SessionDestroyBodyStreamReleaseTest
+
+class HalfReadStreamHandler inherits AbstractHttpRequestHandler {
+    private {
+        FileInputStream fis;
+        Counter submitted(1);
+    }
+
+    constructor(FileInputStream is) {
+        fis = is;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        bool h3 = cx."header-info".http3 ?? False;
+        int sid = cx."header-info".stream_id;
+        int session_id = cx."header-info".session_id ?? 0;
+
+        if (h3) {
+            s.submitQuicStreamingResponseWithStream(session_id, sid, 200, {"content-type": "application/octet-stream"},
+                fis);
+        } else {
+            s.submitHttp2StreamingResponseWithStream(sid, 200, {"content-type": "application/octet-stream"}, fis);
+        }
+        submitted.dec();
+        return <HttpResponseInfo>{
+            "code": 200,
+            "reply_sent": True,
+        };
+    }
+
+    waitSubmitted() {
+        submitted.waitForZero(10s);
+    }
+}
+
+class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
+    private {
+        FsUtil::TmpDir tmp("h2-h3-body-stream-release-");
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("SessionDestroyBodyStreamRelease", "1.0") {
+        addTestCase("HTTP/2 session destruction releases half-read body stream", \testHalfReadRelease(), "h2");
+        addTestCase("HTTP/3/QUIC session destruction releases half-read body stream", \testHalfReadRelease(), "h3");
+        addTestCase("HTTP/2 session destruction + EOF on half-read body stream", \testEofAfterRelease(), "h2");
+        addTestCase("HTTP/3/QUIC session destruction + EOF on half-read body stream", \testEofAfterRelease(), "h3");
+        set_return_value(main());
+    }
+
+    private hash<auto> setupHalfRead(string protocol) {
+        string fifo = tmp.path + DirSep + sprintf("body-%s-%d.fifo", protocol, ++seq);
+        mkfifo(fifo, 0600);
+
+        # Open reader non-blocking first, then writer, so neither open blocks
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        wf.write("hello");
+
+        HalfReadStreamHandler handler(fis);
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("stream", "/stream", NOTHING, handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": (protocol == "h3"),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh.startStreaming("GET", "/stream");
+
+        # Wait deterministically until the client receives "hello" from the server's I/O thread.
+        # This proves the I/O thread has called reassignThread() on fis and read the first chunk,
+        # while wf remains open so fis has NOT reached EOF.
+        string received = "";
+        date deadline = now_us() + 10s;
+        while (received.size() < 5 && now_us() < deadline) {
+            auto item = sh.readData(5s);
+            if (!exists item) {
+                break;
+            }
+            if (item.typeCode() == NT_HASH) {
+                if (item.body) {
+                    received += item.body.typeCode() == NT_BINARY ? item.body.toString() : string(item.body);
+                }
+            } else if (item.typeCode() == NT_BINARY) {
+                received += item.toString();
+            } else if (item.typeCode() == NT_STRING) {
+                received += item;
+            }
+        }
+        assertEq("hello", received, sprintf("%s client received initial chunk from half-read stream", protocol));
+        handler.waitSubmitted();
+
+        # Destroy the server session FIRST while the client is still open and fis is half-read (!eof),
+        # so processStreamInputStreams() never runs a post-EOF cleanup pass before ~Http2Session() / ~QuicSession()
+        delete server;
+        sh.cancel();
+        mgr.closeAll();
+
+        return {
+            "wf": wf,
+            "fis": fis,
+        };
+    }
+
+    private testHalfReadRelease(string protocol) {
+        hash<auto> st = setupHalfRead(protocol);
+        on_exit {
+            try { st.wf.close(); } catch () {}
+        }
+
+        # Write remaining data and close write end; main thread must be able to reclaim fis cleanly
+        st.wf.write("world");
+        st.wf.close();
+
+        st.fis.reassignThread();
+        *binary rest = st.fis.read(16);
+        assertEq(binary("world"), rest, sprintf("%s half-read stream readable on main thread after session destroy",
+            protocol));
+        assertEq(NOTHING, st.fis.read(16), sprintf("%s stream reaches EOF cleanly", protocol));
+    }
+
+    private testEofAfterRelease(string protocol) {
+        hash<auto> st = setupHalfRead(protocol);
+        on_exit {
+            try { st.wf.close(); } catch () {}
+        }
+
+        st.wf.close();
+
+        # Reclaiming must succeed (not STREAM-THREAD-ERROR), and reading at EOF returns NOTHING
+        st.fis.reassignThread();
+        assertEq(NOTHING, st.fis.read(16), sprintf("%s half-read stream reaches EOF cleanly without STREAM-THREAD-ERROR",
+            protocol));
+    }
+}

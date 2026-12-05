@@ -3507,6 +3507,25 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_forget_failed_local(co
     locals.erase(var);
 }
 
+//! Instantiates again a pre-instantiated closure-bound local that the frame uninstantiated, when the frame ends
+//! (cleanupLocalCaches() in QoreIRInterpreter::execute()), so that its caller finds it as it instantiated it
+/** The caller uninstantiates each variable that it pre-instantiated once: one that is not on the stack again would make
+    it remove another variable's entry or its frame's boundary instead, so the instantiation cannot be undone if one of
+    them fails, as an instantiation of a list of locals is (qore#8470): when the memory of the variable cannot be
+    allocated, the thread cannot go on, and the process ends, as for memory that native code cannot allocate
+    (qore_native_allocation_failure(), qore#7466).  The pre-instantiated closure-bound locals of a frame are its
+    parameters, argv and self, which no UninstantiateLocal of the code that the IR lowering makes uninstantiates, so
+    this is not reached by that code.  Out of line and cold
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_reinstantiate_pre_instantiated_closure_var(
+        const LocalVar* lv) noexcept {
+    try {
+        const_cast<LocalVar*>(lv)->instantiate(QoreParseOptions());
+    } catch (const std::bad_alloc&) {
+        qore_native_allocation_failure();
+    }
+}
+
 static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         std::vector<const LocalVar*>& locals_ordered,
         const IRPreInstantiated* pre_instantiated = nullptr,
@@ -6251,6 +6270,22 @@ struct IRConsumedCallArgs {
     }
 };
 
+//! Uninstantiates the first \a count parameters of an inlined call, last first, after MEMORY-ALLOCATION-ERROR for the
+//! parameter that could not be instantiated (qore#8470)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_unwind_inline_call_params(const UserSignature* sig,
+        unsigned count, ExceptionSink* xsink) {
+    if (xsink) {
+        qore_raise_allocation_failure(xsink, "the binding of a parameter");
+    }
+    for (unsigned i = count; i; --i) {
+        sig->lv[i - 1]->uninstantiate(xsink);
+    }
+    if (!xsink) {
+        // no sink to raise it in: the std::bad_alloc goes on to the caller's handler
+        throw;
+    }
+}
+
 //! Instantiates the parameters of an inlined call
 /** @return QORE_IR_FAST_CALL_PARAM_MISMATCH for an argument that does not match its parameter, with the parameter
     type error raised; if releasing the arguments already bound raises an exception (a destructor), -1 is returned
@@ -6320,7 +6355,15 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         }
 
         // Keep the concrete type used by the callee's filter when its storage is captured.
-        sig->lv[i]->instantiate(val, param_type_info);
+        try {
+            sig->lv[i]->instantiate(val, param_type_info);
+        } catch (const std::bad_alloc&) {
+            // all or none: the parameter has released the value and is not on the stack (LocalVar::instantiate());
+            // the parameters before it are uninstantiated: the inlined callee has no frame boundary of its own, so
+            // they would stay on the caller's stack (qore#8470)
+            qore_ir_unwind_inline_call_params(sig, i, xsink);
+            return -1;
+        }
     }
     return 0;
 }
@@ -8422,7 +8465,12 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
     ObjectSubstitutionHelper osh(self, method_ctx, QoreSetCallProgramContext(), xsink);
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
-    SelfInstantiationHelper self_helper(selfid, self);
+    SelfInstantiationHelper self_helper(selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+    if (!self_helper) {
+        result = QoreValue();
+        return true;
+    }
 
     // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
@@ -9188,7 +9236,12 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     }
 
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
-    SelfInstantiationHelper self_helper(selfid, self);
+    SelfInstantiationHelper self_helper(selfid, self, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated; the call does not run (qore#8470)
+    if (!self_helper) {
+        result = QoreValue();
+        return true;
+    }
 
     // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = callee_ir->direct_params_eligible
@@ -13812,7 +13865,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (pre_instantiated && !locally_uninstantiated.empty()) {
             locally_uninstantiated.forEach([&](const LocalVar* lv) {
                 if (pre_instantiated->count(lv) && lv->closureUse()) {
-                    const_cast<LocalVar*>(lv)->instantiate(QoreParseOptions());
+                    qore_ir_reinstantiate_pre_instantiated_closure_var(lv);
                 }
             });
             // Clear to prevent double-instantiation if cleanupLocalCaches is called again.

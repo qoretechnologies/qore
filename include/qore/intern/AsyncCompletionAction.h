@@ -1057,4 +1057,101 @@ inline void ChannelAction::installQueueStateIntern(T* new_action, QoreValue init
     }
 }
 
+//! The end of a request (a cancel, or a failure of its connection) handed to the thread that delivers a part of the
+//! request's response outside the lock that protects the request's action (qore#8552)
+/** A client poll operation's I/O thread delivers a part of a response that does not end it (the response header or a
+    part of its body) after it released its lock.  A cancel or a failure of the connection that ends the request
+    while the delivery is made does not deliver its error at once, which would put the error before the part, so that
+    the part reached the action after its end: it hands the action, with the reference that the action's registration
+    held, and the error to the delivering thread, which delivers the error after the part (see deliver()), as an
+    HTTP/3 client poll operation does (qore#8220).
+
+    The values are protected by the lock of the operation that holds this object.
+*/
+class DLLLOCAL QoreHandedOffEnd {
+public:
+    //! the action of the request; holds the reference of its registration; nullptr if no end was handed off
+    AbstractAsyncAction* action = nullptr;
+    //! the error code
+    std::string err;
+    //! the error description
+    std::string desc;
+    //! the argument of the error; holds its reference
+    QoreValue arg;
+    //! if the end is a failure of the connection, whose stream listener is notified after the error is delivered
+    bool connection_failed = false;
+
+    DLLLOCAL QoreHandedOffEnd() = default;
+
+    DLLLOCAL QoreHandedOffEnd(const QoreHandedOffEnd&) = delete;
+    DLLLOCAL QoreHandedOffEnd& operator=(const QoreHandedOffEnd&) = delete;
+
+    //! the end is delivered or taken before the object is destroyed
+    DLLLOCAL ~QoreHandedOffEnd() {
+        assert(!action);
+        assert(arg.isNothing());
+    }
+
+    //! Sets the end handed off; the strings are copied first, so that a std::bad_alloc changes nothing
+    /** @param action the request's action, whose registration reference is taken over
+        @param err the error code
+        @param desc the error description
+        @param arg the argument of the error, whose reference is taken over
+    */
+    DLLLOCAL void set(AbstractAsyncAction* action, const char* err, const char* desc,
+            QoreValue arg = QoreValue()) {
+        assert(!this->action);
+        assert(action);
+        std::string new_err(err);
+        std::string new_desc(desc);
+        this->err.swap(new_err);
+        this->desc.swap(new_desc);
+        this->action = action;
+        this->arg = arg;
+    }
+
+    //! Takes the end handed off in another object, which is left empty
+    DLLLOCAL void take(QoreHandedOffEnd& other) {
+        assert(!action);
+        assert(arg.isNothing());
+        action = other.action;
+        other.action = nullptr;
+        err.swap(other.err);
+        desc.swap(other.desc);
+        arg = other.arg;
+        other.arg = QoreValue();
+        connection_failed = other.connection_failed;
+        other.connection_failed = false;
+    }
+
+    //! Delivers the error to the action and releases the action's reference; does nothing if no end was handed off
+    /** The error is delivered also when the delivery before it raised an exception: it is the request's only result,
+        which the thread that ended the request left to this one.  The exceptions raised by the delivery of the error
+        and by the release of the action are added to \a xsink.
+
+        Must be called without the lock of the operation, as completing or releasing an action can run code that uses
+        the operation again.
+    */
+    DLLLOCAL void deliver(ExceptionSink* xsink) {
+        if (!action) {
+            assert(arg.isNothing());
+            return;
+        }
+        ExceptionSink end_xsink;
+        {
+            ReferenceHolder<AbstractAsyncAction> holder(action, &end_xsink);
+            action = nullptr;
+            if (arg.isNothing()) {
+                holder->executeError(err.c_str(), desc.c_str(), &end_xsink);
+            } else {
+                // the action takes the reference of the argument
+                QoreValue a = arg;
+                arg = QoreValue();
+                holder->executeErrorArg(err.c_str(), desc.c_str(), a, &end_xsink);
+            }
+        }
+        xsink->assimilate(end_xsink);
+    }
+};
+
 #endif // _QORE_INTERN_ASYNCCOMPLETIONACTION_H
