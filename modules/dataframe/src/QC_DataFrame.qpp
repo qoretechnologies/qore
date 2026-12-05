@@ -1722,6 +1722,30 @@ static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTE
     return QoreDataFrame::getArrowMemoryBackends();
 }
 
+//! Returns the canonical names of the Parquet compression codecs supported by the linked Apache Arrow library
+/** @return the list of available Parquet compression codec names, always including \c "none" and each of
+    \c "snappy", \c "gzip", \c "brotli", \c "zstd", \c "lz4" and \c "lz4_raw" whose codec is built into the linked
+    Apache Arrow library (\c arrow::util::Codec::IsAvailable())
+
+    @par Example:
+    @code{.py}
+    list<string> codecs = DataFrame::getParquetCompressionCodecs();
+    if (inlist("zstd", codecs)) {
+        df.writeParquet("orders.parquet", {"compression": "zstd"});
+    }
+    @endcode
+
+    @note This is information about the build of the Arrow library, so this method is external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @see @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()"
+
+    @since dataframe 1.0
+*/
+static list<string> DataFrame::getParquetCompressionCodecs() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
+    return QoreDataFrame::getParquetCompressionCodecs();
+}
+
 //! Reads a Parquet file into a new DataFrame
 /** @param path the Parquet file path
     @param options optional ParquetReadOptions hash:
@@ -1790,8 +1814,10 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     @param options optional ParquetWriteOptions hash:
     - \c compression: \c "none", \c "snappy", \c "gzip", \c "brotli", \c "zstd", \c "lz4" or \c "lz4_raw"; \c "lz4"
       and \c "lz4_raw" both write the Parquet codec \c LZ4_RAW (Parquet has no codec for the LZ4 frame format);
-      readParquet() also reads files whose pages use the deprecated Parquet codec \c LZ4 (Hadoop framing); any other
-      value raises a \c DATAFRAME-IO-ERROR exception
+      readParquet() also reads files whose pages use the deprecated Parquet codec \c LZ4 (Hadoop framing); any
+      unrecognized value or any codec not built into the linked Apache Arrow library (see
+      @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()")
+      raises a \c DATAFRAME-IO-ERROR exception without creating or modifying the output file
     - \c row_group_size: maximum rows per Parquet row group
     - \c use_dictionary: enables or disables dictionary encoding globally
     - \c write_statistics: enables or disables column statistics
@@ -1812,9 +1838,9 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     df.writeParquet("/data/output.parquet", options);
     @endcode
 
-    @throw DATAFRAME-IO-ERROR if the path has a NUL character or the file cannot be opened for writing, or a date or
-    duration does not fit in an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or
-    before 1677, for example)
+    @throw DATAFRAME-IO-ERROR if the path has a NUL character, the compression codec is unrecognized or not available
+    in the linked Apache Arrow library, the file cannot be opened for writing, or a date or duration does not fit in
+    an int64 of the time unit of its column (a timestamp in nanoseconds after 2262 or before 1677, for example)
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be written
     @throw SANDBOX-PATH-ERROR if the sandbox of the calling program cannot resolve the path
 */

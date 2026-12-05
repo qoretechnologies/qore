@@ -2302,6 +2302,12 @@
     and @ref Qore::SQL::Datasource::selectColumnar() "selectColumnar()" return typed results and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" columns for Arrow and the @ref dataframeintro "dataframe" module.
 
+    @par Querying Available Parquet Compression Codecs
+    @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()"
+    reports the Parquet codecs supported by the linked Apache Arrow library, and
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()" raises \c DATAFRAME-IO-ERROR naming
+    an unavailable codec (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>).
+
     @par DBI Drivers Can Report an Error Closing a Connection
     A driver that registers the new \c QDBI_METHOD_CLOSE_SINK method can report a connection that it could not close
     cleanly: @ref Qore::SQL::Datasource::close() "Datasource::close()" raises the error, or reports it as a warning
