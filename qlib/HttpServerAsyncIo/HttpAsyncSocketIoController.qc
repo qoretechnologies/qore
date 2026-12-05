@@ -188,7 +188,7 @@ public class HttpAsyncSocketIoController {
         #! The masking of the query values of the request targets that the diagnostics log
         /** Replaced as a whole, so that a reader gets a consistent copy (see setRequestQueryLogMasking())
         */
-        hash<HttpQueryLogMaskInfo> query_log_mask = <HttpQueryLogMaskInfo>{};
+        HttpQueryLogMask query_log_mask();
     }
 
     private {
@@ -473,7 +473,7 @@ public class HttpAsyncSocketIoController {
           of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
           waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
           zero
-        - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMaskInfo "HttpQueryLogMaskInfo" hash: how the
+        - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
 
@@ -499,13 +499,13 @@ public class HttpAsyncSocketIoController {
                 io_operation_timeout);
         }
         if (opts.request_query_log_mask) {
-            query_log_mask = cast<hash<HttpQueryLogMaskInfo>>(opts.request_query_log_mask);
+            query_log_mask = cast<HttpQueryLogMask>(opts.request_query_log_mask);
         }
         self.handler_pool = new Priv::HttpHandlerPool(opts);
     }
 
     #! Sets how the query values of the request targets that the diagnostics log are masked
-    /** @param mask the masking mode and the names added to the defaults (see @ref httpserverutil_query_log_masking)
+    /** @param mask the masking (see @ref httpserverutil_query_log_masking)
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change
         the masking of an object that its sandbox did not create (see
@@ -513,7 +513,7 @@ public class HttpAsyncSocketIoController {
 
         @since HttpServerAsyncIo 1.0
     */
-    setRequestQueryLogMasking(hash<HttpQueryLogMaskInfo> mask) {
+    setRequestQueryLogMasking(HttpQueryLogMask mask) {
         # the masking protects the credentials of the requests of the controller's owner
         SandboxManager::checkObjectOwnedByCaller(self, "change the masking of the logged request targets of");
         query_log_mask = mask;
@@ -9927,8 +9927,7 @@ public class HttpAsyncSocketIoController {
         if (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG)) {
             return "";
         }
-        hash<HttpQueryLogMaskInfo> mask = query_log_mask;
-        return mask_sensitive_url_query_values(path, mask.mode, mask.names);
+        return query_log_mask.maskTarget(path);
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode

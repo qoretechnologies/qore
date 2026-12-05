@@ -118,6 +118,7 @@ module HttpServerUtil {
     |\c masked_path|string|the URI path after URL decoding the resource path and masking sensitive information; its query values are masked as the server's mode selects (see @ref httpserverutil_query_log_masking)
     |\c orig_path|string|the URI path in the request after URL decoding the resource path; the query string remains percent-encoded until parsed
     |\c peer-info|hash|information about the remote socket as returned by @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
+    |\c query_log_mask|@ref HttpServer::HttpQueryLogMaskInfo "HttpQueryLogMaskInfo"|how the server masks the query values of the request targets and arguments that it logs (see @ref httpserverutil_query_log_masking); @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()" and @ref HttpServer::http_mask_value() "http_mask_value()" of the context use it
     |\c peer-info-future|*@ref Qore::Thread::Future "Future"|Future resolving to peer information with reverse DNS hostname fields; set only if the server has the \c peer_hostname_lookup option; handlers may wait on it if hostname resolution is required; not given to the code of a handler of restricted code
     |\c raw_path|string|the raw URI request path in the request
     |\c response-encoding|*string|the response encoding chosen from any \c "Accept-Charset" in the request (see @ref Qore::get_http_accept_charset() "get_http_accept_charset()")
@@ -1975,6 +1976,149 @@ public string sub mask_sensitive_url_query_values(string path,
     return mask_sensitive_url_query_values_intern(path, mode, http_query_param_cmp_names(names));
 }
 
+#! returns a copy of the arguments of a request that is safe to log, where the arguments can come from its query
+/** The arguments of a request handler, such as those of a REST call, are made from the query of the request target
+    and often from its body too; every top-level key is taken as a query parameter, so that a value from the query
+    is masked by the same rules as in the logged request target, and the result is masked as with
+    @ref http_mask_value():
+    - @ref HttpQueryLogMasking::NameMasked (the default): the value of each top-level key with a sensitive name (see
+      @ref http_is_sensitive_query_param()) is masked
+    - @ref HttpQueryLogMasking::MaskAll: every top-level value is masked
+    - @ref HttpQueryLogMasking::Full: only the keys of @ref http_is_sensitive_key() are masked, as by
+      @ref http_mask_value()
+
+    An empty value (an empty string or no value) is kept.
+
+    @par Example:
+    @code{.py}
+# {code: "<masked>", page: "2"}
+auto v = http_mask_query_args({"code": "c1", "page": "2"});
+    @endcode
+
+    @param args the arguments to mask; a value that is not a hash is masked as with @ref http_mask_value()
+    @param mode how query values are masked
+    @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the defaults
+
+    @return a copy of the arguments that is safe to log
+
+    @note this function does not throw exceptions for any value of \a args
+
+    @see
+    - @ref httpserverutil_query_log_masking
+    - @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()"
+
+    @since HttpServerUtil 1.6
+*/
+public auto sub http_mask_query_args(auto args, HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked,
+        *softlist<string> names) {
+    return http_mask_query_args_intern(args, mode, http_query_param_cmp_names(names));
+}
+
+# masks the arguments of a request; see http_mask_query_args()
+auto sub http_mask_query_args_intern(auto args, HttpQueryLogMasking mode, *hash<string, bool> names) {
+    if (args.typeCode() == NT_HASH && mode != HttpQueryLogMasking::Full) {
+        hash<auto!> rv = {};
+        foreach hash<auto> item in (args.pairIterator()) {
+            bool sensitive = False;
+            if (item.value.val()) {
+                if (mode == HttpQueryLogMasking::MaskAll) {
+                    sensitive = True;
+                } else {
+                    try {
+                        sensitive = http_is_sensitive_query_param_intern(item.key, names);
+                    } catch () {
+                        # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                        sensitive = True;
+                    }
+                }
+            }
+            rv{item.key} = sensitive ? "<masked>" : item.value;
+        }
+        args = rv;
+    }
+    return http_mask_value_intern(args, 0, False, False, mode, names);
+}
+
+#! The masking of the query values of the request targets and arguments that an HTTP server logs
+/** An immutable object with the masking mode and the names added to the defaults, whose names are prepared once for
+    all the targets it masks, so that it can be shared by the threads of a server
+
+    @par Example:
+    @code{.py}
+HttpQueryLogMask mask(HttpQueryLogMasking::NameMasked, "tenant_ref");
+# "/cb?code=<masked>&tenant_ref=<masked>&page=2"
+string target = mask.maskTarget("/cb?code=c&tenant_ref=t&page=2");
+    @endcode
+
+    @see @ref httpserverutil_query_log_masking
+
+    @since HttpServerUtil 1.6
+*/
+public class HttpQueryLogMask {
+    private:internal {
+        #! the masking mode and the names added to the defaults
+        hash<HttpQueryLogMaskInfo> info;
+
+        #! the added names in the form in which they are compared
+        *hash<string, bool> cmp_names;
+    }
+
+    #! creates the object from a mode and names added to the defaults
+    /** @param mode how query values are masked
+        @param names further names whose values are masked with @ref HttpQueryLogMasking::NameMasked, beside the
+        defaults
+    */
+    constructor(HttpQueryLogMasking mode = HttpQueryLogMasking::NameMasked, *softlist<string> names) {
+        info = <HttpQueryLogMaskInfo>{
+            "mode": mode,
+            "names": names ?? (),
+        };
+        cmp_names = http_query_param_cmp_names(names);
+    }
+
+    #! creates the object from a masking hash
+    /** @param info the masking mode and the names added to the defaults
+    */
+    constructor(hash<HttpQueryLogMaskInfo> info) {
+        self.info = info;
+        cmp_names = http_query_param_cmp_names(info.names);
+    }
+
+    #! returns the masking mode and the names added to the defaults
+    hash<HttpQueryLogMaskInfo> getInfo() {
+        return info;
+    }
+
+    #! returns the masking mode
+    HttpQueryLogMasking getMode() {
+        return info.mode;
+    }
+
+    #! returns a copy of a request target with its query values masked; see @ref mask_sensitive_url_query_values()
+    string maskTarget(string target) {
+        return mask_sensitive_url_query_values_intern(target, info.mode, cmp_names);
+    }
+
+    #! returns a copy of a value that is safe to log; see @ref http_mask_value()
+    /** @note this method does not throw exceptions for any value of \a value
+    */
+    auto maskValue(auto value) {
+        return http_mask_value_intern(value, 0, False, False, info.mode, cmp_names);
+    }
+
+    #! returns a copy of the arguments of a request that is safe to log; see @ref http_mask_query_args()
+    /** @note this method does not throw exceptions for any value of \a args
+    */
+    auto maskArgs(auto args) {
+        return http_mask_query_args_intern(args, info.mode, cmp_names);
+    }
+
+    #! returns @ref True "True" if the value of a query parameter with the given name is masked with @ref HttpQueryLogMasking::NameMasked; see @ref http_is_sensitive_query_param()
+    bool isSensitive(string name) {
+        return http_is_sensitive_query_param_intern(name, cmp_names);
+    }
+}
+
 # masks the query values of a request target; see mask_sensitive_url_query_values()
 string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMasking mode,
         *hash<string, bool> names) {
@@ -1986,10 +2130,24 @@ string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMaski
     if (mode == HttpQueryLogMasking::Full) {
         return path;
     }
+    # the target is split at ASCII characters, which a character of UTF-8 or of a single-byte encoding that extends
+    # ASCII never contains, so it is processed as bytes: the characters of a UTF-8 string are found by scanning it,
+    # which would make the time quadratic in its size (qore#8627); another encoding is converted to UTF-8
+    string enc = path.encoding();
+    if (enc != "UTF-8" && enc != "ISO-8859-1" && enc != "US-ASCII") {
+        try {
+            path = convert_encoding(path, "UTF-8");
+            enc = "UTF-8";
+        } catch () {
+            return sprintf("<masked: request target of %d bytes>", path.size());
+        }
+    }
+    string work = enc == "UTF-8" ? force_encoding(path, "ISO-8859-1") : path;
+
     # the parameters start with the query or, without a query, with the fragment
-    int start = path.find("?");
+    int start = work.find("?");
     {
-        int fragment = path.find("#");
+        int fragment = work.find("#");
         if (fragment != -1 && (start == -1 || fragment < start)) {
             start = fragment;
         }
@@ -1999,27 +2157,46 @@ string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMaski
     }
     bool mask_all = mode == HttpQueryLogMasking::MaskAll;
 
-    int end = path.size();
-    list<string> rv = (path.substr(0, start + 1),);
+    int end = work.size();
+    # the result is built as bytes, so that no piece is converted from the encoding of the working copy
+    binary rv = binary(work.substr(0, start + 1));
     int pos = start + 1;
-    while (pos <= end) {
-        int separator = pos;
-        while (separator < end && path[separator] != "&" && path[separator] != ";" && path[separator] != "#") {
-            ++separator;
+    # the next position of each separator, found again only when it has been passed, so that the target is scanned
+    # once for each of them
+    int next_amp = -2;
+    int next_semi = -2;
+    int next_hash = -2;
+    while (True) {
+        if (next_amp != -1 && next_amp < pos) {
+            next_amp = work.find("&", pos);
+        }
+        if (next_semi != -1 && next_semi < pos) {
+            next_semi = work.find(";", pos);
+        }
+        if (next_hash != -1 && next_hash < pos) {
+            next_hash = work.find("#", pos);
+        }
+        int separator = end;
+        foreach int next in ((next_amp, next_semi, next_hash)) {
+            if (next != -1 && next < separator) {
+                separator = next;
+            }
         }
 
-        string parameter = path.substr(pos, separator - pos);
+        string parameter = work.substr(pos, separator - pos);
         int equals = parameter.find("=");
         if (equals == -1) {
             # a parameter without a value; with MaskAll, the parameter can be a value without a name
-            push rv, (mask_all && parameter.val()) ? "<masked>" : parameter;
+            rv += binary((mask_all && parameter.val()) ? "<masked>" : parameter);
         } else if (equals == parameter.size() - 1) {
             # an empty value
-            push rv, parameter;
+            rv += binary(parameter);
         } else {
             bool sensitive = mask_all;
             if (!sensitive) {
-                string name = parameter.substr(0, equals);
+                # the bytes of the name are a whole string of the encoding of the target, as it is split at ASCII
+                # characters
+                string name = force_encoding(parameter.substr(0, equals), enc);
                 try {
                     name = decode_url(name);
                 } catch () {
@@ -2033,16 +2210,17 @@ string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMaski
                     sensitive = True;
                 }
             }
-            push rv, sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter;
+            # "<masked>" is ASCII, which is the same in the encoding of the working copy
+            rv += binary(sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter);
         }
 
         if (separator == end) {
             break;
         }
-        push rv, path[separator];
+        rv += binary(work.substr(separator, 1));
         pos = separator + 1;
     }
-    return rv.join("");
+    return binary_to_string(rv, enc);
 }
 
 # the labels of the canonical names of the usual encodings, as http_get_charset_label() computes them
@@ -2482,6 +2660,25 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
+            # a request context gives the masking of the server that the request came to (its "query_log_mask"
+            # key): it applies to the request targets in the context, where it is stricter
+            if (value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+                try {
+                    hash<auto> mask = value.query_log_mask;
+                    if (exists mask.mode) {
+                        string mode = mask.mode;
+                        if (mode == HttpQueryLogMasking::MaskAll) {
+                            query_mode = HttpQueryLogMasking::MaskAll;
+                        }
+                    }
+                    if (mask.names) {
+                        query_names = (query_names ?? {}) + http_query_param_cmp_names(mask.names);
+                    }
+                } catch () {
+                    # a masking that cannot be read masks every query value
+                    query_mode = HttpQueryLogMasking::MaskAll;
+                }
+            }
             hash<auto!> rv = {};
             foreach hash<auto> item in (value.pairIterator()) {
                 rv{item.key} = http_is_sensitive_key(item.key)
@@ -2495,7 +2692,7 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
-            return map http_mask_value_intern($1, depth + 1, url, False, query_mode, query_names), value;
+            return map http_mask_value_intern($1, depth + 1, url, target, query_mode, query_names), value;
         }
         case NT_STRING: {
             try {
@@ -4034,8 +4231,8 @@ public class AbstractStreamRequest {
             @since HttpServerUtil 1.6
         */
         const ContextKeys = ("char_encoding", "close", "compression-levels", "debug", "handler_name", "hdr",
-            "header-info", "id", "listener-id", "listener-name", "masked_path", "orig_path", "peer-info", "raw_path",
-            "response-encoding", "root_path", "ssl", "trailers", "url", "user");
+            "header-info", "id", "listener-id", "listener-name", "masked_path", "orig_path", "peer-info",
+            "query_log_mask", "raw_path", "response-encoding", "root_path", "ssl", "trailers", "url", "user");
 
         #! The keys of the request context with the objects and the credentials of the server, which the filter never
         #! gives, also not as the keys of the platform's authorization context
@@ -6631,6 +6828,55 @@ public class AbstractHttpRequestHandler {
             return maskData(sprintf("%y", maskValue(value)));
         } catch (hash<ExceptionInfo> ex) {
             return sprintf("<masked: %s>", ex.err);
+        }
+    }
+
+    #! returns a string for a log message describing the arguments of a request, which can come from its query
+    /** The arguments are masked with @ref HttpServer::http_mask_query_args() "http_mask_query_args()" as the masking
+        of the server that the request came to selects (the \c query_log_mask key of the request context; without
+        it, the default masking), then with @ref maskValue() and @ref maskData(), so that a value from the query is
+        masked by the same rules as in the logged request target (see @ref httpserverutil_query_log_masking)
+
+        @par Example:
+        @code{.py}
+logDebug("args: %s", getMaskedArgsLogString(cx, args));
+        @endcode
+
+        @param cx the request context
+        @param args the arguments to log
+
+        @return the arguments as with the \c "%y" format, masked; this method does not throw exceptions: a log
+        message must not make a request fail
+
+        @since HttpServerUtil 1.6
+    */
+    string getMaskedArgsLogString(*hash<auto> cx, auto args) {
+        try {
+            return maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("<masked: %s>", ex.err);
+        }
+    }
+
+    #! returns a copy of the arguments of a request masked as the masking in its context selects
+    /** @param cx the request context, whose \c query_log_mask key gives the masking of the server
+        @param args the arguments to mask
+
+        @return a copy of the arguments masked with @ref HttpServer::http_mask_query_args() "http_mask_query_args()";
+        a masking that cannot be read masks every top-level value
+
+        @since HttpServerUtil 1.6
+    */
+    static auto maskQueryArgs(*hash<auto> cx, auto args) {
+        if (!exists cx.query_log_mask) {
+            return http_mask_query_args(args);
+        }
+        try {
+            hash<auto> mask = cx.query_log_mask;
+            string mode = mask.mode ?? HttpQueryLogMasking::NameMasked;
+            return http_mask_query_args(args, cast<enum<HttpQueryLogMasking>>(mode), mask.names);
+        } catch () {
+            return http_mask_query_args(args, HttpQueryLogMasking::MaskAll);
         }
     }
 

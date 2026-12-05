@@ -69,10 +69,14 @@ class MaskedPathHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return <HttpResponseInfo>{
             "code": 200,
-            "body": cx.masked_path,
+            # the masking of the server is given to the handler
+            "body": sprintf("%s|%s", cx.masked_path, cx.query_log_mask.mode),
         };
     }
 }
+
+#! The protocols of the requests
+const Protocols = ("h1", "h2", "h3");
 
 #! The code of a tenant, which a sandbox governs
 const TenantSource = "%modern
@@ -89,7 +93,7 @@ string sub set_server_mask(object server) {
 
 string sub set_controller_mask(object ctrl) {
     try {
-        ctrl.setRequestQueryLogMasking(<HttpQueryLogMaskInfo>{\"mode\": HttpQueryLogMasking::Full});
+        ctrl.setRequestQueryLogMasking(new HttpQueryLogMask(HttpQueryLogMasking::Full));
         return \"ok\";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
@@ -125,13 +129,14 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
         addTestCase("full mode", \fullTest());
         addTestCase("mode changed while running", \changeModeTest());
         addTestCase("sandboxed code", \sandboxTest());
+        addTestCase("options from configuration data", \configOptionsTest());
 
         # Return for compatibility with test harness that checks the process's return value
         set_return_value(main());
     }
 
     defaultModeTest() {
-        foreach string protocol in ("h1", "h2") {
+        foreach string protocol in (Protocols) {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{});
             checkMask(protocol, rv.mask, HttpQueryLogMasking::NameMasked, ());
             check(protocol, rv, NameMaskedQuery, ("SECRET-",));
@@ -139,7 +144,7 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
     }
 
     addedNamesTest() {
-        foreach string protocol in ("h1", "h2") {
+        foreach string protocol in (Protocols) {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
                 "request_query_log_mask_names": ("Tenant-Ref",),
             });
@@ -149,7 +154,7 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
     }
 
     maskAllTest() {
-        foreach string protocol in ("h1", "h2") {
+        foreach string protocol in (Protocols) {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
                 "request_query_log_masking": HttpQueryLogMasking::MaskAll,
             });
@@ -158,7 +163,7 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
     }
 
     fullTest() {
-        foreach string protocol in ("h1", "h2") {
+        foreach string protocol in (Protocols) {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
                 "request_query_log_masking": HttpQueryLogMasking::Full,
             });
@@ -167,7 +172,7 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
     }
 
     changeModeTest() {
-        foreach string protocol in ("h1", "h2") {
+        foreach string protocol in (Protocols) {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{}, sub (HttpServer server) {
                 server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
             });
@@ -182,6 +187,24 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
             checkMask(protocol, rv.mask, HttpQueryLogMasking::NameMasked, ("tenant_ref",));
             check(protocol, rv, AddedNameQuery, ("SECRET-", "PUBLIC-tenant"));
         }
+    }
+
+    #! the options can be given as strings in configuration data (qore#8627)
+    configOptionsTest() {
+        hash<auto> config = {
+            "request_query_log_masking": "mask-all",
+            "request_query_log_mask_names": ("tenant_ref",),
+        };
+        HttpServer server(cast<hash<HttpServerOptionInfo>>(config));
+        on_exit server.stop();
+        checkMask("config", server.getRequestQueryLogMasking(), HttpQueryLogMasking::MaskAll, ("tenant_ref",));
+
+        HttpServer server2(<HttpServerOptionInfo>{"request_query_log_masking": "full"});
+        on_exit server2.stop();
+        checkMask("full", server2.getRequestQueryLogMasking(), HttpQueryLogMasking::Full, ());
+
+        assertThrows("HTTP-SERVER-INIT-ERROR", "request_query_log_masking \\(\"mask_all\"\\) is not a masking mode",
+            sub () { HttpServer s(<HttpServerOptionInfo>{"request_query_log_masking": "mask_all"}); });
     }
 
     #! sandboxed code changes the masking only of a server that its sandbox created
@@ -219,15 +242,21 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
     private check(string protocol, hash<auto> rv, string query, list<string> absent) {
         string log = rv.log;
         string label = sprintf("%s: %y", protocol, rv.mask);
-        string http_ver = protocol == "h1" ? "HTTP/1.1" : "HTTP/2";
+        string http_ver = protocol == "h1" ? "HTTP/1.1" : (protocol == "h2" ? "HTTP/2" : "HTTP/3");
         # the request line at INFO
         assertNeq(-1, log.find(sprintf("GET /q?%s %s", query, http_ver)), label + ": request line");
         if (protocol == "h2") {
             # the diagnostics of the HTTP/2 connection at DEBUG
             assertNeq(-1, log.find(sprintf("stream=1 GET /q?%s", query)), label + ": HTTP/2 diagnostics");
+        } else if (protocol == "h3") {
+            # the diagnostics of the HTTP/3 connection at DEBUG
+            list<string> lines = select log.split("\n"), $1 =~ /^HTTP\/3 request ready: /;
+            assertEq(1, (select lines, $1.find(sprintf(" GET /q?%s", query)) != -1).size(),
+                label + ": HTTP/3 diagnostics");
         }
-        # the masked path that the handler sees
-        assertEq("/q?" + query, rv.body, label + ": masked_path");
+        # the masked path and the masking that the handler sees
+        string mode = rv.mask.mode;
+        assertEq("/q?" + query + "|" + mode, rv.body, label + ": masked_path");
         # the log of a request without a handler, with the path of its header hash
         assertNeq(-1, log.find(sprintf("no handler for url=\"/none?%s\"", query)), label + ": no handler");
         assertNeq(-1, log.find(sprintf("path: \"none?%s\"", query)), label + ": header path");
@@ -253,12 +282,24 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
         HttpServer server(opts);
         on_exit server.stop();
         server.setHandler("q", "/q", NOTHING, new MaskedPathHandler(), NOTHING, False);
-        int port = server.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-        }).port;
+        int port;
+        if (protocol == "h3") {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } else {
+            port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                # the HTTP/3 requests are made to a QUIC listener of their own
+                "enable_h3": False,
+            }).port;
+        }
         server.waitForAsyncIo();
         if (before) {
             before(server);
@@ -273,7 +314,15 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
             on_exit mgr.closeAll();
             string url = sprintf("https://127.0.0.1:%d", port);
 
-            hash<auto> resp = mgr.request(url, "GET", "/q?" + Query);
+            hash<auto> resp;
+            try {
+                resp = mgr.request(url, "GET", "/q?" + Query);
+            } catch (hash<ExceptionInfo> ex) {
+                if (protocol == "h3" && ex.err == "HTTP-CLIENT-CONSTRUCTOR-ERROR" && ex.desc =~ /HTTP\/3/) {
+                    testSkip("HTTP/3 not compiled in");
+                }
+                rethrow;
+            }
             assertEq(200, resp.status_code);
             assertEq(protocol, resp.protocol);
             rv.body = resp.body;

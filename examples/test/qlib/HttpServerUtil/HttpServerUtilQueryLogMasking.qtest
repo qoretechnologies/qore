@@ -13,6 +13,10 @@
 
 %exec-class HttpServerUtilQueryLogMaskingTest
 
+#! a handler for the masking methods of the base class
+class TestHandler inherits AbstractHttpRequestHandler {
+}
+
 const Target = "/cb?code=c1&state=s1&page=2&tenant_ref=t1&abc&empty=#frag=f1";
 
 public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
@@ -23,6 +27,11 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         addTestCase("default names", \defaultNamesTest());
         addTestCase("http_mask_value modes", \maskValueModesTest());
         addTestCase("hashdecl", \hashdeclTest());
+        addTestCase("lists of request targets", \targetListTest());
+        addTestCase("large targets that are not ASCII", \largeTargetTest());
+        addTestCase("arguments from the query", \queryArgsTest());
+        addTestCase("HttpQueryLogMask", \maskObjectTest());
+        addTestCase("the masking of a request context", \contextMaskTest());
 
         # Return for compatibility with test harness that checks the process's return value
         set_return_value(main());
@@ -158,6 +167,143 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         # in a list and at any depth
         assertEq({"l": ({"masked_path": "/cb?state=<masked>"},)},
             http_mask_value({"l": ({"masked_path": "/cb?state=s"},)}));
+    }
+
+    #! a list of request targets is masked as each target (qore#8627)
+    targetListTest() {
+        assertEq({"path": ("/x?code=<masked>&p=2", "/y?state=<masked>")},
+            http_mask_value({"path": ("/x?code=1&p=2", "/y?state=s")}));
+        assertEq({"masked_path": ("/x?code=<masked>&p=<masked>",)},
+            http_mask_value({"masked_path": ("/x?code=1&p=2",)}, HttpQueryLogMasking::MaskAll));
+    }
+
+    #! a large target with characters that are not ASCII is masked as the same target in ASCII; the target is
+    #! processed as bytes, so that the time is linear in its size (qore#8627)
+    largeTargetTest() {
+        list<string> params = map sprintf("p%d=vé%d&code=c%d;ü=ö", $1, $1, $1), xrange(20000);
+        string query = params.join("&");
+        string masked = mask_sensitive_url_query_values("/é/ä?" + query + "#state=ñ");
+        assertTrue(masked.isEncodingValid());
+        assertEq("UTF-8", masked.encoding());
+        string expected = "/é/ä?" + (map sprintf("p%d=vé%d&code=<masked>;ü=ö", $1, $1), xrange(20000)).join("&")
+            + "#state=<masked>";
+        assertEq(expected, masked);
+        # every value with mask-all; the characters that are not ASCII of the path are kept
+        string all = mask_sensitive_url_query_values("/é?a=ü&ö=1&é", HttpQueryLogMasking::MaskAll);
+        assertEq("/é?a=<masked>&ö=<masked>&<masked>", all);
+        # a sensitive name that is not ASCII, given as added names, and encoded in the target
+        assertEq("/é?cödé=<masked>&c%C3%B6d%C3%A9=<masked>&x=é", mask_sensitive_url_query_values(
+            "/é?cödé=1&c%C3%B6d%C3%A9=2&x=é", HttpQueryLogMasking::NameMasked, "cödé"));
+        # a target in a single-byte encoding keeps its encoding
+        string latin1 = mask_sensitive_url_query_values(convert_encoding("/ä?token=ä&a=ä", "ISO-8859-1"));
+        assertEq("ISO-8859-1", latin1.encoding());
+        assertEq("/ä?token=<masked>&a=ä", convert_encoding(latin1, "UTF-8"));
+        # a target in an encoding that does not extend ASCII is converted to UTF-8
+        assertEq("/ä?token=<masked>&a=ä",
+            mask_sensitive_url_query_values(convert_encoding("/ä?token=x&a=ä", "UTF-16LE")));
+    }
+
+    #! the arguments of a request, which can come from its query, are masked by the query rules (qore#8627)
+    queryArgsTest() {
+        hash<auto> args = {
+            "code": "c1",
+            "state": "s1",
+            "sig": "g1",
+            "session": "e1",
+            "key": "k1",
+            "X-Amz-Signature": "a1",
+            "page": "2",
+            "empty": "",
+            "nested": {"token": "t1", "cursor": "x1"},
+        };
+        assertEq({
+            "code": "<masked>",
+            "state": "<masked>",
+            "sig": "<masked>",
+            "session": "<masked>",
+            "key": "<masked>",
+            "X-Amz-Signature": "<masked>",
+            "page": "2",
+            "empty": "",
+            "nested": {"token": "<masked>", "cursor": "x1"},
+        }, http_mask_query_args(args));
+        assertEq({
+            "code": "<masked>",
+            "state": "<masked>",
+            "sig": "<masked>",
+            "session": "<masked>",
+            "key": "<masked>",
+            "X-Amz-Signature": "<masked>",
+            "page": "<masked>",
+            "empty": "",
+            "nested": "<masked>",
+        }, http_mask_query_args(args, HttpQueryLogMasking::MaskAll));
+        assertEq(args + {"nested": {"token": "<masked>", "cursor": "x1"}},
+            http_mask_query_args(args, HttpQueryLogMasking::Full));
+        assertEq("<masked>", http_mask_query_args(args, HttpQueryLogMasking::NameMasked, "page").page);
+        # a value that is not a hash is masked as with http_mask_value()
+        assertEq(({"token": "<masked>"},), http_mask_query_args(({"token": "t"},)));
+        assertEq(NOTHING, http_mask_query_args(NOTHING));
+
+        # the handler method, with the masking of the request context
+        TestHandler h();
+        assertEq("{code: \"<masked>\", page: \"2\"}", h.getMaskedArgsLogString({}, {"code": "c", "page": "2"}));
+        assertEq("{code: \"<masked>\", page: \"<masked>\"}", h.getMaskedArgsLogString(
+            {"query_log_mask": <HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::MaskAll}},
+            {"code": "c", "page": "2"}));
+        assertEq("{code: \"<masked>\", page: \"<masked>\"}", h.getMaskedArgsLogString(
+            {"query_log_mask": {"mode": "name-masked", "names": "page"}}, {"code": "c", "page": "2"}));
+        assertEq("{code: \"c\", page: \"2\"}", h.getMaskedArgsLogString(
+            {"query_log_mask": {"mode": "full"}}, {"code": "c", "page": "2"}));
+        # a masking that cannot be read masks every value
+        assertEq("{code: \"<masked>\", page: \"<masked>\"}", h.getMaskedArgsLogString(
+            {"query_log_mask": {"mode": "invalid"}}, {"code": "c", "page": "2"}));
+        # the filtered context of restricted code keeps the masking
+        assertTrue(inlist("query_log_mask", AbstractStreamRequest::ContextKeys));
+    }
+
+    #! a masking object prepares its names once (qore#8627)
+    maskObjectTest() {
+        HttpQueryLogMask mask(HttpQueryLogMasking::NameMasked, ("Tenant-Ref", "a\0b"));
+        assertEq("name-masked", mask.getMode());
+        assertEq(("Tenant-Ref", "a\0b"), mask.getInfo().names);
+        assertEq("/cb?code=<masked>&tenant_ref=<masked>&page=2", mask.maskTarget("/cb?code=c&tenant_ref=t&page=2"));
+        assertEq({"path": "x?tenant-ref=<masked>"}, mask.maskValue({"path": "x?tenant-ref=t"}));
+        assertEq({"tenant_ref": "<masked>", "page": "2"}, mask.maskArgs({"tenant_ref": "t", "page": "2"}));
+        assertTrue(mask.isSensitive("TENANT_REF"));
+        assertFalse(mask.isSensitive("page"));
+
+        HttpQueryLogMask all(<HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::MaskAll});
+        assertEq("/cb?page=<masked>", all.maskTarget("/cb?page=2"));
+        HttpQueryLogMask def();
+        assertEq("/cb?code=<masked>&page=2", def.maskTarget("/cb?code=c&page=2"));
+        assertEq((), def.getInfo().names);
+    }
+
+    #! the masking of a request context applies to the request targets in it where it is stricter (qore#8627)
+    contextMaskTest() {
+        hash<auto> cx = {
+            "masked_path": "/cb?code=<masked>&page=2",
+            "orig_path": "cb?code=c&page=2&tenant_ref=t",
+            "url": {"path": "cb?code=c&page=2"},
+            "query_log_mask": <HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::MaskAll},
+        };
+        hash<auto> masked = http_mask_value(cx);
+        assertEq("/cb?code=<masked>&page=<masked>", masked.masked_path);
+        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", masked.orig_path);
+        assertEq("cb?code=<masked>&page=<masked>", masked.url.path);
+        # added names
+        cx.query_log_mask = <HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::NameMasked, "names": ("tenant_ref",)};
+        assertEq("cb?code=<masked>&page=2&tenant_ref=<masked>", http_mask_value(cx).orig_path);
+        # a looser masking does not unmask
+        cx.query_log_mask = <HttpQueryLogMaskInfo>{"mode": HttpQueryLogMasking::Full};
+        assertEq("cb?code=<masked>&page=2&tenant_ref=t", http_mask_value(cx).orig_path);
+        # a masking that cannot be read masks every value
+        cx.query_log_mask = {"mode": ("x",)};
+        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", http_mask_value(cx).orig_path);
+        # the handler's maskValue() too
+        cx.query_log_mask = {"mode": "mask-all"};
+        assertEq("cb?code=<masked>&page=<masked>&tenant_ref=<masked>", (new TestHandler()).maskValue(cx).orig_path);
     }
 
     hashdeclTest() {

@@ -474,7 +474,8 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
-    - the request targets that the server logs have the query values of a broad list of sensitive names masked, and
+    - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
+      list of sensitive names masked, and
       the new options @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking"
       (name-masked, mask-all or full) and
       @ref HttpServer::HttpServerOptionInfo::request_query_log_mask_names "request_query_log_mask_names" and
@@ -1397,6 +1398,14 @@ public hashdecl HttpServerOptionInfo {
         - @ref HttpServer::HttpQueryLogMasking::MaskAll "MaskAll": every value
         - @ref HttpServer::HttpQueryLogMasking::Full "Full": none; for debugging only, as credentials are logged
 
+        The value is a @ref HttpServer::HttpQueryLogMasking "HttpQueryLogMasking" value or its string, so that the
+        option can be given in configuration data (\c "name-masked", \c "mask-all" or \c "full"); another value
+        raises an \c HTTP-SERVER-INIT-ERROR exception when the server is created.
+
+        The arguments that a handler logs, which can come from the query, are masked by the same rules (see
+        @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "AbstractHttpRequestHandler::getMaskedArgsLogString()"),
+        and handlers get the masking in the \c query_log_mask key of the request context.
+
         @par Example
         @code{.py}
 # a strict deployment: no query value is logged
@@ -1404,13 +1413,15 @@ HttpServer server(<HttpServerOptionInfo>{
     "logger": logger,
     "request_query_log_masking": HttpQueryLogMasking::MaskAll,
 });
+# the same from configuration data
+HttpServer server2(cast<hash<HttpServerOptionInfo>>({"request_query_log_masking": "mask-all"}));
         @endcode
 
         @see @ref HttpServer::HttpServer::setRequestQueryLogMasking() "HttpServer::setRequestQueryLogMasking()"
 
         @since HttpServer 1.7
     */
-    HttpQueryLogMasking request_query_log_masking = HttpQueryLogMasking::NameMasked;
+    string request_query_log_masking = "name-masked";
 
     #! The names of further query parameters whose values are masked in the request targets that the server logs
     /** Added to the default names with
@@ -1730,7 +1741,7 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the masking of the query values of the request targets that the server logs
         /** replaced as a whole, so that a reader gets a consistent copy (see setRequestQueryLogMasking())
         */
-        hash<HttpQueryLogMaskInfo> query_log_mask = <HttpQueryLogMaskInfo>{};
+        HttpQueryLogMask query_log_mask();
 
         #! the TID of the thread that runs the stop of the server, while it runs (see runStop()); protected by stop_m
         *int stop_tid;
@@ -4693,10 +4704,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
     setRequestQueryLogMasking(HttpQueryLogMasking mode, *softlist<string> names) {
         # the masking protects the credentials of the requests of the server's owner
         SandboxManager::checkObjectOwnedByCaller(self, "change the masking of the logged request targets of");
-        hash<HttpQueryLogMaskInfo> mask = <HttpQueryLogMaskInfo>{
-            "mode": mode,
-            "names": names ?? (),
-        };
+        HttpQueryLogMask mask(mode, names);
         query_log_mask = mask;
         # the controller is created with the server and never removed
         if (asyncIo) {
@@ -4712,7 +4720,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         @since HttpServer 1.7
     */
     hash<HttpQueryLogMaskInfo> getRequestQueryLogMasking() {
-        return query_log_mask;
+        return query_log_mask.getInfo();
     }
 
     #! Returns a request target with its query values masked as the server's settings select
@@ -4726,8 +4734,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         @since HttpServer 1.7
     */
     string maskRequestTarget(string target) {
-        hash<HttpQueryLogMaskInfo> mask = query_log_mask;
-        return mask_sensitive_url_query_values(target, mask.mode, mask.names);
+        return query_log_mask.maskTarget(target);
     }
 
     #! Returns a copy of a value that is safe to log, with the query values of request targets masked as set
@@ -4741,8 +4748,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         @since HttpServer 1.7
     */
     auto maskLogValue(auto value) {
-        hash<HttpQueryLogMaskInfo> mask = query_log_mask;
-        return http_mask_value(value, mask.mode, mask.names);
+        return query_log_mask.maskValue(value);
     }
 
     #! sets the @ref closure "closure" or @ref call_reference "call reference" that will be used to mask sensitive data in log messages
@@ -5225,10 +5231,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 opts.io_operation_timeout);
         }
         threadPool = new ThreadPool(-1, idle_threads);
-        query_log_mask = <HttpQueryLogMaskInfo>{
-            "mode": opts.request_query_log_masking ?? HttpQueryLogMasking::NameMasked,
-            "names": opts.request_query_log_mask_names ?? (),
-        };
+        {
+            HttpQueryLogMasking mode;
+            try {
+                mode = cast<enum<HttpQueryLogMasking>>(opts.request_query_log_masking ?? "name-masked");
+            } catch (hash<ExceptionInfo> ex) {
+                throw "HTTP-SERVER-INIT-ERROR", sprintf("request_query_log_masking (%y) is not a masking mode; "
+                    "expecting one of \"name-masked\", \"mask-all\" or \"full\"", opts.request_query_log_masking);
+            }
+            query_log_mask = new HttpQueryLogMask(mode, opts.request_query_log_mask_names);
+        }
         # Apply sentinel-based defaults for members whose "real" default is a
         # RuntimeConstantRefNode or expression too complex for the AOT writer
         # to round-trip faithfully; see the hashdecl declaration for context.
@@ -11388,6 +11400,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         cx += {
             "orig_path": hdr.path,
             "masked_path": maskRequestPath(cx.raw_path),
+            "query_log_mask": serv.getRequestQueryLogMasking(),
         };
 
         # Remove leading / if present in path
@@ -12022,6 +12035,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         cx += {
             "orig_path": req_hdr.path,
             "masked_path": maskRequestPath(cx.raw_path),
+            "query_log_mask": serv.getRequestQueryLogMasking(),
         };
         if (req_hdr.path =~ /^\//) {
             splice req_hdr.path, 0, 1;
