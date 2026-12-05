@@ -2100,6 +2100,8 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 } catch (hash<ExceptionInfo> ex) {
                     # a thread that is no longer stopped
                     debug("thread %s not resumed: %s: %s", other, ex.err, ex.desc);
+                    AutoLock al(stopAllLock);
+                    remove resumingThreads{pid}{other};
                 }
             }
             if (runState && runState != "run") {
@@ -2112,9 +2114,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         #! Notes that a thread is resumed, before the command that resumes it is sent, starts the wait of the command
         #! for a stop, and returns the stopped threads of its program that continue with it, with stopAllThreads; see
         #! goThread()
-        /** The thread is noted as resumed until it continues (its run event), pauses again or the command fails, so
-            that a thread that pauses meanwhile becomes the current thread (see formatInterrupt()), as the current
-            thread runs.
+        /** The thread, and the threads that continue with it, are noted as resumed until they continue (their run
+            events), pause again or their commands fail, so that a thread that pauses meanwhile becomes the current
+            thread (see formatInterrupt()), as the current thread runs, and with stopAllThreads, its pause requests
+            them to stop (see stopOtherThreads()), although they have not continued yet.
 
             It is done under eventLock, after the event that the debugger is processing, if any (see
             handleDebugEvent()): a pause that has been shown before the command is processed before it too, so its
@@ -2148,7 +2151,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             # requested to stop for an earlier stop any more (see stopOtherThreads())
             ++stopAllGeneration;
             remove stopAllRequests{pid};
-            return (keys stoppedThreads{pid}) ?? ();
+            list<string> others = (keys stoppedThreads{pid}) ?? ();
+            map resumingThreads{pid}{$1} = True, others;
+            return others;
         }
 
         #! Adds a display expression and shows it for the current thread, if it is stopped
@@ -2408,7 +2413,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                         if (generation != stopAllGeneration) {
                             return;
                         }
-                        # a thread that a command resumes is requested to stop, as it continues
+                        # a thread that a command resumes is requested to stop, as it continues (see beginResume())
                         if (other == tid || (stoppedThreads{pid}{other} && !resumingThreads{pid}{other})
                             || stopAllRequests{pid}{other}) {
                             continue;
