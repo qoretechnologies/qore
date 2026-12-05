@@ -5123,12 +5123,18 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
         ? runtime_get_own_program_state_parse_options(ppo) : ppo);
     // code of a module that declares a domain may use the builtin functionality of the domain, also in a call resolved
     // at run time, through a call reference, and for a sandboxed caller, whose restrictions the module code runs with
-    // (qore#8523); only for a call that runs in the Program of that code: a call that entered another Program has the
-    // options of that Program, whose restrictions the module's declaration does not lift.  \a ppo are the options of
-    // the code making the call, also for a call through a call reference, so the code making it is tested, not the
-    // creator of the reference, whose restrictions are \a user_dom_po
-    if (caller_code_pgm && caller_code_pgm == run_pgm) {
-        po = qore_relieve_module_declared_domains(po, caller_code_pgm);
+    // (qore#8523, qore#8553); only for a call that runs in the Program of that code (run_pgm):
+    // - when the calling code is in run_pgm (caller_code_pgm == run_pgm, qore#8523), or
+    // - when Qore code calls a builtin call reference created by run_pgm (!variant->isUser() && user_dom_po &&
+    //   !user_dom_code_pgm, qore#8553); requiring caller_code_pgm != nullptr ensures this matches only a call-reference
+    //   call (where CodeEvaluationHelper sets user_dom_code_pgm = nullptr while caller_code_pgm is non-null) and not a
+    //   direct call with no calling Program (e.g. a foreign thread or QoreProgram::callFunction() from C++).
+    // If restricted code created a reference to a builtin method inherited by a Qore class of run_pgm,
+    // qore_get_entered_builtin_method_denied_domains() still checks vflags against *user_dom_po and refuses it.
+    if (run_pgm && caller_code_pgm
+            && (caller_code_pgm == run_pgm
+                || (!variant->isUser() && user_dom_po && !user_dom_code_pgm))) {
+        po = qore_relieve_module_declared_domains(po, run_pgm);
     }
     return rv | qore_denied_domains(vflags, po);
 }
