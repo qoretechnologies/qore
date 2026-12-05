@@ -1403,8 +1403,11 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     DataFrame tsv = DataFrame::readCSV("data.tsv", tsv_options);
     @endcode
 
+    @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
+    \c quote_char
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened, seeking a regular file
-    fails between the inference and data passes, a read error occurs, or a quoted field is unterminated at end-of-file
+    fails between the inference and data passes, a read error occurs, a quoted field is unterminated at end-of-file,
+    unexpected text appears after a closing quote, or a single field exceeds the 64 MiB maximum size
     @throw DATAFRAME-ENCODING-ERROR if the \c null_string option has a character that the default character
     encoding cannot represent
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow the file to be read
@@ -1458,6 +1461,8 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     df.writeCSV("output.tsv", options);
     @endcode
 
+    @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
+    \c quote_char
     @throw DATAFRAME-IO-ERROR if the path has a NUL character, the file cannot be opened for writing, or a column
     that holds any value has a value of another type (a binary, a list, a hash, an object, ...); the values are
     checked before the file is opened, so a file that exists at the path is then left as it was, and no file is

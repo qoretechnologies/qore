@@ -416,7 +416,8 @@ public:
     /** Returns true if a record (or empty line, with \a is_empty set to true) was read;
         returns false on clean EOF or on error (in which case \a *xsink is set).
     */
-    bool readRecord(std::vector<std::string>& fields, bool& is_empty, ExceptionSink* xsink) {
+    bool readRecord(std::vector<std::string>& fields, bool& is_empty, ExceptionSink* xsink,
+            bool strict_quotes = true) {
         fields.clear();
         is_empty = false;
 
@@ -554,10 +555,16 @@ public:
                     fields.push_back(std::move(field));
                     return true;
                 } else if (after_quote) {
-                    xsink->raiseException("DATAFRAME-IO-ERROR",
-                        "unexpected character after closing quote in CSV file '%s' at line " QLLD " (record " QLLD ")",
-                        path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
-                    return false;
+                    if (strict_quotes) {
+                        xsink->raiseException("DATAFRAME-IO-ERROR",
+                            "unexpected character after closing quote in CSV file '%s' at line " QLLD " (record " QLLD ")",
+                            path.c_str(), static_cast<int64>(line_num), static_cast<int64>(record_num));
+                        return false;
+                    }
+                    if (!appendFieldChar(c)) {
+                        return false;
+                    }
+                    after_quote = false;
                 } else {
                     if (!appendFieldChar(c)) {
                         return false;
@@ -1069,15 +1076,15 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     }
 
     if (sep == '\r' || sep == '\n') {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator cannot be CR or LF");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator cannot be CR or LF");
         return nullptr;
     }
     if (quote_char == '\r' || quote_char == '\n') {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV quote_char cannot be CR or LF");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV quote_char cannot be CR or LF");
         return nullptr;
     }
     if (sep == quote_char) {
-        xsink->raiseException("DATAFRAME-IO-ERROR", "CSV separator and quote_char must be different");
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator and quote_char must be different");
         return nullptr;
     }
 
@@ -1106,9 +1113,10 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     std::vector<std::string> tmp_fields;
     bool is_empty = false;
 
-    // Skip rows (counting CSV records, including any with quoted newlines)
+    // Skip rows (counting CSV records, including any with quoted newlines; preamble lines are not
+    // parsed with strict post-closing-quote validation so lines like '"Report" generated ...' are skipped)
     for (int i = 0; i < skip_rows; ++i) {
-        if (!reader.readRecord(tmp_fields, is_empty, xsink)) {
+        if (!reader.readRecord(tmp_fields, is_empty, xsink, /*strict_quotes=*/false)) {
             if (*xsink) {
                 return nullptr;
             }
@@ -1510,12 +1518,30 @@ void QoreDataFrame::writeCSV(const std::string& path,
 
     // Parse options
     char sep = ',';
+    char quote_char = '"';
     if (options) {
         QoreValue v = options->getKeyValue("separator");
         std::string s;
         if (getDataFrameString(v, s) && !s.empty()) {
             sep = s[0];
         }
+        v = options->getKeyValue("quote_char");
+        if (getDataFrameString(v, s) && !s.empty()) {
+            quote_char = s[0];
+        }
+    }
+
+    if (sep == '\r' || sep == '\n') {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator cannot be CR or LF");
+        return;
+    }
+    if (quote_char == '\r' || quote_char == '\n') {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV quote_char cannot be CR or LF");
+        return;
+    }
+    if (sep == quote_char) {
+        xsink->raiseException("DATAFRAME-OPTION-ERROR", "CSV separator and quote_char must be different");
+        return;
     }
 
     // the file is written on behalf of the calling program, so its sandbox must allow it
