@@ -105,6 +105,7 @@ refl_call_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions d
 bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
 caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+mod_ret_create_ref: OwnProbe
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -149,6 +150,7 @@ refl_call_create: 1
 bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
 caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
+mod_ret_create_ref: OwnProbe
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -203,6 +205,7 @@ refl_call_create: 1
 bypath_create: 1
 caller_newobject_ref_to_mod_call: 1
 caller_create_ref_to_mod_call: 1
+mod_ret_create_ref: OwnProbe
 ";
     }
 
@@ -313,6 +316,12 @@ public class InfoSubStore inherits Qore::SSLTrustStore {
 # a builtin static method call reference created by module code and returned to its caller (qore#8553)
 public code sub return_method_ref() {
     return \\Qore::SSLTrustStore::getStoreCount();
+}
+
+# returns a reference to create_object() that the module code creates: it keeps the module's relief for any code that
+# calls it, which is why a module should not hand one out (qore#8643)
+public code sub return_create_ref() {
+    return \\create_object();
 }
 
 # a builtin call reference outside the module's declared domains (PROCESS_CONTROL not declared)
@@ -653,6 +662,11 @@ auto sub own_tagged_refl_call() { return InfoRelief::own_tagged_refl_call(); }
 auto sub thread_create_own() { return InfoRelief::thread_create_own(); }
 auto sub refl_call_create() { return InfoRelief::refl_call_create(); }
 auto sub bypath_create() { return ByPathRelief::create_builtin(); }
+auto sub mod_ret_create_ref() {
+    code r = InfoRelief::return_create_ref();
+    # checks the creation only: the caller's own read of the builtin member would be refused
+    return r(\"InfoRelief::OwnProbe\").className();
+}
 # the caller's own references to object creation that module code calls are checked against the caller's restrictions
 # (qore#8643)
 auto sub caller_newobject_ref_to_mod_call() {
@@ -707,7 +721,7 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"refl_member\", \"nodom_refl_create\", \"caller_refl_create\", \"caller_refl_member\",
         \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\", \"thread_create_own\",
         \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
-        \"caller_create_ref_to_mod_call\")) {
+        \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {
