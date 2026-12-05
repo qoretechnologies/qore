@@ -609,6 +609,27 @@ h";
                 patch_apply("line1\nline2\nline3\nline4\nline5\n\n",
                     diff_unified("line1\nline2\nline3\nline4\nline5\n\n", "LINE1\nline2\nline3\nline4\nline5\n\n")),
                 "patch trailing blank line: preserved when trailing blank line is outside last hunk");
+            # Last hunk does not reach EOF: preserve source trailing-newline absence
+            assertEq("X\n2\n3\n4\n5\n6\n7\n8\n9",
+                patch_apply("1\n2\n3\n4\n5\n6\n7\n8\n9",
+                    diff_unified("1\n2\n3\n4\n5\n6\n7\n8\n9", "X\n2\n3\n4\n5\n6\n7\n8\n9")),
+                "patch trailing nl: no final nl preserved when last hunk ends before EOF");
+            assertEq("\n\n\na",
+                patch_apply("a\n\n\n\na", diff_unified("a\n\n\n\na", "\n\n\na")),
+                "patch trailing nl: no final nl preserved when deleting first line before EOF");
+            assertEq("X\n2\n3\n4\n5\n6\n7\n8\n9\n",
+                patch_apply("1\n2\n3\n4\n5\n6\n7\n8\n9\n",
+                    diff_unified("1\n2\n3\n4\n5\n6\n7\n8\n9\n", "X\n2\n3\n4\n5\n6\n7\n8\n9\n")),
+                "patch trailing nl: final nl preserved when last hunk ends before EOF");
+            # Last hunk reaches EOF: trailing newline follows the patch
+            assertEq("1\n2\n3\n4\n5\n6\n7\n8\nX\n",
+                patch_apply("1\n2\n3\n4\n5\n6\n7\n8\n9",
+                    diff_unified("1\n2\n3\n4\n5\n6\n7\n8\n9", "1\n2\n3\n4\n5\n6\n7\n8\nX\n")),
+                "patch trailing nl: final nl added when last hunk reaches EOF");
+            assertEq("1\n2\n3\n4\n5\n6\n7\n8\nX",
+                patch_apply("1\n2\n3\n4\n5\n6\n7\n8\n9\n",
+                    diff_unified("1\n2\n3\n4\n5\n6\n7\n8\n9\n", "1\n2\n3\n4\n5\n6\n7\n8\nX")),
+                "patch trailing nl: final nl removed when last hunk reaches EOF");
         }
 
         # Large roundtrip
