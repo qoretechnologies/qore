@@ -2779,12 +2779,58 @@ rest.addSensitiveHeaders("Qorus-Token");
     }
 
     #! Sets an optional callback that masks secret URL path segments in error messages and diagnostic logs
-    /** @param mask callback receiving a URL path (or \c NOTHING to clear) and returning the masked path
+    /** @param mask callback receiving a URL path or diagnostic text (or \c NOTHING to clear) and returning the
+        masked text; the callback should be idempotent
 
         @since %RestClient 2.7
     */
     setUrlPathMask(*code<string(string)> mask) {
         url_path_mask = mask;
+    }
+
+    #! Masks secret URL path segments in a diagnostic or exception text string
+    /** Applies the configured @ref setUrlPathMask() callback to @a text; if a path-anchored callback leaves
+        @a text unchanged, also masks any embedded HTTP(S) URLs and slash-prefixed paths. Fails closed to
+        \c "<masked>" if the callback raises an exception.
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticText(string text) {
+        if (!url_path_mask || !text.val()) {
+            return text;
+        }
+        try {
+            string direct = url_path_mask(text);
+            if (direct != text) {
+                return direct;
+            }
+            string out = text;
+            *list<*string> urls = regex_extract(out, "(https?://[^\\s\"'<>),;\\]]+)", RE_Global);
+            if (urls) {
+                foreach *string u in (urls) {
+                    if (u.val()) {
+                        string mu = maskDiagnosticUrl(u);
+                        if (mu != u) {
+                            out = replace(out, u, mu);
+                        }
+                    }
+                }
+            }
+            *list<*string> paths = regex_extract(out, "(?:^|[\\s\"'=(,:])(/[^\\s\"'<>),;\\]:]+)", RE_Global);
+            if (paths) {
+                foreach *string p in (paths) {
+                    if (p.val()) {
+                        string mp = maskDiagnosticPath(p);
+                        if (mp != p) {
+                            out = replace(out, p, mp);
+                        }
+                    }
+                }
+            }
+            return out;
+        } catch () {
+            return "<masked>";
+        }
     }
 
     #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
@@ -5123,6 +5169,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error {
             hash<auto> safe = RestDiagnostics::redact($1, hdr, sensitive_headers);
             info = RestDiagnostics::redact(info, hdr, sensitive_headers);
+            if (url_path_mask && safe.desc.typeCode() == NT_STRING && safe.desc.val()) {
+                safe.desc = maskDiagnosticText(safe.desc);
+            }
             rethrow safe.err, safe.desc, safe.arg;
         }
         hash<auto> h;
@@ -5187,10 +5236,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
+                string redacted_desc = RestDiagnostics::redact(ex.desc, hdr, sensitive_headers);
+                if (url_path_mask && redacted_desc.val()) {
+                    redacted_desc = maskDiagnosticText(redacted_desc);
+                }
                 error("RestClient sent: %y received: %y err: %s: %s",
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    info."response-uri", ex.err,
-                    RestDiagnostics::redact(ex.desc, hdr, sensitive_headers));
+                    info."response-uri", ex.err, redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
@@ -8198,7 +8250,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     #! Returns the goal description
     string getGoal() {
-        return sprintf("REST %s %s", method, path);
+        return sprintf("REST %s %s", method, rc.maskDiagnosticPath(path));
     }
 
     #! Returns the current state

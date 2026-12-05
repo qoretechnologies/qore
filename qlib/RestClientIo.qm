@@ -236,40 +236,173 @@ public namespace RestClientIo {
             self.mask_fn = mask_fn;
         }
 
-        private string formatAndMask(string message, *softlist<auto> args) {
-            string formatted = args ? vsprintf(message, args) : message;
+        private string maskText(string text) {
             try {
-                return mask_fn(formatted);
+                return mask_fn(text);
             } catch () {
                 return "<masked>";
+            }
+        }
+
+        private logMaskedArgs(Logger::LoggerInterface target, auto level, string message, *softlist<auto> args) {
+            if (!target.isEnabledFor(level)) {
+                return;
+            }
+            *hash<ExceptionInfo> throwable;
+            *list<auto> fmt_args;
+            if (args) {
+                list<auto> arg_list = args;
+                if (arg_list.size() > 0 && arg_list.last().typeCode() == NT_HASH
+                        && arg_list.last().fullType() == "hash<ExceptionInfo>") {
+                    hash<ExceptionInfo> ex = pop arg_list;
+                    if (ex.desc.typeCode() == NT_STRING && ex.desc.val()) {
+                        ex.desc = maskText(ex.desc);
+                    }
+                    throwable = ex;
+                }
+                if (arg_list) {
+                    fmt_args = arg_list;
+                }
+            }
+            string formatted = fmt_args ? vsprintf(message, fmt_args) : message;
+            string masked = maskText(formatted);
+            if (throwable) {
+                target.logArgs(level, "%s", (masked, throwable));
+            } else {
+                target.logPreformatted(level, masked);
             }
         }
 
         log(Qore::Logger::LoggerLevel level, string message, ...) {
             *Logger::LoggerInterface target = getInternalLogger();
             if (target) {
-                target.log(level, "%s", formatAndMask(message, argv));
+                logMaskedArgs(target, level, message, argv);
             }
         }
 
         log(int level, string message, ...) {
             *Logger::LoggerInterface target = getInternalLogger();
             if (target) {
-                target.log(level, "%s", formatAndMask(message, argv));
+                logMaskedArgs(target, level, message, argv);
+            }
+        }
+
+        log(string level, string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, level, message, argv);
             }
         }
 
         logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
             *Logger::LoggerInterface target = getInternalLogger();
             if (target) {
-                target.log(level, "%s", formatAndMask(message, args));
+                logMaskedArgs(target, level, message, args);
             }
         }
 
         logArgs(int level, string message, *softlist<auto> args) {
             *Logger::LoggerInterface target = getInternalLogger();
             if (target) {
-                target.log(level, "%s", formatAndMask(message, args));
+                logMaskedArgs(target, level, message, args);
+            }
+        }
+
+        logArgs(string level, string message, *softlist<auto> args) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, level, message, args);
+            }
+        }
+
+        logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target && target.isEnabledFor(level)) {
+                target.logPreformatted(level, maskText(message));
+            }
+        }
+
+        logPreformatted(int level, string message) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target && target.isEnabledFor(level)) {
+                target.logPreformatted(level, maskText(message));
+            }
+        }
+
+        logPreformatted(string level, string message) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target && target.isEnabledFor(level)) {
+                target.logPreformatted(level, maskText(message));
+            }
+        }
+
+        logEvent(Logger::LoggerEvent event) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (!target) {
+                return;
+            }
+            Logger::LoggerLevel level = event.getLevel();
+            if (!target.isEnabledFor(level)) {
+                return;
+            }
+            string masked = maskText(event.getMessage());
+            *hash<ExceptionInfo> ex = event.getThrowableInfo();
+            if (ex) {
+                if (ex.desc.typeCode() == NT_STRING && ex.desc.val()) {
+                    ex.desc = maskText(ex.desc);
+                }
+                target.logArgs(level, "%s", (masked, ex));
+            } else {
+                target.logPreformatted(level, masked);
+            }
+        }
+
+        trace(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelTrace, message, argv);
+            }
+        }
+
+        debug(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelDebug, message, argv);
+            }
+        }
+
+        detail(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelDetail, message, argv);
+            }
+        }
+
+        info(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelInfo, message, argv);
+            }
+        }
+
+        warn(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelWarn, message, argv);
+            }
+        }
+
+        error(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelError, message, argv);
+            }
+        }
+
+        fatal(string message, ...) {
+            *Logger::LoggerInterface target = getInternalLogger();
+            if (target) {
+                logMaskedArgs(target, Qore::Logger::LoggerLevel::LevelFatal, message, argv);
             }
         }
     }
@@ -822,6 +955,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 It is absent when @ref mgr was supplied explicitly by the caller.
             */
             *RestClientIoConnectionManagerOwner mgr_owner;
+            #! True only for the originating client that created mgr (false for copyWithUrl copies)
+            bool owns_mgr_logger = False;
 
             #! Constructor options hash, kept for @ref copyWithUrl() and @ref getConstructorOptions()
             /** Captured verbatim in the constructor so that a sibling instance can be
@@ -1650,6 +1785,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
                     : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
                 mgr_owner = new RestClientIoConnectionManagerOwner(mgr);
+                owns_mgr_logger = True;
                 cookie_jar = mgr.getCookieJar(creator_proof);
             }
 
@@ -2050,7 +2186,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # restricted code that does not own it (qore#7830): it is set first, so that a refusal leaves the client
             # as it was
             if (SandboxManager::isObjectOwnedByCaller(mgr)) {
-                mgr.setLogger(logger);
+                mgr.setLogger((logger && hasUrlPathMask())
+                    ? new RestClientUrlMaskingLogger(logger, \maskDiagnosticText()) : logger);
             }
             self.logger = logger;
         }
@@ -3041,6 +3178,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
                 *hash<RestClient::RestRequestContext> request_context) {
+            on_error {
+                if (hasUrlPathMask()) {
+                    string mdesc = $1.desc.typeCode() == NT_STRING && $1.desc.val()
+                        ? maskDiagnosticText($1.desc) : $1.desc;
+                    auto marg = $1.arg;
+                    if (marg.typeCode() == NT_STRING && marg.val()) {
+                        marg = maskDiagnosticText(marg);
+                    }
+                    if (mdesc != $1.desc || marg !== $1.arg) {
+                        rethrow $1.err, mdesc, marg;
+                    }
+                }
+            }
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             if (max_response_bytes) {
                 req_opts.max_response_body_size = max_response_bytes;
@@ -3945,6 +4095,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<RestClient::RestResponseInfo> doSignedRequest(string shdr, code signer,
                 string method, string path, auto body, *hash<auto> hdr) {
+            on_error {
+                if (hasUrlPathMask()) {
+                    string mdesc = $1.desc.typeCode() == NT_STRING && $1.desc.val()
+                        ? maskDiagnosticText($1.desc) : $1.desc;
+                    auto marg = $1.arg;
+                    if (marg.typeCode() == NT_STRING && marg.val()) {
+                        marg = maskDiagnosticText(marg);
+                    }
+                    if (mdesc != $1.desc || marg !== $1.arg) {
+                        rethrow $1.err, mdesc, marg;
+                    }
+                }
+            }
             *hash<RestClient::RestRequestContext> request_context;
             ensureToken();
 
@@ -4318,18 +4481,76 @@ rest.addSensitiveHeaders("Qorus-Token");
             return keys sensitive_headers;
         }
 
+        #! Returns @ref True if a URL path mask callback is configured
+        private bool hasUrlPathMask() {
+            AutoReadLock al(config_lock);
+            return exists url_path_mask;
+        }
+
         #! Sets an optional callback that masks secret URL path segments in error messages and diagnostic logs
-        /** @param mask callback receiving a URL path (or \c NOTHING to clear) and returning the masked path
+        /** @param mask callback receiving a URL path or diagnostic text (or \c NOTHING to clear) and returning
+            the masked text; the callback should be idempotent
 
             @since RestClientIo 1.0
         */
         setUrlPathMask(*code<string(string)> mask) {
-            {
-                AutoWriteLock al(config_lock);
-                url_path_mask = mask;
+            # Update the manager's logger BEFORE committing url_path_mask so an ownership/sandbox failure
+            # does not leave the client half-configured. Only the originating owner clears a shared manager's
+            # wrapper so copyWithUrl() copies cannot strip the original client's mask.
+            if (owns_mgr_logger && logger && SandboxManager::isObjectOwnedByCaller(mgr)) {
+                mgr.setLogger(mask ? new RestClientUrlMaskingLogger(logger, \maskDiagnosticText()) : logger);
             }
-            if (mgr_owner && logger) {
-                mgr.setLogger(mask ? new RestClientUrlMaskingLogger(logger, \maskDiagnosticPath()) : logger);
+            AutoWriteLock al(config_lock);
+            url_path_mask = mask;
+        }
+
+        #! Masks secret URL path segments in a diagnostic or exception text string
+        /** Applies the configured @ref setUrlPathMask() callback to @a text; if a path-anchored callback leaves
+            @a text unchanged, also masks any embedded HTTP(S) URLs and slash-prefixed paths. Fails closed to
+            \c "<masked>" if the callback raises an exception.
+
+            @since RestClientIo 1.0
+        */
+        string maskDiagnosticText(string text) {
+            *code<string(string)> mask;
+            {
+                AutoReadLock al(config_lock);
+                mask = url_path_mask;
+            }
+            if (!mask || !text.val()) {
+                return text;
+            }
+            try {
+                string direct = mask(text);
+                if (direct != text) {
+                    return direct;
+                }
+                string out = text;
+                *list<*string> urls = regex_extract(out, "(https?://[^\\s\"'<>),;\\]]+)", RE_Global);
+                if (urls) {
+                    foreach *string u in (urls) {
+                        if (u.val()) {
+                            string mu = maskDiagnosticUrl(u);
+                            if (mu != u) {
+                                out = replace(out, u, mu);
+                            }
+                        }
+                    }
+                }
+                *list<*string> paths = regex_extract(out, "(?:^|[\\s\"'=(,:])(/[^\\s\"'<>),;\\]:]+)", RE_Global);
+                if (paths) {
+                    foreach *string p in (paths) {
+                        if (p.val()) {
+                            string mp = maskDiagnosticPath(p);
+                            if (mp != p) {
+                                out = replace(out, p, mp);
+                            }
+                        }
+                    }
+                }
+                return out;
+            } catch () {
+                return "<masked>";
             }
         }
 
@@ -4637,18 +4858,6 @@ rest.addSensitiveHeaders("Qorus-Token");
             return initial_data;
         }
 
-        #! Raises the error of a successful response to an SSE request that is not an event stream
-        /** @param raw_response the response, without its body
-            @param content_type the Content-Type of the response
-            @param body the body of the response, if any
-            @param method the HTTP method of the request
-            @param path the path of the request
-            @param request_headers the headers of the request
-            @param request_body the body of the request
-            @param extra the names of further sensitive headers
-
-            @throw REST-RESPONSE-ERROR always
-        */
         #! Masks sensitive URL path segments in a list of redirect hops
         private *list<hash<HttpRedirectInfo>> maskDiagnosticRedirects(*list<hash<HttpRedirectInfo>> redirects) {
             if (!redirects) {
@@ -4692,6 +4901,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             return rv;
         }
 
+        #! Raises the error of a successful response to an SSE request that is not an event stream
+        /** @param raw_response the response, without its body
+            @param content_type the Content-Type of the response
+            @param body the body of the response, if any
+            @param method the HTTP method of the request
+            @param path the path of the request
+            @param request_headers the headers of the request
+            @param request_body the body of the request
+            @param extra the names of further sensitive headers
+
+            @throw REST-RESPONSE-ERROR always
+        */
         private throwNotEventStream(hash<auto> raw_response, string content_type, *data body, string method,
                 string path, *hash<auto> request_headers, *data request_body, *hash<string, bool> extra) {
             throw "REST-RESPONSE-ERROR",

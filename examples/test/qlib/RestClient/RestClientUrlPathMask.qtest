@@ -48,6 +48,10 @@ class CapturePathHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             push paths, hdr.path;
         }
+        if (hdr.path =~ /\/redir-loop(\?|$)/) {
+            string loc = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+            return makeResponse(302, "", {"Location": loc});
+        }
         if (hdr.path =~ /\/redir-ok(\?|$)/) {
             string target = replace(hdr.path, "/redir-ok", "/ok");
             return makeResponse(302, "", {"Location": target});
@@ -80,6 +84,8 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
             \restClientMaskTest());
         addTestCase("RestClientIo::setUrlPathMask masks logs, errors, redirects, SSE errors, and copyWithUrl",
             \restClientIoMaskTest());
+        addTestCase("Redirect loops, logger wrapper edge cases, poll/ping masks, and copyWithUrl isolation",
+            \redirectLoopWrapperAndPollMasksTest());
         addTestCase("Throwing mask callback fails closed to /<masked>",
             \failClosedCallbackTest());
 
@@ -237,6 +243,208 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
         assertEq(-1, all_logs.find(sec),
             "ALL RestClientIo and HttpClientIo DEBUG logs must not contain secret path");
         assertTrue(all_logs.find("<masked>") >= 0, "DEBUG logs contain <masked>");
+    }
+
+    redirectLoopWrapperAndPollMasksTest() {
+        string sec = "loop-secret-" + get_random_string(10);
+        string base_path = sprintf("/links/%s/api/v1", sec);
+        # Path-anchored callback (tests both text-based and path-anchored callbacks!)
+        code<string(string)> anchored_mask = string sub (string p) {
+            return regex_subst(p, "^/links/" + sec, "/links/<masked>");
+        };
+
+        # 1. B1': Sync RestClient redirect-loop ERROR log and exception desc must not leak secret
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("b1-sync", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            RestClient rc({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            rc.setUrlPathMask(anchored_mask);
+            string ex_desc = "";
+            try {
+                rc.get("redir-loop");
+                assertTrue(False, "sync redirect loop must throw");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+                ex_desc = ex.desc;
+            }
+            assertEq(-1, ex_desc.find(sec), "sync redirect-loop exception desc must not contain secret");
+            assertTrue(ex_desc.find("<masked>") >= 0, "sync redirect-loop exception desc contains <masked>");
+            string logs = app.getMessages().join("\n");
+            assertTrue(logs.find("RestClient sent:") >= 0, "premise: RestClient sent ERROR log captured");
+            assertEq(-1, logs.find(sec), "sync redirect-loop ERROR/DEBUG logs must not contain secret");
+            assertTrue(logs.find("<masked>") >= 0, "sync redirect-loop logs contain <masked>");
+        }
+
+        # 2. B2: Async RestClientIo redirect-loop exception desc must not leak secret
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("b2-async", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            RestClientIo::RestClientIo rcio({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            rcio.setUrlPathMask(anchored_mask);
+            string ex_text = "";
+            try {
+                rcio.restGet("redir-loop");
+                assertTrue(False, "async redirect loop must throw");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+                ex_text = sprintf("%y", ex);
+            }
+            assertEq(-1, ex_text.find(sec), "async redirect-loop exception desc must not contain secret");
+            assertTrue(ex_text.find("<masked>") >= 0, "async redirect-loop exception contains <masked>");
+            string logs = app.getMessages().join("\n");
+            assertEq(-1, logs.find(sec), "async redirect-loop logs must not contain secret");
+        }
+
+        # 3. B3a: setLogger() called AFTER setUrlPathMask() keeps the mask
+        {
+            RestClientIo::RestClientIo rcio({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+            });
+            rcio.setUrlPathMask(anchored_mask);
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("b3a-after", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            rcio.setLogger(lg);
+            rcio.restGet("ok");
+            string logs = app.getMessages().join("\n");
+            assertTrue(logs.find("HttpClientConnectionManager:") >= 0,
+                "premise: manager logs captured after setLogger()");
+            assertEq(-1, logs.find(sec), "setLogger() after setUrlPathMask() must not leak secret");
+            assertTrue(logs.find("<masked>") >= 0, "logs after setLogger() contain <masked>");
+        }
+
+        # 4. B3b: Pooled connection created BEFORE setUrlPathMask() gets masked logger on reuse
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("b3b-pool", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            RestClientIo::RestClientIo rcio({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            # First request populates the connection pool BEFORE mask is set
+            rcio.restGet("ok");
+            int before_count = app.getMessages().size();
+            rcio.setUrlPathMask(anchored_mask);
+            # Second request reuses the pooled connection
+            rcio.restGet("ok");
+            list<string> after_msgs = app.getMessages()[before_count..];
+            assertGt(0, after_msgs.size(), "premise: reused connection emitted logs");
+            string after_logs = after_msgs.join("\n");
+            assertEq(-1, after_logs.find(sec), "reused pooled connection logs must not contain secret");
+            assertTrue(after_logs.find("<masked>") >= 0, "reused pooled connection logs contain <masked>");
+        }
+
+        # 5. B3c + S10: RestClientUrlMaskingLogger masks debug(), error(), logPreformatted(), logEvent()
+        #    and skips masking when target level is disabled
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("b3c-wrap", LoggerLevel::getLevelInfo());
+            lg.addAppender(app);
+            int mask_calls = 0;
+            RestClientIo::RestClientIo rcio_w({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            rcio_w.setUrlPathMask(string sub (string t) {
+                ++mask_calls;
+                return replace(t, sec, "<masked>");
+            });
+            LoggerInterface w = rcio_w.getConnectionManager().getLogger();
+            # DEBUG is disabled on INFO logger -> mask_fn must NOT be called
+            w.debug("GET /links/%s/ok", sec);
+            assertEq(0, mask_calls, "disabled level must skip masking callback");
+            # ERROR, logPreformatted, and logEvent at INFO/WARN/ERROR must mask
+            w.error("stream error on /links/%s/fail", sec);
+            w.logPreformatted(LoggerLevel::INFO, sprintf("preformatted /links/%s/info", sec));
+            w.logEvent(new LoggerEvent(lg, LoggerLevel::getLevelWarn(), sprintf("event /links/%s/warn", sec)));
+            string logs = app.getMessages().join("\n");
+            assertEq(3, app.getMessages().size(), "3 enabled messages logged");
+            assertEq(-1, logs.find(sec), "debug/error/logPreformatted/logEvent must not contain secret");
+            assertTrue(logs.find("<masked>") >= 0, "wrapper masked messages contain <masked>");
+        }
+
+        # 6. S8: Poll operation getGoal(), poll DEBUG log (QM12), ping-start DEBUG (QM11), and REST-PING-ERROR (QM10)
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("s8-poll-ping", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            RestClient rc({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            rc.setUrlPathMask(anchored_mask);
+            # Start poll request directly to test getGoal() and RestRequestPollOperation DEBUG log (QM12)
+            RestRequestPollOperation poller = rc.startPollGet("ok");
+            string goal = poller.getGoal();
+            assertEq(-1, goal.find(sec), "RestRequestPollOperation::getGoal() must not contain secret");
+            assertTrue(goal.find("<masked>") >= 0, "getGoal() contains <masked>");
+            while (*hash<SocketPollInfo> pi = poller.continuePoll()) {
+                Socket::poll((pi,), 5s);
+            }
+            assertTrue(poller.goalReached(), "poll request completed");
+
+            # Exercise ping-start debug (QM11) + REST-PING-ERROR (QM10) via RestPingPollOperation
+            RestConnection rconn("s8-ping", "test",
+                sprintf("rest://127.0.0.1:%d%s", port, base_path), {}, {
+                    "ping_method": "GET",
+                    "ping_path": "fail",
+                });
+            rconn.setLogger(lg);
+            RestClient prc = rconn.get(False);
+            prc.setLogger(lg);
+            prc.setUrlPathMask(anchored_mask);
+            RestPingPollOperation ping_op(rconn, prc, {"ping_method": "GET", "ping_path": "fail"});
+            string ping_err = "";
+            try {
+                while (*hash<SocketPollInfo> pi = ping_op.continuePoll()) {
+                    Socket::poll((pi,), 5s);
+                }
+                ping_op.getOutput();
+            } catch (hash<ExceptionInfo> ex) {
+                ping_err = sprintf("%y", ex);
+            }
+            assertEq(-1, ping_err.find(sec), "REST-PING-ERROR must not contain secret");
+            string logs = app.getMessages().join("\n");
+            assertTrue(logs.find("RestRequestPollOperation: sending") >= 0,
+                "premise: RestRequestPollOperation DEBUG log captured (QM12)");
+            assertTrue(logs.find("start ping:") >= 0,
+                "premise: RestPingPollOperation start-ping DEBUG log captured (QM11)");
+            assertEq(-1, logs.find(sec), "poll and ping DEBUG logs must not contain secret");
+        }
+
+        # 7. S11: copyWithUrl() calling setUrlPathMask(NOTHING) must not strip the original's mask on shared mgr
+        {
+            CaptureLogAppender app();
+            app.open();
+            Logger lg("s11-copy", LoggerLevel::getLevelDebug());
+            lg.addAppender(app);
+            RestClientIo::RestClientIo orig({
+                "url": sprintf("http://127.0.0.1:%d%s", port, base_path),
+                "logger": lg,
+            });
+            orig.setUrlPathMask(anchored_mask);
+            RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(
+                orig.copyWithUrl(sprintf("http://127.0.0.1:%d%s", port, base_path)));
+            copy.setUrlPathMask(NOTHING);
+            orig.restGet("ok");
+            string logs = app.getMessages().join("\n");
+            assertEq(-1, logs.find(sec), "copy.setUrlPathMask(NOTHING) must not unmask original's manager logs");
+        }
     }
 
     failClosedCallbackTest() {

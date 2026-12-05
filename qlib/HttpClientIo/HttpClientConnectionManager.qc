@@ -6478,6 +6478,21 @@ printf("%d connection(s) migrated\n", migrated);
         # the manager can be shared by the clients of several owners (issue 6842)
         SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
         self.logger = logger;
+        # Propagate the updated logger to already-pooled connections so setting or wrapping a logger
+        # takes effect immediately on reused connections as well as new ones
+        {
+            AutoReadLock al(pool_lock);
+            foreach list<HttpClientConnection> conns in (pool.iterator()) {
+                foreach HttpClientConnection conn in (conns) {
+                    conn.setLogger(logger);
+                }
+            }
+        }
+    }
+
+    #! Returns the current logger configured on this connection manager, if any
+    *LoggerInterface getLogger() {
+        return logger;
     }
 
     #! Sets the default connection timeout for NEW connections
