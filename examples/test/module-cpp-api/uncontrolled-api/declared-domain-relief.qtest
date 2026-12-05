@@ -106,6 +106,8 @@ bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do n
 caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: INVALID-FUNCTION-ACCESS: function 'getuid(...)'; functional domain: EXTERNAL_INFO
 ";
 
         #! the output of the cases for a restricted caller without a SandboxManager (library modules run with their own
@@ -151,6 +153,8 @@ bypath_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do n
 caller_newobject_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 caller_create_ref_to_mod_call: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: int
 ";
 
         #! the output of the cases of module code that a restricted tenant's code calls while it runs in a Program of
@@ -206,6 +210,8 @@ bypath_create: 1
 caller_newobject_ref_to_mod_call: 1
 caller_create_ref_to_mod_call: 1
 mod_ret_create_ref: OwnProbe
+refl_static_call: int
+refl_fn_call: int
 ";
     }
 
@@ -455,6 +461,18 @@ public auto sub thread_create_own() {
     return q.get();
 }
 
+# a reflection StaticMethod::call() of a builtin static method of the declared domain in the module code (qore#8643)
+public string sub refl_static_call() {
+    return Class::forName(\"Qore::SSLTrustStore\").getStaticMethod(\"getStoreCount\").call().typeCode() == NT_INT
+        ? \"int\" : \"not int\";
+}
+
+# a reflection Function::call() of a builtin function of the declared domain in the module code: refused for a
+# sandboxed caller, as the reflection call replaces the override of the module call (it fails closed, qore#8656)
+public string sub refl_fn_call() {
+    return Function::forName(\"Qore::getuid\").call().typeCode() == NT_INT ? \"int\" : \"not int\";
+}
+
 # create_object() called with a reflection Function::call() in the module code (qore#8643): the reflection call
 # replaces the override of the module call with the caller's restrictions, so for a sandboxed caller the creation is
 # not relieved and is refused (it fails closed, qore#8656)
@@ -661,6 +679,8 @@ auto sub own_tagged_refl_create() { return InfoRelief::own_tagged_refl_create();
 auto sub own_tagged_refl_call() { return InfoRelief::own_tagged_refl_call(); }
 auto sub thread_create_own() { return InfoRelief::thread_create_own(); }
 auto sub refl_call_create() { return InfoRelief::refl_call_create(); }
+auto sub refl_static_call() { return InfoRelief::refl_static_call(); }
+auto sub refl_fn_call() { return InfoRelief::refl_fn_call(); }
 auto sub bypath_create() { return ByPathRelief::create_builtin(); }
 auto sub mod_ret_create_ref() {
     code r = InfoRelief::return_create_ref();
@@ -721,7 +741,7 @@ foreach string f in ((\"fn_cf\", \"fn_ref\", \"mod_ret_ref\", \"mod_ret_cached_r
         \"refl_member\", \"nodom_refl_create\", \"caller_refl_create\", \"caller_refl_member\",
         \"own_tagged_create\", \"own_tagged_refl_create\", \"own_tagged_refl_call\", \"thread_create_own\",
         \"refl_call_create\", \"bypath_create\", \"caller_newobject_ref_to_mod_call\",
-        \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\")) {
+        \"caller_create_ref_to_mod_call\", \"mod_ret_create_ref\", \"refl_static_call\", \"refl_fn_call\")) {
     try {
         printf(\"%%s: %%s\\n\", f, p.callFunction(f));
     } catch (hash<ExceptionInfo> ex) {

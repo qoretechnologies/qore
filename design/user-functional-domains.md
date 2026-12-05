@@ -98,8 +98,9 @@ rest (class domain, builtins) is checked as before.
   as they also decide its access to other Programs.  This relieves `Class::newObject()`/`newObjectArgs()`, member
   reads and `StaticMethod::call()`, but not `Function::call()`/`callArgs()` of a builtin function: the function path
   installs `QoreReflectionCallCheckHelper` before its `allowsDomain()` check, and the helper's override has no module
-  Program, so the call is refused for a sandboxed caller (fails closed; qore#8656, as is a builtin that checks again
-  in its body, such as `create_object()`).  The module's own code that declares a domain is still refused
+  Program, so the call is refused for a sandboxed caller (fails closed; qore#8656).  `create_object()` called that
+  way has no domain of its own and passes that check, but the class-domain check in its body is refused for the same
+  reason.  The module's own code that declares a domain is still refused
   for a restricted caller through reflection (`Function::call()`, `Class::newObject()`): it is checked against the
   code that calls the module when it is entered (qore#6337, `declared-domain-relief.qtest`).  An AOT image binds variants at
   load time without a domain check (`qore_aot_resolve_variant_from_arg_type_signature()` falls back to
