@@ -150,6 +150,14 @@ class FtpPollerTest inherits QUnit::Test {
             \stopDuringPostSingleFileEventTwoSubdirsTest());
         addTestCase("stop() during startInline() DELE ends quietly and restarts cleanly",
             \stopDuringStartInlineTest());
+        addTestCase("stop() between file-loop check and RETR (in-memory) does not deliver twice",
+            \stopBetweenCheckAndRetrMemoryTest());
+        addTestCase("stop() between file-loop check and RETR (local_dir atomic) does not deliver twice or leave file",
+            \stopBetweenCheckAndRetrLocalAtomicTest());
+        addTestCase("stop() between file-loop check and RETR (local_dir direct) does not deliver twice",
+            \stopBetweenCheckAndRetrLocalDirectTest());
+        addTestCase("stop() between subdir-loop check and getFiles() does not call fileEvent() or deliver twice",
+            \stopBetweenSubdirCheckAndListTest());
         addTestCase("a real post-transfer DELE error still marks the poller fatal",
             \postTransferRealErrorStillFatalTest());
 
@@ -1806,6 +1814,284 @@ try {
         });
         assertTrue(poller3.isFatal(), "direct runOnce() sets fatal on real DELE error");
     }
+
+    #! Stopping between the file-loop stop check and in-memory RETR must not deliver the file twice (#8603)
+    private stopBetweenCheckAndRetrMemoryTest() {
+        TmpDir t("ftp-poller-stop-retr-mem-");
+        string a_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(a_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload-mem");
+        }
+        assertTrue(is_file(a_path), "premise: a.txt exists on server before poll");
+
+        HoldCommandFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(t.path);
+
+        Counter entered(1);
+        Counter release(1);
+        list<string> errs = ();
+        FtpClient ftp("ftp://user:pass@127.0.0.1:" + serv.getPort());
+        HoldBeforeRetrFtpPoller poller(ftp, {
+            "path": t.path,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        }, "memory", entered, release);
+        on_exit poller.stop();
+        on_exit {
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+
+        poller.start();
+        assertEq(0, entered.waitForZero(30s), "premise: poll thread reached hold point between loop check and RETR");
+
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            poller.stop();
+        }();
+        serv.waitForDisconnect(30s);
+
+        release.dec();
+        assertEq(0, stop_done.waitForZero(30s), "stop() completed cleanly");
+
+        assertEq((), poller.delivered_names, "a.txt must not be delivered after stop() before RETR");
+        assertEq(0, poller.post_events.size(), "no postSingleFileEvent() after stop() before RETR");
+        assertTrue(is_file(a_path), "a.txt remains on server for next start()");
+        assertFalse(ftp.isConnected(), "FTP client is disconnected after stop() returns");
+        assertFalse(poller.isFatal(), "stop() before RETR is non-fatal");
+        assertNothing(poller.getLastError(), "stop() before RETR records no error");
+        assertEq((), errs, "stop() before RETR logs no error");
+
+        # restart: a.txt is delivered exactly once and deleted
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted poller delivers a.txt");
+        assertEq(FtpPoller::RS_DELETED, post_ev.remote_status, "restarted poller deletes a.txt");
+        poller.stop();
+
+        assertEq(("a.txt",), poller.delivered_names, "a.txt delivered exactly once across stop and restart");
+        assertFalse(is_file(a_path), "a.txt deleted after restart");
+        assertFalse(poller.isFatal(), "poller stays non-fatal after restart");
+        assertEq((), errs, "no errors after restart");
+    }
+
+    #! Stopping between the file-loop stop check and atomic local_dir RETR must not deliver or publish local file (#8603)
+    private stopBetweenCheckAndRetrLocalAtomicTest() {
+        TmpDir t("ftp-poller-stop-retr-atomic-");
+        TmpDir local_t("ftp-poller-stop-retr-atomic-local-");
+        string a_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(a_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload-atomic");
+        }
+        assertTrue(is_file(a_path), "premise: a.txt exists on server before poll");
+
+        HoldCommandFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(t.path);
+
+        Counter entered(1);
+        Counter release(1);
+        list<string> errs = ();
+        FtpClient ftp("ftp://user:pass@127.0.0.1:" + serv.getPort());
+        HoldBeforeRetrFtpPoller poller(ftp, {
+            "path": t.path,
+            "local_dir": local_t.path,
+            "atomic_transfer": True,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        }, "local_atomic", entered, release);
+        on_exit poller.stop();
+        on_exit {
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+
+        poller.start();
+        assertEq(0, entered.waitForZero(30s), "premise: poll thread reached hold point before retrieveTempFile()");
+
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            poller.stop();
+        }();
+        serv.waitForDisconnect(30s);
+
+        release.dec();
+        assertEq(0, stop_done.waitForZero(30s), "stop() completed cleanly");
+
+        assertEq((), poller.delivered_names, "a.txt must not be delivered after stop() before atomic RETR");
+        Dir ld();
+        ld.chdir(local_t.path);
+        assertEq((), ld.listFiles(), "no local or temp file left behind in local_dir");
+        assertTrue(is_file(a_path), "a.txt remains on server for next start()");
+        assertFalse(ftp.isConnected(), "FTP client is disconnected after stop() returns");
+        assertFalse(poller.isFatal(), "stop() before atomic RETR is non-fatal");
+        assertNothing(poller.getLastError(), "stop() before atomic RETR records no error");
+        assertEq((), errs, "stop() before atomic RETR logs no error");
+
+        # restart: a.txt is downloaded to local_dir and delivered exactly once
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted poller delivers a.txt");
+        assertEq(FtpPoller::RS_DELETED, post_ev.remote_status, "restarted poller deletes a.txt");
+        poller.stop();
+
+        assertEq(("a.txt",), poller.delivered_names, "a.txt delivered exactly once across stop and restart");
+        assertTrue(is_file(local_t.path + DirSep + "a.txt"), "local_dir/a.txt created on restart");
+        assertFalse(is_file(a_path), "a.txt deleted after restart");
+        assertEq((), errs, "no errors after restart");
+    }
+
+    #! Stopping between the file-loop stop check and direct local_dir RETR must not deliver the file twice (#8603)
+    private stopBetweenCheckAndRetrLocalDirectTest() {
+        TmpDir t("ftp-poller-stop-retr-direct-");
+        TmpDir local_t("ftp-poller-stop-retr-direct-local-");
+        string a_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(a_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload-direct");
+        }
+        assertTrue(is_file(a_path), "premise: a.txt exists on server before poll");
+
+        HoldCommandFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(t.path);
+
+        Counter entered(1);
+        Counter release(1);
+        list<string> errs = ();
+        FtpClient ftp("ftp://user:pass@127.0.0.1:" + serv.getPort());
+        HoldBeforeRetrFtpPoller poller(ftp, {
+            "path": t.path,
+            "local_dir": local_t.path,
+            "atomic_transfer": False,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        }, "local_direct", entered, release);
+        on_exit poller.stop();
+        on_exit {
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+
+        poller.start();
+        assertEq(0, entered.waitForZero(30s), "premise: poll thread reached hold point before retrieveFile()");
+
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            poller.stop();
+        }();
+        serv.waitForDisconnect(30s);
+
+        release.dec();
+        assertEq(0, stop_done.waitForZero(30s), "stop() completed cleanly");
+
+        assertEq((), poller.delivered_names, "a.txt must not be delivered after stop() before direct RETR");
+        assertTrue(is_file(a_path), "a.txt remains on server for next start()");
+        assertFalse(ftp.isConnected(), "FTP client is disconnected after stop() returns");
+        assertFalse(poller.isFatal(), "stop() before direct RETR is non-fatal");
+        assertNothing(poller.getLastError(), "stop() before direct RETR records no error");
+        assertEq((), errs, "stop() before direct RETR logs no error");
+
+        # restart: a.txt is delivered exactly once
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted poller delivers a.txt");
+        assertEq(FtpPoller::RS_DELETED, post_ev.remote_status, "restarted poller deletes a.txt");
+        poller.stop();
+
+        assertEq(("a.txt",), poller.delivered_names, "a.txt delivered exactly once across stop and restart");
+        assertFalse(is_file(a_path), "a.txt deleted after restart");
+        assertEq((), errs, "no errors after restart");
+    }
+
+    #! Stopping between the subdir-loop stop check and getFiles() must not invoke fileEvent() or deliver (#8603)
+    private stopBetweenSubdirCheckAndListTest() {
+        TmpDir t("ftp-poller-stop-list-");
+        string a_path = t.path + DirSep + "a.txt";
+        {
+            File f();
+            f.open2(a_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("payload-list");
+        }
+        assertTrue(is_file(a_path), "premise: a.txt exists on server before poll");
+
+        HoldCommandFtpServer serv();
+        on_exit serv.shutdown();
+        serv.setPwd(t.path);
+
+        Counter entered(1);
+        Counter release(1);
+        list<string> errs = ();
+        FtpClient ftp("ftp://user:pass@127.0.0.1:" + serv.getPort());
+        HoldBeforeRetrFtpPoller poller(ftp, {
+            "path": t.path,
+            "poll_interval": 1,
+            "delete_remote_file": True,
+            "log_error": sub (string msg) {
+                push errs, msg;
+            },
+        }, "list", entered, release);
+        on_exit poller.stop();
+        on_exit {
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+
+        poller.start();
+        assertEq(0, entered.waitForZero(30s), "premise: poll thread reached hold point before getFiles()");
+
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            poller.stop();
+        }();
+        serv.waitForDisconnect(30s);
+
+        release.dec();
+        assertEq(0, stop_done.waitForZero(30s), "stop() completed cleanly");
+
+        assertEq(0, poller.file_event_calls, "fileEvent() must not be called after stop() before getFiles()");
+        assertEq((), poller.delivered_names, "a.txt must not be delivered after stop() before getFiles()");
+        assertTrue(is_file(a_path), "a.txt remains on server for next start()");
+        assertFalse(ftp.isConnected(), "FTP client is disconnected after stop() returns");
+        assertFalse(poller.isFatal(), "stop() before getFiles() is non-fatal");
+        assertNothing(poller.getLastError(), "stop() before getFiles() records no error");
+        assertEq((), errs, "stop() before getFiles() logs no error");
+
+        # restart: a.txt is delivered exactly once
+        poller.start();
+        hash<FtpPollerFileEventInfo> post_ev = poller.post_events.get(30s);
+        assertEq("a.txt", post_ev.name, "restarted poller delivers a.txt");
+        assertEq(FtpPoller::RS_DELETED, post_ev.remote_status, "restarted poller deletes a.txt");
+        poller.stop();
+
+        assertEq(1, poller.file_event_calls, "fileEvent() called once on restart");
+        assertEq(("a.txt",), poller.delivered_names, "a.txt delivered exactly once across stop and restart");
+        assertFalse(is_file(a_path), "a.txt deleted after restart");
+        assertEq((), errs, "no errors after restart");
+    }
 }
 
 #! Test FTP server that deterministically holds the first command matching a regex until released
@@ -1996,6 +2282,67 @@ class BlockingPostEventFtpPoller inherits StopCaptureFtpPoller {
             return;
         }
         StopCaptureFtpPoller::postSingleFileEvent(e);
+    }
+}
+
+#! Test poller that holds deterministically between a loop-top stop check and the next FTP operation (#8603)
+class HoldBeforeRetrFtpPoller inherits StopCaptureFtpPoller {
+    public {
+        list<string> delivered_names = ();
+        int file_event_calls = 0;
+    }
+
+    private {
+        string hold_point;
+        Counter entered;
+        Counter release;
+        bool armed = True;
+    }
+
+    constructor(FtpClient c, hash<auto> o, string hold_point, Counter entered, Counter release)
+            : StopCaptureFtpPoller(c, o) {
+        self.hold_point = hold_point;
+        self.entered = entered;
+        self.release = release;
+    }
+
+    private maybeHold(string point) {
+        if (armed && hold_point == point) {
+            armed = False;
+            entered.dec();
+            release.waitForZero(30s);
+        }
+    }
+
+    *bool fileEvent(list<hash<FtpPollerFileEventInfo>> l) {
+        ++file_event_calls;
+        return StopCaptureFtpPoller::fileEvent(l);
+    }
+
+    list<hash<FtpPollerFileEventInfo>> getFiles(string subdir, int sort = FtpPoller::SortNone,
+            int order = FtpPoller::OrderAsc) {
+        maybeHold("list");
+        return StopCaptureFtpPoller::getFiles(subdir, sort, order);
+    }
+
+    hash<FtpPollerFileEventInfo> getRemoteFileData(hash<FtpPollerFileEventInfo> event) {
+        maybeHold("memory");
+        return StopCaptureFtpPoller::getRemoteFileData(event);
+    }
+
+    private hash<FtpPollerFileEventInfo> retrieveTempFile(hash<FtpPollerFileEventInfo> event) {
+        maybeHold("local_atomic");
+        return StopCaptureFtpPoller::retrieveTempFile(event);
+    }
+
+    private hash<FtpPollerFileEventInfo> retrieveFile(hash<FtpPollerFileEventInfo> event) {
+        maybeHold("local_direct");
+        return StopCaptureFtpPoller::retrieveFile(event);
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> e) {
+        push delivered_names, e.name;
+        StopCaptureFtpPoller::singleFileEvent(e);
     }
 }
 
