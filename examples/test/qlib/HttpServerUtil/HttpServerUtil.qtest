@@ -69,6 +69,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         addTestCase("http_mask_data", \maskDataTest());
         addTestCase("http_mask_value", \maskValueTest());
         addTestCase("http_mask_url and URL-bearing headers", \maskUrlTest());
+        addTestCase("request target query values", \maskRequestTargetTest());
         addTestCase("hashdecl tests", \hashdeclTests());
         addTestCase("socket handler listener refcount", \socketHandlerListenerRefcountTest());
 
@@ -277,6 +278,81 @@ public class HttpServerUtilTest inherits QUnit::Test {
         string result = sprintf("%y", http_mask_value({"a": invalid}));
         assertEq(-1, result.find("ABCD"), "invalid: " + result.size());
         assertEq("<masked: invalid string of 13 bytes>", http_mask_data(invalid));
+    }
+
+    #! the query values of a request target are masked by the names of their parameters (qore#8627)
+    maskRequestTargetTest() {
+        # each default name, as given in the documentation
+        foreach string name in ("code", "state", "token", "access_token", "id_token", "refresh_token",
+                "client_secret", "password", "pwd", "secret", "api_key", "apikey", "key", "sig", "signature",
+                "X-Amz-Signature", "X-Amz-Credential", "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId",
+                "session", "jwt", "auth", "qorus-token", "passwd") {
+            assertEq(sprintf("/cb?page=2&%s=<masked>&sort=asc", name),
+                mask_sensitive_url_query_values(sprintf("/cb?page=2&%s=v4lue&sort=asc", name)), name);
+            # without regard to case
+            assertEq(sprintf("/cb?%s=<masked>", name.upr()),
+                mask_sensitive_url_query_values(sprintf("/cb?%s=v4lue", name.upr())), name.upr());
+            assertEq(sprintf("/cb?%s=<masked>", name.lwr()),
+                mask_sensitive_url_query_values(sprintf("/cb?%s=v4lue", name.lwr())), name.lwr());
+        }
+        # "-" and "_" are the same character in a name
+        assertEq("/cb?x_amz_signature=<masked>&access-token=<masked>&client-secret=<masked>",
+            mask_sensitive_url_query_values("/cb?x_amz_signature=a&access-token=b&client-secret=c"));
+
+        # a name that contains a sensitive word
+        foreach string name in ("oauth_token", "my_access_token_v2", "client_secret_jwt", "db_password",
+                "requestSignature", "X-Goog-Credential", "TOKENID", "AppSecretKey", "user_password_hash") {
+            assertEq(sprintf("/cb?%s=<masked>&page=2", name),
+                mask_sensitive_url_query_values(sprintf("/cb?%s=v4lue&page=2", name)), name);
+        }
+        # a name that http_is_sensitive_key() takes as sensitive
+        foreach string name in ("x-api-key", "private_key", "bearer", "oauth", "passphrase", "Cookie") {
+            assertEq(sprintf("/cb?%s=<masked>", name), mask_sensitive_url_query_values(sprintf("/cb?%s=v", name)),
+                name);
+        }
+
+        # parameters that are not sensitive keep their values
+        string target = "/search?page=2&sort=name&q=report&author=bob&code_format=pdf&keyboard=us&sessions_max=3"
+            "&statement=s1&limit=10";
+        assertEq(target, mask_sensitive_url_query_values(target));
+
+        # a name is compared after URL decoding, and the value is masked before it, so that an encoded separator does
+        # not end it
+        assertEq("/cb?c%6Fde=<masked>&page=2", mask_sensitive_url_query_values("/cb?c%6Fde=x%26y&page=2"));
+        # an empty value is kept, as is a parameter without a value
+        assertEq("/cb?code=&state&page=2", mask_sensitive_url_query_values("/cb?code=&state&page=2"));
+        # the parameters of a fragment are processed as those of the query
+        assertEq("/cb?page=2#code=<masked>&x=1", mask_sensitive_url_query_values("/cb?page=2#code=c&x=1"));
+        assertEq("/cb#state=<masked>", mask_sensitive_url_query_values("/cb#state=s"));
+        # ";" separates parameters too
+        assertEq("/cb?a=1;sig=<masked>;b=2", mask_sensitive_url_query_values("/cb?a=1;sig=s;b=2"));
+        # a target without a query is not changed
+        assertEq("/code=c/state", mask_sensitive_url_query_values("/code=c/state"));
+        # masking is idempotent
+        assertEq("/cb?code=<masked>", mask_sensitive_url_query_values(mask_sensitive_url_query_values("/cb?code=c")));
+        # a decoded name that is not valid text does not raise an exception
+        assertEq("/cb?%e9code=x&token%e9=<masked>", mask_sensitive_url_query_values("/cb?%e9code=x&token%e9=y"));
+
+        # a name that decodes to a NUL character does not raise an exception
+        assertEq("/cb?a%00b=1&t%00oken=1&token%00=<masked>",
+            mask_sensitive_url_query_values("/cb?a%00b=1&t%00oken=1&token%00=2"));
+
+        # the request targets of a logged request header or context hash
+        assertEq({
+            "path": "cb?code=<masked>&page=2",
+            "orig_path": "/cb?state=<masked>&page=2",
+            "raw_path": "/cb?X-Amz-Signature=<masked>&page=2",
+            "masked_path": "/cb?sig=<masked>&page=2",
+            "url": {"path": "cb?session=<masked>&page=2"},
+            "method": "GET",
+        }, http_mask_value({
+            "path": "cb?code=c1&page=2",
+            "orig_path": "/cb?state=s1&page=2",
+            "raw_path": "/cb?X-Amz-Signature=s2&page=2",
+            "masked_path": "/cb?sig=<masked>&page=2",
+            "url": {"path": "cb?session=s3&page=2"},
+            "method": "GET",
+        }));
     }
 
     maskUrlTest() {

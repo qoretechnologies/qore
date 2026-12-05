@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests the masking modes and the added names of the query values of logged request targets (qore#8627)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+
+%exec-class HttpServerUtilQueryLogMaskingTest
+
+const Target = "/cb?code=c1&state=s1&page=2&tenant_ref=t1&abc&empty=#frag=f1";
+
+public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
+    constructor() : Test("HttpServerUtilQueryLogMaskingTest", "1.0") {
+        addTestCase("modes", \modesTest());
+        addTestCase("added names", \addedNamesTest());
+        addTestCase("http_is_sensitive_query_param", \sensitiveParamTest());
+        addTestCase("default names", \defaultNamesTest());
+        addTestCase("http_mask_value modes", \maskValueModesTest());
+        addTestCase("hashdecl", \hashdeclTest());
+
+        # Return for compatibility with test harness that checks the process's return value
+        set_return_value(main());
+    }
+
+    modesTest() {
+        assertEq("name-masked", HttpQueryLogMasking::NameMasked);
+        assertEq("mask-all", HttpQueryLogMasking::MaskAll);
+        assertEq("full", HttpQueryLogMasking::Full);
+        # a mode can be given as its string value
+        assertEq(HttpQueryLogMasking::MaskAll, cast<enum<HttpQueryLogMasking>>("mask-all"));
+
+        # the default mode masks the values of sensitive names only
+        string expected = "/cb?code=<masked>&state=<masked>&page=2&tenant_ref=t1&abc&empty=#frag=f1";
+        assertEq(expected, mask_sensitive_url_query_values(Target));
+        assertEq(expected, mask_sensitive_url_query_values(Target, HttpQueryLogMasking::NameMasked));
+
+        # every value, also a parameter without a name; an empty value is kept
+        assertEq("/cb?code=<masked>&state=<masked>&page=<masked>&tenant_ref=<masked>&<masked>&empty=#frag=<masked>",
+            mask_sensitive_url_query_values(Target, HttpQueryLogMasking::MaskAll));
+        assertEq("/cb?=<masked>&<masked>", mask_sensitive_url_query_values("/cb?=v&v", HttpQueryLogMasking::MaskAll));
+        assertEq("/cb", mask_sensitive_url_query_values("/cb", HttpQueryLogMasking::MaskAll));
+        assertEq("/cb?", mask_sensitive_url_query_values("/cb?", HttpQueryLogMasking::MaskAll));
+        assertEq("/cb?a=<masked>&", mask_sensitive_url_query_values("/cb?a=1&", HttpQueryLogMasking::MaskAll));
+
+        # nothing is masked
+        assertEq(Target, mask_sensitive_url_query_values(Target, HttpQueryLogMasking::Full));
+        # added names do not apply in the other modes
+        assertEq(Target, mask_sensitive_url_query_values(Target, HttpQueryLogMasking::Full, "page"));
+
+        # a target that is not valid text gives valid text in every mode
+        string invalid = binary_to_string(binary("/a?token=s") + <e9> + binary("&b=") + <ff>, "UTF-8");
+        foreach HttpQueryLogMasking mode in (HttpQueryLogMasking::NameMasked, HttpQueryLogMasking::MaskAll,
+                HttpQueryLogMasking::Full) {
+            string masked = mask_sensitive_url_query_values(invalid, mode);
+            assertTrue(masked.isEncodingValid(), mode);
+        }
+        assertEq("/a?token=<masked>&b=<masked>", mask_sensitive_url_query_values(invalid,
+            HttpQueryLogMasking::MaskAll));
+    }
+
+    addedNamesTest() {
+        string expected = "/cb?code=<masked>&state=<masked>&page=2&tenant_ref=<masked>&abc&empty=#frag=f1";
+        # a single name or a list, compared without regard to case and with "-" for "_"
+        assertEq(expected, mask_sensitive_url_query_values(Target, HttpQueryLogMasking::NameMasked, "tenant_ref"));
+        assertEq(expected, mask_sensitive_url_query_values(Target, HttpQueryLogMasking::NameMasked,
+            ("Tenant-Ref", "invite")));
+        assertEq("/cb?code=<masked>&state=<masked>&page=<masked>&tenant_ref=<masked>&abc&empty=#frag=<masked>",
+            mask_sensitive_url_query_values(Target, HttpQueryLogMasking::NameMasked, ("tenant_ref", "PAGE", "frag")));
+        # the defaults stay masked with added names
+        assertEq("/cb?code=<masked>&x=<masked>", mask_sensitive_url_query_values("/cb?code=1&x=2",
+            HttpQueryLogMasking::NameMasked, "x"));
+        # an empty list adds nothing
+        assertEq("/cb?code=<masked>&x=2", mask_sensitive_url_query_values("/cb?code=1&x=2",
+            HttpQueryLogMasking::NameMasked, ()));
+        # a name is compared after URL decoding
+        assertEq("/cb?tenant%5Fref=<masked>", mask_sensitive_url_query_values("/cb?tenant%5Fref=1",
+            HttpQueryLogMasking::NameMasked, "tenant_ref"));
+    }
+
+    sensitiveParamTest() {
+        assertTrue(http_is_sensitive_query_param("code"));
+        assertTrue(http_is_sensitive_query_param("X-AMZ-SIGNATURE"));
+        assertTrue(http_is_sensitive_query_param("x_amz_signature"));
+        assertTrue(http_is_sensitive_query_param("awsaccesskeyid"));
+        assertTrue(http_is_sensitive_query_param("oauth_token"));
+        assertTrue(http_is_sensitive_query_param("Client-Credentials"));
+        assertTrue(http_is_sensitive_query_param("x-api-key"));
+        assertFalse(http_is_sensitive_query_param("page"));
+        assertFalse(http_is_sensitive_query_param("author"));
+        assertFalse(http_is_sensitive_query_param("statement"));
+        assertFalse(http_is_sensitive_query_param(""));
+        assertFalse(http_is_sensitive_query_param("tenant_ref"));
+        assertTrue(http_is_sensitive_query_param("tenant_ref", "tenant-ref"));
+        assertTrue(http_is_sensitive_query_param("TENANT_REF", ("other", "tenant_ref")));
+        assertFalse(http_is_sensitive_query_param("tenant", "tenant_ref"));
+        # names with a NUL character do not raise an exception
+        assertFalse(http_is_sensitive_query_param("a\0b", "a\0b"));
+        assertTrue(http_is_sensitive_query_param("secret\0x"));
+        assertEq("/cb?a%00b=1", mask_sensitive_url_query_values("/cb?a%00b=1", HttpQueryLogMasking::NameMasked,
+            ("a\0b", "a%00b")));
+        # a name that is not valid text does not raise an exception
+        assertTrue(http_is_sensitive_query_param(binary_to_string(binary("token") + <e9>, "UTF-8")));
+        assertFalse(http_is_sensitive_query_param(binary_to_string(<e9>, "UTF-8"),
+            binary_to_string(<ff>, "UTF-8")));
+    }
+
+    defaultNamesTest() {
+        assertEq(("code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret",
+            "password", "pwd", "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature",
+            "X-Amz-Credential", "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt",
+            "auth", "qorus-token", "passwd"), HttpSensitiveQueryParamNames);
+        foreach string name in (HttpSensitiveQueryParamNames) {
+            assertTrue(http_is_sensitive_query_param(name), name);
+            assertEq(sprintf("/cb?%s=<masked>&page=2", name),
+                mask_sensitive_url_query_values(sprintf("/cb?%s=v&page=2", name)), name);
+        }
+    }
+
+    maskValueModesTest() {
+        hash<auto> hdr = {
+            "method": "GET",
+            "path": "cb?code=c1&page=2&tenant_ref=t1",
+            "Location": "https://x.invalid/a?page=3",
+            "Authorization": "Bearer b1",
+        };
+        assertEq({
+            "method": "GET",
+            "path": "cb?code=<masked>&page=2&tenant_ref=t1",
+            "Location": "https://x.invalid/a?page=<masked>",
+            "Authorization": "<masked>",
+        }, http_mask_value(hdr));
+        assertEq({
+            "method": "GET",
+            "path": "cb?code=<masked>&page=2&tenant_ref=<masked>",
+            "Location": "https://x.invalid/a?page=<masked>",
+            "Authorization": "<masked>",
+        }, http_mask_value(hdr, HttpQueryLogMasking::NameMasked, "tenant_ref"));
+        assertEq({
+            "method": "GET",
+            "path": "cb?code=<masked>&page=<masked>&tenant_ref=<masked>",
+            "Location": "https://x.invalid/a?page=<masked>",
+            "Authorization": "<masked>",
+        }, http_mask_value(hdr, HttpQueryLogMasking::MaskAll));
+        # the query of a request target is not masked, but the other masking applies: URL-bearing headers keep
+        # every query value masked, and sensitive keys are masked
+        assertEq({
+            "method": "GET",
+            "path": "cb?code=c1&page=2&tenant_ref=t1",
+            "Location": "https://x.invalid/a?page=<masked>",
+            "Authorization": "<masked>",
+        }, http_mask_value(hdr, HttpQueryLogMasking::Full));
+        # in a list and at any depth
+        assertEq({"l": ({"masked_path": "/cb?state=<masked>"},)},
+            http_mask_value({"l": ({"masked_path": "/cb?state=s"},)}));
+    }
+
+    hashdeclTest() {
+        hash<HttpQueryLogMaskInfo> info();
+        assertEq(HttpQueryLogMasking::NameMasked, info.mode);
+        assertEq((), info.names);
+    }
+}
