@@ -140,7 +140,13 @@ public class ClosingDebugServer {
         if (answer) {
             # the first command is answered with no result, with its unique ID, and then the connection is closed
             # without a close frame
-            hash<WsMsgInfo> cmd = ws_read_message(s);
+            hash<WsMsgInfo> cmd;
+            try {
+                cmd = ws_read_message(s);
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that closed the connection first
+                return;
+            }
             auto data = parse_yaml(cmd.msg);
             s.send(ws_encode_message(make_yaml({
                 "type": DebugResponseType::Response,

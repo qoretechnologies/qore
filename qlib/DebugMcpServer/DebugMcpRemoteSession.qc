@@ -196,8 +196,10 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
                 wsc.send(make_yaml(cmd));
             } catch (hash<ExceptionInfo> ex) {
                 # the connection ended after the check above: the client releases it before it calls wscEvent(), so
-                # the end can be known to the client only
-                if (ex.err == "WEBSOCKET-NOT-CONNECTED-ERROR" || ex.err == "WEBSOCKET-CLOSING-ERROR") {
+                # the end can be known to the client only; over HTTP/2 or HTTP/3, a lost connection raises
+                # WEBSOCKET-ERROR
+                if (ex.err == "WEBSOCKET-NOT-CONNECTED-ERROR" || ex.err == "WEBSOCKET-CLOSING-ERROR"
+                    || sync.isClosed() || !wsc.isOpen()) {
                     throw "DEBUG-MCP-ERROR", sprintf("the debug server at %y closed the connection before the "
                         "command %y was sent", url, data.cmd);
                 }

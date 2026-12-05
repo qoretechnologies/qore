@@ -29,6 +29,8 @@ class GatedRemoteSession inherits DebugMcpRemoteSession {
     public {
         #! reaches zero when the callback for the end of the connection is called
         Counter closing(1);
+        #! reaches zero when the session has processed the end of the connection
+        Counter ended(1);
     }
 
     private {
@@ -38,7 +40,8 @@ class GatedRemoteSession inherits DebugMcpRemoteSession {
         bool open;
     }
 
-    constructor(string url) : DebugMcpRemoteSession(url, NOTHING, NOTHING, -1) {
+    #! a wait for an answer that does not end ends with an error, so the test fails instead of hanging
+    constructor(string url) : DebugMcpRemoteSession(url, NOTHING, NOTHING, 60s) {
         # the client of the session, with the callback that waits at the gate
         wsc = new WebSocketClient(\gatedEvent(), {"url": self.url});
     }
@@ -57,6 +60,9 @@ class GatedRemoteSession inherits DebugMcpRemoteSession {
             gate.waitForZero();
         }
         wscEvent(msg);
+        if (!exists msg) {
+            ended.dec();
+        }
     }
 }
 
@@ -280,8 +286,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertTrue(server.finish(), "the session connected to the server");
     }
 
-    # a command that is sent after the connection ended, before the session knows it, fails as a command after the session
-    # knows it (qore#8542)
+    # a command that is sent after the connection ended, before the session knows it, fails as a command after the
+    # session knows it (qore#8542)
     remoteClosedBeforeSendTest() {
         # the server answers the first command and then closes the connection
         ClosingDebugServer server(True, True);
@@ -295,12 +301,14 @@ public class DebugMcpServerTest inherits QUnit::Test {
         # the client released the connection and calls the callback for its end, which waits at the gate; the time is
         # only a limit for a failure
         assertEq(0, remote.closing.waitForZero(60s), "the connection ended");
-        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection",
-            \remote.doCommandImpl(), {"cmd": "session/get"});
-        # once the session knows that the connection ended, a command fails in the same way
+        # the command fails when it is sent
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection "
+            "before the command \"session/get\" was sent$", \remote.doCommandImpl(), {"cmd": "session/get"});
+        # once the session knows that the connection ended, a command fails before it is sent
         remote.openGate();
-        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection",
-            \remote.doCommandImpl(), {"cmd": "session/get"});
+        assertEq(0, remote.ended.waitForZero(60s), "the session processed the end of the connection");
+        assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the "
+            "connection$", \remote.doCommandImpl(), {"cmd": "session/get"});
         assertTrue(server.finish(), "the session connected to the server");
     }
 
