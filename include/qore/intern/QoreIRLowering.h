@@ -68,6 +68,18 @@ class QoreStreamingOperatorNode;
 class QoreSquareBracketsOperatorNode;
 class QoreIROnBlockExitInstruction;
 class ForEachStatement;
+class ReturnStatement;
+class IfStatement;
+class DoWhileStatement;
+class WhileStatement;
+class ForStatement;
+class OnBlockExitStatement;
+class AssertStatement;
+class ContextStatement;
+class SwitchStatement;
+class TryStatement;
+class ThrowStatement;
+class RethrowStatement;
 class QoreBackgroundOperatorNode;
 
 class QoreIRLowering;
@@ -528,6 +540,27 @@ private:
 
     //! Records the current stack position if it is the deepest so far (see startStackStats())
     void recordStackStats();
+
+    //! The lowerings of the statements of lowerStatement(), each in a function of its own (qore#8621)
+    /** Not inlined, so that the stack frame of lowerStatement(), which every nesting level of the code has, holds
+        only the locals of its dispatch, and each level has only the frame of the statement that it lowers: a
+        compiler that does not share the stack slots of the cases of one function (Clang at -O0) gave
+        lowerStatement() a frame of the locals of all of them
+    */
+    QORE_INTERN_NOINLINE bool lowerReturnStatement(const ReturnStatement* ret_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerIfStatement(const IfStatement* if_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerDoWhileStatement(const DoWhileStatement* do_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerWhileStatement(const WhileStatement* while_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerForStatement(const ForStatement* for_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerForEachStatement(const ForEachStatement* foreach_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerOnBlockExitStatement(const OnBlockExitStatement* on_block_exit_stmt,
+        std::string& error);
+    QORE_INTERN_NOINLINE bool lowerAssertStatement(const AssertStatement* assert_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerContextStatement(const ContextStatement* context_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerSwitchStatement(const SwitchStatement* switch_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerTryStatement(const TryStatement* try_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerThrowStatement(const ThrowStatement* throw_stmt, std::string& error);
+    QORE_INTERN_NOINLINE bool lowerRethrowStatement(const RethrowStatement* rethrow_stmt, std::string& error);
 
     //! Native IR lowering for map operator with implicit argument context
     QoreIRValue lowerMapNative(const QoreMapOperatorNode* map, const QoreValue& expr, std::string& error);

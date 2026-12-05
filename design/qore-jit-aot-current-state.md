@@ -693,6 +693,21 @@ AOT artifacts require complete serialized metadata. Source text can be embedded
 for diagnostics or inspection, but it is not a runtime fallback for missing AOT
 metadata.
 
+### Stack of the lowering
+
+The lowering of a function recurses with the nesting of its statements and expressions, and checks the stack at each
+statement and expression: it stops at the lowering stack reserve, and the function runs on the AST tier.  The stack
+that it needs is therefore the stack of one nesting level times the nesting of the code.  `QoreIRLowering::lowerStatement()`
+only dispatches: each kind of statement is lowered in a function of its own that is not inlined
+(`lowerIfStatement()`, `lowerForEachStatement()`, ...), so that a nesting level has the frame of the statement that it
+lowers.  When one function lowered every kind of statement, a compiler that does not share the stack slots of the cases
+of a function (Clang at -O0) gave it a frame of 3.9KB, and a nesting level took 5-9KB, against 2.2-3.6KB with GCC
+(qore#8621).
+
+`QORE_IR_LOWERING_STACK_STATS=1` writes the stack that each lowering of a function used, from its start to its deepest
+statement stack check, as `IR-LOWERING-STACK: <name>: <bytes>` on stderr; `qore/stack/ir-lowering-stack-per-level`
+checks with it that a nesting level of each kind of statement takes at most 4KB.
+
 ### Lvalues
 
 Every lvalue that `check_lvalue()` accepts is lowered to an lvalue path

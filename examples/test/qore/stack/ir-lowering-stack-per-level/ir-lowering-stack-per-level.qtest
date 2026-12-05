@@ -57,8 +57,8 @@ class IrLoweringStackPerLevelTest inherits QUnit::Test {
 
         #! the most stack in bytes that the lowering may use for one nesting level of a statement
         /** At most a few frames of the lowering at each level, each holding the locals of one kind of statement:
-            measured (qore#8621, aarch64 Linux, debug builds) at about 1-2.4KB with GCC and 1.2-3.2KB with Clang, the
-            most for a foreach statement, whose lowering has the most locals
+            measured (qore#8621, aarch64 Linux, debug builds) at 1.0-2.2KB with GCC 13 and 1.2-3.2KB with Clang 21,
+            the most for a foreach statement, whose lowering has the most locals
         */
         const MaxLevelStack = 4096;
 
@@ -116,8 +116,8 @@ class IrLoweringStackPerLevelTest inherits QUnit::Test {
         # the lowering of the deeper function uses more stack
         assertGt(shallow, deep, kind + ": the lowering of the deeper function uses more stack");
         int per_level = (deep - shallow) / (Depths[1] - Depths[0]);
-        assertLe(MaxLevelStack, per_level, sprintf("%s: the stack of one nesting level (%d bytes, %d at depth %d, %d at "
-            "depth %d)", kind, per_level, shallow, Depths[0], deep, Depths[1]));
+        assertLe(MaxLevelStack, per_level, sprintf("%s: the stack of one nesting level (%d bytes, %d at depth %d, "
+            "%d at depth %d)", kind, per_level, shallow, Depths[0], deep, Depths[1]));
     }
 
     #! runs the worker and returns the stack that each lowering used, by function
