@@ -148,18 +148,44 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         assertNeq("SHARED-OBJECT-ERROR", r{key}, sprintf("%s: %s is not refused", label, key));
     }
 
+    #! asserts the result of a case whose descriptor does not take the closed standard descriptor
+    /** It is moved above 2, and the null device is put on the number (qore#8540); another thread of the child can hold
+        the number with a descriptor of the C library at that moment, so that the case's descriptor is created above 2
+        without a move, and the number is still free.  The record of the moves (debug builds) tells which happened.
+
+        @return True if a move off the number was recorded
+    */
+    private bool assertNotTaken(hash<string, string> r, string kind, string api, string label) {
+        string res = r{kind + " " + api};
+        *string moved = r{kind + "-moves " + api};
+        if (exists moved) {
+            bool m = moved.toInt() > 0;
+            assertEq(m ? "null" : "free", res, sprintf("%s: a descriptor opened with %s does not take the closed "
+                "standard descriptor (%s)", label, api, m ? "moved: the null device is on the number" : "not moved"));
+            return m;
+        }
+        assertTrue(res == "null" || res == "free", sprintf("%s: a descriptor opened with %s does not take the closed "
+            "standard descriptor: %y", label, api, res));
+        return False;
+    }
+
     restrictedOpenTest() {
+        # the cases in which a move off the number was recorded (debug builds)
+        int moved;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Restricted) {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     foreach string api in (OpenApis) {
-                        # moved above 2, and the null device put on the number again (qore#8540)
-                        assertEq("null", r{"own " + api}, sprintf("fd %d %s/%s: a descriptor opened with %s does "
-                            "not take the closed standard descriptor", fd, ctx, mode, api));
+                        if (assertNotTaken(r, "own", api, sprintf("fd %d %s/%s", fd, ctx, mode))) {
+                            ++moved;
+                        }
                     }
                 }
             }
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertGt(0, moved, "a descriptor was moved off the closed number in at least one of the cases");
         }
     }
 
@@ -196,10 +222,13 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (OpenApis) {
-                        if (ctx == "trusted" && api != "getPipe") {
+                        *string moved = r{"own-moves " + api};
+                        if (ctx == "trusted" && api != "getPipe" && (!exists moved || moved.toInt() > 0)) {
                             # under a manager, the policy pins the path of an open first: the descriptor of the pin,
                             # which the library creates for itself, is moved, and the null device put on the closed
-                            # number, which the file then does not take (qore#8540)
+                            # number, which the file then does not take (qore#8540); without a move (another thread
+                            # held the number with a descriptor of the C library when the pin was made), the file
+                            # takes the number as below
                             assertEq("null", r{"own " + api}, sprintf("%s: the descriptor of the path pin of %s is "
                                 "moved", label, api));
                             continue;
@@ -231,18 +260,22 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (UnnamedApis) {
                         string res = r{"unnamed " + api};
+                        *string moved = r{"unnamed-moves " + api};
                         if (restricted) {
-                            assertEq("null", res, sprintf("%s: an unnamed file opened with %s does not take the "
-                                "closed standard descriptor", label, api));
+                            assertNotTaken(r, "unnamed", api, label);
                         } else if (ctx == "none") {
                             assertEq("taken", res, sprintf("%s: an unnamed file opened with %s takes the lowest "
                                 "free descriptor", label, api));
+                        } else if (exists moved && moved.toInt() > 0) {
+                            # under a manager, the directory of the file is pinned first: the descriptor of the pin is
+                            # moved, and the null device put on the number (qore#8540)
+                            assertEq("null", res, sprintf("%s: an unnamed file opened with %s: the pin's descriptor "
+                                "is moved", label, api));
                         } else {
-                            # under a manager, the directory is opened first, which holds the lowest free descriptor
-                            # while the file is created (or, when it is the descriptor of a policy pin, is moved, and the
-                            # null device put on the number: qore#8540)
-                            assertTrue(res == "free" || res == "taken" || res == "null", sprintf("%s: an unnamed file "
-                                "is opened with %s: %y", label, api, res));
+                            # without a move, the null device is not on the number: the directory, opened first,
+                            # holds the lowest free descriptor while the file is created, or the file takes it
+                            assertTrue(res == "free" || res == "taken", sprintf("%s: an unnamed file is opened with "
+                                "%s without a move: %y", label, api, res));
                         }
                     }
                     assertEq("8347", r."linked -", sprintf("%s: the unnamed file is linked with its data", label));

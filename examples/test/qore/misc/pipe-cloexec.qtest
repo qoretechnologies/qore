@@ -74,20 +74,33 @@ class PipeCloexecTest inherits QUnit::Test {
             on_exit unlink(fifo);
             list<string> before = listFds();
             Queue result();
+            Queue written();
             background sub () {
+                auto rv;
                 try {
-                    result.push(backquote(sprintf("read x < %s; echo $x", fifo)));
+                    rv = backquote(sprintf("read x < %s; echo $x", fifo));
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = ex.err;
+                }
+                # a reader opens the FIFO whatever happened, so that the test's open for writing never waits for a
+                # command that did not open it (a failed backquote()); it is kept until the test has written
+                try {
+                    File r();
+                    r.open2(fifo, O_RDONLY | O_NONBLOCK);
+                    result.push(rv);
+                    written.get();
                 } catch (hash<ExceptionInfo> ex) {
                     result.push(ex.err);
                 }
             }();
             list<string> during;
             {
-                # blocks until the command has opened the FIFO, when backquote() holds its pipe
+                # returns once the command, or the thread after a failed backquote(), has opened the FIFO
                 File f();
                 f.open2(fifo, O_WRONLY);
                 during = listFds();
                 f.write("done\n");
+                written.push(True);
             }
             assertEq("done\n", result.get(), label + ": the command ended");
             assertEq(before, during, label + ": the second command inherited no descriptor of the first one");

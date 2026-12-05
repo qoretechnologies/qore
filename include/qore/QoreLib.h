@@ -833,8 +833,10 @@ DLLEXPORT int q_move_from_standard_descriptor_intern(int fd);
     binary module calls this function with each descriptor that it creates for itself (a socket, a file, a directory,
     a pipe, an event descriptor) right after creating it; descriptors that a library creates inside its own code can
     often be reached through the library's hooks (a socket-creation callback, for example).  A descriptor numbered 0,
-    1 or 2 is duplicated above 2 (close-on-exec) and closed; once a sandbox was activated in the process, the null
-    device is put on the standard descriptor instead of leaving it closed.  See
+    1 or 2 is duplicated above 2 and closed; once a sandbox was activated in the process, the null device is put on
+    the standard descriptor instead of leaving it closed.  The duplicate is always close-on-exec: a descriptor that
+    was created inheritable on 0, 1 or 2 is not inherited by the programs that the process starts after the move (a
+    module that wants to pass it to a program makes it inheritable again).  See
     @ref sandbox_standard_descriptors and @ref interruptible_io_descriptors.
 
     The common case (a descriptor above 2, or a negative number) costs one comparison.  POSIX only: on Windows the

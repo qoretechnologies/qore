@@ -267,17 +267,34 @@ bool sub reclose() {
     return False;
 }
 
+#! returns the number of moves of descriptors off the closed standard descriptor number in the process (debug
+#! builds; qore#8540)
+*int sub moves() {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        return call_function("dbg_std_descriptor_move_counts")[closed_fd];
+    }
+}
+
 list<string> lines;
 try {
-    # the descriptors opened by the code of the context
+    # the descriptors opened by the code of the context, and the moves of descriptors off the closed number meanwhile
+    # (debug builds): the null device is put on the number only after a move (qore#8540)
     foreach string api in (OpenApis) {
+        *int before = moves();
         auto held = run("open_case", api);
         lines += sprintf("own %s %s", api, held.typeCode() == NT_STRING ? held : probe());
+        if (exists before) {
+            lines += sprintf("own-moves %s %d", api, moves() - before);
+        }
         remove held;
     }
     foreach string api in (UnnamedApis) {
+        *int before = moves();
         auto held = run("open_case", api);
         lines += sprintf("unnamed %s %s", api, held.typeCode() == NT_STRING ? held : probe());
+        if (exists before) {
+            lines += sprintf("unnamed-moves %s %d", api, moves() - before);
+        }
         remove held;
     }
     # the data written before the link is at the path
