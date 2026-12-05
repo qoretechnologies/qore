@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PinnedMemberCallLookupTest
+
+#! The call of a method or of the code of a member on a receiver of an unresolved type with a side-effecting argument
+/** In the compiled execution modes, such a call chooses the code of a member of the name before its arguments run
+    (qore#8409, qore#8419); a call of a method, which has no member of the name, looks nothing up there but the member
+    maps of the class and of the class context (qore#8536).  The same calls in every execution mode check that the
+    choice is the one that the AST interpreter makes: a method when the object has no member of the name or has a
+    method of that name too, the code of a public member, the code of a private or internal member from the code of the
+    class that declares it, and a pseudo-method on a value that is no object.
+*/
+
+int sub side(int n) {
+    return n;
+}
+
+class Plain {
+    int m(int a) { return a + 1; }
+}
+
+class WithMember {
+    public { code<int(int)> cb = int sub (int a) { return a + 100; }; int other = 5; }
+    int m(int a) { return a + 1; }
+    # a method and a member of one name: the method is called
+    int cb2(int a) { return a + 2; }
+    int callPrivate(int n) { auto o = self; return o.hidden(side(n)); }
+    private { code<int(int)> hidden = int sub (int a) { return a + 1000; }; }
+}
+
+class BothNames {
+    public { code<int(int)> same = int sub (int a) { return a + 300; }; }
+    int same(int a) { return a + 3; }
+}
+
+class Base {
+    private:internal { code<int(int)> hook = int sub (int a) { return a + 4000; }; }
+    int callHook(auto o, int n) { return o.hook(side(n)); }
+}
+
+class Derived inherits Base {
+    int m(int a) { return a + 1; }
+}
+
+class PinnedMemberCallLookupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("pinned member call lookup", "1.0", \ARGV) {
+        addTestCase("a method of a class without members of the name", \methodTest());
+        addTestCase("the code of a public member", \memberTest());
+        addTestCase("a method wins over a member of the same name", \bothTest());
+        addTestCase("the code of a private member of the class context", \privateTest());
+        addTestCase("the code of an internal member of a base class", \internalTest());
+        addTestCase("a pseudo-method of a value that is no object", \pseudoTest());
+        addTestCase("a member that is not accessible is not called", \inaccessibleTest());
+        set_return_value(main());
+    }
+
+    methodTest() {
+        auto p = new Plain();
+        auto w = new WithMember();
+        assertEq(8, p.m(side(7)));
+        assertEq(8, w.m(side(7)));
+        assertEq(9, w.cb2(side(7)));
+        # the call of a method on an object of a class that has other members
+        auto d = new Derived();
+        assertEq(8, d.m(side(7)));
+    }
+
+    memberTest() {
+        auto w = new WithMember();
+        assertEq(107, w.cb(side(7)));
+        # a member that holds another value than code is no call target: the call raises as it does without a pin
+        assertThrows("METHOD-DOES-NOT-EXIST", \w.other(), side(7));
+    }
+
+    bothTest() {
+        auto b = new BothNames();
+        assertEq(10, b.same(side(7)));
+    }
+
+    privateTest() {
+        auto w = new WithMember();
+        assertEq(1007, w.callPrivate(7));
+    }
+
+    internalTest() {
+        auto d = new Derived();
+        assertEq(4007, d.callHook(d, 7));
+    }
+
+    pseudoTest() {
+        auto s = "abcdef";
+        assertEq("cd", s.substr(side(2), side(2)));
+    }
+
+    inaccessibleTest() {
+        auto w = new WithMember();
+        # a private member is not accessible outside its class: the call is the one of a name that is no member
+        try {
+            w.hidden(side(7));
+            assertTrue(False);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("METHOD-DOES-NOT-EXIST", ex.err);
+        }
+    }
+}
