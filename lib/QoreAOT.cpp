@@ -6272,6 +6272,23 @@ private:
                 }
             }
         }
+        // a closure-bound local that several regions share stays the coordinator's, which pops it at its exits if it
+        // is still on the stack; when the region has the local's scope instructions, the helper pushes and pops its
+        // closure variable where its scope begins and ends: pushed at the coordinator's entry too, below the closure
+        // variables of the locals declared before it, the helper's pop at the end of its scope popped another local's
+        // (qore#8607)
+        for (const auto& b : helper->blocks) {
+            for (const auto& inst_ptr : b->instructions) {
+                if (!inst_ptr || (inst_ptr->opcode != QoreIROpcode::InstantiateLocal
+                        && inst_ptr->opcode != QoreIROpcode::UninstantiateLocal)) {
+                    continue;
+                }
+                const LocalVar* lv = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get())->local;
+                if (lv && lv->closureUse()) {
+                    fn->outlined_scoped_locals.insert(reinterpret_cast<const void*>(lv));
+                }
+            }
+        }
         // the facts of the coordinator about the uses of a local hold for each of the locals that the helper
         // references; the helper had none of them: a handler of the helper that runs out of line (on an exception)
         // read a local of the helper that keeps its value in IR storage from the runtime stack, where the helper had

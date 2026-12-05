@@ -5646,6 +5646,14 @@ public:
     //! records it)
     bool handler_own_locals_known = false;
 
+    //! For an AOT coordinator: the closure-bound locals whose scope instructions are in its outlined helpers
+    /** A local that several outlined regions share stays in the coordinator's all_body_locals, whose exit cleanup pops
+        its closure variable if it is still on the stack; the helpers push and pop it where its scope begins and ends,
+        so the coordinator does not push it at its entry as a closure-bound local without a scope of its own
+        (QoreIRToLLVM::emitLocalInstantiation(); qore#8607)
+    */
+    std::unordered_set<const void*> outlined_scoped_locals;
+
     // Mapping of LocalVar* pointers to their slot IDs (computed during IR analysis)
     // Used by the IR interpreter to convert unordered_map lookups to direct array access
     std::unordered_map<const LocalVar*, uint32_t> local_var_slots;

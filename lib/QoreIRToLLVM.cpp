@@ -4483,6 +4483,11 @@ void QoreIRToLLVM::emitLocalInstantiation(llvm::Module& module) {
                 if (handler_block_scoped_locals.count(key)) {
                     continue;
                 }
+                // a local whose scope instructions are in an outlined helper is pushed by the helper where its scope
+                // begins, for the same reason (qore#8607)
+                if (current_ir_func->outlined_scoped_locals.count(key)) {
+                    continue;
+                }
                 int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
                 builder->CreateCall(helper, {aot_ctx_arg,
                         llvm::ConstantInt::get(i32_type, slot)});
