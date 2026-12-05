@@ -5476,11 +5476,18 @@ QoreValue f_abstract_resolve_shared(const QoreListNode* args, RuntimeConfig&, Ex
     \a mode: 0: \c Q is added to the open \c A after its subclass \c B was published; 1: \c A inherits the open \c P
     and is published with \c B, and \c Q is added to \c P; 2: \c Q is added to \c A after \c B was closed (registered
     with \c A in the registry of ancestries) but before it was published; 3: as 0, with
-    QoreClass::addBuiltinBaseClass(); 4: as 2, with QoreClass::addBuiltinBaseClass().  Returns the change of the
-    resolution counters for the registration of \c Q, whether \c Q has a method \c m() of its own before and after
-    it, the change of the counters for the registration of the class that \c Q was added to and whether it has a
-    method \c m() of its own after it, the instantiation errors of \c Q and \c B and the values or errors of calls of
-    \c m() on objects of \c Q and \c B, or nothing in a release build
+    QoreClass::addBuiltinBaseClass(); 4: as 2, with QoreClass::addBuiltinBaseClass(); 5: as 0, with
+    QoreClass::addBuiltinVirtualBaseClass(); 6: as 0, with \c Q a generic class (type parameter \c T) added with
+    QoreClass::addParameterizedBuiltinVirtualBaseClass() as <tt>Q<int></tt>, whose raw construction makes
+    <tt>Q<auto></tt> (QoreClass::setLegacyRawGenericCompatibility()), so that \c m() is called on an object of an
+    instantiation of \c Q; 7: as 4, with the subclass \c M of
+    \c Q added to \c A instead of \c Q, so that \c Q is the parent class of the class added, which the
+    publication of \c B reaches only through the list of base classes of \c M (\c M is registered after \c Q).
+    Returns the change of the resolution counters for the registration of \c Q, whether \c Q has a method \c m()
+    of its own before and after it, the change of the counters for the registration of the class that \c Q (or
+    \c M) was added to and whether it (and, in mode 7, \c M: \c m_own_m) has a method \c m() of its own after it,
+    the instantiation errors of \c Q and \c B and the values or errors of calls of \c m() on objects of \c Q and
+    \c B, or nothing in a release build
 */
 QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     abstract_resolve_counters_t counters = get_abstract_resolve_counters();
@@ -5507,15 +5514,27 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     }
     QoreClass* q = s.create("Q");
     add_private_data(q);
+    if (mode == 6) {
+        q->addTypeParameter("T");
+        // an object made without type arguments is one of Q<auto>, so that m() can be called on an instantiation
+        q->setLegacyRawGenericCompatibility(false, true);
+    }
     q->addBaseClass(iface, false);
+    // the class added to A or P: Q, or its subclass M (mode 7)
+    QoreClass* added = q;
+    if (mode == 7) {
+        added = s.create("M");
+        add_private_data(added);
+        added->addBaseClass(q, false);
+    }
     QoreClass* b = s.create("B");
     add_private_data(b);
     b->addBaseClass(a, false);
     b->initializeBuiltin();
     if (mode == 2) {
         a->addBaseClass(q, false);
-    } else if (mode == 4) {
-        a->addBuiltinBaseClass(q);
+    } else if (mode == 4 || mode == 7) {
+        a->addBuiltinBaseClass(added);
     }
     s.add(b);
     if (parent) {
@@ -5524,7 +5543,11 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     }
     if (mode == 3) {
         a->addBuiltinBaseClass(q);
-    } else if (mode != 2 && mode != 4) {
+    } else if (mode == 5) {
+        a->addBuiltinVirtualBaseClass(q);
+    } else if (mode == 6) {
+        a->addParameterizedBuiltinVirtualBaseClass(q->getTypeInfo(type_vec_t{bigIntTypeInfo}));
+    } else if (mode != 2 && mode != 4 && mode != 7) {
         (parent ? p : a)->addBaseClass(q, false);
     }
     // Q is resolved, as the jni module resolves a class that it creates, before it is complete
@@ -5541,11 +5564,17 @@ QoreValue f_abstract_base_later_shared(const QoreListNode* args, RuntimeConfig&,
     rv->setKeyValue("unreached", s1.unreached - s0.unreached, xsink);
     rv->setKeyValue("refused", s1.refused - s0.refused, xsink);
     rv->setKeyValue("q_own_m_after", q->findLocalMethod("m") != nullptr, xsink);
+    if (added != q) {
+        s.add(added);
+    }
     s.add(parent ? p : a);
     AbstractResolveCounters c2 = read_abstract_resolve_counters(counters);
     rv->setKeyValue("open_resolutions", c2.resolutions - c1.resolutions, xsink);
     rv->setKeyValue("open_writes", c2.writes - c1.writes, xsink);
     rv->setKeyValue("open_own_m", (parent ? p : a)->findLocalMethod("m") != nullptr, xsink);
+    if (added != q) {
+        rv->setKeyValue("m_own_m", added->findLocalMethod("m") != nullptr, xsink);
+    }
     rv->setKeyValue("q_error", instantiate_error(*q), xsink);
     rv->setKeyValue("q_m", call_on_unchecked_object(q, "m"), xsink);
     rv->setKeyValue("b_error", instantiate_error(*b), xsink);
