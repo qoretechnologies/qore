@@ -364,6 +364,56 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
             assertEq("t0 t1 t2 t3 t4 t5 t6 t7 t8", chunks[0].text);
             assertEq("t1 t2 t3 t4 t5 t6 t7 t8 t9", chunks[1].text);
         }
+
+        # Special-token effective window validation (BERT post-processor adds 2 special tokens: [CLS] and [SEP]):
+        # effective_window = chunk_size - 2 when add_special_tokens=True.
+        hash<auto> bert_det_cfg = det_cfg + {
+            "model": det_cfg.model + {
+                "vocab": det_cfg.model.vocab + {"[CLS]": 11, "[SEP]": 12},
+            },
+            "post_processor": {
+                "type": "BertProcessing",
+                "cls": ("[CLS]", 11),
+                "sep": ("[SEP]", 12),
+            },
+        };
+        # Valid boundary: (10, 7) has effective_window=8, step=1 -> 3 chunks
+        {
+            QoreTokenizerUtils::DocumentChunker c(bert_det_cfg, {
+                "chunk_size": 10,
+                "chunk_overlap": 7,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(3, chunks.size(), "BERT (10,7) effective window 8 step 1 produces 3 chunks");
+        }
+        # Invalid overlap >= effective_window must throw DOCUMENT-CHUNKER-ERROR in constructor (not TOKENIZER-ERROR later)
+        foreach list<int> bad_pair in (((10, 8), (10, 9), (4, 2), (4, 3))) {
+            assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+                new QoreTokenizerUtils::DocumentChunker(bert_det_cfg, {
+                    "chunk_size": bad_pair[0],
+                    "chunk_overlap": bad_pair[1],
+                });
+            });
+        }
+        # Invalid chunk_size <= num_special (effective_window <= 0) must throw DOCUMENT-CHUNKER-ERROR in constructor
+        foreach list<int> tiny_pair in (((2, 0), (2, 1), (1, 0))) {
+            assertThrows("DOCUMENT-CHUNKER-ERROR", sub () {
+                new QoreTokenizerUtils::DocumentChunker(bert_det_cfg, {
+                    "chunk_size": tiny_pair[0],
+                    "chunk_overlap": tiny_pair[1],
+                });
+            });
+        }
+        # With add_special_tokens=False, num_special=0 so (2, 0) and (4, 3) are valid
+        {
+            QoreTokenizerUtils::DocumentChunker c(bert_det_cfg, {
+                "chunk_size": 2,
+                "chunk_overlap": 0,
+                "add_special_tokens": False,
+            });
+            list<hash<auto>> chunks = c.chunkText(doc);
+            assertEq(5, chunks.size(), "BERT (2,0) with add_special_tokens=False produces 5 chunks");
+        }
     }
 
     chunkerErrorTest() {

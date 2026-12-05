@@ -588,8 +588,28 @@ class TokenizerTest inherits QUnit::Test {
         assertEq(enc_zero.overflowing[0].input_ids, enc_default_stride.overflowing[0].input_ids,
             "omitted stride matches stride=0 first overflow IDs");
 
-        # Verify stride=3 stops at the end window (no redundant trailing chunks)
-        # window=8, step=5: [0..7], [5..12], [10..17], [15..end] -> 3 overflow chunks
+        # Verify stride=4 stops at the end window (no redundant trailing chunks):
+        # 20 content tokens, window=8, stride=4 -> step=4:
+        # [0..7], [4..11], [8..15], [12..19] -> 3 overflow chunks.
+        # Without the end == total_a break, start=16 < 20 would emit a redundant 4th overflow chunk [16..19].
+        hash<auto> enc_s4 = tok.encodeAdvanced(long_text, {
+            "max_length": 10,
+            "truncation": "longest_first",
+            "stride": 4,
+            "return_overflowing_tokens": True,
+        });
+        assertEq(3, enc_s4.overflowing.size(),
+            "stride=4 stops at end window without redundant [16..19] trailing chunk");
+        assertEq(full_content_ids[0..7], enc_s4.input_ids[1..8],
+            "stride=4 primary content IDs match [0..7]");
+        assertEq(full_content_ids[4..11], enc_s4.overflowing[0].input_ids[1..8],
+            "stride=4 overflow[0] content IDs match [4..11]");
+        assertEq(full_content_ids[8..15], enc_s4.overflowing[1].input_ids[1..8],
+            "stride=4 overflow[1] content IDs match [8..15]");
+        assertEq(full_content_ids[12..19], enc_s4.overflowing[2].input_ids[1..8],
+            "stride=4 overflow[2] content IDs match [12..19]");
+
+        # Also verify stride=3 (window=8, step=5: [0..7], [5..12], [10..17], [15..19] -> 3 overflow chunks)
         assertEq(3, enc.overflowing.size(),
             "stride=3 stops at end window without redundant trailing chunks");
         assertEq(full_content_ids[full_content_ids.size() - 1],
