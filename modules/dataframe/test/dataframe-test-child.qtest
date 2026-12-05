@@ -228,7 +228,11 @@ run_bounded_child(\"exec 3>\" + quote_shell(ARGV[0]) + \" && echo ready $$ $PPID
         }
         *Socket s = listener.accept(WaitLimit);
         assertTrue(exists s, "the connection is accepted");
-        on_exit s.close();
+        on_exit {
+            if (s) {
+                s.close();
+            }
+        }
         string buf = "";
         date deadline = now_us() + WaitLimit;
         assertEq("token pid=12", read_line(s, \buf, deadline));

@@ -251,7 +251,8 @@ public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout
     }
     listener.close();
     if (running.waitForZero(CleanupTimeout)) {
-        # a process out of reach holds the output: the cancellation makes backquote() kill its child and return
+        # a process out of reach holds the output: the cancellation makes backquote() return (that process is
+        # not ended)
         # the thread may have ended just now; its ID is cancelled only while it has not, and an error of the
         # cancellation does not replace the error of the call
         if (running.getCount()) {
