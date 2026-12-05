@@ -7081,9 +7081,15 @@ public:
         }
 
         while (*(++p)) {
-            if (!isalnum(static_cast<unsigned char>(*p)) && *p != '_') {
-
-                xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal character '%c' in define variable '%s'", *p, str);
+            unsigned char c = static_cast<unsigned char>(*p);
+            if (!isalnum(c) && c != '_') {
+                if (c < 0x80 && isprint(c)) {
+                    xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
+                        "illegal character '%c' in define variable '%s'", c, str);
+                } else {
+                    xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
+                        "illegal byte 0x%02x in define variable '%s'", static_cast<unsigned>(c), str);
+                }
                 return -1;
             }
         }
