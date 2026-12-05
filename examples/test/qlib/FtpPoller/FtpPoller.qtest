@@ -1597,6 +1597,7 @@ try {
         assertEq(0, stop_done.waitForZero(30s), "stop() completed");
 
         assertEq(("a.txt",), poller.delivered_names, "only a.txt delivered before stop (b.txt not fetched)");
+        assertEq(0, serv.countCommands("^RETR .*b\\.txt$"), "stop() prevented RETR of b.txt");
         assertFalse(is_file(a_path), "a.txt was deleted before postSingleFileEvent()");
         assertTrue(is_file(b_path), "b.txt remains on server for next start()");
         assertFalse(poller.isFatal(), "stop() during postSingleFileEvent() is non-fatal");
@@ -2007,6 +2008,8 @@ try {
         assertEq(0, stop_done.waitForZero(30s), "stop() completed cleanly");
 
         assertEq((), poller.delivered_names, "a.txt must not be delivered after stop() before direct RETR");
+        assertTrue(is_file(local_t.path + DirSep + "a.txt"),
+            "direct (non-atomic) mode leaves undelivered local_dir/a.txt after stop() before RETR");
         assertTrue(is_file(a_path), "a.txt remains on server for next start()");
         assertFalse(ftp.isConnected(), "FTP client is disconnected after stop() returns");
         assertFalse(poller.isFatal(), "stop() before direct RETR is non-fatal");
@@ -2021,6 +2024,8 @@ try {
         poller.stop();
 
         assertEq(("a.txt",), poller.delivered_names, "a.txt delivered exactly once across stop and restart");
+        assertTrue(is_file(local_t.path + DirSep + "a.txt"), "local_dir/a.txt present and overwritten on restart");
+        assertGt(0, hstat(local_t.path + DirSep + "a.txt").size, "local_dir/a.txt is non-empty after restart");
         assertFalse(is_file(a_path), "a.txt deleted after restart");
         assertEq((), errs, "no errors after restart");
     }
