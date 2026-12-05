@@ -3611,6 +3611,10 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
+    - the pipe that @ref Qore::backquote() "backquote()" and the @ref backquote_operator "backquote operator" read a
+      command's output from is no longer inherited by programs that other threads start while the command runs, which
+      made them wait for those programs to end as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

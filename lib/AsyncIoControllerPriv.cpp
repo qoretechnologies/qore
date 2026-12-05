@@ -5232,7 +5232,8 @@ std::vector<std::string> cgroup_dirs(const cgroup_mount& mount, const std::strin
 #ifdef __linux__
 //! reads a small file; returns false if it cannot be read
 bool cgroup_read_file(const std::string& path, std::string& contents) {
-    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    int fd = qore_move_internal_descriptor(open(path.c_str(), O_RDONLY | O_CLOEXEC));
     if (fd < 0) {
         return false;
     }

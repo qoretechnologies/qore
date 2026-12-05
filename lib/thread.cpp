@@ -947,7 +947,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
 */
 static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     std::string cmdline;
-    FILE* f = fopen("/proc/cmdline", "re");
+    FILE* f = qore_fopen_internal("/proc/cmdline", "re");
     if (f) {
         ON_BLOCK_EXIT(fclose, f);
         char buf[1024];
@@ -1303,7 +1303,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
     QoreStackMapping m;
     bool have_mapping = false;
     {
-        FILE* f = fopen("/proc/self/maps", "re");
+        FILE* f = qore_fopen_internal("/proc/self/maps", "re");
         if (f) {
             ON_BLOCK_EXIT(fclose, f);
             have_mapping = !q_find_stack_mapping(f, pos, m);
@@ -3577,7 +3577,7 @@ static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storag
 static std::map<int, int>& qore_cancel_wakeup_pipe_map = qore_cancel_wakeup_pipe_map_storage.value;
 #endif
 
-#ifndef __linux__
+#ifdef DARWIN
 static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
     int fdflags = fcntl(fd, F_GETFD);
     if (fdflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0) {
@@ -3596,8 +3596,9 @@ static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
 //! creates a wakeup channel and returns the descriptor to poll, or -1 with errno set; thread_list.lck is held
 static int qore_cancel_wakeup_create() {
 #ifdef DARWIN
-    // a kqueue is never inherited over fork(); close-on-exec covers exec()
-    int kq = kqueue();
+    // a kqueue is never inherited over fork(); close-on-exec covers exec(); never on a standard descriptor number
+    // (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
     if (kq < 0) {
         return -1;
     }
@@ -3611,17 +3612,13 @@ static int qore_cancel_wakeup_create() {
     }
     return kq;
 #elif defined(__linux__)
-    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    return qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 #else
+    // close-on-exec when it is created where the system has pipe2() (qore#8568), never on a standard descriptor
+    // number (qore#8540)
     int fds[2];
-    if (pipe(fds)) {
-        return -1;
-    }
-    if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {
-        int err = errno;
-        close(fds[0]);
-        close(fds[1]);
-        errno = err;
+    if (qore_pipe_cloexec(fds, true)) {
         return -1;
     }
     try {
@@ -19793,6 +19790,24 @@ public:
         mutex.lock();
     }
 
+#ifdef DEBUG
+    //! waits until every reaper that was started has named itself (debug builds, tests; qore#8598)
+    /** @return true if they have, false on timeout
+    */
+    bool dbgWaitNamed(int timeout_ms) {
+        int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+        AutoLocker al(mutex);
+        while (dbg_named < dbg_started) {
+            int64 remaining_ms = (deadline_us - q_get_monotonic_us()) / 1000;
+            if (remaining_ms <= 0) {
+                return false;
+            }
+            dbg_named_cond.wait(mutex, static_cast<int>(std::min<int64>(remaining_ms, INT_MAX)));
+        }
+        return true;
+    }
+#endif
+
     //! releases the lock in the parent after fork()
     void forkParent() {
         mutex.unlock();
@@ -19815,6 +19830,10 @@ public:
         head = tail = nullptr;
         counted_head = counted_tail = nullptr;
         qore_condition_ops(condition).reinitAfterFork();
+#ifdef DEBUG
+        dbg_started = dbg_named = 0;
+        qore_condition_ops(dbg_named_cond).reinitAfterFork();
+#endif
         // held by this thread since forkPrepare(): released (issue #6817)
         mutex.unlock();
     }
@@ -19862,6 +19881,13 @@ private:
     //! true in a child process created with fork(), where the reaper of the parent does not exist
     bool forked = false;
     bool stopping = false;
+#ifdef DEBUG
+    //! the number of reapers started and the number that have named themselves (debug builds; qore#8598)
+    unsigned dbg_started = 0;
+    unsigned dbg_named = 0;
+    //! signalled when a reaper has named itself
+    QoreCondition dbg_named_cond;
+#endif
 
     static void* entry(void* arg) {
         static_cast<ExternalThreadReaper*>(arg)->run();
@@ -19898,9 +19924,10 @@ private:
             reapers.push_back(id);
             // the new reaper waits for threads to join as soon as it runs
             ++idle;
-#if defined(__linux__) && defined(QORE_HAVE_PTHREAD_SETNAME_NP_2)
-            // named here too, so that it has its name as soon as it exists (it names itself in run() as well)
-            pthread_setname_np(id, "qore-reaper");
+            // the reaper names itself in run(): naming another thread opens a file of the thread on Linux
+            // (/proc/self/task/<tid>/comm), a descriptor that could take a closed standard descriptor number (qore#8598)
+#ifdef DEBUG
+            ++dbg_started;
 #endif
         }
         return rc;
@@ -19945,6 +19972,10 @@ private:
         // its completion is published. This native worker has no Qore program/TID.
         // The reaper is counted in idle when it starts and after each join.
         SafeLocker lock(mutex);
+#ifdef DEBUG
+        ++dbg_named;
+        dbg_named_cond.broadcast();
+#endif
         while (true) {
             // a reaper that has ended is joined by another one, which is counted in idle meanwhile
             while (!ended.empty()) {
@@ -20031,6 +20062,12 @@ struct ExternalThreadReaperDestroyer {
 void qore_stop_external_thread_reaper() {
     external_thread_reaper.stop();
 }
+
+#ifdef DEBUG
+bool qore_dbg_wait_thread_reapers_named(int timeout_ms) {
+    return external_thread_reaper.dbgWaitNamed(timeout_ms);
+}
+#endif
 
 //! Leaves thread_counter for a thread that has released its TID, once its thread-local destructors have run
 /** The thread was marked as joined before it released its TID, so it was not detached: the reaper joins it and then

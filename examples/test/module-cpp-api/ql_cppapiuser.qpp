@@ -53,6 +53,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -1598,6 +1601,31 @@ hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data, *int ref
     return rv.release();
 }
 
+//! puts the file of a descriptor on another descriptor number with dup2(), as native code of a host could
+/** Lets tests put a file on a standard descriptor number without the number ever being free: dup2() replaces what is
+    open on \a target in one step, so that no other thread of the process can take the number meanwhile.
+
+    @param fd an open descriptor
+    @param target the descriptor number to put the file of \a fd on
+
+    @return \a target
+
+    @throw DUP2-ERROR the descriptor could not be duplicated
+*/
+int cpp_api_fd_dup2(int fd, int target) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX || target < 0 || target > INT_MAX) {
+        return xsink->raiseException("DUP2-ERROR", "cannot duplicate descriptor %lld to %lld: not a valid descriptor "
+            "number", fd, target);
+    }
+    int rc;
+    while ((rc = ::dup2(static_cast<int>(fd), static_cast<int>(target))) < 0 && errno == EINTR) {
+    }
+    if (rc < 0) {
+        return xsink->raiseErrnoException("DUP2-ERROR", errno, "dup2(%lld, %lld) failed", fd, target);
+    }
+    return rc;
+}
+
 //! returns the descriptor of a Socket object (QoreSocketObject::getPollableDescriptor()), which Qore code cannot get
 /** Lets tests check the number of the descriptor that a socket was given
 
@@ -1634,6 +1662,132 @@ int cpp_api_fd_flags(int fd) [dom=FILESYSTEM] {
         flags = ::fcntl(static_cast<int>(fd), F_GETFD);
     } while (flags < 0 && errno == EINTR);
     return flags;
+}
+
+//! returns the cancellation wakeup descriptor of the current thread (qore_cancel_wakeup_register())
+/** Lets tests check the number of the descriptor that the library created for the thread's wakeup channel
+
+    @return the descriptor, or -1 if the thread has none
+
+    @throw THREAD-CANCELLED a request is pending
+*/
+int cpp_api_wakeup_fd() {
+    QoreCancelWakeupHelper cwh(xsink, "cpp api wakeup fd");
+    if (*xsink) {
+        return QoreValue();
+    }
+    return cwh.fd();
+}
+
+//! returns the device and inode of the file that a descriptor is open on, or nothing if it is not open
+/** @param fd the descriptor
+
+    @return a hash with \c dev and \c inode, or nothing if \a fd is not an open descriptor
+*/
+*hash<auto> cpp_api_fd_stat(int fd) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX) {
+        return QoreValue();
+    }
+    struct stat st;
+    if (::fstat(static_cast<int>(fd), &st)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("dev", static_cast<int64>(st.st_dev), xsink);
+    rv->setKeyValue("inode", static_cast<int64>(st.st_ino), xsink);
+    return rv.release();
+}
+
+//! returns the local and peer ports of an IPv4 or IPv6 socket descriptor
+/** Lets tests find the descriptor of a socket that the library created for itself by its address
+
+    @param fd the descriptor
+
+    @return a hash with \c local (the local port) and \c peer (the peer's port, if the socket is connected), or nothing
+    if \a fd is not an open IPv4 or IPv6 socket
+*/
+*hash<auto> cpp_api_fd_socket_ports(int fd) [dom=NETWORK] {
+    if (fd < 0 || fd > INT_MAX) {
+        return QoreValue();
+    }
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (::getsockname(static_cast<int>(fd), reinterpret_cast<struct sockaddr*>(&addr), &len)
+        || (addr.ss_family != AF_INET && addr.ss_family != AF_INET6)) {
+        return QoreValue();
+    }
+    auto port_of = [](const struct sockaddr_storage& a) -> int {
+        return a.ss_family == AF_INET ? ntohs(reinterpret_cast<const struct sockaddr_in&>(a).sin_port)
+            : ntohs(reinterpret_cast<const struct sockaddr_in6&>(a).sin6_port);
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("local", port_of(addr), xsink);
+    struct sockaddr_storage peer;
+    len = sizeof peer;
+    if (!::getpeername(static_cast<int>(fd), reinterpret_cast<struct sockaddr*>(&peer), &len)
+        && (peer.ss_family == AF_INET || peer.ss_family == AF_INET6)) {
+        rv->setKeyValue("peer", port_of(peer), xsink);
+    }
+    return rv.release();
+}
+
+
+//! moves a descriptor that the module creates off the standard descriptors with q_move_from_standard_descriptor()
+/** @param what \c "socket": a UDP socket is created and moved, and closed again; \c "fail": a UDP socket is created
+    while the limit of descriptors of the process is 3, so that no descriptor above 2 can be created, and moved
+
+    @return a hash with \c rc: 0 if the move succeeded, -1 if it failed; \c fd: the descriptor after the move
+    (\c "socket"), \c err: the name of the error of a failed move (\c EINVAL, \c EMFILE or the number), and
+    \c original_open: True if the descriptor that was created is still open after a failed move, and
+    \c valgrind: True if the process runs under valgrind (\c "fail")
+
+    @throw CPP-API-ERROR the socket or the limit of descriptors could not be changed
+*/
+hash<auto> cpp_api_std_move(string what) [dom=NETWORK,PROCESS] {
+    bool fail = *what == "fail";
+    struct rlimit old_rl;
+    if (fail) {
+        if (getrlimit(RLIMIT_NOFILE, &old_rl)) {
+            return xsink->raiseErrnoException("CPP-API-ERROR", errno, "getrlimit() failed");
+        }
+    }
+    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return xsink->raiseErrnoException("CPP-API-ERROR", errno, "socket() failed");
+    }
+    int created = fd;
+    if (fail) {
+        // only descriptors below 3 can be created now; the other descriptors of the process stay open
+        struct rlimit rl = old_rl;
+        rl.rlim_cur = 3;
+        if (setrlimit(RLIMIT_NOFILE, &rl)) {
+            int err = errno;
+            ::close(fd);
+            return xsink->raiseErrnoException("CPP-API-ERROR", err, "setrlimit() failed");
+        }
+    }
+    int nfd = q_move_from_standard_descriptor(fd);
+    int err = errno;
+    if (fail) {
+        setrlimit(RLIMIT_NOFILE, &old_rl);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("rc", nfd < 0 ? -1 : 0, xsink);
+    if (nfd < 0) {
+        const char* name = err == EINVAL ? "EINVAL" : (err == EMFILE ? "EMFILE" : nullptr);
+        rv->setKeyValue("err", name ? new QoreStringNode(name) : new QoreStringNodeMaker("%d", err), xsink);
+        // the descriptor was created on a standard number, which no other descriptor has taken since
+        rv->setKeyValue("original_open", created <= 2 && ::fcntl(created, F_GETFD) >= 0, xsink);
+        // fcntl(F_DUPFD) fails with EINVAL when its minimum is not below the limit of descriptors; valgrind, which runs
+        // the call for the program, checks the minimum against the limit itself and fails it with EMFILE (its
+        // preload library is in LD_PRELOAD then)
+        QoreEnvironmentValue preload("LD_PRELOAD");
+        rv->setKeyValue("valgrind", preload && strstr(preload.c_str(), "vgpreload"), xsink);
+    } else {
+        rv->setKeyValue("fd", nfd, xsink);
+        ::close(nfd);
+    }
+    return rv.release();
 }
 
 //! returns whether the dynamic linker finds a symbol in the objects loaded into the process

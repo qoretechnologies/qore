@@ -158,7 +158,8 @@ void qore_list_pgroup_pids(pid_t pgid, std::vector<pid_t>& pids) {
 // closes a kqueue descriptor on every path out of its scope
 class QoreKqueueHolder {
 public:
-    QoreKqueueHolder() : fd(kqueue()) {
+    // never on a standard descriptor number (qore#8540)
+    QoreKqueueHolder() : fd(qore_move_internal_descriptor(kqueue())) {
     }
 
     ~QoreKqueueHolder() {
@@ -417,7 +418,10 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #ifdef QORE_BACKQUOTE_POSIX_SPAWN
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
+        // hold the read below until it ends (qore#8567); they never take a standard descriptor number, which the
+        // descriptor actions of the child would replace or close (qore#8540)
+        if (qore_pipe_cloexec(pipefd, false)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
@@ -471,6 +475,8 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
                 const char* argv[] = {"sh", "-c", cmd, nullptr};
                 // the child gets a copy of the environment: it must not change while it is copied
                 QoreEnvironmentReadLock env_lock;
+                // no pipe of another thread is in its close-on-exec window while the command is started (qore#8595)
+                QoreCloexecWindowSpawnHelper cloexec_window;
                 spawn_rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, const_cast<char* const*>(argv), environ);
             }
         }
@@ -556,7 +562,10 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #if !defined(QORE_BACKQUOTE_POSIX_SPAWN) && defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL)
     {
         int pipefd[2];
-        if (pipe(pipefd)) {
+        // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
+        // hold the read below until it ends (qore#8567); they never take a standard descriptor number, which the
+        // descriptor actions of the child would replace or close (qore#8540)
+        if (qore_pipe_cloexec(pipefd, false)) {
             xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
             return nullptr;
         }
