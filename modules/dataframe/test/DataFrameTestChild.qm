@@ -1,0 +1,517 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file DataFrameTestChild.qm runs a shell command of a dataframe test in a child process with a wall-clock limit
+
+/*  DataFrameTestChild.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+module DataFrameTestChild {
+    version = "1.0";
+    desc    = "runs a shell command of a dataframe test in a child process with a wall-clock limit";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+%requires ../../../examples/test/TestInterpreter.qm
+
+#! the namespace of the module
+public namespace DataFrameTestChild {
+#! the result of a child process
+public hashdecl ChildResult {
+    #! the output of the child process (its standard output, and its standard error if the command redirects it)
+    string output = "";
+    #! True if the child process ended within the time limit; False if it was killed
+    bool done = False;
+    #! the exit status of the command as system() gives it (128 + the signal for a command that a signal ended); -1
+    #! if it was killed at the time limit, or if the launcher was killed (by the command) before it sent the status
+    int rc = -1;
+}
+
+#! Runs a shell command in a child process, which is killed with every process that it started if it does not end
+#! within the time limit, or when the calling process ends
+/** @par Processes
+    backquote() runs, in a thread of its own, a shell that replaces itself (\c exec) with a qore process, the
+    launcher.  The launcher makes itself the leader of a new session and process group (setsid()), so its PID is the
+    ID of a process group that holds every process that the command starts (unless one of them makes a session of its
+    own).  It runs the setup commands and the command with system(), which waits for them; the shell that runs them
+    stays in the group.  When the command ends, the launcher reports its exit status to the caller and kills its
+    group with \c SIGKILL, itself included, so that no process that the command left behind (for example one that
+    still holds its standard output) outlives it; the output of the command is passed through to backquote()
+    unchanged.
+
+    @par Handshake
+    Before it starts the child, the function listens on a TCP port of \c 127.0.0.1 (port 0: one of its own); the
+    launcher connects to it before it runs anything and sends its PID with a random token that only this call knows
+    (in its environment), so that a connection that is not the launcher's is ignored.  The wait for the PID is the
+    wait for this connection, limited by the time limit; the line of each accepted connection is waited for at most
+    LineLimit, so that a connection that sends nothing is closed and does not hold the launcher's behind it.  A PID
+    that must not be killed with its process group (check_child_pid(): 0, 1, or the PID or process group of the
+    caller) is an error, and nothing is killed; when backquote() returns without a connection (the launcher
+    could not be started), its thread connects and says so, so that the wait ends at once.  There are no retries and
+    no sleeps: each wait ends at an event or at the time limit.
+
+    @par Time limit
+    When the command does not end within the time limit, the process group of the PID is killed with \c SIGKILL.
+    When the PID was not received within the limit, no process is killed by PID: the function closes the listening
+    socket, so that a launcher that connects later is refused and ends before it runs anything, and one whose
+    connection was not accepted yet sees it reset and kills its group, as when its parent ends.  (If another process
+    has meanwhile taken the port, the late launcher's connection is closed there, as its token does not match, and the
+    launcher kills its group, which may have started the setup commands by then.)  Then the function throws an
+    exception.
+
+    @par Death of the parent
+    The launcher keeps its connection to the caller open while the command runs, and a thread of it reads it; the
+    caller never writes to it, so the read ends only when the connection is closed: when the caller has ended, also by
+    \c SIGKILL (the kernel closes the socket of a process that ended), or when the function gave up the child.  The
+    launcher then kills its process group with \c SIGKILL.  The child therefore does not depend on a test runner that
+    kills the process group of the test (which the child left with setsid()).
+
+    @par Threads
+    The thread of backquote() returns when every process that holds the output pipe has ended, which the kill of the
+    group ensures; it is joined with a time limit in every case before the function returns or throws an exception.
+    A process that made a session of its own and holds the pipe is out of reach of the kill: if the thread does not
+    end within the limit, it is cancelled, which makes backquote() return, so that the thread ends and the calling
+    process can exit (it waits for its threads); that process itself is not ended.  The function writes no
+    file, and does not depend on a module (such as \c process) that a build may not have.
+
+    @param setup shell commands to run before the command, joined with \c &&, ex: \c "ulimit -f 64 && trap '' XFSZ";
+    may be empty
+    @param cmd the command, which the shell runs with \c exec, ex: a quoted interpreter, script and arguments
+    followed by \c 2>&1
+    @param timeout_ms the time limit of the child process, from the call (it includes the start of the launcher);
+    must be positive; each wait after the child is killed or given up, and the join of the thread, has its own
+    limit (CleanupTimeout)
+    @param hooks hooks for the tests of the helper itself (see ChildTestHooks); not used otherwise
+
+    @return the output of the process, whether it ended within the time limit, and the exit status of the command
+
+    @throw DATAFRAME-TEST-CHILD-ERROR the time limit is not positive; the launcher sent a PID that must not be killed
+    (check_child_pid(); nothing is killed then); the launcher did not send its PID within the
+    time limit, or ended without sending it; the process did not end after it was killed; or the thread of the
+    process did not end
+*/
+public hash<ChildResult> sub run_bounded_child(string setup, string cmd, timeout timeout_ms,
+        *hash<ChildTestHooks> hooks) {
+    if (timeout_ms <= 0) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the time limit must be positive; got %y", timeout_ms);
+    }
+    date deadline = now_us() + milliseconds(timeout_ms);
+    string token = make_hex_string(get_random_bytes(16));
+
+    Socket listener();
+    listener.bind("127.0.0.1:0", True);
+    listener.listen();
+    on_exit listener.close();
+    int port = listener.getPort();
+    if (hooks.listening) {
+        hooks.listening(port);
+    }
+    int line_limit_ms = hooks.line_limit_ms ?? LineLimit;
+    if (line_limit_ms <= 0) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("the limit of a line must be positive; got %d", line_limit_ms);
+    }
+
+    # the script is passed to the shell of the launcher in the environment, so that it is not quoted for system()
+    string script = "unset " + LauncherEnv.values().join(" ") + " && " + (setup ? setup + " && " : "") + "exec "
+        + cmd;
+    string shell_cmd = LauncherEnv.SCRIPT + "=" + quote_shell(script) + " " + LauncherEnv.PORT + "=" + port + " "
+        + LauncherEnv.TOKEN + "=" + token + " " + LauncherEnv.TIMEOUT + "=" + CleanupTimeout + " exec "
+        + quote_shell(TestInterpreter::qore_interpreter()) + " -e " + quote_shell(hooks.launcher ?? Launcher);
+
+    Queue result();
+    Counter running(1);
+    int tid = background sub () {
+        on_exit running.dec();
+        try {
+            result.push(backquote(shell_cmd));
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex);
+        }
+        # ends the wait for the launcher's connection when the launcher could not connect; the listening socket may
+        # be closed already, then the connection is refused
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, CleanupTimeout);
+            on_exit s.close();
+            s.send(token + " end\n", CleanupTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }();
+
+    hash<ChildResult> rv();
+    auto res;
+    # an error raised after the child process and its thread have been dealt with
+    *hash<ExceptionInfo> error;
+    # the launcher's connection, and its PID
+    *Socket conn;
+    *int pid;
+    # the data of the launcher's connection after the PID line: a launcher whose command ends at once can send its
+    # exit status before the PID line is read, and both lines then arrive in one read
+    string conn_buf = "";
+    # True if the wait for the PID ended at the time limit (the clock is not compared with the deadline: a wait with a
+    # limit in whole milliseconds can end just before it)
+    bool timed_out;
+    # the error of a launcher's connection whose PID line has the token but a PID that must not be killed
+    *string protocol_error;
+    # the number of connections closed because they sent no line within the limit of a line
+    int line_limit_closed = 0;
+    try {
+        # the PID, or the end of backquote() without a launcher
+        while (!pid) {
+            *Socket s = listener.accept(left_ms(deadline));
+            if (!s) {
+                timed_out = True;
+                break;
+            }
+            *string line;
+            string buf = "";
+            # the launcher sends its line as soon as it has connected: a connection that sends nothing does not hold
+            # the wait for the others for longer than the limit of a line
+            date line_deadline = now_us() + milliseconds(line_limit_ms);
+            bool line_limit_first = line_deadline < deadline;
+            try {
+                line = read_line(s, \buf, line_limit_first ? line_deadline : deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "DATAFRAME-TEST-CHILD-LINE-TOO-LONG") {
+                    # not the launcher's connection
+                    s.close();
+                    continue;
+                }
+                if (ex.err != "SOCKET-TIMEOUT") {
+                    rethrow;
+                }
+                # the launcher, if this is its connection, kills its group when the connection is closed
+                s.close();
+                if (line_limit_first) {
+                    ++line_limit_closed;
+                    continue;
+                }
+                # the line did not arrive within the time limit: the PID is not known
+                timed_out = True;
+                break;
+            }
+            if (*list<*string> m = (line =~ x/^(\S+) (pid=([0-9]{1,10})|end)$/)) {
+                if (m[0] == token) {
+                    if (m[1] == "end") {
+                        s.close();
+                        break;
+                    }
+                    int p = m[2].toInt();
+                    protocol_error = check_child_pid(p);
+                    if (protocol_error) {
+                        # nothing is killed; the launcher, if it runs, kills its group when the connection is closed
+                        s.close();
+                        break;
+                    }
+                    pid = p;
+                    conn = s;
+                    conn_buf = buf;
+                    continue;
+                }
+            }
+            # not the launcher's connection
+            s.close();
+        }
+        if (pid) {
+            try {
+                res = result.get(left_ms(deadline));
+                rv.done = True;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+                # the process group of the launcher, whose ID cannot be reused while a process of it exists; the
+                # group may have ended just now (the launcher reaped), and its ID could only have been reused if
+                # the PIDs of the system wrapped around since then
+                kill(-pid, SIGKILL);
+                try {
+                    res = result.get(CleanupTimeout);
+                } catch (hash<ExceptionInfo> ex1) {
+                    if (ex1.err != "QUEUE-TIMEOUT") {
+                        rethrow;
+                    }
+                    error = <ExceptionInfo>{
+                        "err": "DATAFRAME-TEST-CHILD-ERROR",
+                        "desc": sprintf("the child process %d did not end within %y after it was killed", pid,
+                            milliseconds(CleanupTimeout)),
+                    };
+                }
+            }
+            if (rv.done) {
+                # the launcher sent the exit status before it ended, and backquote() returned after that
+                try {
+                    *string line = read_line(conn, \conn_buf,
+                        now_us() + milliseconds(CleanupTimeout));
+                    if (*list<*string> m = (line =~ x/^(\S+) rc=(-?[0-9]+)$/)) {
+                        if (m[0] == token) {
+                            rv.rc = m[1].toInt();
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # the launcher ended without an exit status (the command killed it)
+                }
+            }
+        } else {
+            # no PID (or one that must not be killed): nothing is killed by PID; a launcher that connects later is
+            # refused, and one that connected but was not accepted sees its connection reset, and kills its group
+            listener.close();
+            try {
+                res = result.get(CleanupTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+            }
+            string desc = protocol_error
+                ? protocol_error
+                : (timed_out
+                    ? sprintf("the launcher of the child process did not send its PID within %d ms", timeout_ms)
+                    : "the child process ended before its launcher sent its PID");
+            if (line_limit_closed) {
+                desc += sprintf(" (%d connection(s) closed after sending no line within %d ms)", line_limit_closed,
+                    line_limit_ms);
+            }
+            if (res.typeCode() == NT_STRING) {
+                desc += sprintf("; output: %y", res);
+            }
+            error = <ExceptionInfo>{"err": "DATAFRAME-TEST-CHILD-ERROR", "desc": desc};
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        # the child is still killed and the thread joined
+        if (pid) {
+            kill(-pid, SIGKILL);
+        }
+        if (!error) {
+            error = ex;
+        }
+    }
+    # the launcher kills its group when the connection is closed, if it still runs
+    if (conn) {
+        conn.close();
+    }
+    listener.close();
+    if (running.waitForZero(CleanupTimeout)) {
+        # a process out of reach holds the output: the cancellation makes backquote() return (that process is
+        # not ended)
+        # the thread may have ended just now; its ID is cancelled only while it has not, and an error of the
+        # cancellation does not replace the error of the call
+        if (running.getCount()) {
+            try {
+                cancel_thread(tid);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        string desc = sprintf("the thread of the child process did not end within %y", milliseconds(CleanupTimeout));
+        if (running.waitForZero(CleanupTimeout)) {
+            desc += " and did not end after it was cancelled";
+        }
+        if (error) {
+            desc += sprintf(" (%s: %s)", error.err, error.desc);
+        }
+        throw "DATAFRAME-TEST-CHILD-ERROR", desc;
+    }
+    if (error) {
+        throw error.err, error.desc, error.arg;
+    }
+    if (res.typeCode() == NT_HASH) {
+        throw res.err, res.desc, res.arg;
+    }
+    rv.output = res;
+    return rv;
+}
+
+#! the limit in milliseconds of each wait after the child is killed or given up, and of the join of its thread
+/** These waits end at an event (the end of a process, a refused or reset connection) as soon as it happens; the
+    limit guards against a process out of reach, such as one that made a session of its own and holds the output
+*/
+const CleanupTimeout = 60000;
+
+#! the hooks of run_bounded_child() for the tests of the helper itself
+public hashdecl ChildTestHooks {
+    #! the code of the launcher instead of Launcher, ex: one that sends a PID line of its own
+    *string launcher;
+    #! called with the port of the listening socket before the child process is started
+    *code listening;
+    #! the limit of the wait for the line of an accepted connection instead of LineLimit, in milliseconds
+    *int line_limit_ms;
+}
+
+#! the limit in milliseconds of the wait for the line of an accepted connection (within the time limit of the call)
+/** The launcher sends its PID line as soon as it has connected, so this only limits the wait for a connection that is
+    not the launcher's and sends nothing, which then does not hold the launcher's connection behind it for long.
+*/
+public const LineLimit = 5000;
+
+#! the most data that read_line() takes without a newline; a line of the launcher is far shorter
+public const MaxLineSize = 4096;
+
+#! returns an error message if a PID that a launcher sent must not be killed with its process group, else nothing
+/** The launcher is a child process that leads a new process group, so its PID is greater than 1 and is neither the
+    PID nor the process group of the calling process; kill() with the negative of 0 or 1, or of the caller's group,
+    would kill the caller's group or every process of the user.
+
+    @param pid the PID that the launcher sent
+*/
+public *string sub check_child_pid(int pid) {
+    if (pid <= 1 || pid > 0x7fffffff) {
+        return sprintf("the launcher of the child process sent an invalid PID: %d", pid);
+    }
+    if (pid == getpid()) {
+        return sprintf("the launcher of the child process sent the PID of the calling process: %d", pid);
+    }
+    if (pid == get_own_pgrp()) {
+        return sprintf("the launcher of the child process sent the process group of the calling process: %d", pid);
+    }
+}
+
+#! returns the process group of the calling process
+/** %Qore has no getpgrp(): on Linux, it is read from \c /proc/self/stat (the field after the state, which follows the
+    command name in parentheses); elsewhere, it is taken from \c ps.
+
+    @throw DATAFRAME-TEST-CHILD-ERROR the process group cannot be determined
+*/
+public int sub get_own_pgrp() {
+    if (is_file("/proc/self/stat")) {
+        string stat = ReadOnlyFile::readTextFile("/proc/self/stat");
+        int end = stat.rfind(")");
+        if (end >= 0) {
+            # state ppid pgrp ...
+            list<string> fields = trim(stat.substr(end + 1)).split(" ");
+            if (fields.size() > 2 && fields[2] =~ /^[0-9]+$/) {
+                return fields[2].toInt();
+            }
+        }
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("cannot read the process group from /proc/self/stat: %y", stat);
+    }
+    string out = trim(backquote("ps -o pgid= -p " + getpid()));
+    if (out !~ /^[0-9]+$/) {
+        throw "DATAFRAME-TEST-CHILD-ERROR", sprintf("cannot read the process group from ps: %y", out);
+    }
+    return out.toInt();
+}
+
+#! the environment variables that pass the script, the port and token of the caller and the time limit to the
+#! launcher
+const LauncherEnv = {
+    "SCRIPT": "DATAFRAME_TEST_CHILD_SCRIPT",
+    "PORT": "DATAFRAME_TEST_CHILD_PORT",
+    "TOKEN": "DATAFRAME_TEST_CHILD_TOKEN",
+    "TIMEOUT": "DATAFRAME_TEST_CHILD_TIMEOUT",
+};
+
+#! the code of the launcher (see run_bounded_child())
+/** setsid() fails only for a process group leader, which the launcher is not (it is a child of backquote() that only
+    \c exec has replaced).  The connection to the caller is made before anything else runs; a launcher that cannot
+    connect prints the error to its standard output (the output of the child, which the error of the caller shows) and
+    ends with exit status 1, and runs nothing.  The thread that reads the connection kills the group when the
+    connection ends; the main thread kills it when the command has ended, after it sent the exit status.
+*/
+const Launcher = '%modern
+if (setsid() == -1) {
+    stderr.printf("setsid(): %s\n", strerror());
+    exit(1);
+}
+string token = ENV.DATAFRAME_TEST_CHILD_TOKEN;
+Socket parent();
+try {
+    parent.connect("127.0.0.1:" + ENV.DATAFRAME_TEST_CHILD_PORT, ENV.DATAFRAME_TEST_CHILD_TIMEOUT.toInt());
+    parent.send(sprintf("%s pid=%d\n", token, getpid()));
+} catch (hash<ExceptionInfo> ex) {
+    printf("the launcher cannot reach its parent: %s: %s\n", ex.err, ex.desc);
+    exit(1);
+}
+background sub () {
+    try {
+        parent.recv(1);
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    kill(-getpid(), SIGKILL);
+}();
+int rc = system("eval \"$DATAFRAME_TEST_CHILD_SCRIPT\"");
+try {
+    parent.send(sprintf("%s rc=%d\n", token, rc));
+} catch (hash<ExceptionInfo> ex) {
+}
+kill(-getpid(), SIGKILL);
+exit(rc);
+';
+
+#! returns the milliseconds left until \a deadline, at least 1 (a timeout of 0 means no limit for some waits)
+int sub left_ms(date deadline) {
+    int ms = (deadline - now_us()).durationMilliseconds();
+    return ms > 0 ? ms : 1;
+}
+
+#! reads a line from a socket, without its newline, waiting at most until \a deadline
+/** A read can return more than the line, so the data after the line is kept in \a buf, and the next call for the
+    socket takes its line from there first.
+
+    @param s the socket
+    @param buf the data received from the socket and not returned yet; the data after the line returned is left there
+    @param deadline the time until which the call waits for the line
+
+    @return the line, or @ref nothing if the connection ended before a newline
+
+    @throw SOCKET-TIMEOUT no newline was received until the deadline
+    @throw DATAFRAME-TEST-CHILD-LINE-TOO-LONG more than MaxLineSize bytes were received without a newline
+*/
+public *string sub read_line(Socket s, reference<string> buf, date deadline) {
+    while (True) {
+        int nl = buf.find("\n");
+        if (nl >= 0) {
+            string line = buf.substr(0, nl);
+            splice buf, 0, nl + 1;
+            return line;
+        }
+        # a read that returned the last data and found the end of the connection has closed the socket
+        if (!s.isOpen()) {
+            return;
+        }
+        try {
+            buf += s.recv(0, left_ms(deadline));
+            if (buf.size() > MaxLineSize && buf.find("\n") < 0) {
+                throw "DATAFRAME-TEST-CHILD-LINE-TOO-LONG", sprintf("no newline in the first %d bytes", buf.size());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-CLOSED") {
+                return;
+            }
+            rethrow;
+        }
+    }
+}
+
+#! reads the output of the writer of a FIFO until it has ended, before the reader closes the FIFO
+/** The writer opens the FIFO for writing, which waits for a reader; while this descriptor, open for reading and
+    writing, is open, the open does not wait, so it is closed only after the writer has ended, and the writer cannot
+    be left waiting for a reader when the reader gives up.  Each read waits at most \a timeout_ms, and the writer
+    writes a limited amount of data, so the reads end; the wait for the result of the writer is also limited.
+
+    @param rw the descriptor of the FIFO, open for reading and writing
+    @param result the queue that the writer pushes its result to
+    @param timeout_ms the limit of each wait; must be positive
+*/
+public sub drain_fifo(File rw, Queue result, timeout timeout_ms) {
+    try {
+        while (rw.readBinary(65536, timeout_ms)) {
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        # the writer wrote nothing for timeout_ms, or the read failed
+    }
+    try {
+        result.get(timeout_ms);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "QUEUE-TIMEOUT") {
+            rethrow;
+        }
+    }
+}
+
+#! quotes a string for the shell
+public string sub quote_shell(string s) {
+    return "'" + replace(s, "'", "'\\''") + "'";
+}
+}

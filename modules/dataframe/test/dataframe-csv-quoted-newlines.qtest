@@ -398,6 +398,25 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
             \DataFrame::DataFrame::readCSV(), (p_over,),
             "64 MiB + 1 byte field raises DATAFRAME-IO-ERROR");
         unlink(p_over);
+
+        # Record exceeding 128 MiB (e.g. >4.2M empty comma-separated fields) is rejected with DATAFRAME-IO-ERROR
+        string p_rec_over = nextPath("record-128mib-over");
+        {
+            File f();
+            f.open2(p_rec_over, O_CREAT | O_WRONLY | O_TRUNC);
+            string commas = strmul(",", 65536);
+            # 90 * 65536 = 5,898,240 empty fields -> > 128 MiB of std::string entries with any C++ library: 32
+            # bytes each with libstdc++ (more than 4,194,304 fields), 24 bytes each with libc++ (macOS; more than
+            # 5,592,405 fields)
+            for (int i = 0; i < 90; ++i) {
+                f.write(commas);
+            }
+            f.write("\n");
+        }
+        assertThrows("DATAFRAME-IO-ERROR", "CSV record exceeds maximum size",
+            \DataFrame::DataFrame::readCSV(), (p_rec_over,),
+            "record exceeding 128 MiB raises DATAFRAME-IO-ERROR");
+        unlink(p_rec_over);
     }
 
     private edgeCasesAndReadErrorTest() {
@@ -440,6 +459,28 @@ class DataFrameCsvQuotedNewlinesTest inherits QUnit::Test {
         assertThrows("DATAFRAME-IO-ERROR", "error reading CSV file",
             \DataFrame::DataFrame::readCSV(), (tmp.path,),
             "reading a directory raises DATAFRAME-IO-ERROR on read error");
+
+        # writeCSV() honors custom quote_char and round-trips through readCSV()
+        {
+            string p_q = nextPath("custom-quote-write");
+            DataFrame::DataFrame df_q({"a": ("it's, here", "line1\nline2", "plain"), "b": (1, 2, 3)});
+            hash<DataFrame::CsvOptions> qopts = <DataFrame::CsvOptions>{"quote_char": "'"};
+            df_q.writeCSV(p_q, qopts);
+            string raw = File::readTextFile(p_q);
+            assertRegex("'it''s, here'", raw, "writeCSV quotes and doubles custom quote_char");
+            DataFrame::DataFrame rt = DataFrame::DataFrame::readCSV(p_q, qopts);
+            assertEq(("it's, here", "line1\nline2", "plain"), rt.getColumn("a"),
+                "custom quote_char round-trip string column");
+            assertEq((1, 2, 3), rt.getColumn("b"), "custom quote_char round-trip int column");
+
+            # Single-column null/empty uses custom quote_char ('') so readCSV() does not skip it as a blank line
+            string p_q1 = nextPath("custom-quote-single");
+            DataFrame::DataFrame df_q1({"s": (NOTHING, "hi", NOTHING)});
+            df_q1.writeCSV(p_q1, qopts);
+            assertEq("s\n''\nhi\n''\n", File::readTextFile(p_q1), "writeCSV uses custom quote_char for sole null");
+            DataFrame::DataFrame rt1 = DataFrame::DataFrame::readCSV(p_q1, qopts);
+            assertEq((NOTHING, "hi", NOTHING), rt1.getColumn("s"), "custom quote_char sole null round-trip");
+        }
     }
 
     private cancelDuringHeaderAndHugeRecordTest() {
